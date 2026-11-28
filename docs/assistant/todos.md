@@ -1026,9 +1026,11 @@ current report adds no findings. Earlier findings stay on the task until they ar
 
 The supervisor reads the list using `task_review` with `verdict: "findings"`. Submit the displayed version in
 `findings_review` and record dispositions by ID. This confirms the current report without moving the task. A follow-up
-must be an independent, open supervised to-do with the finding's exact `next` action in its `done_when`. A single finding
+must be an independent supervised to-do with the finding's exact `next` action in its `done_when`—either still open or
+already completed with that criterion met by a supervisor. A single finding
 may remain on the parked task when its `wait_target` matches the validated external park evidence. Resolved findings carry
-`done_evidence` backed by a supervisor check for that exact next action in the current `done_when`. Submit the same evidence in `checks` with the findings review if the check is new. For an owner decision, add a child to-do with `part_of` set to the investigation, then use `task_review needs_user` on that child with the exact `next` action as its reason. Record the child ID as `needs_user_todo_id`. Its card stays answerable when the investigation is accepted. An owner's explicit drop can be recorded in the to-do's decision history as question
+`done_evidence` backed by a supervisor check for that exact next action in the current `done_when` or in a completed
+independent supervised follow-up to-do. Submit the same evidence in `checks` with the findings review if the check is new. For an owner decision, add a child to-do with `part_of` set to the investigation, then use `task_review needs_user` on that child with the exact `next` action as its reason. Record the child ID as `needs_user_todo_id`. Its card stays answerable when the investigation is accepted. An owner's explicit drop can be recorded in the to-do's decision history as question
 `Drop investigation finding <id>?`, choice `Drop`, and a reason, then referenced by `owner_drop_decision_id`.
 
 Manual and automatic parking, acceptance (including `user_check`), owner Pass and other completion paths check the current report. A

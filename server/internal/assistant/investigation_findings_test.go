@@ -821,3 +821,260 @@ func TestInvestigationFindingsOwnerDropRequiresOwnerAppIdentity(t *testing.T) {
 		t.Fatalf("owner app drop decision rejected: %v", err)
 	}
 }
+
+func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t *testing.T) {
+	ctx := context.Background()
+
+	setupInvestigationWithFollowUp := func(t *testing.T, finding investigationFinding) (*Service, Todo, Todo, *investigationFindings, *acceptAsk) {
+		t.Helper()
+		s, todo := findingTask(t, todoTestDB(t))
+		r := reportFindings(t, s, todo, []investigationFinding{finding})
+		follow, err := s.newTodo(ctx, "Fix finding follow-up", "", "conv1", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, follow.ID, "conv1", []string{finding.Next}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{ID: finding.ID, FollowUp: follow.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reviewErr(s, todo.ID, map[string]any{
+			"verdict": reviewAccepted, "user_check": true, "note": "Findings handed off to follow-up.",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ask := askOf(s, todo.ID)
+		if ask == nil {
+			t.Fatal("missing user_check verification ask on investigation task")
+		}
+		return s, todoNow(s, todo.ID), todoNow(s, follow.ID), todoNow(s, todo.ID).Supervision.Investigation, ask
+	}
+
+	closeFollowUpByOwnerPass := func(t *testing.T, s *Service, followID string) {
+		t.Helper()
+		if _, err := reviewErr(s, followID, map[string]any{
+			"verdict": reviewAccepted, "user_check": true, "note": "Fix verified.",
+			"checks": completeReviewChecks(todoNow(s, followID)),
+		}); err != nil {
+			t.Fatalf("accept follow-up with user_check: %v", err)
+		}
+		followAsk := askOf(s, followID)
+		if followAsk == nil {
+			t.Fatal("missing user_check verification ask on follow-up task")
+		}
+		if result, err := s.acceptTry(ctx, followID, followAsk.MessageID); err != nil || !result.taken {
+			t.Fatalf("owner Pass on follow-up failed: result=%+v err=%v", result, err)
+		}
+		got := todoNow(s, followID)
+		if got.DoneAt == nil || got.Cancelled() {
+			t.Fatalf("follow-up was not closed as done: done_at=%v done_by=%q", got.DoneAt, got.DoneBy)
+		}
+	}
+
+	httpOwnerPass := func(t *testing.T, s *Service, todoID string, ask *acceptAsk) *httptest.ResponseRecorder {
+		t.Helper()
+		reqBody := `{"asked_at":"` + ask.AskedAt.UTC().Format(timeKeyLayout) + `"}`
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+todoID+"/accept", strings.NewReader(reqBody)))
+		return rec
+	}
+
+	markStalePersisted := func(t *testing.T, s *Service, todoID string) {
+		t.Helper()
+		if _, _, err := s.updateSupervision(ctx, todoID, func(v *Supervision) bool {
+			v.Investigation.Stale = true
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("confirmed_user_check_survives_working_turn_and_closed_followup_allows_owner_pass", func(t *testing.T) {
+		s, todo, follow, _, ask := setupInvestigationWithFollowUp(t, investigateLogs)
+		closeFollowUpByOwnerPass(t, s, follow.ID)
+
+		// A post-acceptance working turn on the still-linked worker while waiting in user_check must not stale confirmed findings.
+		s.supervisedWorking(ctx, todoNow(s, todo.ID))
+		if got := todoNow(s, todo.ID).Supervision.Investigation; got.Stale {
+			t.Fatalf("confirmed findings in reviewUserCheck became stale on supervisedWorking: %+v", got)
+		}
+
+		// A completed follow-up whose After references the still-open parent must also remain resolved.
+		s.todos.mu.Lock()
+		s.todos.todos[follow.ID].After = []string{todo.ID}
+		s.todos.mu.Unlock()
+
+		rec := httpOwnerPass(t, s, todo.ID, ask)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HTTP owner Pass after follow-up closed = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		closed := todoNow(s, todo.ID)
+		if closed.DoneAt == nil || closed.Supervision.State != reviewAccepted {
+			t.Fatalf("investigation task did not close on owner Pass: done_at=%v state=%q", closed.DoneAt, closed.Supervision.State)
+		}
+	})
+
+	t.Run("supervisor_accept_succeeds_after_followup_closed", func(t *testing.T) {
+		s, todo, follow, _, _ := setupInvestigationWithFollowUp(t, investigateLogs)
+		closeFollowUpByOwnerPass(t, s, follow.ID)
+		s.supervisedWorking(ctx, todoNow(s, todo.ID))
+
+		if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Follow-up completed."}); err != nil {
+			t.Fatalf("supervisor accept after follow-up closed failed: %v", err)
+		}
+		closed := todoNow(s, todo.ID)
+		if closed.DoneAt == nil || closed.Supervision.State != reviewAccepted {
+			t.Fatalf("investigation task did not close on supervisor accept: done_at=%v state=%q", closed.DoneAt, closed.Supervision.State)
+		}
+	})
+
+	for _, mode := range []string{"follow_up_todo_id", "done_evidence"} {
+		for _, closeBy := range []string{"owner_pass", "supervisor_accept"} {
+			t.Run("stale_recovery_"+mode+"_then_"+closeBy, func(t *testing.T) {
+				s, todo, follow, r, ask := setupInvestigationWithFollowUp(t, investigateLogs)
+				closeFollowUpByOwnerPass(t, s, follow.ID)
+				markStalePersisted(t, s, todo.ID)
+
+				// While stale, direct close / Pass remains blocked until supervisor confirms findings.
+				if rec := httpOwnerPass(t, s, todo.ID, ask); rec.Code != http.StatusUnprocessableEntity {
+					t.Fatalf("HTTP owner Pass while stale = %d %s, want 422", rec.Code, rec.Body.String())
+				}
+
+				disp := findingDisposition{ID: investigateLogs.ID, FollowUp: follow.ID}
+				if mode == "done_evidence" {
+					disp = findingDisposition{ID: investigateLogs.ID, Done: "Completed in " + follow.ID + " and passed owner check."}
+				}
+				if _, err := confirmTestFindings(s, todo.ID, r.Version, disp); err != nil {
+					t.Fatalf("confirming stale findings with %s after follow-up closed failed: %v", mode, err)
+				}
+				got := todoNow(s, todo.ID).Supervision.Investigation
+				if got.Stale || got.Confirmed != r.Version {
+					t.Fatalf("findings review did not clear stale flag: %+v", got)
+				}
+
+				if closeBy == "owner_pass" {
+					rec := httpOwnerPass(t, s, todo.ID, ask)
+					if rec.Code != http.StatusOK {
+						t.Fatalf("HTTP owner Pass after %s recovery = %d %s, want 200", mode, rec.Code, rec.Body.String())
+					}
+				} else {
+					if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Follow-up verified."}); err != nil {
+						t.Fatalf("supervisor accept after %s recovery failed: %v", mode, err)
+					}
+				}
+				closed := todoNow(s, todo.ID)
+				if closed.DoneAt == nil || closed.Supervision.State != reviewAccepted {
+					t.Fatalf("investigation task did not close (%s/%s): done_at=%v state=%q", mode, closeBy, closed.DoneAt, closed.Supervision.State)
+				}
+			})
+		}
+	}
+
+	t.Run("closed_followup_guards_stay_fail_closed", func(t *testing.T) {
+		s, todo := findingTask(t, todoTestDB(t))
+		r := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
+
+		// 1. Open follow-up (even in user_check with supervisor-met criteria) cannot satisfy done_evidence.
+		openFollow, err := s.newTodo(ctx, "Open follow-up", "", "conv1", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, openFollow.ID, "conv1", []string{investigateLogs.Next}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reviewErr(s, openFollow.ID, map[string]any{
+			"verdict": reviewAccepted, "user_check": true, "checks": completeReviewChecks(todoNow(s, openFollow.ID)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{
+			ID: investigateLogs.ID, Done: "Open follow-up " + openFollow.ID + " in user_check.",
+		}); err == nil {
+			t.Fatal("open follow-up satisfied done_evidence before closing")
+		}
+
+		// 2. Cancelled follow-up cannot satisfy follow_up_todo_id or done_evidence.
+		cancelledFollow, err := s.newTodo(ctx, "Cancelled follow-up", "", "conv1", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, cancelledFollow.ID, "conv1", []string{investigateLogs.Next}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reviewErr(s, cancelledFollow.ID, map[string]any{"verdict": reviewCancelled, "note": "Dropped"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: cancelledFollow.ID}); err == nil {
+			t.Fatal("cancelled follow-up satisfied follow_up_todo_id")
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{ID: investigateLogs.ID, Done: "Cancelled " + cancelledFollow.ID}); err == nil {
+			t.Fatal("cancelled follow-up satisfied done_evidence")
+		}
+
+		// 3. Closed follow-up with only an agent-reported met check (no supervisor check) cannot satisfy either disposition.
+		agentOnlyFollow, err := s.newTodo(ctx, "Agent-only follow-up", "", "conv1", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, agentOnlyFollow.ID, "conv1", []string{investigateLogs.Next}, 0); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		if _, _, err := s.updateSupervision(ctx, agentOnlyFollow.ID, func(v *Supervision) bool {
+			v.Criteria = []db.TodoCriterion{{Criterion: investigateLogs.Next, State: criterionMet, Evidence: "Agent self-report", At: &now, By: "agent:box/s1"}}
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+		done := true
+		if _, err := s.editTodo(ctx, agentOnlyFollow.ID, db.TodoEdit{Done: &done}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: agentOnlyFollow.ID}); err == nil {
+			t.Fatal("closed follow-up without supervisor check satisfied follow_up_todo_id")
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{ID: investigateLogs.ID, Done: "Closed " + agentOnlyFollow.ID}); err == nil {
+			t.Fatal("closed follow-up without supervisor check satisfied done_evidence")
+		}
+
+		// 4. Completed follow-up with a different criterion text (not verbatim f.Next) cannot satisfy either disposition.
+		otherCriterionFollow, err := s.newTodo(ctx, "Different criterion follow-up", "", "conv1", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, otherCriterionFollow.ID, "conv1", []string{"Check unrelated log"}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reviewErr(s, otherCriterionFollow.ID, map[string]any{
+			"verdict": reviewAccepted, "checks": completeReviewChecks(todoNow(s, otherCriterionFollow.ID)),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{ID: investigateLogs.ID, FollowUp: otherCriterionFollow.ID}); err == nil {
+			t.Fatal("completed follow-up with non-verbatim criterion satisfied follow_up_todo_id")
+		}
+		if _, err := confirmTestFindings(s, todo.ID, r.Version, findingDisposition{ID: investigateLogs.ID, Done: "Completed " + otherCriterionFollow.ID}); err == nil {
+			t.Fatal("completed follow-up with non-verbatim criterion satisfied done_evidence")
+		}
+	})
+
+	t.Run("newer_findings_or_reopen_during_user_check_still_blocks_pass", func(t *testing.T) {
+		s, todo, follow, _, ask := setupInvestigationWithFollowUp(t, investigateLogs)
+		closeFollowUpByOwnerPass(t, s, follow.ID)
+
+		// A newer finding version bumps Version past Confirmed and blocks owner Pass again.
+		next := reportFindings(t, s, todo, []investigationFinding{investigateLogs, investigateRollout})
+		if next.Version <= next.Confirmed {
+			t.Fatalf("expected new unconfirmed findings version, got %+v", next)
+		}
+		if rec := httpOwnerPass(t, s, todo.ID, ask); rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("HTTP owner Pass with newer unconfirmed findings = %d %s, want 422", rec.Code, rec.Body.String())
+		}
+		// Unconfirmed findings during user_check still become stale on supervisedWorking.
+		s.supervisedWorking(ctx, todoNow(s, todo.ID))
+		if got := todoNow(s, todo.ID).Supervision.Investigation; !got.Stale {
+			t.Fatalf("unconfirmed findings in reviewUserCheck did not become stale on supervisedWorking: %+v", got)
+		}
+	})
+}

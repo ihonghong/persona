@@ -377,9 +377,21 @@ func staleInvestigationCancelAllowed(cur Todo, checked []TodoAgent, workersGone 
 			sameActiveAgents(activeInvestigationAgents(cur), checked))
 }
 
+func completedFollowUpActionMet(parent, target Todo, next string) bool {
+	return target.ID != parent.ID && target.DoneAt != nil && !target.isConcern() && !target.Cancelled() &&
+		target.StartError == "" && target.Supervision != nil && target.Supervision.Supervisor != "" &&
+		slices.Contains(target.Supervision.DoneWhen, next) && findingActionMet(target.Supervision, next)
+}
+
 func (s *Service) investigationActionCovered(parent Todo, f recordedFinding) bool {
 	target, ok := s.todoNow(f.Disposition.FollowUp)
-	if !ok || target.ID == parent.ID || target.isConcern() || target.Cancelled() ||
+	if !ok {
+		return false
+	}
+	if target.DoneAt != nil {
+		return completedFollowUpActionMet(parent, target, f.Next)
+	}
+	if target.ID == parent.ID || target.isConcern() || target.Cancelled() ||
 		target.StartError != "" || target.Supervision == nil || target.Supervision.Supervisor == "" ||
 		!slices.Contains(target.Supervision.DoneWhen, f.Next) {
 		return false
@@ -388,10 +400,7 @@ func (s *Service) investigationActionCovered(parent Todo, f recordedFinding) boo
 	if slices.Contains(target.After, parent.ID) && parent.DoneAt == nil {
 		return false
 	}
-	if target.DoneAt == nil {
-		return true
-	}
-	return findingActionMet(target.Supervision, f.Next)
+	return true
 }
 
 // A pending finding can open a decision on a linked piece without starting another Agent.
@@ -437,6 +446,20 @@ func findingActionMet(v *Supervision, next string) bool {
 	})
 }
 
+func (s *Service) findingDoneCovered(parent Todo, v *Supervision, next string) bool {
+	if findingActionMet(v, next) {
+		return true
+	}
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	for _, target := range s.todos.todos {
+		if target != nil && completedFollowUpActionMet(parent, *target, next) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) investigationDropRecorded(ctx context.Context, id string, f recordedFinding) bool {
 	st := s.todoDB()
 	if st == nil {
@@ -467,7 +490,7 @@ func (s *Service) investigationTransitionError(ctx context.Context, t Todo, v *S
 	for _, f := range r.Items {
 		d := f.Disposition
 		switch {
-		case d.Done != "" && findingActionMet(v, f.Next):
+		case d.Done != "" && s.findingDoneCovered(t, v, f.Next):
 			continue
 		case d.FollowUp != "" && s.investigationActionCovered(t, f):
 			continue
@@ -522,9 +545,8 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 				continue
 			}
 			if d := f.Disposition; d.FollowUp != "" {
-				target, exists := s.todoNow(d.FollowUp)
-				if !exists || target.DoneAt != nil || !s.investigationActionCovered(current, f) {
-					problem = fmt.Errorf("finding %q needs an open independent to-do with the exact next action as a supervised criterion", f.ID)
+				if !s.investigationActionCovered(current, f) {
+					problem = fmt.Errorf("finding %q needs an open or completed independent to-do with the exact next action as a supervised criterion", f.ID)
 					return false
 				}
 			}
@@ -536,7 +558,7 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 				}) {
 					v.applyChecks([]ReviewCheck{{Criterion: f.Next, Met: true, Evidence: d.Done}}, time.Now().UTC(), "supervisor:"+reviewer)
 				}
-				if !findingActionMet(v, f.Next) {
+				if !s.findingDoneCovered(current, v, f.Next) {
 					problem = fmt.Errorf("finding %q needs an exact scoped next-action check with completion evidence", f.ID)
 					return false
 				}

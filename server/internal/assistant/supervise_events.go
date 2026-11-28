@@ -304,8 +304,13 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	b.mu.Unlock()
 	if t.Supervision != nil && t.Supervision.Investigation != nil {
 		// A new working turn needs its own declaration. Older findings remain in the ledger.
+		// Once confirmed findings have been handed to the owner for user_check, keep them current
+		// unless the task is reopened or a newer findings version is reported.
 		if _, _, err := s.updateSupervisionGuarded(ctx, t.ID, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {
 			if v.Investigation == nil || v.Investigation.Stale || v.Investigation.Version == 0 {
+				return false
+			}
+			if v.State == reviewUserCheck && v.Investigation.Confirmed == v.Investigation.Version {
 				return false
 			}
 			v.Investigation.Stale = true
