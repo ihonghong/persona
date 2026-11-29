@@ -286,3 +286,531 @@ func TestAssistantCacheProxyMountsForHTTPSManagedLauncher(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistantCacheProxyMergesLoopbackNoProxy(t *testing.T) {
+	const gateway = "https://gateway.example/anthropic"
+	const proxyAddr = "http://proxy.example:3128"
+	policy := &assistantwire.CacheKeepalive{Enabled: true, IntervalMinutes: 55, MaxRequests: 24}
+
+	clearProxyEnv := func(t *testing.T) {
+		t.Helper()
+		for _, k := range proxyEnvKeys {
+			t.Setenv(k, "")
+			_ = os.Unsetenv(k)
+		}
+	}
+
+	readCompactEnv := func(t *testing.T, f *cliFixture, id string) map[string]any {
+		t.Helper()
+		dir := f.n.dir
+		if dir == "" {
+			dir = filepath.Join(f.n.home, ".persona")
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "launcher-settings", "assistant-compact-"+id+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s struct {
+			Env map[string]any `json:"env"`
+		}
+		if err := json.Unmarshal(b, &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.Env
+	}
+
+	t.Run("managed proxy with empty NoProxy does not inherit host wildcard", func(t *testing.T) {
+		clearProxyEnv(t)
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		t.Setenv("NO_PROXY", "host.example,*")
+		t.Setenv("no_proxy", "*")
+		writeFile(t, filepath.Join(f.n.home, ".claude", "settings.json"), `{"env":{"NO_PROXY":"*","no_proxy":"*"}}`)
+		f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Kind: "api", BaseURL: gateway, Model: "example-model", Proxy: proxyAddr}})
+
+		e := cliExec()
+		e.Model = "example-model"
+		e.IsMain = true
+		e.ConfigDir = "default"
+		e.CacheKeepalive = policy
+		id := newUUID()
+		p, err := f.n.spawnClaude(id, t.TempDir(), "gw", false, false, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.n.stopAssistant(p.id)
+
+		env := readCompactEnv(t, f, id)
+		if env["NO_PROXY"] != "127.0.0.1,localhost" || env["no_proxy"] != "127.0.0.1,localhost" {
+			t.Fatalf("settings NO_PROXY=%q no_proxy=%q, want 127.0.0.1,localhost", env["NO_PROXY"], env["no_proxy"])
+		}
+		if envValue(p.cmd.Env, "NO_PROXY") != "127.0.0.1,localhost" || envValue(p.cmd.Env, "no_proxy") != "127.0.0.1,localhost" {
+			t.Fatalf("process NO_PROXY=%q no_proxy=%q, want 127.0.0.1,localhost", envValue(p.cmd.Env, "NO_PROXY"), envValue(p.cmd.Env, "no_proxy"))
+		}
+	})
+
+	t.Run("managed proxy with NoProxy merges loopback without dropping entries", func(t *testing.T) {
+		clearProxyEnv(t)
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Kind: "api", BaseURL: gateway, Model: "example-model", Proxy: proxyAddr, NoProxy: "gw.example.com"}})
+
+		e := cliExec()
+		e.Model = "example-model"
+		e.IsMain = true
+		e.ConfigDir = "default"
+		e.CacheKeepalive = policy
+		id := newUUID()
+		p, err := f.n.spawnClaude(id, t.TempDir(), "gw", false, false, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.n.stopAssistant(p.id)
+
+		env := readCompactEnv(t, f, id)
+		want := "127.0.0.1,localhost,gw.example.com"
+		if env["NO_PROXY"] != want || env["no_proxy"] != want {
+			t.Fatalf("settings NO_PROXY=%q no_proxy=%q, want %q", env["NO_PROXY"], env["no_proxy"], want)
+		}
+	})
+
+	t.Run("managed follow-host proxy preserves launcher NoProxy and host NO_PROXY in both spellings", func(t *testing.T) {
+		clearProxyEnv(t)
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		t.Setenv("HTTP_PROXY", proxyAddr)
+		t.Setenv("NO_PROXY", ".corp.example")
+		f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Kind: "api", BaseURL: gateway, Model: "example-model", NoProxy: "gw.example.com"}})
+
+		e := cliExec()
+		e.Model = "example-model"
+		e.IsMain = true
+		e.ConfigDir = "default"
+		e.CacheKeepalive = policy
+		id := newUUID()
+		p, err := f.n.spawnClaude(id, t.TempDir(), "gw", false, false, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.n.stopAssistant(p.id)
+
+		env := readCompactEnv(t, f, id)
+		want := "127.0.0.1,localhost,gw.example.com,.corp.example"
+		if env["NO_PROXY"] != want || env["no_proxy"] != want {
+			t.Fatalf("settings NO_PROXY=%q no_proxy=%q, want %q", env["NO_PROXY"], env["no_proxy"], want)
+		}
+	})
+
+	t.Run("managed without own proxy preserves user settings NO_PROXY without overwriting", func(t *testing.T) {
+		clearProxyEnv(t)
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		t.Setenv("NO_PROXY", "host.example")
+		writeFile(t, filepath.Join(f.n.home, ".claude", "settings.json"), `{"env":{"HTTP_PROXY":"`+proxyAddr+`","NO_PROXY":".internal.example"}}`)
+		f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Kind: "api", BaseURL: gateway, Model: "example-model"}})
+
+		e := cliExec()
+		e.Model = "example-model"
+		e.IsMain = true
+		e.ConfigDir = "default"
+		e.CacheKeepalive = policy
+		id := newUUID()
+		p, err := f.n.spawnClaude(id, t.TempDir(), "gw", false, false, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.n.stopAssistant(p.id)
+
+		env := readCompactEnv(t, f, id)
+		want := "127.0.0.1,localhost,.internal.example"
+		if env["NO_PROXY"] != want || env["no_proxy"] != want {
+			t.Fatalf("settings NO_PROXY=%q no_proxy=%q, want %q", env["NO_PROXY"], env["no_proxy"], want)
+		}
+	})
+
+	t.Run("managed wildcard NoProxy stays wildcard", func(t *testing.T) {
+		clearProxyEnv(t)
+		f := cliTestBash(t)
+		f.fakeLaunch(t)
+		f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Kind: "api", BaseURL: gateway, Model: "example-model", NoProxy: "*"}})
+
+		e := cliExec()
+		e.Model = "example-model"
+		e.IsMain = true
+		e.ConfigDir = "default"
+		e.CacheKeepalive = policy
+		id := newUUID()
+		p, err := f.n.spawnClaude(id, t.TempDir(), "gw", false, false, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.n.stopAssistant(p.id)
+
+		env := readCompactEnv(t, f, id)
+		if env["NO_PROXY"] != "*" || env["no_proxy"] != "*" {
+			t.Fatalf("settings NO_PROXY=%q no_proxy=%q, want *", env["NO_PROXY"], env["no_proxy"])
+		}
+	})
+
+	t.Run("unmanaged launcher merges existing settings and shell NO_PROXY per spelling", func(t *testing.T) {
+		clearProxyEnv(t)
+		f := cliTestBash(t)
+		cwd := t.TempDir()
+		rc := fmt.Sprintf("export ALL_PROXY=%q\ngw() { export ANTHROPIC_BASE_URL=%q; command claude \"$@\"; }\n", proxyAddr, gateway)
+		writeFile(t, filepath.Join(os.Getenv("HOME"), ".zshrc"), rc)
+		writeFile(t, filepath.Join(os.Getenv("HOME"), ".bashrc"), rc)
+		writeFile(t, filepath.Join(f.n.home, ".claude", "settings.json"), `{"env":{"no_proxy":".corp.example,localhost"}}`)
+		writeFile(t, filepath.Join(cwd, ".claude", "settings.json"), `{"env":{"NO_PROXY":".proj.example"}}`)
+
+		e := cliExec()
+		e.Model = "example-model"
+		e.IsMain = true
+		e.ConfigDir = "default"
+		e.CacheKeepalive = policy
+		id := newUUID()
+		p, err := f.n.spawnClaude(id, cwd, "gw", false, false, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.n.stopAssistant(p.id)
+
+		env := readCompactEnv(t, f, id)
+		if env["NO_PROXY"] != "127.0.0.1,localhost,.proj.example" {
+			t.Fatalf("settings NO_PROXY=%q, want 127.0.0.1,localhost,.proj.example", env["NO_PROXY"])
+		}
+		if env["no_proxy"] != "127.0.0.1,localhost,.corp.example" {
+			t.Fatalf("settings no_proxy=%q, want 127.0.0.1,localhost,.corp.example", env["no_proxy"])
+		}
+		if envValue(p.cmd.Env, "NO_PROXY") != "127.0.0.1,localhost,.proj.example" || envValue(p.cmd.Env, "no_proxy") != "127.0.0.1,localhost,.corp.example" {
+			t.Fatalf("process NO_PROXY=%q no_proxy=%q", envValue(p.cmd.Env, "NO_PROXY"), envValue(p.cmd.Env, "no_proxy"))
+		}
+	})
+}
+
+func TestApplyCacheProxyNoProxyForManagedLaunch(t *testing.T) {
+	nodeDir := t.TempDir()
+	write := func(t *testing.T, name string, env map[string]any) string {
+		t.Helper()
+		b, err := json.Marshal(map[string]any{"env": env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := writeSettings(nodeDir, name, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("own proxy with empty NO_PROXY adds loopback to process env and ignores shell wildcard", func(t *testing.T) {
+		settingsPath := write(t, "assistant-compact-own.json", map[string]any{
+			"ANTHROPIC_BASE_URL": "http://127.0.0.1:43210/abc",
+			"NO_PROXY":           "127.0.0.1,localhost",
+			"no_proxy":           "127.0.0.1,localhost",
+		})
+		argv := []string{"claude", "--settings", settingsPath}
+		env := []string{"HTTP_PROXY=http://proxy.example:3128", "NO_PROXY=", "no_proxy="}
+		clear := append(slices.Clone(providerEnvClear), proxyEnvClear...)
+		gotArgv, gotEnv, err := applyCacheProxyNoProxy(argv, env, clear, nil, nodeDir, func(k string) string { return "*" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if envValue(gotEnv, "NO_PROXY") != "127.0.0.1,localhost" || envValue(gotEnv, "no_proxy") != "127.0.0.1,localhost" {
+			t.Fatalf("process env NO_PROXY=%q no_proxy=%q", envValue(gotEnv, "NO_PROXY"), envValue(gotEnv, "no_proxy"))
+		}
+		if settingsArg(gotArgv) != settingsPath {
+			t.Fatalf("settings rewritten unexpectedly: %q", settingsArg(gotArgv))
+		}
+	})
+
+	t.Run("following proxy preserves shell-only NO_PROXY in process env and settings", func(t *testing.T) {
+		settingsPath := write(t, "assistant-compact-follow.json", map[string]any{
+			"ANTHROPIC_BASE_URL": "http://127.0.0.1:43210/abc",
+			"NO_PROXY":           "127.0.0.1,localhost,gw.example.com",
+			"no_proxy":           "127.0.0.1,localhost,gw.example.com",
+		})
+		argv := []string{"claude", "--settings", settingsPath}
+		env := []string{"NO_PROXY=gw.example.com,.zshrc.example", "no_proxy=gw.example.com,.zshrc.example"}
+		clear := append(slices.Clone(providerEnvClear), "NO_PROXY", "no_proxy")
+		gotArgv, gotEnv, err := applyCacheProxyNoProxy(argv, env, clear, map[string]string{}, nodeDir, func(k string) string {
+			if k == "NO_PROXY" {
+				return ".zshrc.example"
+			}
+			return ""
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "127.0.0.1,localhost,gw.example.com,.zshrc.example"
+		if envValue(gotEnv, "NO_PROXY") != want || envValue(gotEnv, "no_proxy") != want {
+			t.Fatalf("process env NO_PROXY=%q no_proxy=%q, want %q", envValue(gotEnv, "NO_PROXY"), envValue(gotEnv, "no_proxy"), want)
+		}
+		updated, err := readLauncherSettings(settingsArg(gotArgv), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		uenv := updated["env"].(map[string]any)
+		if uenv["NO_PROXY"] != want || uenv["no_proxy"] != want {
+			t.Fatalf("updated settings NO_PROXY=%q no_proxy=%q, want %q", uenv["NO_PROXY"], uenv["no_proxy"], want)
+		}
+	})
+
+	t.Run("inherit without own NoProxy does not overwrite user settings with shell wildcard", func(t *testing.T) {
+		settingsPath := write(t, "assistant-compact-user.json", map[string]any{
+			"ANTHROPIC_BASE_URL": "http://127.0.0.1:43210/abc",
+			"NO_PROXY":           "127.0.0.1,localhost,.user.example",
+			"no_proxy":           "127.0.0.1,localhost,.user.example",
+		})
+		argv := []string{"claude", "--settings", settingsPath}
+		env := []string{"NO_PROXY=*"}
+		gotArgv, _, err := applyCacheProxyNoProxy(argv, env, providerEnvClear, nil, nodeDir, func(string) string { return "*" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settingsArg(gotArgv) != settingsPath {
+			t.Fatalf("user settings NO_PROXY overwritten by shell wildcard: %q", settingsArg(gotArgv))
+		}
+	})
+}
+
+// End-to-end verification of both issue A (loopback proxy bypass in NO_PROXY/no_proxy
+// prevents 503 when HTTP_PROXY is set) and issue B (cachewarm.Proxy forwards normal
+// requests and background keepalive ticks through the launcher's effective proxy).
+const cacheWireProxyPython = `import json, os, sys, urllib.request
+args=sys.argv[1:]
+for i, arg in enumerate(args):
+ if arg=='--settings' and i+1<len(args):
+  try:
+   with open(args[i+1]) as f:
+    for k, v in json.load(f).get('env',{}).items():
+     os.environ[k]=str(v)
+  except FileNotFoundError: pass
+base=os.environ.get('ANTHROPIC_BASE_URL','')
+body=os.environ['CACHE_FIXTURE_BODY'].encode()
+req=urllib.request.Request(base.rstrip('/')+'/v1/messages',body,{'Content-Type':'application/json','X-Api-Key':'fixture-key'})
+with urllib.request.urlopen(req,timeout=5) as r: raw=r.read().decode()
+for line in raw.splitlines():
+ if line.startswith('data: '):
+  e=json.loads(line[6:])
+  if e.get('type')=='message_start':
+   print(json.dumps({'type':'stream_event','parent_tool_use_id':None,'event':e}),flush=True)
+`
+
+func TestAssistantCacheProxyEndToEndLoopbackBypassAndUpstreamProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		managed bool
+	}{
+		{"managed_proxy_empty_noproxy", true},
+		{"unmanaged_shell_proxy", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, k := range proxyEnvKeys {
+				t.Setenv(k, "")
+				_ = os.Unsetenv(k)
+			}
+			f := cliTestBash(t)
+			t.Setenv("CACHE_FIXTURE_BODY", cacheFixtureBody)
+			writeFile(t, filepath.Join(f.dir, "cache-wire-proxy.py"), cacheWireProxyPython)
+			script := strings.Replace(fakeCLI, `*'"type":"user"'*)`, `*'"type":"user"'*)`+"\n      python3 \"$CLI_FAKE_DIR/cache-wire-proxy.py\" \"$@\"", 1)
+			writeScript(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+script, 0o700)
+
+			var loopback503 atomic.Int32
+			var normalViaProxy atomic.Int32
+			var keepaliveViaProxy atomic.Int32
+			fakeProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				host := strings.ToLower(r.URL.Hostname())
+				if host == "127.0.0.1" || host == "localhost" {
+					loopback503.Add(1)
+					http.Error(w, "loopback request misrouted to HTTP proxy", http.StatusServiceUnavailable)
+					return
+				}
+				if host != "upstream.example" {
+					http.Error(w, "unexpected upstream host", http.StatusBadGateway)
+					return
+				}
+				_, _ = io.ReadAll(r.Body)
+				if r.Header.Get("X-Persona-Request-Kind") == "cache-keepalive" {
+					keepaliveViaProxy.Add(1)
+					_, _ = io.WriteString(w, `{"usage":{"cache_read_input_tokens":2345,"cache_creation_input_tokens":0,"output_tokens":1}}`)
+					return
+				}
+				normalViaProxy.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_proxied\",\"model\":\"example-model\",\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":2345}}}\n\n")
+			}))
+			defer fakeProxy.Close()
+
+			const upstreamBase = "http://upstream.example/provider"
+			launcher := "gw"
+			if tc.managed {
+				f.fakeLaunch(t)
+				f.n.setManaged([]proto.ManagedLauncher{{
+					Name: launcher, Kind: "api", BaseURL: upstreamBase, Model: "example-model", Proxy: fakeProxy.URL,
+				}})
+			} else {
+				rc := fmt.Sprintf("gw() { export ANTHROPIC_BASE_URL=%q HTTP_PROXY=%q NO_PROXY=.corp.example; command claude \"$@\"; }\n", upstreamBase, fakeProxy.URL)
+				writeFile(t, filepath.Join(os.Getenv("HOME"), ".zshrc"), rc)
+				writeFile(t, filepath.Join(os.Getenv("HOME"), ".bashrc"), rc)
+			}
+
+			policy := &assistantwire.CacheKeepalive{Enabled: true, IntervalMinutes: 55, MaxRequests: 24}
+			e := cliExec()
+			e.Model = "example-model"
+			e.IsMain = true
+			e.CacheKeepalive = policy
+			p, err := f.n.spawnClaude(newUUID(), t.TempDir(), launcher, false, false, e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.n.stopAssistant(p.id)
+			if p.cacheProxy == nil {
+				t.Fatal("cache proxy not mounted")
+			}
+
+			p.mu.Lock()
+			p.busy = true
+			p.mu.Unlock()
+			if err := p.write([]byte(`{"type":"user","message":{"role":"user","content":"fixture"}}`)); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if t.Failed() {
+					p.mu.Lock()
+					tail := slices.Clone(p.stderrTail)
+					p.mu.Unlock()
+					t.Logf("cmd=%q exited=%v stderr=%q log=%q argv=%q stdin=%q", p.cmd.Args, !p.alive(), tail, f.log.String(), f.file("cli-argv"), f.file("stdin.jsonl"))
+				}
+			})
+			cliWait(t, "proxied upstream request", func() bool { return normalViaProxy.Load() == 1 })
+			f.idle(t, p.id)
+
+			p.cacheProxy.Tick(context.Background(), time.Now().Add(55*time.Minute), policy, true)
+			if got := loopback503.Load(); got != 0 {
+				t.Fatalf("loopback requests sent to HTTP proxy = %d, want 0", got)
+			}
+			if got := keepaliveViaProxy.Load(); got != 1 {
+				t.Fatalf("keepalive requests through launcher proxy = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestCacheWarmEffectiveProxyRouting(t *testing.T) {
+	clearProxyEnv := func(t *testing.T) {
+		t.Helper()
+		for _, k := range proxyEnvKeys {
+			t.Setenv(k, "")
+			_ = os.Unsetenv(k)
+		}
+	}
+	resolveURL := func(t *testing.T, env map[string]string, target string) string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := cacheWarmProxyFunc(env)(req)
+		if err != nil {
+			t.Fatalf("proxy func error for %s: %v", target, err)
+		}
+		if u == nil {
+			return ""
+		}
+		return u.String()
+	}
+
+	t.Run("managed launcher proxy used when node has no global proxy", func(t *testing.T) {
+		clearProxyEnv(t)
+		home := t.TempDir()
+		n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+		n.setManaged([]proto.ManagedLauncher{{Name: "m", Kind: "api", BaseURL: "https://gateway.example", Proxy: "http://model-proxy.example:8080"}})
+		c := assistantCompaction{endpoint: "https://gateway.example", endpointKnown: true}
+		got := n.claudeEffectiveProxyEnv("m", t.TempDir(), "", "", c)
+		if u := resolveURL(t, got, "https://gateway.example/v1/messages"); u != "http://model-proxy.example:8080" {
+			t.Fatalf("proxy = %q, want http://model-proxy.example:8080", u)
+		}
+	})
+
+	t.Run("managed launcher NoProxy wildcard bypasses node global proxy", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTPS_PROXY", "http://node-proxy.example:8080")
+		t.Setenv("HTTP_PROXY", "http://node-proxy.example:8080")
+		home := t.TempDir()
+		n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+		n.setManaged([]proto.ManagedLauncher{{Name: "m", Kind: "api", BaseURL: "https://gateway.example", NoProxy: "*"}})
+		c := assistantCompaction{endpoint: "https://gateway.example", endpointKnown: true}
+		got := n.claudeEffectiveProxyEnv("m", t.TempDir(), "", "", c)
+		if u := resolveURL(t, got, "https://gateway.example/v1/messages"); u != "" {
+			t.Fatalf("proxy = %q, want direct", u)
+		}
+	})
+
+	t.Run("managed launcher proxy and Env override node global proxy", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTPS_PROXY", "http://node-proxy.example:8080")
+		home := t.TempDir()
+		n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+		n.setManaged([]proto.ManagedLauncher{
+			{Name: "other", Kind: "api", BaseURL: "https://gateway.example", Proxy: "http://other-proxy.example:9090"},
+			{Name: "cleared", Kind: "api", BaseURL: "https://gateway.example", Env: "HTTPS_PROXY=\nHTTP_PROXY="},
+			{Name: "all", Kind: "api", BaseURL: "https://gateway.example", Env: "HTTPS_PROXY=\nALL_PROXY=socks5://socks-proxy.example:1080"},
+		})
+		c := assistantCompaction{endpoint: "https://gateway.example", endpointKnown: true}
+		if u := resolveURL(t, n.claudeEffectiveProxyEnv("other", t.TempDir(), "", "", c), "https://gateway.example/v1/messages"); u != "http://other-proxy.example:9090" {
+			t.Fatalf("other proxy = %q", u)
+		}
+		if u := resolveURL(t, n.claudeEffectiveProxyEnv("cleared", t.TempDir(), "", "", c), "https://gateway.example/v1/messages"); u != "" {
+			t.Fatalf("cleared proxy = %q, want direct", u)
+		}
+		if u := resolveURL(t, n.claudeEffectiveProxyEnv("all", t.TempDir(), "", "", c), "https://gateway.example/v1/messages"); u != "socks5://socks-proxy.example:1080" {
+			t.Fatalf("all proxy = %q", u)
+		}
+	})
+
+	t.Run("managed launcher strips dead inherited proxies when gateway answers directly", func(t *testing.T) {
+		clearProxyEnv(t)
+		alive, dead := proxyPorts(t)
+		t.Setenv("HTTP_PROXY", dead)
+		t.Setenv("HTTPS_PROXY", dead)
+		home := t.TempDir()
+		profile := filepath.Join(home, ".claude")
+		writeFile(t, filepath.Join(profile, "settings.json"), `{"env":{"https_proxy":"`+dead+`"}}`)
+		n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+		n.setManaged([]proto.ManagedLauncher{{Name: "m", Kind: "api", BaseURL: alive}})
+		c := assistantCompaction{endpoint: alive, endpointKnown: true, profile: profile}
+		got := n.claudeEffectiveProxyEnv("m", t.TempDir(), "", profile, c)
+		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+			if got[k] != "" {
+				t.Fatalf("dead proxy %s not stripped: %q", k, got[k])
+			}
+		}
+		if u := resolveURL(t, got, "https://gateway.example/v1/messages"); u != "" {
+			t.Fatalf("proxy after dead-proxy strip = %q, want direct", u)
+		}
+	})
+
+	t.Run("unmanaged launcher honors probe Env, settings.json and unset", func(t *testing.T) {
+		clearProxyEnv(t)
+		home := t.TempDir()
+		profile := filepath.Join(home, ".claude")
+		writeFile(t, filepath.Join(profile, "settings.json"), `{"env":{"http_proxy":"http://settings-proxy.example:8080"}}`)
+		n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+
+		// settings.json wins over p.Env for http_proxy; p.Unset drops shell HTTPS_PROXY.
+		p := Probe{
+			Agent: "claude",
+			Env:   map[string]string{"http_proxy": "http://probe-proxy.example:8080"},
+			Shell: map[string]string{"HTTPS_PROXY": "http://shell-proxy.example:8080"},
+			Unset: []string{"HTTPS_PROXY"},
+		}
+		c := assistantCompaction{endpoint: "https://gateway.example", endpointKnown: true, profile: profile, probe: &p}
+		got := n.claudeEffectiveProxyEnv("custom", t.TempDir(), "", profile, c)
+		if u := resolveURL(t, got, "http://gateway.example/v1/messages"); u != "http://settings-proxy.example:8080" {
+			t.Fatalf("settings http_proxy = %q", u)
+		}
+		if u := resolveURL(t, got, "https://gateway.example/v1/messages"); u != "" {
+			t.Fatalf("unset HTTPS_PROXY = %q, want direct", u)
+		}
+	})
+}

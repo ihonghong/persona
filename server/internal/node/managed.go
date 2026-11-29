@@ -572,6 +572,12 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 		// A proxy the shell still names that no longer answers would hold every request (deadproxy.go, #5953).
 		env = withoutDeadProxies(env, resp.Env, envValue(resp.Env, "ANTHROPIC_BASE_URL"),
 			func(msg string) { fmt.Fprintf(os.Stderr, "personad launch %s: %s\n", name, msg) })
+		if os.Getenv("PERSONA_ASSISTANT") == "1" {
+			argv, env, err = applyCacheProxyNoProxy(argv, env, resp.Clear, resp.NoProxyMerge, nodeDir, os.Getenv)
+			if err != nil {
+				return fmt.Errorf("personad launch %s: %w", name, err)
+			}
+		}
 		if err := approveClaudeAPIKey(env); err != nil { // apikeyapproval.go: else Claude asks whether to use the key, default No
 			fmt.Fprintf(os.Stderr, "personad launch %s: could not mark the API key as approved for Claude Code: %v\n", name, err)
 		}

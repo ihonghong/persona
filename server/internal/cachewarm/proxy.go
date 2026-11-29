@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -57,6 +60,13 @@ type Proxy struct {
 }
 
 func New(session, upstream string, logf func(string, ...any)) (*Proxy, error) {
+	return NewWithProxy(session, upstream, nil, logf)
+}
+
+// NewWithProxy creates a Proxy whose upstream transport uses proxy (both for
+// forwarded requests and background keepalive refreshes). When proxy is nil,
+// the cloned http.DefaultTransport proxy behavior is retained.
+func NewWithProxy(session, upstream string, proxy func(*http.Request) (*url.URL, error), logf func(string, ...any)) (*Proxy, error) {
 	u, err := url.Parse(upstream)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return nil, &url.Error{Op: "cache proxy", URL: "", Err: errInvalidUpstream{}}
@@ -73,6 +83,9 @@ func New(session, upstream string, logf func(string, ...any)) (*Proxy, error) {
 	p := &Proxy{session: session, upstream: u, listener: ln, prefix: "/" + hex.EncodeToString(key), logf: logf, pending: map[string]*captured{}, confirmed: map[string]bool{}}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
+	if proxy != nil {
+		transport.Proxy = proxy
+	}
 	p.client = &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	rp := &httputil.ReverseProxy{FlushInterval: -1, ErrorLog: log.New(io.Discard, "", 0),
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -88,7 +101,10 @@ func New(session, upstream string, logf func(string, ...any)) (*Proxy, error) {
 			}
 		},
 		Transport: roundTripper{p, transport},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if p.logf != nil {
+				p.logf("cache_proxy session=%s error=%s", p.session, classifyUpstreamError(err, r, transport.Proxy))
+			}
 			http.Error(w, "upstream request failed", http.StatusBadGateway)
 		},
 	}
@@ -101,6 +117,91 @@ func New(session, upstream string, logf func(string, ...any)) (*Proxy, error) {
 	})}
 	go func() { _ = p.server.Serve(ln) }()
 	return p, nil
+}
+
+// classifyUpstreamError maps a transport failure to a fixed, sanitized category
+// so logs never include upstream error text, URLs, headers, bodies or secrets.
+func classifyUpstreamError(err error, r *http.Request, proxyFn func(*http.Request) (*url.URL, error)) string {
+	if err == nil {
+		return "upstream_error"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		if dnsErr.IsTimeout {
+			return "timeout"
+		}
+		return "dns"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "timeout"
+	}
+	var tlsCertErr *tls.CertificateVerificationError
+	var tlsRecordErr tls.RecordHeaderError
+	var tlsAlertErr tls.AlertError
+	var x509Unknown x509.UnknownAuthorityError
+	var x509Host x509.HostnameError
+	var x509Invalid x509.CertificateInvalidError
+	var x509Roots x509.SystemRootsError
+	if errors.As(err, &tlsCertErr) || errors.As(err, &tlsRecordErr) || errors.As(err, &tlsAlertErr) ||
+		errors.As(err, &x509Unknown) || errors.As(err, &x509Host) || errors.As(err, &x509Invalid) || errors.As(err, &x509Roots) {
+		return "tls"
+	}
+	viaProxy := false
+	if proxyFn != nil && r != nil {
+		pu, perr := proxyFn(r)
+		if perr != nil {
+			return "proxy_connect"
+		}
+		viaProxy = pu != nil
+	}
+	low := strings.ToLower(err.Error())
+	if strings.Contains(low, "proxyconnect") || strings.Contains(low, "socks connect") || strings.Contains(low, "proxy authentication required") {
+		return "proxy_connect"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		if viaProxy {
+			return "proxy_connect"
+		}
+		return "connect"
+	}
+	if viaProxy && r != nil && r.URL != nil && r.URL.Scheme == "https" && isProxyConnectStatusError(err) {
+		return "proxy_connect"
+	}
+	return "upstream_error"
+}
+
+// isProxyConnectStatusError reports whether err is a bare HTTP status text
+// returned by net/http when an HTTPS proxy rejects CONNECT with a non-200 code.
+func isProxyConnectStatusError(err error) bool {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr.Err != nil {
+		err = urlErr.Err
+	}
+	msg := strings.TrimSpace(err.Error())
+	for _, code := range []int{
+		http.StatusBadRequest,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusProxyAuthRequired,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+	} {
+		if msg == http.StatusText(code) {
+			return true
+		}
+	}
+	return false
 }
 
 type errInvalidUpstream struct{}

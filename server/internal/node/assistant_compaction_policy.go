@@ -20,7 +20,9 @@ import (
 // manager sends with them (assistant.main_compact_window, #7314, #15318) when the launcher declares a larger one. What
 // is not declared is left to the agent, Claude Code by the model's own window, Codex by its model's default.
 type assistantCompaction struct {
-	cacheProxyBase string
+	cacheProxyBase         string
+	cacheProxyNoProxyUpper string
+	cacheProxyNoProxyLower string
 	// window: the declared automatic compaction window (CLAUDE_CODE_AUTO_COMPACT_WINDOW, a managed launcher's
 	// CompactWindow); capacity: the declared context window (CLAUDE_CODE_MAX_CONTEXT_TOKENS, MaxContext, the provider
 	// model's ContextWindow, Codex's model_context_window). 0: not declared.
@@ -39,6 +41,9 @@ type assistantCompaction struct {
 	endpoint                     string
 	endpointKnown, ownToolSearch bool
 	toolSearchOff                bool
+	// probe holds the kept probe already read for an unmanaged Claude launcher so
+	// cache-proxy setup can resolve its effective proxy environment without re-probing.
+	probe *Probe
 }
 
 // codexLimit is the model_auto_compact_token_limit a Codex start passes: a managed launcher's declared window (capped
@@ -198,6 +203,8 @@ func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, executi
 				declare(settingsCompaction(filepath.Join(cwd, ".claude", file), cwd, n.home))
 			}
 			if probeErr == nil {
+				probeCopy := p
+				c.probe = &probeCopy
 				c.endpoint, c.ownToolSearch = claudeEndpoint(p, c.ownSettings, configDir, cwd, n.home)
 				c.endpointKnown = true
 			}
@@ -423,6 +430,18 @@ func (n *Node) assistantCompactionSettings(id, cwd, settings string, c assistant
 		// one only for a subscriber or with this switch; on an API key or a gateway it sends a bare five-minute
 		// ephemeral marker, so nothing was ever retained to refresh.
 		env[promptCaching1hEnv] = "1"
+		upper, lower := c.cacheProxyNoProxyUpper, c.cacheProxyNoProxyLower
+		if upper == "" && lower == "" {
+			upper, lower = addNoProxy(cacheProxyLoopbackNoProxy, func(k string) string {
+				if v, ok := env[k]; ok {
+					s, _ := settingsEnvString(v)
+					return s
+				}
+				return os.Getenv(k)
+			})
+		}
+		env["NO_PROXY"] = upper
+		env["no_proxy"] = lower
 	}
 	s["env"] = env
 

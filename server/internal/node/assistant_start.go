@@ -376,9 +376,11 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	// The node resolves the original upstream before substituting the local endpoint.
 	// A launcher/policy overriding our final settings simply never reaches it.
 	startedCacheProxy := false
-	cacheProxy := n.startCacheWarm(id, launcher, compaction, execution, spare || guest || round.anchor != "")
+	cacheProxy, cacheNoProxyUpper, cacheNoProxyLower := n.startCacheWarmWith(id, launcher, cwd, settings, configPath, compaction, execution, spare || guest || round.anchor != "")
 	if cacheProxy != nil {
 		compaction.cacheProxyBase = cacheProxy.BaseURL()
+		compaction.cacheProxyNoProxyUpper = cacheNoProxyUpper
+		compaction.cacheProxyNoProxyLower = cacheNoProxyLower
 	}
 	defer func() {
 		if cacheProxy != nil && !startedCacheProxy {
@@ -453,7 +455,11 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	env := identity.Environment(withoutEnv(os.Environ(), []string{toolSearchEnv, categoriesEnv}), append(startEnv, compaction.env()...)...)
 	env = n.claudeProcessEnv(env, configDir)
 	if cacheProxy != nil {
-		env = identity.Environment(env, "ANTHROPIC_BASE_URL="+cacheProxy.BaseURL())
+		env = identity.Environment(env,
+			"ANTHROPIC_BASE_URL="+cacheProxy.BaseURL(),
+			"NO_PROXY="+compaction.cacheProxyNoProxyUpper,
+			"no_proxy="+compaction.cacheProxyNoProxyLower,
+		)
 	}
 	gateEnv, releaseGates := n.assistantLarkEnv(cwd, id) // its addresses at the gate proxy go with the process
 	if guest {
