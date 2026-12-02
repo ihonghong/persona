@@ -13,6 +13,7 @@
   "bad_recording_days": "recording_audio_days 和 recording_text_days 必须为 0（永久保留）或 1 至 3650 的整数天数。",
   "bad_idle_auto_compact_minutes": "idle_auto_compact_minutes 必须为 1 至 1440 的整数分钟。",
   "bad_idle_auto_compact_tokens": "idle_auto_compact_tokens 必须为 10000 至 10000000 的整数。",
+  "bad_main_auto_compact_tokens": "main_auto_compact_tokens 必须为 0（默认有效窗口的 75%）或 10000 至 10000000 的整数。",
   "bad_idle_auto_rotate_limit": "{key} 必须为 1 至 {max} 的整数。",
   "bad_agy_idle_auto_compact_minutes": "agy_idle_auto_compact_minutes 必须为 1 至 1440 的整数分钟。",
   "bad_agy_idle_auto_compact_tokens": "agy_idle_auto_compact_tokens 必须为 10000 至 10000000 的整数。",

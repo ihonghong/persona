@@ -87,21 +87,24 @@ type Settings struct {
 	ApprovalMirrorMain *bool `json:"approval_mirror_main,omitempty"`
 	// ApprovalMirrorTools replaces the write-tool allowlist for new main-conversation and direct-bot
 	// copies. Nil uses the default; an empty list disables both routes. Existing copies still finish.
-	ApprovalMirrorTools       *[]string `json:"approval_mirror_tools,omitempty"`
-	IdleAutoCompact           *bool     `json:"idle_auto_compact,omitempty"`
-	IdleAutoCompactMinutes    *int      `json:"idle_auto_compact_minutes,omitempty"`
-	IdleAutoCompactTokens     *int      `json:"idle_auto_compact_tokens,omitempty"`
-	IdleAutoRotate            *bool     `json:"idle_auto_rotate,omitempty"`
-	IdleAutoRotateMinutes     *int      `json:"idle_auto_rotate_minutes,omitempty"`
-	IdleAutoRotateTurns       *int      `json:"idle_auto_rotate_turns,omitempty"`
-	IdleAutoRotateDays        *int      `json:"idle_auto_rotate_days,omitempty"`
-	AgyIdleAutoCompact        *bool     `json:"agy_idle_auto_compact,omitempty"`
-	AgyIdleAutoCompactMinutes *int      `json:"agy_idle_auto_compact_minutes,omitempty"`
-	AgyIdleAutoCompactTokens  *int      `json:"agy_idle_auto_compact_tokens,omitempty"`
-	CacheKeepalive            *bool     `json:"cache_keepalive,omitempty"`
-	CacheKeepaliveMinutes     *int      `json:"cache_keepalive_minutes,omitempty"`
-	CacheKeepaliveMax         *int      `json:"cache_keepalive_max,omitempty"`
-	IdleReleaseMinutes        *int      `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
+	ApprovalMirrorTools    *[]string `json:"approval_mirror_tools,omitempty"`
+	IdleAutoCompact        *bool     `json:"idle_auto_compact,omitempty"`
+	IdleAutoCompactMinutes *int      `json:"idle_auto_compact_minutes,omitempty"`
+	IdleAutoCompactTokens  *int      `json:"idle_auto_compact_tokens,omitempty"`
+	// MainAutoCompactTokens: optional token threshold for post-turn auto-compaction of the main conversation
+	// (main_auto_compact.go); nil or 0 uses 75% of the effective compaction window.
+	MainAutoCompactTokens     *int  `json:"main_auto_compact_tokens,omitempty"`
+	IdleAutoRotate            *bool `json:"idle_auto_rotate,omitempty"`
+	IdleAutoRotateMinutes     *int  `json:"idle_auto_rotate_minutes,omitempty"`
+	IdleAutoRotateTurns       *int  `json:"idle_auto_rotate_turns,omitempty"`
+	IdleAutoRotateDays        *int  `json:"idle_auto_rotate_days,omitempty"`
+	AgyIdleAutoCompact        *bool `json:"agy_idle_auto_compact,omitempty"`
+	AgyIdleAutoCompactMinutes *int  `json:"agy_idle_auto_compact_minutes,omitempty"`
+	AgyIdleAutoCompactTokens  *int  `json:"agy_idle_auto_compact_tokens,omitempty"`
+	CacheKeepalive            *bool `json:"cache_keepalive,omitempty"`
+	CacheKeepaliveMinutes     *int  `json:"cache_keepalive_minutes,omitempty"`
+	CacheKeepaliveMax         *int  `json:"cache_keepalive_max,omitempty"`
+	IdleReleaseMinutes        *int  `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
 	// StartRequestedTasks: a task_plan task the user asked for in so many words starts without the card's "Start"
 	// (#2559). nil is on (the default).
 	StartRequestedTasks     *bool  `json:"start_requested_tasks,omitempty"`
@@ -1105,6 +1108,7 @@ type assistantView struct {
 	IdleAutoCompact            bool               `json:"idle_auto_compact"`
 	IdleAutoCompactMinutes     int                `json:"idle_auto_compact_minutes"`
 	IdleAutoCompactTokens      int                `json:"idle_auto_compact_tokens"`
+	MainAutoCompactTokens      int                `json:"main_auto_compact_tokens"`
 	IdleAutoRotate             bool               `json:"idle_auto_rotate"`
 	IdleAutoRotateMinutes      int                `json:"idle_auto_rotate_minutes"`
 	IdleAutoRotateTurns        int                `json:"idle_auto_rotate_turns"`
@@ -1242,7 +1246,8 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 		StartRequestedTasks: quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
 		RecordingTextDays: recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),
 		IdleAutoCompact: idleAutoCompactOf(v), IdleAutoCompactMinutes: idleAutoCompactMinutesOf(v), IdleAutoCompactTokens: idleAutoCompactTokensOf(v),
-		IdleAutoRotate: rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,
+		MainAutoCompactTokens: mainAutoCompactTokensOf(v),
+		IdleAutoRotate:        rotation.enabled, IdleAutoRotateMinutes: rotation.minutes, IdleAutoRotateTurns: rotation.turns, IdleAutoRotateDays: rotation.days,
 		AgyIdleAutoCompact: agyIdleAutoCompactOf(v), AgyIdleAutoCompactMinutes: agyIdleAutoCompactMinutesOf(v), AgyIdleAutoCompactTokens: agyIdleAutoCompactTokensOf(v),
 		CacheKeepalive: cacheKeepaliveOf(v).Enabled, CacheKeepaliveMinutes: cacheKeepaliveOf(v).IntervalMinutes, CacheKeepaliveMax: cacheKeepaliveOf(v).MaxRequests,
 		IdleReleaseMinutes: s.idleReleaseMinutes(ctx), MeetingAttendanceDefault: meetingAttendanceOf(v), KBTopics: quietOn(v.KBTopics),

@@ -45,6 +45,12 @@ func TestIdleReleasePolicyOnlyOnceSaved(t *testing.T) {
 	if got := s.idleCompactionPolicy(ctx); got.ReleaseMinutes != minutes || got.ReleaseTokens != tokens {
 		t.Fatalf("saved minutes: %+v", got)
 	}
+	// Configuring assistant.main_auto_compact_tokens must not alter idle/pre-release thresholds.
+	mainTurnTokens := 350000
+	setSettings(t, s, func(v *Settings) { v.MainAutoCompactTokens = &mainTurnTokens })
+	if got := s.idleCompactionPolicy(ctx); got.ContextTokens != tokens || got.ReleaseMinutes != minutes || got.ReleaseTokens != tokens {
+		t.Fatalf("main_auto_compact_tokens must not change idle/release policy: %+v", got)
+	}
 
 	badMinutes, badTokens := 60, 5
 	setSettings(t, s, func(v *Settings) { v.IdleReleaseMinutes, v.IdleAutoCompactTokens = &badMinutes, &badTokens })

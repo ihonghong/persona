@@ -13,6 +13,7 @@
   "bad_recording_days": "recording_audio_days and recording_text_days must be 0 (forever) or a whole number of days from 1 to 3650.",
   "bad_idle_auto_compact_minutes": "idle_auto_compact_minutes must be a whole number from 1 to 1440.",
   "bad_idle_auto_compact_tokens": "idle_auto_compact_tokens must be a whole number from 10000 to 10000000.",
+  "bad_main_auto_compact_tokens": "main_auto_compact_tokens must be 0 (default 75% of effective window) or a whole number from 10000 to 10000000.",
   "bad_idle_auto_rotate_limit": "{key} must be a whole number from 1 to {max}.",
   "bad_agy_idle_auto_compact_minutes": "agy_idle_auto_compact_minutes must be a whole number from 1 to 1440.",
   "bad_agy_idle_auto_compact_tokens": "agy_idle_auto_compact_tokens must be a whole number from 10000 to 10000000.",

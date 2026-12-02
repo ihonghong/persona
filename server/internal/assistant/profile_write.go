@@ -206,6 +206,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_idle_auto_compact_tokens"))
 		return
 	}
+	if n := in.MainAutoCompactTokens; n != nil && !validMainAutoCompactTokens(*n) {
+		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_main_auto_compact_tokens"))
+		return
+	}
 	if m := in.AgyIdleAutoCompactMinutes; m != nil && !assistantwire.AgyIdleMinutesValid(*m) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_agy_idle_auto_compact_minutes"))
 		return
@@ -439,6 +443,14 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.IdleAutoCompactTokens != nil {
 			v.IdleAutoCompactTokens = in.IdleAutoCompactTokens
+		}
+		if in.MainAutoCompactTokens != nil {
+			if *in.MainAutoCompactTokens == 0 {
+				v.MainAutoCompactTokens = nil
+			} else {
+				n := *in.MainAutoCompactTokens
+				v.MainAutoCompactTokens = &n
+			}
 		}
 		applyIdleAutoRotate(v, in.Settings)
 		if in.AgyIdleAutoCompact != nil {

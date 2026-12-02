@@ -129,7 +129,7 @@ func isSensitiveSettingKey(key string) bool {
 	}
 	// Numeric context-window token thresholds and direction prompts are non-sensitive.
 	switch key {
-	case "assistant.idle_auto_compact_tokens", "assistant.agy_idle_auto_compact_tokens":
+	case "assistant.idle_auto_compact_tokens", "assistant.agy_idle_auto_compact_tokens", "assistant.main_auto_compact_tokens":
 		return false
 	case "mail.accounts":
 		return true
@@ -361,12 +361,21 @@ func (s *Service) allOwnSettings() []ownSetting {
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.idleAutoCompactMinutes(ctx)), nil },
 			set: s.setIdleAutoCompactMinutes},
 		{Setting: Setting{Key: "assistant.idle_auto_compact_tokens", Title: "Context size before compaction", Actions: getSet,
-			About: "minimum context size before automatic compaction; 300000 tokens by default. Once saved, it is also the size " +
+			About: "minimum context size before idle automatic compaction; 300000 tokens by default. Once saved, it is also the size " +
 				"at which the main chat is compacted before its idle process is let go (assistant.idle_release_minutes), " +
-				"whatever assistant.idle_auto_compact says; never saved, that compaction stays at 75% of the conversation's window",
+				"whatever assistant.idle_auto_compact says; never saved, that compaction stays at 75% of the conversation's window. " +
+				"Does not control post-turn main-chat auto-compaction (use assistant.main_auto_compact_tokens instead)",
 			Value: "a whole number from 10000 to 10000000"},
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.idleAutoCompactTokens(ctx)), nil },
 			set: s.setIdleAutoCompactTokens},
+		{Setting: Setting{Key: "assistant.main_auto_compact_tokens", Title: "Post-turn compaction threshold for the main chat", Actions: getSet,
+			About: "0 (the default): post-turn auto-compaction of the main chat triggers at 75% of the effective compaction window " +
+				"(the smaller of context_window and assistant.main_compact_window, or context_window when main_compact_window is 0). " +
+				"Set a token count to override that threshold explicitly, or 0 to restore the 75% default. " +
+				"Independent of assistant.idle_auto_compact_tokens, which governs idle-time and pre-release compaction",
+			Value: "0 (default 75% of effective window), or a whole number from 10000 to 10000000"},
+			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.mainAutoCompactTokens(ctx)), nil },
+			set: s.setMainAutoCompactTokens},
 		{Setting: Setting{Key: "assistant.agy_idle_auto_compact", Title: "Compact idle Antigravity sessions", Actions: getSet,
 			About: "on (the default): proactively compact Persona-managed Antigravity sessions once both their idle time and context size thresholds are reached. " +
 				"Task agents use assistant.agy_idle_auto_compact_minutes and _tokens. Antigravity assistant chats (including the main chat and leader chats) " +
@@ -1175,7 +1184,8 @@ func orNone(s string) string {
 // what the assistant reads).
 var settingTitles = map[string]string{modulesKey: "title_modules", standingAuthorizationsKey: "title_standing_authorizations", "assistant.notes": "title_notes", "assistant.main_tasks_quiet": "title_main_tasks_quiet", "assistant.supervised_tasks_quiet_unread": "title_supervised_tasks_quiet_unread",
 	"assistant.idle_auto_compact": "title_idle_auto_compact", "assistant.idle_auto_compact_minutes": "title_idle_auto_compact_minutes", "assistant.idle_auto_compact_tokens": "title_idle_auto_compact_tokens",
-	"assistant.agy_idle_auto_compact": "title_agy_idle_auto_compact", "assistant.agy_idle_auto_compact_minutes": "title_agy_idle_auto_compact_minutes", "assistant.agy_idle_auto_compact_tokens": "title_agy_idle_auto_compact_tokens",
+	"assistant.main_auto_compact_tokens": "title_main_auto_compact_tokens",
+	"assistant.agy_idle_auto_compact":    "title_agy_idle_auto_compact", "assistant.agy_idle_auto_compact_minutes": "title_agy_idle_auto_compact_minutes", "assistant.agy_idle_auto_compact_tokens": "title_agy_idle_auto_compact_tokens",
 	"assistant.idle_release_minutes":      "title_idle_release_minutes",
 	readonlyModeKey:                       "title_readonly_mode",
 	orchestrationPolicyKey:                "title_orchestration_policy",
@@ -1278,6 +1288,43 @@ func (s *Service) setIdleAutoCompactTokens(ctx context.Context, raw json.RawMess
 		}
 		s.settingsChanged(ctx)
 		return i18n.T(s.lang(ctx), "assistant-settings_tool.idle_auto_compact_saved"), nil
+	}}, nil
+}
+
+func (s *Service) setMainAutoCompactTokens(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	var n *int
+	if err := json.Unmarshal(raw, &n); err != nil || n == nil || !validMainAutoCompactTokens(*n) {
+		return nil, i18n.Err("assistant-settings_tool.bad_main_auto_compact_tokens")
+	}
+	value := *n
+	before := s.mainAutoCompactTokens(ctx)
+	if value == before {
+		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.main_auto_compact_tokens_unchanged")}, nil
+	}
+	if s.store() == nil {
+		return nil, errors.New("no database on this hub")
+	}
+	label := func(l i18n.Lang, v int) string {
+		if v == 0 {
+			return i18n.T(l, "assistant-settings_tool.main_auto_compact_tokens_default")
+		}
+		return i18n.T(l, "assistant-settings_tool.main_auto_compact_tokens_value", i18n.Args{"tokens": i18n.TokenCount(int64(v))})
+	}
+	return &ownChange{cardText: func(l i18n.Lang) string {
+		return i18n.T(l, "assistant-settings_tool.change_main_auto_compact_tokens", i18n.Args{"before": label(l, before), "after": label(l, value)})
+	}, apply: func(ctx context.Context) (string, error) {
+		if _, err := s.updateSettings(ctx, func(v *Settings) error {
+			if value == 0 {
+				v.MainAutoCompactTokens = nil
+			} else {
+				v.MainAutoCompactTokens = &value
+			}
+			return nil
+		}); err != nil {
+			return "", err
+		}
+		s.settingsChanged(ctx)
+		return i18n.T(s.lang(ctx), "assistant-settings_tool.main_auto_compact_tokens_saved"), nil
 	}}, nil
 }
 

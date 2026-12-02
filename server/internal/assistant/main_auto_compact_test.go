@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -75,7 +80,12 @@ func TestMainAutoCompactTokenThresholdMath(t *testing.T) {
 		{"main_compact_window=0 with unknown model window", Settings{MainCompactWindow: ptr(0)}, 0, 0},
 		{"custom main_compact_window=240k on 1M model", Settings{MainCompactWindow: ptr(240_000)}, 1_048_576, 180_000},
 		{"custom main_compact_window=240k on 200k model", Settings{MainCompactWindow: ptr(240_000)}, 200_000, 150_000},
-		{"saved idle_auto_compact_tokens overrides window ratio", Settings{IdleAutoCompactTokens: ptr(210_000)}, 1_048_576, 210_000},
+		{"saved idle_auto_compact_tokens=200k does not override default 75% of 400k window", Settings{IdleAutoCompactTokens: ptr(200_000)}, 1_048_576, 300_000},
+		{"saved idle_auto_compact_tokens=200k with main_compact_window=0 still uses 75% of 1M window", Settings{IdleAutoCompactTokens: ptr(200_000), MainCompactWindow: ptr(0)}, 1_048_576, 786_432},
+		{"saved main_auto_compact_tokens overrides window ratio", Settings{MainAutoCompactTokens: ptr(210_000)}, 1_048_576, 210_000},
+		{"saved main_auto_compact_tokens wins independently of idle_auto_compact_tokens", Settings{IdleAutoCompactTokens: ptr(200_000), MainAutoCompactTokens: ptr(350_000)}, 1_048_576, 350_000},
+		{"saved main_auto_compact_tokens=0 restores 75% default", Settings{IdleAutoCompactTokens: ptr(200_000), MainAutoCompactTokens: ptr(0)}, 1_048_576, 300_000},
+		{"out-of-range main_auto_compact_tokens falls back to 75% default", Settings{MainAutoCompactTokens: ptr(5)}, 1_048_576, 300_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := mainAutoCompactTokenThreshold(tc.cfg, tc.window); got != tc.want {
@@ -1052,4 +1062,234 @@ func TestMainAutoCompactByteSizedRevDoesNotFalseTrigger(t *testing.T) {
 			t.Fatalf("compacts2 = %d, want 1 via 580 KiB item volume", compacts2.Load())
 		}
 	})
+}
+
+func TestMainAutoCompactThresholdDecoupledFromIdleTokens(t *testing.T) {
+	ctx := context.Background()
+	mainID := "claude-decouple-1111-2222-3333-444455555555"
+	s, f, _, advance := newMainAutoCompactTestFixture(t, mainID)
+
+	var compacts atomic.Int32
+	f.answerNode(DeviceAssistantCompact, func(string, json.RawMessage) (any, error) {
+		compacts.Add(1)
+		return map[string]any{"ok": true}, nil
+	})
+
+	// Configure idle_auto_compact_tokens=200k for idle/pre-release compaction without setting main_auto_compact_tokens.
+	setSettings(t, s, func(v *Settings) { v.IdleAutoCompactTokens = ptr(200_000) })
+
+	// Idle-time and pre-release paths still honor idle_auto_compact_tokens=200k.
+	if got := s.idleAutoCompactTokens(ctx); got != 200_000 {
+		t.Fatalf("idleAutoCompactTokens = %d, want 200000", got)
+	}
+	if policy := s.idleCompactionPolicy(ctx); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
+		t.Fatalf("idleCompactionPolicy = %+v, want ContextTokens=200000 ReleaseTokens=200000", policy)
+	}
+	if agyPolicy := s.agyIdleCompactionPolicy(ctx, s.settings(ctx)); agyPolicy.AssistantContextTokens != 200_000 {
+		t.Fatalf("agyIdleCompactionPolicy = %+v, want AssistantContextTokens=200000", agyPolicy)
+	}
+
+	// Post-turn check uses 75% of default 400k window (300k), NOT idle_auto_compact_tokens (200k).
+	f.setSessions("server", proto.Session{
+		SessionID: mainID, Assistant: true, Agent: "claude", Launcher: "claude",
+		Status: proto.StatusDone, Rev: 10, ContextTokens: 250_000, ContextWindow: 1_048_576,
+	})
+	s.noteMainAutoCompactTurnEnded(ctx, "server", mainID)
+	s.mainAutoCompactTurnSettled(ctx, "server", mainID)
+	if compacts.Load() != 0 {
+		t.Fatalf("post-turn check compacted at 250k using idle_auto_compact_tokens=200k instead of 75%% default (300k): %d", compacts.Load())
+	}
+
+	// Crossing 300k (75% of 400k) triggers post-turn compaction.
+	f.setSessions("server", proto.Session{
+		SessionID: mainID, Assistant: true, Agent: "claude", Launcher: "claude",
+		Status: proto.StatusDone, Rev: 20, ContextTokens: 310_000, ContextWindow: 1_048_576,
+	})
+	s.noteMainAutoCompactTurnEnded(ctx, "server", mainID)
+	s.mainAutoCompactTurnSettled(ctx, "server", mainID)
+	if compacts.Load() != 1 {
+		t.Fatalf("post-turn check did not compact at 310k (75%% default 300k): %d", compacts.Load())
+	}
+
+	// Complete compaction and advance past cooldown.
+	started := s.mainAutoCompact.clock()
+	s.SessionsChanged(ctx, DeviceSessions{
+		MachineID: "server",
+		Sessions: []proto.Session{{
+			SessionID: mainID, Assistant: true, Agent: "claude", Launcher: "claude",
+			Status: proto.StatusDone, Rev: 21, ContextTokens: 0, ContextWindow: 1_048_576,
+			Compaction: &proto.Compaction{State: proto.CompactionDone, StartedAt: started},
+		}},
+	})
+	advance(defaultMainAutoCompactCooldown + time.Minute)
+
+	// Explicitly configuring main_auto_compact_tokens=240k applies to post-turn check while idle/release stays 200k.
+	setSettings(t, s, func(v *Settings) { v.MainAutoCompactTokens = ptr(240_000) })
+	if policy := s.idleCompactionPolicy(ctx); policy.ContextTokens != 200_000 || policy.ReleaseTokens != 200_000 {
+		t.Fatalf("idleCompactionPolicy changed when main_auto_compact_tokens was set: %+v", policy)
+	}
+	if agyPolicy := s.agyIdleCompactionPolicy(ctx, s.settings(ctx)); agyPolicy.AssistantContextTokens != 200_000 {
+		t.Fatalf("agyIdleCompactionPolicy changed when main_auto_compact_tokens was set: %+v", agyPolicy)
+	}
+
+	f.setSessions("server", proto.Session{
+		SessionID: mainID, Assistant: true, Agent: "claude", Launcher: "claude",
+		Status: proto.StatusDone, Rev: 30, ContextTokens: 230_000, ContextWindow: 1_048_576,
+	})
+	s.noteMainAutoCompactTurnEnded(ctx, "server", mainID)
+	s.mainAutoCompactTurnSettled(ctx, "server", mainID)
+	if compacts.Load() != 1 {
+		t.Fatalf("post-turn check compacted at 230k below explicit 240k threshold: %d", compacts.Load())
+	}
+
+	f.setSessions("server", proto.Session{
+		SessionID: mainID, Assistant: true, Agent: "claude", Launcher: "claude",
+		Status: proto.StatusDone, Rev: 35, ContextTokens: 245_000, ContextWindow: 1_048_576,
+	})
+	s.noteMainAutoCompactTurnEnded(ctx, "server", mainID)
+	s.mainAutoCompactTurnSettled(ctx, "server", mainID)
+	if compacts.Load() != 2 {
+		t.Fatalf("post-turn check did not compact at 245k above explicit 240k threshold: %d", compacts.Load())
+	}
+}
+
+func TestMainAutoCompactTokensSettingToolAndAPI(t *testing.T) {
+	ctx := context.Background()
+	s := newTestService(t, newFakeHub().withMachine())
+	tool := func(args string) (string, bool) {
+		r := s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: json.RawMessage(args), MachineID: "server", SessionID: "c1"})
+		return r.Content[0].Text, r.IsError
+	}
+	approve := func(wantCard string) {
+		go func() {
+			q, ok := awaitCard(s)
+			if !ok {
+				return
+			}
+			if wantCard != "" && cardChange(q.Summary) != wantCard {
+				t.Errorf("approval card: %q want %q", q.Summary, wantCard)
+			}
+			allowed := true
+			answer, _ := json.Marshal(proto.Resolution{Allow: &allowed})
+			if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: q.ID, Answer: answer}); err != nil {
+				t.Errorf("approve: %v", err)
+			}
+		}()
+	}
+
+	if settingTitles["assistant.main_auto_compact_tokens"] != "title_main_auto_compact_tokens" {
+		t.Fatal("missing approval-card title for assistant.main_auto_compact_tokens")
+	}
+	if isSensitiveSettingKey("assistant.main_auto_compact_tokens") {
+		t.Fatal("assistant.main_auto_compact_tokens must not be classified as sensitive")
+	}
+
+	// Default value is 0 (75% of effective window).
+	if got, isErr := tool(`{"action":"get","key":"assistant.main_auto_compact_tokens"}`); isErr || got != "0" {
+		t.Fatalf("default get: %q error=%v", got, isErr)
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil))
+	var view map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || rec.Code != http.StatusOK || view["main_auto_compact_tokens"] != float64(0) {
+		t.Fatalf("default API view: code=%d err=%v val=%v", rec.Code, err, view["main_auto_compact_tokens"])
+	}
+
+	// Invalid values are rejected without creating approval cards.
+	for _, bad := range []string{"-1", "1", "9999", "10000001", `"250000"`, "2.5", "null"} {
+		if out, isErr := tool(fmt.Sprintf(`{"action":"set","key":"assistant.main_auto_compact_tokens","value":%s}`, bad)); !isErr {
+			t.Fatalf("invalid value %s accepted: %q", bad, out)
+		}
+	}
+	if len(s.pendingQuestions()) != 0 {
+		t.Fatal("invalid values created approval cards")
+	}
+
+	// Setting 0 while already at default is a no-op.
+	if out, isErr := tool(`{"action":"set","key":"assistant.main_auto_compact_tokens","value":0}`); isErr || len(s.pendingQuestions()) != 0 {
+		t.Fatalf("setting 0 while already default should be a no-op: %q error=%v", out, isErr)
+	}
+
+	// Localized card rendering across en / zh-Hans / ja.
+	change, err := s.setMainAutoCompactTokens(ctx, json.RawMessage(`250000`))
+	if err != nil || change.apply == nil {
+		t.Fatalf("prepare set 250000: %+v %v", change, err)
+	}
+	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		want := i18n.T(l, "assistant-settings_tool.change_main_auto_compact_tokens", i18n.Args{
+			"before": i18n.T(l, "assistant-settings_tool.main_auto_compact_tokens_default"),
+			"after":  i18n.T(l, "assistant-settings_tool.main_auto_compact_tokens_value", i18n.Args{"tokens": i18n.TokenCount(250_000)}),
+		})
+		if got := change.card(l); got != want || strings.Contains(got, "{") || !strings.Contains(got, "250K") {
+			t.Fatalf("%s card = %q, want %q", l, got, want)
+		}
+	}
+
+	// Approve setting 250000 via persona_settings; verify idle_auto_compact_tokens stays untouched.
+	wantSetCard := change.card(i18n.Default)
+	approve(wantSetCard)
+	if out, isErr := tool(`{"action":"set","key":"assistant.main_auto_compact_tokens","value":250000}`); isErr {
+		t.Fatalf("approved set 250000 failed: %q", out)
+	}
+	if got, _ := tool(`{"action":"get","key":"assistant.main_auto_compact_tokens"}`); got != "250000" {
+		t.Fatalf("after set 250000: get=%q", got)
+	}
+	if got := s.idleAutoCompactTokens(ctx); got != defaultIdleAutoCompactTokens {
+		t.Fatalf("idle_auto_compact_tokens mutated to %d", got)
+	}
+	if policy := s.idleCompactionPolicy(ctx); policy.ReleaseTokens != 0 {
+		t.Fatalf("setting main_auto_compact_tokens must not set ReleaseTokens: %+v", policy)
+	}
+
+	// Setting 250000 again is a no-op.
+	if out, isErr := tool(`{"action":"set","key":"assistant.main_auto_compact_tokens","value":250000}`); isErr || len(s.pendingQuestions()) != 0 {
+		t.Fatalf("setting same value should be a no-op: %q error=%v", out, isErr)
+	}
+
+	// Resetting back to 0 restores the 75% default via owner approval.
+	wantResetCard := i18n.T(i18n.Default, "assistant-settings_tool.change_main_auto_compact_tokens", i18n.Args{
+		"before": i18n.T(i18n.Default, "assistant-settings_tool.main_auto_compact_tokens_value", i18n.Args{"tokens": i18n.TokenCount(250_000)}),
+		"after":  i18n.T(i18n.Default, "assistant-settings_tool.main_auto_compact_tokens_default"),
+	})
+	approve(wantResetCard)
+	if out, isErr := tool(`{"action":"set","key":"assistant.main_auto_compact_tokens","value":0}`); isErr {
+		t.Fatalf("approved reset to 0 failed: %q", out)
+	}
+	if got, _ := tool(`{"action":"get","key":"assistant.main_auto_compact_tokens"}`); got != "0" || s.settings(ctx).MainAutoCompactTokens != nil {
+		t.Fatalf("after reset to 0: get=%q saved=%v", got, s.settings(ctx).MainAutoCompactTokens)
+	}
+
+	// HTTP PUT / GET validation, persistence, partial PUT preservation, and reset to 0.
+	put := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRecorder()
+		s.ServeHTTP(r, httptest.NewRequest(http.MethodPut, "/api/v1/assistant", strings.NewReader(body)))
+		return r
+	}
+	for _, body := range []string{
+		`{"main_auto_compact_tokens":-1}`,
+		`{"main_auto_compact_tokens":9999}`,
+		`{"main_auto_compact_tokens":10000001}`,
+		`{"main_auto_compact_tokens":"250000"}`,
+		`{"main_auto_compact_tokens":2.5}`,
+	} {
+		if r := put(body); r.Code != http.StatusBadRequest {
+			t.Fatalf("invalid PUT %s: %d %s", body, r.Code, r.Body.String())
+		}
+	}
+	if r := put(`{"main_auto_compact_tokens":220000}`); r.Code != http.StatusOK || s.mainAutoCompactTokens(ctx) != 220_000 {
+		t.Fatalf("valid PUT 220000: code=%d got=%d body=%s", r.Code, s.mainAutoCompactTokens(ctx), r.Body.String())
+	}
+	if r := put(`{"notes":"unrelated setting"}`); r.Code != http.StatusOK || s.mainAutoCompactTokens(ctx) != 220_000 {
+		t.Fatalf("partial PUT reset main_auto_compact_tokens: code=%d got=%d", r.Code, s.mainAutoCompactTokens(ctx))
+	}
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil))
+	view = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view["main_auto_compact_tokens"] != float64(220_000) {
+		t.Fatalf("API view after PUT: err=%v val=%v", err, view["main_auto_compact_tokens"])
+	}
+	if r := put(`{"main_auto_compact_tokens":0}`); r.Code != http.StatusOK || s.mainAutoCompactTokens(ctx) != 0 || s.settings(ctx).MainAutoCompactTokens != nil {
+		t.Fatalf("PUT 0 did not restore default: code=%d got=%d saved=%v", r.Code, s.mainAutoCompactTokens(ctx), s.settings(ctx).MainAutoCompactTokens)
+	}
 }

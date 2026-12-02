@@ -13,6 +13,7 @@
   "bad_recording_days": "recording_audio_daysとrecording_text_daysは0（無期限）または1〜3650の整数日数で指定してください。",
   "bad_idle_auto_compact_minutes": "idle_auto_compact_minutesは1〜1440の整数分で指定してください。",
   "bad_idle_auto_compact_tokens": "idle_auto_compact_tokensは10000〜10000000の整数で指定してください。",
+  "bad_main_auto_compact_tokens": "main_auto_compact_tokens は 0（既定の有効ウィンドウの 75%）または 10000〜10000000 の整数で指定してください。",
   "bad_idle_auto_rotate_limit": "{key} は 1〜{max} の整数で指定してください。",
   "bad_agy_idle_auto_compact_minutes": "agy_idle_auto_compact_minutesは1〜1440の整数分で指定してください。",
   "bad_agy_idle_auto_compact_tokens": "agy_idle_auto_compact_tokensは10000〜10000000の整数で指定してください。",

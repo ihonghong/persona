@@ -24,7 +24,7 @@ import (
 // turn end while still idle), the manager checks context load:
 //   - Primary: context_tokens against 75% of the effective compaction window (min(context_window,
 //     assistant.main_compact_window), or context_window when main_compact_window == 0), or an explicitly saved
-//     assistant.idle_auto_compact_tokens threshold.
+//     assistant.main_auto_compact_tokens override (decoupled from assistant.idle_auto_compact_tokens).
 //   - Fallback when context_tokens is unreported or frozen across substantial transcript growth: incremental steps,
 //     uncompacted item byte volume since the latest compaction notice, or cumulative output token growth.
 //
@@ -35,6 +35,10 @@ const (
 	// 75% of the effective window, matching node/assistant_compaction_policy.go idleThreshold.
 	mainAutoCompactRatioNum = 3
 	mainAutoCompactRatioDen = 4
+
+	// Bounds for an explicit assistant.main_auto_compact_tokens override (0 or unset uses the 75% default).
+	minMainAutoCompactTokens = 10_000
+	maxMainAutoCompactTokens = 10_000_000
 
 	// Fallback thresholds when ContextTokens is missing or frozen across turns.
 	mainAutoCompactFallbackSteps        = 160        // incremental transcript steps since last compaction
@@ -765,12 +769,28 @@ func plausibleMainContext(tokens, contextWindow int) bool {
 	return transcript.PlausibleContext(tokens, 0)
 }
 
-// mainAutoCompactTokenThreshold returns the token count at which the main conversation should compact when idle.
-// An explicitly saved assistant.idle_auto_compact_tokens replaces the 75%-of-window default; otherwise 75% of the
-// smaller positive of contextWindow and assistant.main_compact_window (0 follows contextWindow).
+func validMainAutoCompactTokens(n int) bool {
+	return n == 0 || (n >= minMainAutoCompactTokens && n <= maxMainAutoCompactTokens)
+}
+
+func mainAutoCompactTokensOf(v Settings) int {
+	if n := v.MainAutoCompactTokens; n != nil && *n >= minMainAutoCompactTokens && *n <= maxMainAutoCompactTokens {
+		return *n
+	}
+	return 0
+}
+
+func (s *Service) mainAutoCompactTokens(ctx context.Context) int {
+	return mainAutoCompactTokensOf(s.settings(ctx))
+}
+
+// mainAutoCompactTokenThreshold returns the token count at which post-turn auto-compaction triggers for the main
+// conversation. An explicitly saved positive assistant.main_auto_compact_tokens replaces the 75%-of-window default;
+// otherwise (unset or 0) it uses 75% of the smaller positive of contextWindow and assistant.main_compact_window (0
+// follows contextWindow). It does not read assistant.idle_auto_compact_tokens.
 func mainAutoCompactTokenThreshold(cfg Settings, contextWindow int) int {
-	if v := cfg.IdleAutoCompactTokens; v != nil && *v >= minIdleAutoCompactTokens && *v <= maxIdleAutoCompactTokens {
-		return *v
+	if v := mainAutoCompactTokensOf(cfg); v > 0 {
+		return v
 	}
 	mainWin := mainCompactWindowOf(cfg)
 	effective := smallerPositive(contextWindow, mainWin)
