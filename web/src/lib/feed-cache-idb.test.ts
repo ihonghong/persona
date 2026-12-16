@@ -131,4 +131,45 @@ describe("multi-session IndexedDB feed cache", () => {
     expect(await noIdb.readFeedCachePage("scope-a", "machine-demo", "session-demo")).toBeNull();
     await expect(noIdb.clearFeedCacheIDB()).resolves.toBeUndefined();
   });
+
+  it("caches heavy pages with graceful degradation and never deletes an existing record when a replacement cannot be prepared", async () => {
+    const turn = (base: number) => [
+      item(base, "User " + base, "user"),
+      ...Array.from({ length: 124 }, (_, i) => item(base + i + 1, `reply-${base}-${i}`)),
+    ];
+    const heavyItems = [...turn(1), ...turn(200)];
+    expect(heavyItems.length).toBe(250);
+    expect(await idb.writeFeedCachePage("scope-a", page({ items: heavyItems }))).toBe(true);
+    expect(await idb.readFeedCachePage("scope-a", "machine-demo", "session-demo")).toMatchObject({
+      items: heavyItems, hasMore: false, rev: 7, updatedAt: 12345,
+    });
+
+    // Two turns larger than the per-session budget degrade to the newest one turn with hasMore.
+    const big = "x".repeat(Math.floor(idb.FEED_CACHE_IDB_MAX_SESSION_BYTES / 2) + 1024);
+    const overBudget = [
+      item(1, "Q1", "user"), item(2, big), item(3, "Q2", "user"), item(4, big),
+    ];
+    expect(await idb.writeFeedCachePage("scope-a", page({ items: overBudget }))).toBe(true);
+    const degraded = await idb.readFeedCachePage("scope-a", "machine-demo", "session-demo");
+    expect(degraded?.items.map((row) => row.seq)).toEqual([3, 4]);
+    expect(degraded?.hasMore).toBe(true);
+    expect(degraded?.rev).toBe(7);
+
+    // Nothing can be prepared for a single item above the per-session budget: the previous record stays.
+    expect(await idb.writeFeedCachePage("scope-a", page({
+      items: [item(1, "x".repeat(idb.FEED_CACHE_IDB_MAX_SESSION_BYTES + 1), "assistant")],
+      rev: 99,
+    }))).toBe(false);
+    expect((await idb.readFeedCachePage("scope-a", "machine-demo", "session-demo"))?.rev).toBe(7);
+  });
+
+  it("degrades more than the item cap to a bounded newest item tail with hasMore", async () => {
+    const total = idb.FEED_CACHE_IDB_MAX_ITEMS + 50;
+    const items = Array.from({ length: total }, (_, index) => item(index + 1, `row-${index}`, index === 0 ? "user" : "assistant"));
+    expect(await idb.writeFeedCachePage("scope-a", page({ items }))).toBe(true);
+    const read = await idb.readFeedCachePage("scope-a", "machine-demo", "session-demo");
+    expect(read?.items).toHaveLength(idb.FEED_CACHE_IDB_MAX_ITEMS);
+    expect(read?.items.at(-1)?.seq).toBe(total);
+    expect(read?.hasMore).toBe(true);
+  });
 });

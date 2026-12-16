@@ -186,19 +186,52 @@ describe("main conversation feed cache", () => {
     expect(entries()).toHaveLength(0);
   });
 
-  it("rejects oversized UTF-8 pages and clears an older main rather than showing stale content", () => {
+  it("keeps the existing valid snapshot when a replacement cannot be prepared", () => {
     const scope = cache.feedCacheScope();
-    cache.writeFeedCache(scope, page());
+    const original = page();
+    expect(cache.writeFeedCache(scope, original)).toBe(true);
     const text = "\u{1f30d}".repeat(cache.FEED_CACHE_MAX_BYTES / 3);
     expect(cache.writeFeedCache(scope, page({ items: [item(1, "user", { text })] }))).toBe(false);
-    expect(cache.readFeedCache()).toBeNull();
-    expect(entries()).toHaveLength(0);
+    expect(cache.readFeedCache()).toEqual(original);
+    expect(entries()).toHaveLength(1);
   });
 
-  it("rejects an enormous single turn instead of keeping a partial turn", () => {
+  it("degrades an enormous single turn to its newest bounded item tail", () => {
     const items = Array.from({ length: cache.FEED_CACHE_MAX_ITEMS + 1 }, (_, i) => item(i + 1, i ? "assistant" : "user"));
-    expect(cache.writeFeedCache(cache.feedCacheScope(), page({ items }))).toBe(false);
-    expect(cache.readFeedCache()).toBeNull();
+    expect(cache.writeFeedCache(cache.feedCacheScope(), page({ items }))).toBe(true);
+    const read = cache.readFeedCache()!;
+    expect(read.items).toHaveLength(cache.FEED_CACHE_MAX_ITEMS);
+    expect(read.items[0].seq).toBe(2);
+    expect(read.items.at(-1)?.seq).toBe(cache.FEED_CACHE_MAX_ITEMS + 1);
+    expect(read.hasMore).toBe(true);
+  });
+
+  it("degrades a heavy two-turn conversation to one turn when both exceed the localStorage window", () => {
+    const turn = (base: number) => [
+      item(base, "user", { text: `Question ${base}` }),
+      ...Array.from({ length: 99 }, (_, i) => item(base + i + 1, "assistant", { text: `reply-${base}-${i}-${"x".repeat(1500)}` })),
+    ];
+    const items = [...turn(1), ...turn(200)];
+    expect(cache.writeFeedCache(cache.feedCacheScope(), page({ items }))).toBe(true);
+    const read = cache.readFeedCache()!;
+    expect(read.items[0].seq).toBe(200);
+    expect(read.items.at(-1)?.seq).toBe(299);
+    expect(read.hasMore).toBe(true);
+  });
+
+  it("falls back to a bounded item tail and keeps the agent call/report pairing", () => {
+    const launch = item(60, "assistant", { kind: "tool_use", tool_name: "Agent", tool_use_id: "launch-1" });
+    const report = item(250, "assistant", { kind: "text", text: "Agent finished", task: { kind: "agent", status: "completed", task_id: "agent-1" }, tool_use_id: "launch-1" });
+    const items: Item[] = Array.from({ length: 250 }, (_, index) => item(index + 1, index === 40 ? "user" : "assistant", { text: index === 40 ? "Question" : `row-${index}` }));
+    items[59] = launch;
+    items[249] = report;
+    expect(cache.writeFeedCache(cache.feedCacheScope(), page({ items }))).toBe(true);
+    const read = cache.readFeedCache()!;
+    expect(read.items).toHaveLength(cache.FEED_CACHE_MAX_ITEMS);
+    expect(read.items[0].seq).toBe(51);
+    expect(read.items.map((row) => row.id)).toContain(launch.id);
+    expect(read.items.at(-1)?.id).toBe(report.id);
+    expect(read.hasMore).toBe(true);
   });
 
   it("does not copy the authentication token from a message or URL into the cache", () => {
@@ -241,59 +274,43 @@ describe("main conversation feed cache", () => {
     expect(() => cache.clearFeedCache()).not.toThrow();
   });
 
-  it("short-circuits oversized text turns without JSON.stringify or repeated removeItem calls", () => {
+  it("keeps the existing snapshot when oversized text turns cannot be prepared", () => {
     const scope = cache.feedCacheScope();
     expect(cache.writeFeedCache(scope, page())).toBe(true);
     const removeSpy = vi.spyOn(localStorage, "removeItem");
-    const stringifySpy = vi.spyOn(JSON, "stringify");
-    const pageStringifies = () => stringifySpy.mock.calls.filter(([, replacer]) => typeof replacer === "function");
     const base = [item(1, "user", { text: "Question" }), item(2, "assistant", { text: "a".repeat(cache.FEED_CACHE_MAX_BYTES + 1024) })];
     expect(cache.writeFeedCache(scope, page({ items: base }))).toBe(false);
-    expect(entries()).toHaveLength(0);
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(pageStringifies()).toHaveLength(0);
-
-    // Subsequent pushes onto the same oversized window skip both serialization and redundant removeItem.
-    for (let seq = 3; seq <= 7; seq++) {
-      expect(cache.writeFeedCache(scope, page({ items: [...base, item(seq, "assistant", { text: `follow-up ${seq}` })] }))).toBe(false);
-    }
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(pageStringifies()).toHaveLength(0);
+    expect(entries()).toHaveLength(1);
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(cache.readFeedCache()).toEqual(page());
+    expect(cache.writeFeedCache(scope, page({ items: base }))).toBe(false);
+    expect(entries()).toHaveLength(1);
+    expect(removeSpy).not.toHaveBeenCalled();
   });
 
-  it("memoizes serialized-oversized windows across appends and resumes caching once a newer or folded window fits", () => {
+  it("degrades a serialized-oversized two-turn conversation to a bounded tail and resumes after newer turns", () => {
     const scope = cache.feedCacheScope();
-    expect(cache.writeFeedCache(scope, page())).toBe(true);
+    const initial = page();
+    expect(cache.writeFeedCache(scope, initial)).toBe(true);
     // Keep item.text short so the plain-text floor does not trigger; push over 256 KB via tool_input payload.
     const heavy = [
       item(1, "user", { text: "Analyze payload" }),
       item(2, "assistant", { kind: "tool_use", tool_name: "Read", tool_input: { blob: "b".repeat(cache.FEED_CACHE_MAX_BYTES + 512) } }),
     ];
-    const removeSpy = vi.spyOn(localStorage, "removeItem");
-    const stringifySpy = vi.spyOn(JSON, "stringify");
-    const pageStringifies = () => stringifySpy.mock.calls.filter(([, replacer]) => typeof replacer === "function");
     expect(cache.writeFeedCache(scope, page({ items: heavy }))).toBe(false);
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(pageStringifies()).toHaveLength(1);
+    expect(cache.readFeedCache()).toEqual(initial);
 
-    removeSpy.mockClear();
-    stringifySpy.mockClear();
-    // Appending items to the same 2-turn window reuses the oversized memo: no JSON.stringify, no removeItem.
+    // Appending small items yields a bounded newest item tail instead of dropping the conversation entirely.
     const extended = [...heavy, item(3, "assistant", { text: "step 3" }), item(4, "assistant", { text: "step 4" })];
-    expect(cache.writeFeedCache(scope, page({ items: extended }))).toBe(false);
-    expect(cache.writeFeedCache(scope, page({ items: [...extended, item(5, "assistant", { text: "step 5" })] }))).toBe(false);
-    expect(pageStringifies()).toHaveLength(0);
-    expect(removeSpy).not.toHaveBeenCalled();
+    expect(cache.writeFeedCache(scope, page({ items: extended }))).toBe(true);
+    expect(cache.readFeedCache()?.items.map((row) => row.seq)).toEqual([3, 4]);
+    expect(cache.readFeedCache()?.hasMore).toBe(true);
 
-    // Two new small user turns shift the 2-turn window past the oversized turn, so caching resumes.
-    const recovered = [...extended, item(6, "user", { text: "Short Q1" }), item(7, "assistant", { text: "Short A1" }), item(8, "user", { text: "Short Q2" }), item(9, "assistant", { text: "Short A2" })];
+    // Two new small user turns shift the 2-turn window past the oversized turn, so two turns cache again.
+    const recovered = [...extended, item(5, "user", { text: "Short Q1" }), item(6, "assistant", { text: "Short A1" }), item(7, "user", { text: "Short Q2" }), item(8, "assistant", { text: "Short A2" })];
     expect(cache.writeFeedCache(scope, page({ items: recovered }))).toBe(true);
-    expect(cache.readFeedCache(scope)?.items.map((row) => row.seq)).toEqual([6, 7, 8, 9]);
-
-    // Growing oversized again clears the newly cached entry once.
-    expect(cache.writeFeedCache(scope, page({ items: heavy }))).toBe(false);
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(cache.readFeedCache(scope)).toBeNull();
+    expect(cache.readFeedCache(scope)?.items.map((row) => row.seq)).toEqual([5, 6, 7, 8]);
+    expect(cache.readFeedCache(scope)?.hasMore).toBe(true);
   });
 
   it("stops serializing nested tool data as soon as the stored page cannot fit", () => {
@@ -318,16 +335,17 @@ describe("main conversation feed cache", () => {
     expect(cache.readFeedCache(scope)?.items[0].text).toBe("Short public note");
   });
 
-  it("still blocks credentials after an oversized rejection and rejects oversized item counts without stringifying", () => {
+  it("still blocks credentials and degrades oversized item counts", () => {
     const scope = cache.feedCacheScope();
-    const stringifySpy = vi.spyOn(JSON, "stringify");
-    const pageStringifies = () => stringifySpy.mock.calls.filter(([, replacer]) => typeof replacer === "function");
-    const many = Array.from({ length: cache.FEED_CACHE_MAX_ITEMS + 1 }, (_, i) => item(i + 1, i ? "assistant" : "user"));
-    expect(cache.writeFeedCache(scope, page({ items: many }))).toBe(false);
-    expect(pageStringifies()).toHaveLength(0);
-
     expect(cache.writeFeedCache(scope, page({ items: [item(1, "user", { text: `token=${token}` })] }))).toBe(false);
     expect(entries()).toHaveLength(0);
+
+    const many = Array.from({ length: cache.FEED_CACHE_MAX_ITEMS + 1 }, (_, i) => item(i + 1, i ? "assistant" : "user"));
+    expect(cache.writeFeedCache(scope, page({ items: many }))).toBe(true);
+    const kept = cache.readFeedCache()!;
+    expect(kept.items).toHaveLength(cache.FEED_CACHE_MAX_ITEMS);
+    expect(kept.hasMore).toBe(true);
+    expect(JSON.stringify(entries())).not.toContain(token);
   });
 
   it("evicts oversized, corrupt, and incompatible records on readFeedCache without leaving unreadable entries behind", () => {
@@ -343,48 +361,55 @@ describe("main conversation feed cache", () => {
     }
   });
 
-  it("still evicts stale or oversized entries re-introduced externally even when writeFeedCache hits the oversized memo", () => {
+  it("keeps an externally restored valid snapshot when the replacement cannot be prepared and evicts corrupt records on read", () => {
     const scope = cache.feedCacheScope();
     expect(cache.writeFeedCache(scope, page())).toBe(true);
     const key = entries()[0][0];
     const staleRaw = stored.get(key)!;
-
     const heavy = [
       item(1, "user", { text: "Analyze payload" }),
       item(2, "assistant", { kind: "tool_use", tool_name: "Read", tool_input: { blob: "b".repeat(cache.FEED_CACHE_MAX_BYTES + 512) } }),
     ];
     expect(cache.writeFeedCache(scope, page({ items: heavy }))).toBe(false);
-    expect(entries()).toHaveLength(0);
+    expect(cache.readFeedCache(scope)?.sessionID).toBe("main-demo");
+    expect(entries()).toHaveLength(1);
 
-    const removeSpy = vi.spyOn(localStorage, "removeItem");
-    const stringifySpy = vi.spyOn(JSON, "stringify");
-    const pageStringifies = () => stringifySpy.mock.calls.filter(([, replacer]) => typeof replacer === "function");
-
-    // Another tab or external writer restores a stale valid entry after the oversized memo was recorded.
+    for (const raw of ["{", JSON.stringify(page({ items: [item(1, "user", { text: "z".repeat(cache.FEED_CACHE_MAX_BYTES + 128) })] }))]) {
+      stored.set(key, raw);
+      expect(cache.readFeedCache(scope)).toBeNull();
+      expect(entries()).toHaveLength(0);
+    }
     stored.set(key, staleRaw);
     expect(cache.readFeedCache(scope)?.sessionID).toBe("main-demo");
-    removeSpy.mockClear();
-    stringifySpy.mockClear();
-    const extended = [...heavy, item(3, "assistant", { text: "step 3" })];
-    expect(cache.writeFeedCache(scope, page({ items: extended }))).toBe(false);
-    expect(entries()).toHaveLength(0);
-    expect(cache.readFeedCache(scope)).toBeNull();
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(pageStringifies()).toHaveLength(0);
+    expect(cache.writeFeedCache(scope, page({ items: heavy }))).toBe(false);
+    expect(cache.readFeedCache(scope)?.sessionID).toBe("main-demo");
+  });
+});
 
-    // An external oversized/corrupt record is likewise evicted on the memoized shortcut, and once absent removeItem is skipped.
-    removeSpy.mockClear();
-    stored.set(key, JSON.stringify(page({ items: [item(1, "user", { text: "z".repeat(cache.FEED_CACHE_MAX_BYTES + 128) })] })));
-    const further = [...extended, item(4, "assistant", { text: "step 4" })];
-    expect(cache.writeFeedCache(scope, page({ items: further }))).toBe(false);
-    expect(entries()).toHaveLength(0);
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(pageStringifies()).toHaveLength(0);
+describe("freshness fencing", () => {
+  const base = (patch: Partial<FeedCache> = {}): FeedCache => page({ rev: 10, updatedAt: 1_000_000, clearFloorSeq: 0, ...patch });
+  it("marks rev or materially newer updated_at as stale, and matching metadata fresh", () => {
+    expect(cache.feedCacheStale(base(), { rev: 10, updatedAt: new Date(1_000_500).toISOString() })).toBe(false);
+    expect(cache.feedCacheStale(base(), { rev: 11 })).toBe(true);
+    expect(cache.feedCacheStale(base(), { rev: 9 })).toBe(false);
+    expect(cache.feedCacheStale(page({ updatedAt: 1_000_000 }), { rev: 0, updatedAt: new Date(1_060_000).toISOString() })).toBe(true);
+    expect(cache.feedCacheStale(page({ updatedAt: 1_000_000 }), { rev: 0, updatedAt: new Date(1_000_400).toISOString() })).toBe(false);
+    expect(cache.feedCacheStale(base(), { clearFloorSeq: 5 })).toBe(true);
+    expect(cache.feedCacheStale(base(), {})).toBe(false);
+    expect(cache.feedCacheStale(page(), { rev: 3 })).toBe(true);
+  });
 
-    removeSpy.mockClear();
-    expect(cache.writeFeedCache(scope, page({ items: [...further, item(5, "assistant", { text: "step 5" })] }))).toBe(false);
-    expect(removeSpy).not.toHaveBeenCalled();
-    expect(pageStringifies()).toHaveLength(0);
+  it("drops items at or before the clear floor and reports no usable cache when none remain", () => {
+    const items = [item(5, "user"), item(10), item(11, "user"), item(12)];
+    expect(cache.feedCacheAfterClear({ ...base({ clearFloorSeq: 10 }), items }, 10)?.items.map((row) => row.seq)).toEqual([11, 12]);
+    expect(cache.feedCacheAfterClear({ ...base({ clearFloorSeq: 0 }), items }, 12)).toBeNull();
+    expect(cache.feedCacheAfterClear({ ...base({ clearFloorSeq: 10 }), items }, undefined)?.items.map((row) => row.seq)).toEqual([11, 12]);
+  });
+
+  it("persists rev, updatedAt, coveredSeq and clearFloorSeq in the localStorage page", () => {
+    const value = page({ coveredSeq: 2, clearFloorSeq: 0, rev: 9, updatedAt: 4321 });
+    expect(cache.writeFeedCache(cache.feedCacheScope(), value)).toBe(true);
+    expect(cache.readFeedCache()).toMatchObject({ coveredSeq: 2, clearFloorSeq: 0, rev: 9, updatedAt: 4321 });
   });
 });
 
@@ -393,17 +418,42 @@ describe("memory pages of other chats", () => {
   const write = (sid: string) => cache.writeMemoryPage(scope(), page({ sessionID: sid }));
   const has = (sid: string) => cache.readMemoryPage(scope(), "machine-demo", sid) !== null;
 
-  it("falls back to a hub read for an oversized turn, including nested payloads", () => {
-    const large = "x".repeat(cache.FEED_CACHE_MAX_BYTES + 1);
-    for (const items of [[item(1, "assistant", { tool_input: { nested: [large] } })],
-      [item(1, "user", { image: { data: large, mime: "image/png" } })],
-      Array.from({ length: cache.FEED_CACHE_MAX_ITEMS + 1 }, (_, index) => item(index))]) {
-      write("large");
-      cache.writeMemoryPage(scope(), page({ sessionID: "large", items }));
-      expect(has("large")).toBe(false);
+  it("caches heavy two-turn pages within the per-session budget, keeps existing snapshots when nothing fits, and strips image bodies", () => {
+    const scope = cache.feedCacheScope()!;
+    const turn = (base: number, count: number) => [
+      item(base, "user", { text: "Question" }),
+      ...Array.from({ length: count - 1 }, (_, i) => item(base + i + 1, "assistant", { text: `part ${i}-${"x".repeat(1000)}` })),
+    ];
+    const heavy = [...turn(1, 130), ...turn(200, 130)];
+    expect(heavy.length).toBeGreaterThan(cache.FEED_CACHE_MAX_ITEMS);
+    cache.writeMemoryPage(scope, page({ sessionID: "heavy", items: heavy }));
+    const kept = cache.readMemoryPage(scope, "machine-demo", "heavy")!;
+    expect(kept.items).toHaveLength(260);
+    expect(kept.items[0].seq).toBe(1);
+    expect(kept.hasMore).toBe(false);
+
+    const huge = "x".repeat(cache.FEED_CACHE_MAX_SESSION_BYTES + 1);
+    for (const items of [[item(1, "assistant", { tool_input: { nested: [huge] } })],
+      [item(1, "assistant", { text: huge })],
+      Array.from({ length: cache.FEED_CACHE_MAX_SESSION_ITEMS + 1 }, (_, index) => item(index, "system", { text: "x".repeat(3000) }))]) {
+      cache.writeMemoryPage(scope, page({ sessionID: "heavy", items }));
+      expect(kept.items).toHaveLength(260);
     }
-    write("large");
+    // A lazy image's bytes are stripped rather than counted against the cache budget.
+    const image = item(3, "user", { kind: "image", image: { mime: "image/png", data: "a".repeat(cache.FEED_CACHE_MAX_SESSION_BYTES + 1) } });
+    cache.writeMemoryPage(scope, page({ sessionID: "image", items: [item(1, "user"), item(2), image] }));
+    expect(cache.readMemoryPage(scope, "machine-demo", "image")?.items.at(-1)?.image).toEqual({ mime: "image/png", lazy: true });
+  });
+
+  it("keeps the existing memory page when the replacement cannot be prepared", () => {
+    cache.writeMemoryPage(scope(), page({ sessionID: "large" }));
+    cache.writeMemoryPage(scope(), page({ sessionID: "large", items: [item(1, "assistant", { text: "x".repeat(cache.FEED_CACHE_MAX_SESSION_BYTES + 1) })] }));
     expect(has("large")).toBe(true);
+  });
+
+  it("persists rev, updatedAt, coveredSeq and clearFloorSeq in memory pages", () => {
+    cache.writeMemoryPage(scope(), page({ sessionID: "meta", coveredSeq: 9, clearFloorSeq: 3, rev: 12, updatedAt: 3456 }));
+    expect(cache.readMemoryPage(scope(), "machine-demo", "meta")).toMatchObject({ coveredSeq: 9, clearFloorSeq: 3, rev: 12, updatedAt: 3456 });
   });
 
   it("keeps the most recently used chats and never touches storage", () => {

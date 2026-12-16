@@ -569,6 +569,8 @@ export interface Session {
    *  worker, set once that has lasted ten minutes, omitted otherwise). The state is still Working: a hint, not a state. */
   background_stalled_since?: string;
   rev?: number;
+  /** Live clear boundary when the hub/session row carries it; used to fence stale cached history. */
+  clear_floor_seq?: number;
   suggestion?: string;
   /** The suggestion names a command, a path, a link, a secret-looking string or a risky action (#4644): it is filled
    *  in, never sent with one tap. An older hub never sends it. */

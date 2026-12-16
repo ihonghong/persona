@@ -24,6 +24,7 @@ const (
 type Command struct {
 	prepare   func(context.Context) *exec.Cmd
 	startMark func(int) string
+	wake      *wakeGuard // nil: the process's (wake)
 }
 
 // Bind supplies the deadline context to a host command factory. The host
@@ -52,8 +53,21 @@ func (r Result) Truncated() bool { return r.truncated }
 
 // Run drains both pipes even after reaching the limits. A timed out command
 // reports its context error independently of the process exit status.
+// Right after the computer wakes it starts nothing until the wake guard's
+// quiet is over (wake.go); a caller's context that ends first gets its error
+// and a Result that never started.
 func (c Command) Run(ctx context.Context, timeout time.Duration) (Result, error) {
+	if err := c.guard().hold(ctx); err != nil {
+		return Result{}, err
+	}
 	return c.run(ctx, timeout, maxCommandStdout, maxCommandStderr)
+}
+
+func (c Command) guard() *wakeGuard {
+	if c.wake != nil {
+		return c.wake
+	}
+	return wake
 }
 
 // Lookup reads only the short path printed by the host's executable lookup.
@@ -75,7 +89,9 @@ func (c Command) run(ctx context.Context, timeout time.Duration, outLimit, errLi
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	// The timeout counts awake time, and a wake while the command runs gives it
+	// the guard's quiet on top: the sleep never runs its deadline out.
+	ctx, cancel := c.guard().deadline(ctx, timeout)
 	defer cancel()
 	cmd := c.prepare(ctx)
 	stdout, stderr := &cappedBuffer{limit: outLimit}, &cappedBuffer{limit: errLimit}
@@ -121,7 +137,7 @@ func (c Command) start(ctx context.Context, cmd *exec.Cmd) (func() error, error)
 	}
 	if err := cmd.Start(); err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, context.Cause(ctx)
 		}
 		return nil, err
 	}
@@ -138,7 +154,7 @@ func (c Command) start(ctx context.Context, cmd *exec.Cmd) (func() error, error)
 			err = nil
 		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return context.Cause(ctx) // the deadline's context.DeadlineExceeded, or the caller's error
 		}
 		return err
 	}, nil

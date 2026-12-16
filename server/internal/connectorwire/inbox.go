@@ -55,7 +55,11 @@ type InboxThing struct {
 	// At is when the newest move happened; Last marks it, and a different Last adds to the open item.
 	At   time.Time `json:"at,omitempty"`
 	Last string    `json:"last,omitempty"`
-	URL  string    `json:"url,omitempty"` // the thread on the web, opened in the app
+	// LegacyLast is the cursor the previous connector program would have written for this activity
+	// (the official GitHub package before the built-in). An open item still holding it can take Last
+	// without counting a move. Optional: an older hub ignores it.
+	LegacyLast string `json:"legacy_last,omitempty"`
+	URL        string `json:"url,omitempty"` // the thread on the web, opened in the app
 	// ThreadState is the observed lifecycle of a GitHub pull request: open, closed or merged.
 	ThreadState string `json:"thread_state,omitempty"`
 	// HeadOID is the pull request's current head when the source already read its details. It lets an associated

@@ -277,6 +277,10 @@ func extractAgyUsage(steps []agyStep) agyTranscriptUsage {
 	var pairing agyplan.StepPairing
 	explicitCompact := false
 	for _, step := range steps {
+		if step.Type == "PLANNER_RESPONSE" && agypromptnotice.PlannerFailure(step.Status, step.Error, step.Content).Kind() != "" {
+			pairing.ObserveType(step.Type)
+			continue
+		}
 		u.observeContextStep(step)
 		pairing.ObserveType(step.Type)
 		switch step.Type {

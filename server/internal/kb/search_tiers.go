@@ -1,12 +1,13 @@
 package kb
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -20,17 +21,8 @@ import (
 //   - layerDerived (curation pages): the distilled pages the knowledge curation writes from those records for
 //     projects and topics — projects/<id>/summary.md, projects/<id>/log.md and topics/<slug>/summary.md.
 //
-// A plain line cap let the high-volume derived pages, which SearchRanked scans first by file tier, fill the cap
-// before original records were scanned; a blanket original-first reversal would instead let chat volume starve the
-// derived pages. The tiered search therefore collects candidates per layer with independent caps, allocates the
-// limit between the layers (the derived share is at most a quarter of the limit with a floor of two when the layer
-// has hits and limit >= 2), backfills an unused quota to the other layer, labels every hit with its layer, and
-// relaxes the all-words same-line match to an any-word match — ordered by matched-word count then recency — when a
-// multi-word AND search returns nothing. The index, the topic generation and the tool name are untouched.
-//
-// The result types stay unexported in this package (the kb domain ratchet counts exported records and named
-// primitives); the assistant root reaches the feature through SearchTieredText, which returns the rendered tool
-// output, and through FormatSearchHits for the kind-filtered path.
+// The search ranks across all matching files, reserves slots across kinds
+// and layers, and relaxes the match only when no strict results exist.
 
 // Source layers for a search hit. They are untyped constants rather than a named int type: the kb domain ratchet
 // counts named primitive type declarations against a baseline that only shrinks.
@@ -53,13 +45,15 @@ func searchLayerTag(layer int) string {
 	return "[original]"
 }
 
-// tieredHit is a line hit carrying its source layer and the match metadata the relaxed ordering uses.
+// tieredHit carries the source layer, strict score and fallback match metadata.
 type tieredHit struct {
 	Hit
-	Layer      int
-	WordHits   int
-	WindowHits int
-	Recency    time.Time
+	Layer        int
+	WordHits     int
+	WindowHits   int
+	Recency      time.Time
+	Score        float64
+	kind, entity string
 }
 
 // searchReport is the result of searchTiered; FormatSearchReport renders it for the kb_search tool.
@@ -95,13 +89,6 @@ func hasAny(lowered string, ws []string) bool {
 	return false
 }
 
-// orLineMatcher matches a line containing any query word (case- and normalization-insensitive, like matcher).
-func orLineMatcher(ws []string) func(string) bool {
-	return func(l string) bool {
-		return hasAny(fold(l), ws)
-	}
-}
-
 // countWordHits counts the distinct query words found in a folded line.
 func countWordHits(foldedLine string, ws []string) int {
 	n := 0
@@ -113,19 +100,44 @@ func countWordHits(foldedLine string, ws []string) int {
 	return n
 }
 
-// hitRecency is the recency signal for the relaxed ordering: a chat day file's own date when the path is a chat
-// messages day, otherwise the file's modification time. It returns the zero time when neither is available.
-func hitRecency(rel, path string) time.Time {
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(parts) == 4 && parts[0] == KindChat && parts[2] == "messages" {
-		if d, err := time.Parse("2006-01-02", strings.TrimSuffix(parts[3], ".md")); err == nil {
-			return d
+// Prefer source dates to the time an archive was copied. Recordings use
+// the same accepted metadata snapshot as searchText (including journal undo).
+func hitRecency(rel string, st fileStat, raw string, recording map[string]map[string][]byte) time.Time {
+	kind, id, _ := entryOf(rel)
+	switch kind {
+	case KindChat:
+		if strings.Contains(rel, "/messages/") {
+			if d, err := time.Parse(time.DateOnly, strings.TrimSuffix(filepath.Base(rel), ".md")); err == nil {
+				return d
+			}
+		}
+	case KindRecording:
+		var meta struct {
+			Started time.Time `json:"started_at"`
+		}
+		if json.Unmarshal(recording[id]["meta.json"], &meta) == nil && !meta.Started.IsZero() {
+			return meta.Started
+		}
+		if st.mod == 0 {
+			if f := statFile(st.path); f.ok {
+				return time.Unix(0, f.mod)
+			}
+		}
+	case KindDoc, KindMeeting, KindEvent:
+		var meta struct {
+			Modified time.Time `json:"modified_at"`
+			At       time.Time `json:"at"`
+		}
+		if json.Unmarshal([]byte(raw), &meta) == nil {
+			if !meta.Modified.IsZero() {
+				return meta.Modified
+			}
+			if !meta.At.IsZero() {
+				return meta.At
+			}
 		}
 	}
-	if st := statFile(path); st.ok {
-		return time.Unix(0, st.mod)
-	}
-	return time.Time{}
+	return time.Unix(0, st.mod)
 }
 
 func lineSkipped(l string, skips []func(line string) bool) bool {
@@ -137,324 +149,293 @@ func lineSkipped(l string, skips []func(line string) bool) bool {
 	return false
 }
 
-// collectTiered scans the same files SearchRankedFiltered scans, in the same order, and collects matching lines
-// tagged with their layer. match is the per-line predicate (nil when proximityMode is true) and fileKeeps the cheap
-// whole-file gate (hasAll for AND/proximity, hasAny for OR). When filter is non-nil (from the persistent .search/
-// index), candidate files inside the data dir are pruned in parallel before being read; missing, stale or broken
-// indexes fall back safely to scanning directly. Each layer keeps at most perLayerCap hits in scan order, so a flood
-// in one layer cannot truncate the other layer's candidate pool. Once both layer buckets are full the remaining file
-// walk stops entirely.
-func (e *Engine) collectTiered(ws []string, match func(string) bool, fileKeeps func(string) bool, filter *searchFilter,
-	extraDirs []string, messages bool, perLayerCap int, needRankMeta bool, proximityMode bool, kindFilter string,
+type bucketKey struct {
+	kind  string
+	layer int
+}
+
+type tieredScan struct {
+	engine           *Engine
+	ws               []string
+	filter           *searchFilter
+	kindFilter       string
+	skipPath         func(string) bool
+	skips            []func(string) bool
+	folded           func(string) bool
+	recording        map[string]map[string][]byte
+	coverage         *searchCoverage
+	now              time.Time
+	gen              uint64
+	limit, entityCap int
+	mode             int
+	buckets          map[bucketKey]*searchBucket
+}
+
+// collectTiered visits every eligible file that can improve the result.
+// Index pruning is independent of both the page size and the coverage counter.
+func (e *Engine) collectTiered(ws []string, filter *searchFilter,
+	extraDirs []string, messages bool, limit, mode int, kindFilter string,
 	skipPath func(rel string) bool, skips []func(line string) bool, coverage *searchCoverage,
 ) []tieredHit {
-	recording := e.Store.recordingSearchView()
-	folded := e.foldedMeetingFiles() // a folded meeting's item, which List leaves out
-	gen := e.find.begin()
-	o := e.searchFiles()
-	ordered := slices.Clone(o.files)
-	sort.SliceStable(ordered, func(i, j int) bool { return searchFileTier(ordered[i].rel) < searchFileTier(ordered[j].rel) })
-
-	var out []tieredHit
-	// Reserve a counting budget for each layer. A common term in derived
-	// summaries must not stop the search before reaching original records.
-	scanCap := perLayerCap
-	if coverage != nil {
-		scanCap = coverage.maxCount
-		if kindFilter == "" {
-			scanCap /= 2
-		}
+	s := tieredScan{engine: e, ws: ws, filter: filter, kindFilter: kindFilter, skipPath: skipPath, skips: skips,
+		folded: e.foldedMeetingFiles(), coverage: coverage, now: e.now(), gen: e.find.begin(), limit: limit,
+		entityCap: max(3, limit/8), mode: mode, buckets: make(map[bucketKey]*searchBucket)}
+	if kindFilter == "" || kindFilter == KindRecording {
+		s.recording = e.Store.recordingSearchView()
 	}
-	var scanned [2]int
-	remaining := func(layer int) int {
-		n := scanCap - scanned[layer]
-		if coverage != nil {
-			return min(n, coverage.maxCount-coverage.total)
-		}
-		return n
+	o := e.rankedFiles(kindFilter, messages)
+	if messages && (kindFilter == "" || kindFilter == KindChat) {
+		s.scanEnts(o.days, true, limit)
 	}
-	bothFull := func() bool {
-		if coverage.full() {
-			return true
-		}
-		if kindFilter != "" && kindFilter != KindProject && kindFilter != KindTopic {
-			return scanned[layerOriginal] >= scanCap
-		}
-		return scanned[layerOriginal] >= scanCap && scanned[layerDerived] >= scanCap
-	}
-	scanFile := func(p string) {
-		rel, err := filepath.Rel(e.Store.Dir, p)
-		inStore := err == nil && !strings.HasPrefix(rel, "..")
-		if !inStore {
-			rel = p
-		}
-		rel = filepath.ToSlash(rel)
-		if inStore && !kbSearchAllowed(rel) {
-			return
-		}
-		if kindFilter != "" && !strings.HasPrefix(rel, kindFilter+"/") {
-			return
-		}
-		if skipPath != nil && skipPath(rel) || inStore && folded(rel) {
-			return
-		}
-		layer := searchLayerOf(rel)
-		if remaining(layer) == 0 {
-			return
-		}
-		t, _, ok := e.searchText(p, gen, recording)
-		if !ok || !fileKeeps(t.lower) {
-			return
-		}
-		if isUntitledDocStubContent(rel, t.raw) {
-			return
-		}
-		var recency time.Time
-		if needRankMeta || proximityMode {
-			recency = hitRecency(rel, p)
-		}
-		if proximityMode {
-			rem := remaining(layer)
-			for _, snippet := range proximitySnippets(t, ws, skips, rem) {
-				coverage.match(rel, t.raw)
-				scanned[layer]++
-				if scanned[layer] > perLayerCap {
-					continue
-				}
-				out = append(out, tieredHit{
-					Hit:        Hit{Path: rel, Line: snippet},
-					Layer:      layer,
-					WordHits:   len(ws),
-					WindowHits: len(ws),
-					Recency:    recency,
-				})
-			}
-			return
-		}
-		if needRankMeta {
-			lines := nonEmptyLines(t, skips)
-			for i, ln := range lines {
-				if remaining(layer) == 0 {
-					return
-				}
-				if !hasAny(ln.folded, ws) {
-					continue
-				}
-				coverage.match(rel, t.raw)
-				scanned[layer]++
-				if scanned[layer] > perLayerCap {
-					continue
-				}
-				out = append(out, tieredHit{
-					Hit:        Hit{Path: rel, Line: clip(ln.trimmed, 300)},
-					Layer:      layer,
-					WordHits:   countWordHits(ln.folded, ws),
-					WindowHits: windowWordHits(lines, i, ws),
-					Recency:    recency,
-				})
-			}
-			return
-		}
-		for _, l := range strings.Split(t.raw, "\n") {
-			if remaining(layer) == 0 {
-				return
-			}
-			if !match(l) || lineSkipped(l, skips) {
-				continue
-			}
-			coverage.match(rel, t.raw)
-			scanned[layer]++
-			if scanned[layer] > perLayerCap {
-				continue
-			}
-			out = append(out, tieredHit{
-				Hit:   Hit{Path: rel, Line: clip(strings.TrimSpace(l), 300)},
-				Layer: layer,
-			})
-		}
-	}
-
-	scanEnts := func(l []*dirEnt) {
-		if len(l) == 0 || bothFull() {
-			return
-		}
-		if filter == nil {
-			for _, d := range l {
-				if bothFull() {
-					return
-				}
-				if !kbSearchAllowed(d.rel) {
-					continue
-				}
-				if kindFilter != "" && !strings.HasPrefix(d.rel, kindFilter+"/") {
-					continue
-				}
-				scanFile(d.path)
-			}
-			return
-		}
-		workers := max(1, min(8, runtime.NumCPU()))
-		var skipMask []bool
-		for n := 64; len(l) > 0 && !bothFull(); n = min(2*n, 8192) {
-			part := l[:min(n, len(l))]
-			l = l[len(part):]
-			skipMask = append(skipMask[:0], make([]bool, len(part))...)
-			each(len(part), workers, func(i int) {
-				d := part[i]
-				if !kbSearchAllowed(d.rel) {
-					skipMask[i] = true
-					return
-				}
-				if kindFilter != "" && !strings.HasPrefix(d.rel, kindFilter+"/") {
-					skipMask[i] = true
-					return
-				}
-				if skipPath != nil && skipPath(d.rel) || folded(d.rel) {
-					skipMask[i] = true
-					return
-				}
-				if remaining(searchLayerOf(d.rel)) == 0 {
-					skipMask[i] = true
-					return
-				}
-				if recordingViewFile(d.rel) {
-					return // recording view bypasses disk stat; never pruned by index
-				}
-				st := statFile(d.path)
-				skipMask[i] = st.ok && filter.skip(d.rel, st)
-			})
-			for i, d := range part {
-				if bothFull() {
-					return
-				}
-				if !skipMask[i] {
-					scanFile(d.path)
-				}
+	var derived []*dirEnt
+	files := o.files
+	if mode == fallbackNone && kindFilter == "" {
+		files = make([]*dirEnt, 0, len(o.files))
+		for _, d := range o.files {
+			if searchLayerOf(d.rel) == layerDerived {
+				derived = append(derived, d)
+			} else {
+				files = append(files, d)
 			}
 		}
 	}
-
-	scanEnts(ordered)
-	if kindFilter == "" && scanned[layerOriginal] < scanCap {
+	s.scanEnts(files, false, limit)
+	// If enough originals from non-curated kinds already match, derived
+	// pages cannot backfill. Keep a full pool when layers share entities.
+	n := 0
+	for k, b := range s.buckets {
+		if k.kind != KindProject && k.kind != KindTopic {
+			n += len(b.hits)
+		}
+	}
+	capacity := limit
+	if n >= limit && s.buckets[bucketKey{KindProject, layerOriginal}] == nil &&
+		s.buckets[bucketKey{KindTopic, layerOriginal}] == nil {
+		capacity = max(1, derivedQuota(limit, 1))
+	}
+	s.scanEnts(derived, false, capacity)
+	if kindFilter == "" {
 		for _, dir := range extraDirs {
 			_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 				if err != nil {
 					return nil
 				}
 				if d.IsDir() && p != dir && strings.HasPrefix(d.Name(), ".") {
-					return filepath.SkipDir // .git and the like, as SearchRankedFiltered does
+					return filepath.SkipDir
 				}
 				if !d.IsDir() && strings.HasSuffix(p, ".md") {
-					if scanned[layerOriginal] >= scanCap {
-						return filepath.SkipAll // extra notes only supply original records
+					rel, err := filepath.Rel(s.engine.Store.Dir, p)
+					if err != nil || strings.HasPrefix(rel, "..") {
+						if skipPath == nil || !skipPath(p) {
+							s.scanFile(p, filepath.ToSlash(p))
+						}
+					} else if s.eligible(filepath.ToSlash(rel)) {
+						s.scanFile(p, filepath.ToSlash(rel))
 					}
-					scanFile(p)
 				}
 				return nil
 			})
 		}
+		s.scanEnts(o.moments, false, limit)
 	}
-	if scanned[layerOriginal] < scanCap && messages && (kindFilter == "" || kindFilter == KindChat) {
-		scanEnts(o.days)
+	var out []tieredHit
+	for _, b := range s.buckets {
+		out = append(out, b.hits...)
 	}
-	if kindFilter == "" && scanned[layerOriginal] < scanCap {
-		scanEnts(o.moments)
-	}
-	return out
+	return selectTiered(out, limit, kindFilter == "")
 }
 
-// derivedQuota is the maximum number of derived-layer hits a limit-sized result may carry. The derived share is
-// the quarter share with a floor of two in the normal range, but it is never allowed to eat more than half the
-// slots (the original-first goal): d = min(max(limit/4, 2), limit/2). Thus limit 1 -> 0 (the single slot is
-// original-first), limit 2-3 -> 1, limit 4-11 -> 2, limit >= 12 -> limit/4. Callers cut the cap to the available
-// count and backfill spare slots across layers.
+func (s *tieredScan) eligible(rel string) bool {
+	return (s.kindFilter == "" || strings.HasPrefix(rel, s.kindFilter+"/")) &&
+		kbSearchAllowed(rel) && (s.skipPath == nil || !s.skipPath(rel)) && !s.folded(rel)
+}
+
+func (s *tieredScan) scanText(rel string, t *findText, ok bool) {
+	if !ok {
+		return
+	}
+	if s.mode == fallbackRelaxedOR {
+		if !hasAny(t.lower, s.ws) {
+			return
+		}
+	} else if !hasAll(t.lower, s.ws) {
+		return
+	}
+	if strings.HasPrefix(rel, KindDoc+"/") && isUntitledDocStubContent(rel, t.raw) {
+		return
+	}
+	kind, entity := searchEntity(rel)
+	at := hitRecency(rel, t.stat, t.raw, s.recording)
+	h := tieredHit{Hit: Hit{Path: rel}, kind: kind, entity: entity, Layer: searchLayerOf(rel), Recency: at}
+	key := bucketKey{kind, h.Layer}
+	b := s.buckets[key]
+	if b == nil {
+		b = &searchBucket{counts: make(map[string]int)}
+		s.buckets[key] = b
+	}
+	if s.mode == fallbackProximity {
+		// Every window in a file has the same rank.
+		n := s.entityCap
+		if s.coverage != nil {
+			n = max(n, s.coverage.maxCount-s.coverage.total)
+		}
+		h.WordHits, h.WindowHits = len(s.ws), len(s.ws)
+		for _, snippet := range proximitySnippets(t, s.ws, s.skips, n) {
+			s.coverage.match(rel, t.raw)
+			h.Line = snippet
+			b.offer(h, s.limit, s.entityCap)
+		}
+		return
+	}
+	if s.mode == fallbackRelaxedOR {
+		lines := nonEmptyLines(t, s.skips)
+		for i, ln := range lines {
+			if !hasAny(ln.folded, s.ws) {
+				continue
+			}
+			s.coverage.match(rel, t.raw)
+			h.Line = ln.trimmed
+			h.WordHits = countWordHits(ln.folded, s.ws)
+			h.WindowHits = windowWordHits(lines, i, s.ws)
+			b.offer(h, s.limit, s.entityCap)
+		}
+		return
+	}
+
+	decay := searchDecay(s.now, at)
+	uniform := !strings.HasSuffix(rel, ".json")
+	matched := 0
+	for l := range strings.SplitSeq(t.raw, "\n") {
+		fl := l
+		if !t.same {
+			fl = fold(l)
+		}
+		if !hasAll(fl, s.ws) || lineSkipped(l, s.skips) {
+			continue
+		}
+		s.coverage.match(rel, t.raw)
+		if !uniform || matched < s.entityCap {
+			h.Line = strings.TrimSpace(l)
+			h.Score = fieldWeight(rel, h.Line, s.ws) * decay
+			b.offer(h, s.limit, s.entityCap)
+		}
+		matched++
+		if uniform && matched >= s.entityCap && (s.coverage == nil || s.coverage.full()) {
+			break // later lines of this file cannot improve the rank
+		}
+	}
+}
+
+func (s *tieredScan) scanFile(p, rel string) {
+	t, _, ok := s.engine.searchText(p, s.gen, s.recording)
+	s.scanText(rel, t, ok)
+}
+
+// A day has a single score known before reading it. Once counting
+// saturates, only days that can improve the chat bucket need opening.
+func (s *tieredScan) dayCanRank(d *dirEnt) bool {
+	if s.mode != fallbackNone || s.coverage != nil && !s.coverage.full() {
+		return true
+	}
+	b := s.buckets[bucketKey{KindChat, layerOriginal}]
+	if b == nil {
+		return true
+	}
+	_, entity := searchEntity(d.rel)
+	if len(b.hits) < s.limit && b.counts[entity] < s.entityCap {
+		return true
+	}
+	at, err := time.Parse(time.DateOnly, strings.TrimSuffix(d.name, ".md"))
+	best := tieredHit{Hit: Hit{Path: d.rel}, entity: entity, Recency: at, Score: searchDecay(s.now, at)}
+	return err != nil || b.replacement(best, s.limit, s.entityCap) >= 0
+}
+
+func (s *tieredScan) scanEnts(l []*dirEnt, days bool, capacity int) {
+	workers := min(8, runtime.GOMAXPROCS(0))
+	strict := s.mode == fallbackNone
+	type candidate struct {
+		d     *dirEnt
+		st    fileTime
+		score float64
+	}
+	if days && s.filter == nil {
+		for _, d := range l {
+			if d.kind == KindChat && s.dayCanRank(d) && (s.skipPath == nil || !s.skipPath(d.rel)) {
+				s.scanFile(d.path, d.rel)
+			}
+		}
+		return
+	}
+	for len(l) > 0 {
+		part := l[:min(1024, len(l))]
+		l = l[len(part):]
+		candidates := make([]candidate, len(part))
+		each(len(part), workers, func(i int) {
+			d := part[i]
+			if days && !s.dayCanRank(d) {
+				return
+			}
+			if !s.eligible(d.rel) {
+				return
+			}
+			var st fileTime
+			uniform := strict && !days && d.kind != KindRecording && strings.HasSuffix(d.name, ".md")
+			if (s.filter != nil || uniform) && !recordingViewFile(d.rel) {
+				st = statFile(d.path)
+				if s.filter != nil && st.ok && s.filter.skip(d.rel, st) {
+					return
+				}
+			}
+			c := candidate{d: d, st: st}
+			if uniform && st.ok {
+				c.score = fieldWeight(d.rel, "", s.ws) * searchDecay(s.now, time.Unix(0, st.mod))
+			}
+			candidates[i] = c
+		})
+		candidates = slices.DeleteFunc(candidates, func(c candidate) bool { return c.d == nil })
+		if strict && !days {
+			slices.SortFunc(candidates, func(a, b candidate) int {
+				if a.score != b.score {
+					return cmp.Compare(b.score, a.score)
+				}
+				if a.st.mod != b.st.mod {
+					return cmp.Compare(b.st.mod, a.st.mod)
+				}
+				return cmp.Compare(a.d.rel, b.d.rel)
+			})
+		}
+		for _, c := range candidates {
+			d := c.d
+			if days && !s.dayCanRank(d) {
+				continue
+			}
+			if c.score > 0 && (s.coverage == nil || s.coverage.full()) {
+				kind, _ := searchEntity(d.rel)
+				layer := searchLayerOf(d.rel)
+				if b := s.buckets[bucketKey{kind, layer}]; b != nil && len(b.hits) >= capacity {
+					best := tieredHit{Hit: Hit{Path: d.rel}, Score: c.score, Layer: layer, Recency: time.Unix(0, c.st.mod)}
+					if compareHits(best, b.hits[capacity-1]) >= 0 {
+						continue
+					}
+				}
+			}
+			if c.st.ok {
+				t, ok := s.engine.find.textAt(d.path, s.gen, fileStat{path: d.path, mod: c.st.mod, size: c.st.size})
+				s.scanText(d.rel, t, ok)
+			} else {
+				s.scanFile(d.path, d.rel)
+			}
+		}
+	}
+}
+
+// derivedQuota sets the mixed page's target share of curated results.
+// Kind reservations take priority. Unused slots backfill across layers.
 func derivedQuota(limit, derivedAvailable int) int {
 	if limit <= 0 || derivedAvailable <= 0 {
 		return 0
 	}
 	return min(max(limit/4, 2), limit/2)
-}
-
-// rankLayerForRelaxed orders one layer's candidates for the relaxed result: matched-word count descending,
-// then recency descending, then nearby-line window coverage descending, then path for a deterministic order.
-// The AND path keeps the collector's scan order.
-func rankLayerForRelaxed(hits []tieredHit) {
-	sort.SliceStable(hits, func(i, j int) bool {
-		a, b := hits[i], hits[j]
-		if a.WordHits != b.WordHits {
-			return a.WordHits > b.WordHits
-		}
-		if !a.Recency.Equal(b.Recency) {
-			return a.Recency.After(b.Recency)
-		}
-		if a.WindowHits != b.WindowHits {
-			return a.WindowHits > b.WindowHits
-		}
-		return a.Path < b.Path
-	})
-}
-
-// selectTiered applies the per-layer quota with cross-layer backfill and then orders the selected hits for
-// display. In relaxed mode each layer is ranked by matched words then recency before the quota cut and the final
-// order is the same key globally; in AND mode each layer keeps its canonical scan rank and the merge puts primary
-// records before derived pages at equal match relevance, so a derived page can never outrank an original record
-// carrying the same query words.
-func selectTiered(cands []tieredHit, limit int, relaxed bool) []tieredHit {
-	var original, derived []tieredHit
-	for _, h := range cands {
-		if h.Layer == layerDerived {
-			derived = append(derived, h)
-		} else {
-			original = append(original, h)
-		}
-	}
-	if relaxed {
-		rankLayerForRelaxed(original)
-		rankLayerForRelaxed(derived)
-	}
-
-	dCap := derivedQuota(limit, len(derived))
-	dSel := derived[:min(dCap, len(derived))]
-	oBudget := limit - len(dSel)
-	oSel := original[:min(oBudget, len(original))]
-
-	selected := make([]tieredHit, 0, limit)
-	selected = append(selected, oSel...)
-	selected = append(selected, dSel...)
-	// The original layer could not fill its budget: backfill the spare slots with more derived hits, beyond the
-	// quarter cap only because no original candidates remain.
-	if len(oSel) < oBudget {
-		need := oBudget - len(oSel)
-		rest := derived[len(dSel):]
-		selected = append(selected, rest[:min(need, len(rest))]...)
-	}
-
-	sort.SliceStable(selected, func(i, j int) bool {
-		a, b := selected[i], selected[j]
-		if relaxed {
-			if a.WordHits != b.WordHits {
-				return a.WordHits > b.WordHits
-			}
-			if !a.Recency.Equal(b.Recency) {
-				return a.Recency.After(b.Recency)
-			}
-			if a.WindowHits != b.WindowHits {
-				return a.WindowHits > b.WindowHits
-			}
-		}
-		// Equal match relevance: primary records precede derived pages (layerOriginal = 0 < layerDerived = 1).
-		if a.Layer != b.Layer {
-			return a.Layer < b.Layer
-		}
-		if relaxed && a.Path != b.Path {
-			return a.Path < b.Path
-		}
-		return false // stable sort keeps the layer's quota rank (scan order for AND, ranked order for OR)
-	})
-	if len(selected) > limit {
-		selected = selected[:limit]
-	}
-	return selected
 }
 
 // searchTiered is the all-kinds query entry: tier-quota interleaving with layer labels, .search/ index pruning,
@@ -496,10 +477,9 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 
 	// Stage 1: strict same-line AND on whitespace-split words (pruned by .search/ index when available).
 	andFilter := e.searchFilter(ws)
-	andHits := e.collectTiered(ws, matcher(query), func(lowered string) bool { return hasAll(lowered, ws) },
-		andFilter, extraDirs, messages, limit, false, false, kindFilter, skipPath, skip, coverage)
+	andHits := e.collectTiered(ws, andFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
 	if len(andHits) > 0 {
-		report.Hits = selectTiered(andHits, limit, false)
+		report.Hits = andHits
 		return report
 	}
 
@@ -509,12 +489,10 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 	var sFilter *searchFilter
 	if len(sTokens) >= 2 && !slices.Equal(sTokens, ws) {
 		sFilter = e.searchFilter(sTokens)
-		segMatch := func(l string) bool { return hasAll(fold(l), sTokens) }
-		segHits := e.collectTiered(sTokens, segMatch, func(lowered string) bool { return hasAll(lowered, sTokens) },
-			sFilter, extraDirs, messages, limit, false, false, kindFilter, skipPath, skip, coverage)
+		segHits := e.collectTiered(sTokens, sFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
 		if len(segHits) > 0 {
 			report.Words = sTokens
-			report.Hits = selectTiered(segHits, limit, false)
+			report.Hits = segHits
 			return report
 		}
 	}
@@ -536,25 +514,21 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 		}
 		// If CJK anchors differ from ws, first try same-line AND on the anchors (e.g. "知识库的检索优化").
 		if !slices.Equal(proxTerms, sTokens) {
-			anchorMatch := func(l string) bool { return hasAll(fold(l), proxTerms) }
-			anchorHits := e.collectTiered(proxTerms, anchorMatch, func(lowered string) bool { return hasAll(lowered, proxTerms) },
-				proxFilter, extraDirs, messages, limit, false, false, kindFilter, skipPath, skip, coverage)
+			anchorHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
 			if len(anchorHits) > 0 {
 				report.Words = proxTerms
 				report.Fallback = true
 				report.FallbackMode = fallbackProximity
-				report.Hits = selectTiered(anchorHits, limit, false)
+				report.Hits = anchorHits
 				return report
 			}
 		}
-		pool := max(limit*4, 80)
-		proxHits := e.collectTiered(proxTerms, nil, func(lowered string) bool { return hasAll(lowered, proxTerms) },
-			proxFilter, extraDirs, messages, pool, false, true, kindFilter, skipPath, skip, coverage)
+		proxHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackProximity, kindFilter, skipPath, skip, coverage)
 		if len(proxHits) > 0 {
 			report.Words = proxTerms
 			report.Fallback = true
 			report.FallbackMode = fallbackProximity
-			report.Hits = selectTiered(proxHits, limit, true)
+			report.Hits = proxHits
 			return report
 		}
 	}
@@ -565,19 +539,16 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 		return report
 	}
 
-	// Relaxed mode ranks by matched-term count, surrounding window coverage and recency, so give each layer a wider
-	// candidate pool than the final cap; the pool stays bounded and pruned by the union .search/ filter.
-	pool := max(limit*6, 120)
+	// The union filter keeps files that can match even a single term.
 	orFilter := e.searchFilterAny(relaxedTerms)
-	orHits := e.collectTiered(relaxedTerms, orLineMatcher(relaxedTerms), func(lowered string) bool { return hasAny(lowered, relaxedTerms) },
-		orFilter, extraDirs, messages, pool, true, false, kindFilter, skipPath, skip, coverage)
+	orHits := e.collectTiered(relaxedTerms, orFilter, extraDirs, messages, limit, fallbackRelaxedOR, kindFilter, skipPath, skip, coverage)
 	if len(orHits) == 0 {
 		return report
 	}
 	report.Words = relaxedTerms
 	report.Fallback = true
 	report.FallbackMode = fallbackRelaxedOR
-	report.Hits = selectTiered(orHits, limit, true)
+	report.Hits = orHits
 	return report
 }
 
@@ -590,19 +561,20 @@ func (e *Engine) SearchTieredText(query string, messages bool, limit int, skipPa
 	return FormatSearchReport(e.searchTiered(query, messages, limit, skipPath, skip...))
 }
 
-// SearchKindText runs SearchKindFiltered first, preserving the historical "path: line" format when exact same-line
-// hits exist; when zero hits are returned on a multi-term or CJK compound query, it relaxes within the requested kind
-// using paragraph proximity AND / CJK bigram OR.
+// SearchKindText preserves the plain path and line format for strict hits.
 func (e *Engine) SearchKindText(query, kind string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) string {
-	hits := e.SearchKindFiltered(query, kind, messages, limit, skipPath, skip...)
-	if len(hits) > 0 {
+	return formatScopedSearch(e.searchTieredScoped(query, kind, messages, limit, skipPath, skip...), kind)
+}
+
+func formatScopedSearch(rep searchReport, kind string) string {
+	if kind != "" && !rep.Fallback {
+		hits := make([]Hit, len(rep.Hits))
+		for i, h := range rep.Hits {
+			hits[i] = h.Hit
+		}
 		return FormatSearchHits(hits)
-	}
-	rep := e.searchTieredScoped(query, kind, messages, limit, skipPath, skip...)
-	if len(rep.Hits) == 0 {
-		return ""
 	}
 	return FormatSearchReport(rep)
 }

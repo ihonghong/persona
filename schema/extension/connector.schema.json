@@ -973,6 +973,7 @@
         "context": {"type": "string", "description": "The thread as text, for triage, drafting and the AI twin."},
         "at": {"type": "string", "format": "date-time"},
         "last": {"type": "string", "description": "Marks the newest move: a different last adds to the open item."},
+        "legacy_last": {"type": "string", "description": "The previous connector program's cursor for this activity. An open item still holding it can take last without counting a move."},
         "url": {"type": "string"},
         "thread_state": {"type": "string", "description": "The observed lifecycle of a GitHub pull request: open, closed or merged."},
         "head_oid": {"$ref": "#/$defs/ConnectorCommitOID", "description": "The pull request's current head when the source already read its details; absent means unknown and must not be inferred from prose."},

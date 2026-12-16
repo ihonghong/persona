@@ -126,28 +126,47 @@ func under(rel, sub string) bool {
 // listDir returns a directory's entries sorted by name, and whether they were read now rather than kept; rel is the
 // directory's path relative to the data dir ("" for itself). Called with walkMu held.
 func (c *findCache) listDir(dir, rel string) ([]dirEnt, bool) {
+	l := c.probeDir(dir, rel)
+	return l.ents, c.keepDir(dir, l)
+}
+
+// probeDir reads the cache without mutating it so sibling directories
+// can be checked concurrently. The walk owner publishes after the batch.
+func (c *findCache) probeDir(dir, rel string) *dirListing {
 	fi, err := os.Stat(dir)
 	if err != nil {
-		return nil, true
+		return &dirListing{}
 	}
 	st := fileStat{path: dir, mod: fi.ModTime().UnixNano(), size: fi.Size()}
 	if l := c.dirs[dir]; l != nil && l.stat == st {
-		l.gen = c.walkGen
-		return l.ents, false
+		return l
 	}
 	des, err := os.ReadDir(dir)
 	ents := make([]dirEnt, len(des))
 	for i, d := range des {
 		ents[i] = newDirEnt(dir, rel, d.Name(), d.IsDir())
 	}
-	delete(c.dirs, dir)
+	l := &dirListing{ents: ents}
 	if err == nil && !settling(st) {
+		l.stat = st
+	}
+	return l
+}
+
+func (c *findCache) keepDir(dir string, l *dirListing) bool {
+	l.gen = c.walkGen
+	if c.dirs[dir] == l {
+		return false
+	}
+	if l.stat.path == "" {
+		delete(c.dirs, dir)
+	} else {
 		if c.dirs == nil {
 			c.dirs = map[string]*dirListing{}
 		}
-		c.dirs[dir] = &dirListing{stat: st, ents: ents, gen: c.walkGen}
+		c.dirs[dir] = l
 	}
-	return ents, true
+	return true
 }
 
 func (c *findCache) begin() uint64 {

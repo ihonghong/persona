@@ -242,6 +242,9 @@ export function PersonaAssistant({ sid, fresh, routed, at, onToggleSidebar }: { 
     }
     // the main conversation is the phone's assistant page: "Assistant | Agents" in its top bar (ChatView's `topCenter`, narrow only)
     const topCenter = id === main ? <ShellSwitch page="assistant" /> : undefined;
+    // Every assistant conversation shares the multi-session cache (main, pinned, direction and recent); only the main
+    // conversation also mirrors its page into localStorage for the first-screen early read.
+    const cache = scope ? { scope, manager, main: id === main } : undefined;
     // keyed by the conversation, not its computer: the cached first view's computer giving way to the hub's answer is the
     // same chat, and a new key would take the typing person's words, pictures and focus with the old page (#11237)
     return (
@@ -255,6 +258,7 @@ export function PersonaAssistant({ sid, fresh, routed, at, onToggleSidebar }: { 
         onToggleSidebar={onToggleSidebar}
         topCenter={topCenter}
         mainCache={id === main && scope ? { scope, manager } : undefined}
+        cache={cache}
         onNewestItemsRequested={mainPage ? startFirstScreenItemsCap : undefined}
         onFirstItemsRead={mainPage ? openFirstScreenGate : undefined}
         refreshError={id === main ? assistantError ?? undefined : undefined}

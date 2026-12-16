@@ -1,9 +1,11 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -101,5 +103,109 @@ func TestConversationPickGuardPostgres(t *testing.T) {
 	}
 	if err := other.PutOriginalConversationPick(ctx, m, id, book, &back); !errors.Is(err, ErrConversationDeleted) {
 		t.Fatalf("late pick after deletion: %v", err)
+	}
+}
+
+func TestConversationPickLockOrder(t *testing.T) {
+	for _, order := range []string{"mode_first", "activation_first", "version_locked"} {
+		t.Run(order, func(t *testing.T) {
+			d, _ := historyDB(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			const machine, session = "root", "chat"
+			must(d.AdoptConversation(ctx, machine, session, "source", "claude", "h1"))
+			must(d.SetConversationPick(ctx, machine, session, 1, ConversationPick{Launcher: "claude"}))
+			revision := int64(1)
+			op := ConversationSwitch{OperationID: "return", SourceSegment: "source", ExpectedEpoch: 1,
+				ExpectedPickRevision: &revision, Request: json.RawMessage(`{}`)}
+			must(d.BeginConversationSwitch(ctx, machine, session, op))
+			must(d.PrepareConversationSegment(ctx, machine, session, op.OperationID, switchTestTarget("target", "next", "h2"), SegmentRoute{}, 8))
+			activate := func() error {
+				return d.ActivateConversationSegment(ctx, machine, session, op.OperationID, 1)
+			}
+			mode := "plan"
+			change := func() error {
+				return d.SetConversationSegmentModes(ctx, machine, session, 1, "source", nil, nil, &mode)
+			}
+
+			hold, err := d.pool.Begin(ctx)
+			must(err)
+			defer hold.Rollback(context.Background())
+			if order == "version_locked" {
+				_, err = hold.Exec(ctx, `SELECT 1 FROM conversation_pick_versions WHERE machine_id=$1 AND session_id=$2 FOR UPDATE`, machine, session)
+				must(err)
+				if err := activate(); !errors.Is(err, ErrConversationRowLocked) || !errors.Is(err, ErrConversationSwitchBusy) || d.PoolStats().LockNotAvailableTotal != 1 {
+					t.Fatalf("held version: %v, want a mapped NOWAIT conflict", err)
+				}
+				must(hold.Rollback(ctx))
+				must(d.SetConversationSegmentModes(ctx, machine, session, 1, "source", nil, nil, nil))
+				if err := d.SetConversationSegmentModes(ctx, machine, session, 2, "source", nil, nil, &mode); !errors.Is(err, ErrConversationEpoch) {
+					t.Fatalf("stale mode: %v", err)
+				}
+				// A busy activation, empty change and stale epoch must all leave the guard intact.
+				must(activate())
+			} else {
+				// Queue both writers on the source row in a known order. If activation
+				// takes the version first, releasing the mode writer forms a deadlock.
+				_, err = hold.Exec(ctx, `SELECT 1 FROM conversation_segments WHERE id='source' FOR UPDATE`)
+				must(err)
+				queue := func(write func() error, want int) <-chan error {
+					t.Helper()
+					done := make(chan error, 1)
+					go func() { done <- write() }()
+					tick := time.NewTicker(5 * time.Millisecond)
+					defer tick.Stop()
+					for {
+						waiting, err := d.LockWaits(ctx, 0)
+						must(err)
+						if len(waiting) == want {
+							return done
+						}
+						select {
+						case err := <-done:
+							t.Fatalf("writer finished before release: %v", err)
+						case <-ctx.Done():
+							t.Fatal(ctx.Err())
+						case <-tick.C:
+						}
+					}
+				}
+				first, second := change, activate
+				if order == "activation_first" {
+					first, second = activate, change
+				}
+				winner, loser := queue(first, 1), queue(second, 2)
+				must(hold.Commit(ctx))
+				if a, b := <-winner, <-loser; a != nil || !errors.Is(b, ErrConversationEpoch) {
+					t.Fatalf("first writer: %v, second writer: %v, want success then stale epoch", a, b)
+				}
+			}
+
+			c, err := d.LogicalConversation(ctx, machine, session)
+			must(err)
+			receipt, err := d.ConversationSwitch(ctx, machine, session, op.OperationID)
+			must(err)
+			pick, err := d.ConversationPickVersion(ctx, machine, session)
+			must(err)
+			if c == nil || len(c.Segments) != 2 || receipt == nil {
+				t.Fatalf("missing conversation or receipt: %+v %+v", c, receipt)
+			}
+			source, target := c.Segments[0], c.Segments[1]
+			if order == "mode_first" {
+				if receipt.Phase != "rejected" || c.Switch != nil || c.Epoch != 1 || source.State != "active" || source.PermissionMode != mode || target.State != "abandoned" ||
+					pick != (PickVersion{Revision: 2, SegmentID: "source", Epoch: 1}) {
+					t.Fatalf("lost mode change: %+v %+v %+v", c, receipt, pick)
+				}
+			} else if receipt.Phase != "active" || c.Epoch != 2 || source.State != "retired" || source.PermissionMode != "" || target.State != "active" ||
+				pick != (PickVersion{Revision: 2, SegmentID: "target", Epoch: 2, Level: proto.SwitchHandoff, OperationID: op.OperationID}) {
+				t.Fatalf("split activation: %+v %+v %+v", c, receipt, pick)
+			}
+		})
 	}
 }

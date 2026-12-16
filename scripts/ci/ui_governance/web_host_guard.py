@@ -435,11 +435,16 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                 # when the component has no local import or actionable children.
                 owner, mount = frames[path] if path in frames and previous is not None and path not in previous else (path, {})
                 surface = catalog.location(owner, mount.get("banner", banner))
-                wire, symbol = (banner_ids or {}).get(item.get("bannerGate"), (None, None))
                 imported = item.get("bannerImport")
-                registered = bool(wire and (item["id"] == "data-ui-placement=" + wire or
-                                            imported and imported[1] == symbol and CHROME in locate(path, imported[0])))
-                identity = wire if registered else local
+                identity, registered = local, False
+                for gate in item["bannerGates"]:
+                    if not banner_ids or gate not in banner_ids:
+                        continue
+                    wire, symbol = banner_ids[gate]
+                    if (item["id"] == "data-ui-placement=" + wire or
+                            imported and imported[1] == symbol and CHROME in locate(path, imported[0])):
+                        identity, registered = wire, True
+                        break
                 condition = item["condition"]
                 if path in frames:
                     condition = " && ".join(filter(None, [frames[path][1]["condition"], condition]))

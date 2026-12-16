@@ -486,6 +486,7 @@ type relayBook struct {
 	laterTrack keptwatch.CarryTrack
 	now        func() time.Time
 	setup      supervisequeue.SetupTracker
+	offline    supervisequeue.OfflineTracker
 }
 
 // ownerTurn is one conversation's owner-turn gate (#6394).

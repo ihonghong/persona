@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -941,5 +942,92 @@ func TestClaimConversationInputSkipsLockWithoutPendingInput(t *testing.T) {
 	row, err := d.ClaimConversationInput(ctx, "root-machine", "root-chat", 2)
 	if err != nil || row == nil || row.ClientMsgID != "queued-1" {
 		t.Fatalf("claim after lock release: row=%+v err=%v", row, err)
+	}
+}
+
+func TestLogicalConversationSQLTimestampExtraction(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+
+	insertItem := func(machine, session, itemID string, seq int, payload []byte) {
+		t.Helper()
+		if _, err := d.pool.Exec(ctx, `INSERT INTO conversation_histories(machine_id,session_id,history,tail_seq) VALUES($1,$2,'h-test',0) ON CONFLICT DO NOTHING`, machine, session); err != nil {
+			t.Fatalf("insert history %s/%s: %v", machine, session, err)
+		}
+		_, err := d.pool.Exec(ctx, `INSERT INTO conversation_items(machine_id,session_id,item_id,seq,position,payload,complete,source_bytes)
+		 VALUES($1,$2,$3,$4,0,$5,true,$6)`, machine, session, itemID, seq, payload, len(payload))
+		if err != nil {
+			t.Fatalf("insert item %s/%s: %v", session, itemID, err)
+		}
+	}
+
+	// 1. Large (~60 KiB) root payload with valid RFC3339Nano timestamp.
+	wantLarge := time.Date(2026, 12, 4, 12, 59, 29, 109_000_000, time.UTC)
+	if err := d.AdoptConversation(ctx, "m-ts", "s-large", "seg-1", "claude", "h-large"); err != nil {
+		t.Fatal(err)
+	}
+	largePayload := []byte(`{"id":"big","ts":"2026-12-04T12:59:29.109Z","text":"` + strings.Repeat("x", 60000) + `"}`)
+	insertItem("m-ts", "s-large", "i-1", 1, largePayload)
+
+	// 2. Invalid/non-object/non-string/NUL-escaped payloads must not fail the SQL query.
+	for _, tc := range []struct {
+		session string
+		payload []byte
+	}{
+		{"s-bad-json", []byte(`not-json`)},
+		{"s-array", []byte(`[1,2,3]`)},
+		{"s-num-ts", []byte(`{"ts":12345}`)},
+		{"s-nul-escape", []byte(`{"ts":"2026-12-04T12:59:29.109Z","text":"has \u0000 nul"}`)},
+		{"s-sentinel", []byte(`{"ts":"0001-01-01T00:00:00Z"}`)},
+	} {
+		if err := d.AdoptConversation(ctx, "m-ts", tc.session, "seg-"+tc.session, "claude", "h-"+tc.session); err != nil {
+			t.Fatal(err)
+		}
+		insertItem("m-ts", tc.session, "i-1", 1, tc.payload)
+	}
+
+	// 3. Segment item timestamp newer than root item timestamp wins.
+	op := prepareLogicalSwitch(t, d)
+	if err := d.ActivateConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, 1); err != nil {
+		t.Fatal(err)
+	}
+	wantSeg := time.Date(2026, 12, 10, 8, 30, 0, 0, time.UTC)
+	insertItem("root-machine", "root-chat", "i-root", 1, []byte(`{"ts":"2026-12-01T00:00:00Z"}`))
+	insertItem("target-machine", "target-chat", "i-seg", 1, []byte(`{"ts":"2026-12-10T08:30:00Z"}`))
+
+	gotLarge, err := d.LogicalConversation(ctx, "m-ts", "s-large")
+	if err != nil || gotLarge == nil {
+		t.Fatalf("LogicalConversation(s-large): %v, %v", gotLarge, err)
+	}
+	if !gotLarge.UpdatedAt.Equal(wantLarge) {
+		t.Fatalf("s-large UpdatedAt = %v, want %v", gotLarge.UpdatedAt, wantLarge)
+	}
+
+	gotSwitched, err := d.LogicalConversation(ctx, "root-machine", "root-chat")
+	if err != nil || gotSwitched == nil {
+		t.Fatalf("LogicalConversation(root-chat): %v, %v", gotSwitched, err)
+	}
+	if !gotSwitched.UpdatedAt.Equal(wantSeg) {
+		t.Fatalf("root-chat UpdatedAt = %v, want segment ts %v", gotSwitched.UpdatedAt, wantSeg)
+	}
+
+	all, err := d.LogicalConversations(ctx)
+	if err != nil {
+		t.Fatalf("LogicalConversations(): %v", err)
+	}
+	bySession := map[string]LogicalConversation{}
+	for _, c := range all {
+		bySession[c.SessionID] = c
+	}
+	if got := bySession["s-large"].UpdatedAt; !got.Equal(wantLarge) {
+		t.Fatalf("bulk s-large UpdatedAt = %v, want %v", got, wantLarge)
+	}
+	if got := bySession["root-chat"].UpdatedAt; !got.Equal(wantSeg) {
+		t.Fatalf("bulk root-chat UpdatedAt = %v, want %v", got, wantSeg)
+	}
+	for _, zeroSession := range []string{"s-bad-json", "s-array", "s-num-ts", "s-nul-escape", "s-sentinel"} {
+		if c, ok := bySession[zeroSession]; !ok || !c.UpdatedAt.IsZero() {
+			t.Fatalf("bulk %s: ok=%v UpdatedAt=%v, want ok=true zero time", zeroSession, ok, c.UpdatedAt)
+		}
 	}
 }

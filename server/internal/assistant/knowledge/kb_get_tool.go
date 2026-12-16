@@ -64,7 +64,7 @@ func RenderKBGetTool(
 		}
 	}
 	var review strings.Builder
-	WriteProjectReview(&review, lang, d.ProjectMode, d.Freshness, d.Sources, false)
+	WriteProjectReview(&review, lang, d.ProjectMode, d.Freshness, d.Sources)
 	render := kbGetRender{
 		e:              e,
 		kind:           kind,

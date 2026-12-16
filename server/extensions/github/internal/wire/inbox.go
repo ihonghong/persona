@@ -29,7 +29,7 @@ type InboxThing struct {
 	Label, Title, Sender, Preview, Context string
 	At                                     time.Time
 	HeadOID                                CommitOID
-	Last, URL                              string
+	Last, LegacyLast, URL                  string
 	ThreadState                            ThreadState
 	ReplyTo                                string
 	CanReply                               bool

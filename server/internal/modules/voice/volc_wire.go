@@ -45,10 +45,12 @@ func VolcProvider(name, key string) (Provider, bool) {
 // volcWire speaks Seeduplex. The key goes as X-Api-Key, never as a Bearer (dialUpstream). The service answers by
 // itself once the user's turn ends (its own turn detection): there is no response.create, so what the model should
 // speak about now ends the turn with input_audio_buffer.commit. A call's reader calls decode alone, so it tracks the
-// current reply: cur is its id and open says response.output_audio.done has not come yet.
+// current reply: cur is its id and open says response.output_audio.done has not come yet. doneOwed counts turns whose
+// output_audio.done came but whose response.done has not yet (#33749 review).
 type volcWire struct {
-	cur  string
-	open bool
+	cur      string
+	open     bool
+	doneOwed int
 }
 
 func (*volcWire) url(base, _ string) (string, error) { return base, nil }
@@ -59,7 +61,7 @@ func (*volcWire) header() http.Header                { return http.Header{} }
 // and the instructions with their backslashes escaped (volcInstructions). A reconnect reuses the wire, so the state of
 // the old session is dropped.
 func (w *volcWire) start(s session) any {
-	w.cur, w.open = "", false
+	w.cur, w.open, w.doneOwed = "", false, 0
 	voice := s.Voice
 	if !strings.HasSuffix(voice, "_bigtts") {
 		voice = volcDefaultVoice
@@ -182,10 +184,16 @@ func (w *volcWire) decode(raw []byte) []event {
 	case "response.output_audio.done":
 		id := firstNonEmpty(response, w.cur)
 		w.open = false
+		w.doneOwed++
 		return []event{{kind: evTurnEnd, id: id}}
 	// Real key, 2026-12-16: response.done has no response id, and comes about 1.5 s after output_audio.done; without
-	// output_audio.done the user interrupted the reply.
+	// output_audio.done the user interrupted the reply. Each turn sends exactly one response.done, in order, so a late
+	// one is matched to the turn whose output_audio.done came before it (doneOwed), not to the reply under way.
 	case "response.done":
+		if w.doneOwed > 0 {
+			w.doneOwed--
+			return nil
+		}
 		if !w.open {
 			return nil
 		}

@@ -284,6 +284,7 @@ go server/internal/assistant/inboxoffer/inboxoffertest core
 go server/internal/assistant/inboxreconcile core
 go server/internal/assistant/inboxtranslate core
 go server/internal/assistant/inboxview core
+go server/internal/assistant/inboxview/inboxviewtest core
 go server/internal/assistant/inboxvisibility core
 go server/internal/assistant/infoaccess core
 go server/internal/assistant/infotag core

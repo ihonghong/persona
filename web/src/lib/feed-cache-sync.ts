@@ -1,11 +1,11 @@
 // Lazy multi-session IndexedDB feed cache orchestration. This module is loaded on demand (lib/feed-cache.ts and
 // lib/useTranscript.ts use dynamic imports), keeping it out of the first screen's bytes.
 import type { FeedCache } from "./feed-cache";
-import { containsCredential, feedCacheScope, memoryPages, validFeed, validItem, withoutImageBodies } from "./feed-cache";
+import { containsCredential, feedCacheScope, memoryPages, validFeed, validItem, withoutImageBodies, writeMemoryPage } from "./feed-cache";
 import { conversationDeleted } from "./conversation-deleted";
-import { hasPrivateRefusal, publicRefusalItem } from "./refusal-public";
+import { hasPrivateRefusal } from "./refusal-public";
 import type { Item, ItemsPage } from "./types";
-import { mergeItems } from "./turns";
+import { mergeItems, withoutFolded } from "./turns";
 
 type IDBModule = typeof import("./feed-cache-idb");
 let idbLoad: Promise<IDBModule | undefined> | undefined;
@@ -15,16 +15,16 @@ export async function clearFeedCacheSync(): Promise<void> {
   await idb?.clearFeedCacheIDB();
 }
 
-/** Remove one scope's IndexedDB pages (the target session when the removed local record named it). */
-export async function discardFeedCacheSync(scope: string, raw: string | null): Promise<void> {
-  let mid = "", sid = "";
+/** Remove one scope's IndexedDB pages (the target session when known, else the whole scope). */
+export async function discardFeedCacheSync(scope: string, raw: string | null, mid?: string, sid?: string): Promise<void> {
+  let machine = mid ?? "", session = sid ?? "";
   try {
     const page = raw ? JSON.parse(raw) as FeedCache : null;
-    if (page?.machineID && page?.sessionID) { mid = page.machineID; sid = page.sessionID; }
+    if (page?.machineID && page?.sessionID) { machine = page.machineID; session = page.sessionID; }
   } catch { /* malformed record: remove the whole scope */ }
   const idbScope = currentIDBScope(scope);
   const idb = await loadIDB();
-  if (mid && sid) await idb?.deleteFeedCachePage(idbScope, mid, sid);
+  if (machine && session) await idb?.deleteFeedCachePage(idbScope, machine, session);
   else await idb?.deleteFeedCacheScope(idbScope);
 }
 
@@ -81,30 +81,7 @@ function numbersOK(page: FeedCache): boolean {
   return [page.clearFloorSeq, page.coveredSeq, page.rev, page.updatedAt].every((v) => v === undefined || (typeof v === "number" && Number.isFinite(v)));
 }
 
-function cleanFeedPageForIDB(value: FeedCache): FeedCache | null {
-  if (conversationDeleted(value.machineID, value.sessionID)) return null;
-  const items = value.items.map(publicRefusalItem);
-  let cleaned: Item[];
-  try {
-    cleaned = JSON.parse(JSON.stringify(items, withoutImageBodies)) as Item[];
-  } catch {
-    return null;
-  }
-  const page: FeedCache = {
-    machineID: value.machineID, sessionID: value.sessionID, manager: value.manager,
-    items: cleaned, hasMore: value.hasMore, history: value.history,
-    ...(value.clearFloorSeq !== undefined ? { clearFloorSeq: value.clearFloorSeq } : {}),
-    ...(value.coveredSeq !== undefined ? { coveredSeq: value.coveredSeq } : {}),
-    ...(value.rev !== undefined ? { rev: value.rev } : {}),
-    ...(value.updatedAt !== undefined ? { updatedAt: value.updatedAt } : {}),
-  };
-  if (!validPage(page, 2000) || !numbersOK(page)) return null;
-  if (JSON.stringify(page, withoutImageBodies) !== JSON.stringify(page)) return null;
-  if (containsCredential(JSON.stringify(page)) || page.items.some(hasPrivateRefusal)) return null;
-  return page;
-}
-
-function validateHydratedFeedPage(page: FeedCache): FeedCache | null {
+function validateFeedPage(page: FeedCache): FeedCache | null {
   if (!validPage(page, 2000) || !numbersOK(page) || conversationDeleted(page.machineID, page.sessionID)) return null;
   let raw: string;
   try { raw = JSON.stringify(page); } catch { return null; }
@@ -122,14 +99,19 @@ export async function writeCachedFeedPage(
   if (coveredSeq !== undefined) source.coveredSeq = coveredSeq;
   if (rev !== undefined) source.rev = rev;
   if (updatedAt !== undefined) source.updatedAt = updatedAt;
-  const page = cleanFeedPageForIDB(source);
-  if (!page) return false;
   const idbScope = currentIDBScope(scope);
-  rememberMemoryPage(scope, page);
   const idb = await loadIDB();
-  if (!idb || scope !== feedCacheScope() || conversationDeleted(page.machineID, page.sessionID)) return false;
+  if (!idb) {
+    writeMemoryPage(scope, source);
+    return false;
+  }
+  if (scope !== feedCacheScope() || conversationDeleted(source.machineID, source.sessionID)) return false;
+  const prepared = idb.prepareFeedCachePage(idbScope, source);
+  const page = prepared && validateFeedPage(prepared);
+  if (!page || scope !== feedCacheScope() || conversationDeleted(page.machineID, page.sessionID)) return false;
+  rememberMemoryPage(scope, page);
   try {
-    return await idb.writeFeedCachePage(idbScope, page, () => scope === feedCacheScope() && !conversationDeleted(page.machineID, page.sessionID));
+    return await idb.writePreparedFeedCachePage(idbScope, page, () => scope === feedCacheScope() && !conversationDeleted(page.machineID, page.sessionID));
   } catch {
     return false;
   }
@@ -144,7 +126,7 @@ export async function hydrateCachedFeedPage(scope: string | null, mid: string, s
   try {
     const page = await idb.readFeedCachePage(idbScope, mid, sid, () => scope === feedCacheScope() && !conversationDeleted(mid, sid));
     if (!page || scope !== feedCacheScope() || conversationDeleted(mid, sid)) return null;
-    const valid = validateHydratedFeedPage(page);
+    const valid = validateFeedPage(page);
     if (!valid || (manager !== undefined && (valid.manager ?? "") !== manager)) {
       if (!valid) void idb.deleteFeedCachePage(idbScope, mid, sid).catch(() => {});
       return null;
@@ -163,7 +145,7 @@ function reconcileCachedResponse(
   const got = page.items ?? [];
   if ((page.history && page.history !== cached.history) || (page.clear_floor_seq !== undefined && page.clear_floor_seq !== clearFloor)
     || (got.length > 0 && got[0].seq > cached.covered + 1)) return 0;
-  page.items = got.length ? mergeItems(latest, got) : latest;
+  page.items = got.length ? mergeItems(withoutFolded(latest, got), got) : latest;
   page.history = page.history || cached.history;
   page.has_more = latestMore;
   page.to_seq = Math.max(cached.covered, page.to_seq ?? 0);
@@ -173,7 +155,7 @@ function reconcileCachedResponse(
 /** Run one feed-cache operation requested by the tiny first-screen hooks. */
 export async function runFeedCacheSync(op: number, ...args: unknown[]): Promise<FeedCache | null | boolean | void | ItemsPage | 0> {
   if (op === 0) await clearFeedCacheSync();
-  else if (op === 1) await discardFeedCacheSync(args[0] as string, args[1] as string | null);
+  else if (op === 1) await discardFeedCacheSync(args[0] as string, args[1] as string | null, args[2] as string | undefined, args[3] as string | undefined);
   else if (op === 2) await deleteCachedPage(args[0] as string, args[1] as string, args[2] as string);
   else if (op === 3) await deleteCachedConversation(args[0] as string, args[1] as string);
   else if (op === 4) return writeCachedFeedPage(args[0] as string | null, args[1] as FeedCache, args[2] as number | undefined, args[3] as number | undefined, args[4] as number | undefined);

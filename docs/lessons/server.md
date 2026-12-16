@@ -1945,6 +1945,10 @@ back) and only keeps the entry. Tell them apart by git's `CONFLICT` lines plus `
 
 ## Knowledge base (docs/assistant/knowledge.md)
 
+- A saturated match counter says nothing about the rank of unread files (#33752). Check a late title and a
+  missing-body document after the count fills, both with and without the index. Budget navigation rows in encoded
+  bytes including line endings, reserving structured status before clipping free text.
+
 - An ascending GitHub search cursor cannot use `updated_at` alone when a page ends inside one second (#4461). Keep the
   completed thread identities at that boundary, resume an unfinished thread across restarts, and rescan a tied boundary
   instead of trusting a page number across reordered results. Checkpoint matching-generation scans across quota windows,

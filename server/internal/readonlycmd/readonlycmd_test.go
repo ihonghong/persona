@@ -1228,3 +1228,60 @@ func TestReadonlyCmdDockerAndGitFlagsFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyCmdGitSubmoduleRemoteCountObjectsBranchTagFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git branch -q`,
+		`git branch --quiet -a`,
+		`git branch --quiet --list 'feat/*'`,
+		`git tag --omit-empty -l 'v*'`,
+		`git remote show -n origin`,
+		`git remote show -n -- origin`,
+		`git count-objects`,
+		`git count-objects -v`,
+		`git count-objects -vH`,
+		`git count-objects --verbose --human-readable`,
+		`git submodule status`,
+		`git submodule --quiet status --cached --recursive`,
+		`git submodule status -- sub/mod`,
+		`git submodule summary`,
+		`git submodule summary --cached`,
+		`git submodule summary --files -n 5`,
+		`git submodule summary --summary-limit=10 HEAD`,
+		`git submodule summary --summary-limit 10 -- sub/mod`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git branch -q new-branch`,
+		`git tag -q`,
+		`git remote show origin`,
+		`git remote show -n`,
+		`git remote show -n origin extra`,
+		`git remote show -n ../.env`,
+		`git count-objects extra`,
+		`git count-objects --unknown`,
+		`git submodule`,
+		`git submodule update --init`,
+		`git submodule foreach 'echo hi'`,
+		`git submodule status --unknown`,
+		`git submodule status ../.env`,
+		`git submodule summary -n bad`,
+		`git submodule summary --summary-limit=bad`,
+		`git submodule summary --summary-limit`,
+		`git submodule summary -- ../.env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}

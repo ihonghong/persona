@@ -411,9 +411,15 @@ func projectReview(field string, p *Project, rec projectFieldRecord, timeline pr
 
 func (e *Engine) projectEntry(p *Project, catalog func() map[string]kbwire.ProjectSource) Entry {
 	freshness, _ := e.projectFreshness(p, e.Store.Summary(KindProject, p.Slug))
+	var sources []kbwire.ProjectSource
+	if catalog != nil {
+		sources = e.projectSources(p, catalog)
+	} else if freshness != nil {
+		freshness = &kbwire.ProjectFreshness{NeedsReview: freshness.NeedsReview}
+	}
 	return Entry{Kind: KindProject, ID: p.Slug, Name: p.Name, OneLine: p.OneLine, Importance: p.Importance,
 		Relevance: p.Relevance, Tags: p.Tags, Updated: p.Updated, Extra: p.Kind + " · " + p.Status,
-		ProjectMode: p.Mode, Sources: e.projectSources(p, catalog),
+		ProjectMode: p.Mode, Sources: sources,
 		Freshness: freshness}
 }
 

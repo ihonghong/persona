@@ -214,15 +214,37 @@ function preferenceSave(toggle, handler) {
   return rest.every(statement => updates.has(compact(statement).replace(/;$/, "")));
 }
 
-function visibility(node) {
+// Only positive conjunctions can be tightened one term at a time. Keep alternatives and negations intact.
+function* conjuncts(expr) {
+  expr = unwrap(expr);
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    yield* conjuncts(expr.left);
+    yield* conjuncts(expr.right);
+  } else yield expr;
+}
+
+function visibility(node, bannerGates) {
   const conditions = [];
+  function positive(expr, suffix = "") {
+    for (const term of bannerGates ? conjuncts(expr) : [expr]) {
+      conditions.push(compact(term) + suffix);
+      if (bannerGates && ts.isPropertyAccessExpression(term) && ref(term.expression) === "chromePlacements")
+        bannerGates.push(term.name.text);
+    }
+  }
   for (let parent = node.parent; parent && !functionNode(parent); node = parent, parent = parent.parent) {
-    if (branch(parent) && node === parent.right)
-      conditions.push(compact(parent.left) + parent.operatorToken.getText());
-    if (ts.isConditionalExpression(parent) && node !== parent.condition)
-      conditions.push((node === parent.whenFalse ? "!" : "") + compact(parent.condition));
-    if (ts.isIfStatement(parent))
-      conditions.push((node === parent.elseStatement ? "!" : "") + compact(parent.expression));
+    if (branch(parent) && node === parent.right) {
+      if (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) positive(parent.left, "&&");
+      else conditions.push(compact(parent.left) + parent.operatorToken.getText());
+    }
+    if (ts.isConditionalExpression(parent) && node !== parent.condition) {
+      if (node === parent.whenFalse) conditions.push("!" + compact(parent.condition));
+      else positive(parent.condition);
+    }
+    if (ts.isIfStatement(parent)) {
+      if (node === parent.elseStatement) conditions.push("!" + compact(parent.expression));
+      else positive(parent.expression);
+    }
     if (ts.isBlock(parent)) {
       for (const statement of parent.statements) {
         if (statement === node) break;
@@ -272,38 +294,23 @@ function bannerOwner(node, banners) {
   }
 }
 
-// A projection must be required, even when a banner also has local visibility conditions.
-function bannerGate(node) {
-  function required(expr) {
-    expr = unwrap(expr);
-    if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
-      return required(expr.left) || required(expr.right);
-    if (ts.isPropertyAccessExpression(expr) && ref(expr.expression) === "chromePlacements") return expr.name.text;
-  }
-  for (let p = node.parent; p && !functionNode(p); node = p, p = p.parent) {
-    if (ts.isBinaryExpression(p) && node === p.right && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      const gate = required(p.left);
-      if (gate) return gate;
-    }
-  }
-}
-
 function discover(source, imports, line, offers, rows, banners) {
   const entries = [], filters = [];
   const claimedPlacements = new Set();
   const lists = /(?:actions?|tools?|buttons?|filters?|options?|tabs?|shortcuts?|menus?|menuItems|commands?|categories|badges?|features?|toolbar|overflow)$/i;
   const component = /(?:Button|Toggle|Switch|Shortcut|MenuItem|Action|Link|Badge|FilterChip|Launcher)$/;
-  function add(node, kind, fields = {}, value = "", local = "", supplier = "") {
+  function add(node, kind, fields = {}, value = "", local = "", supplier = "", banner) {
     const id = key(fields, ["data-ui-placement", "placementId", "id", "key", "value", "command", "role"]);
     const owner = ts.findAncestor(node, p => ts.isFunctionDeclaration(p) || ts.isVariableDeclaration(p));
     const slot = ts.findAncestor(node, p => jsx(p) && /^(?:Menu|Toolbar|header|footer|nav)$/.test(ref(opening(p).tagName)));
     const position = key(fields, ["slot", "placement", "region", "position", "surface"]) ||
       (slot ? ref(opening(slot).tagName) : "");
     const guard = ["visible", "hidden", "when", "show"].find(name => fields[name]);
-    const condition = [visibility(node), guard && guard + "=" + compact(fields[guard])].filter(Boolean).join(" && ");
+    const bannerGates = banner ? [] : undefined;
+    const condition = [visibility(node, bannerGates), guard && guard + "=" + compact(fields[guard])].filter(Boolean).join(" && ");
     const mark = rows && jsx(node) && (kind === "mount" || kind.endsWith("Badge"))
       ? rowMark(node, rows, condition, claimedPlacements) : undefined;
-    entries.push({ kind, id: id || value, owner: supplier || ref(owner?.name), position, condition, mark,
+    entries.push({ kind, id: id || value, owner: supplier || ref(owner?.name), position, condition, mark, banner, bannerGates,
       target: operation(fields), local, line: line(node) });
     if (kind === "button" && fields["data-ui-placement"]) entries.at(-1).preview = previewChoice(node, fields);
   }
@@ -354,15 +361,9 @@ function discover(source, imports, line, offers, rows, banners) {
               !branch(child.expression) && !jsx(child.expression))) &&
         bannerOwner(node, banners);
       if (control || banner || /^[A-Z]/.test(local) || rows && (name === "img" || name === "svg"))
-        add(node, control ? name : "mount", fields, "", local);
-      if (banner) {
-        const entry = entries.at(-1), id = fields["data-ui-placement"];
-        entry.banner = banner;
-        if (id) {
-          entry.bannerGate = bannerGate(node);
-          if (ts.isIdentifier(id)) entry.bannerImport = imports[id.text];
-        }
-      }
+        add(node, control ? name : "mount", fields, "", local, "", banner);
+      const placement = fields["data-ui-placement"];
+      if (banner && placement && ts.isIdentifier(placement)) entries.at(-1).bannerImport = imports[placement.text];
       for (const prop of ["items", "actions", "more", "toolbar", "overflow"]) {
         const feed = fields[prop];
         if (feed && ref(feed)) add(node, "feed " + prop, {}, ref(feed));

@@ -173,7 +173,8 @@ func (c *connector) collect(_ context.Context, _ wire.ConnectorParams) (wire.Con
 	write := c.canWrite(account)
 	for _, t := range c.inbox.Collect() {
 		item := wire.ConnectorInboxThing{Thread: t.Thread, Kind: string(t.Kind), Label: t.Label, Title: t.Title, Sender: t.Sender,
-			Preview: t.Preview, Context: t.Context, At: t.At, Last: t.Last, URL: t.URL, ThreadState: string(t.ThreadState), HeadOid: wire.ConnectorCommitOID(t.HeadOID),
+			Preview: t.Preview, Context: t.Context, At: t.At, Last: t.Last, LegacyLast: t.LegacyLast,
+			URL: t.URL, ThreadState: string(t.ThreadState), HeadOid: wire.ConnectorCommitOID(t.HeadOID),
 			ReplyTo: t.ReplyTo, CanReply: write && t.CanReply, Avatar: t.Avatar, Rules: c.triageRules, Tier: t.Tier, Why: t.Why, Done: t.Done, Read: t.Read}
 		for _, tag := range t.Tags {
 			item.Tags = append(item.Tags, wire.ConnectorTag(tag))

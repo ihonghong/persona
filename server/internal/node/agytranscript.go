@@ -180,11 +180,7 @@ func (s agyStep) renderedHash() [32]byte {
 	write(s.ClientMsgID)
 	write(s.Thinking)
 	write(s.Error)
-	if s.Status == "ERROR" {
-		write("ERROR")
-	} else {
-		write("")
-	}
+	write(agypromptnotice.RenderedStatus(s.Status))
 	if len(s.TruncatedFields) == 0 {
 		writeLen(0)
 	} else {
@@ -588,7 +584,7 @@ func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) 
 					Role: "system", Kind: proto.KindNotice, Wake: true, Text: transcript.BackgroundTaskUpdate})
 			}
 			delivered, notified = "", false
-			if step.Type == "PLANNER_RESPONSE" && step.Status == "DONE" && strings.TrimSpace(step.Content) != "" && len(step.ToolCalls) == 0 {
+			if step.Type == "PLANNER_RESPONSE" && step.Status == "DONE" && step.Error == "" && strings.TrimSpace(step.Content) != "" && len(step.ToolCalls) == 0 {
 				delivered = step.key
 				if len(receipts) > 0 {
 					priorWakeKey = step.wakeKey()

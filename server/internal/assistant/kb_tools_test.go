@@ -331,8 +331,8 @@ func TestKBProjectFreshnessTools(t *testing.T) {
 		t.Fatalf("refresh = %d", n)
 	}
 	callTool("kb_update", `{"kind":"projects","id":"garden","summary":"Owner summary","log":"Newer evidence"}`)
-	for _, name := range []string{"kb_list", "kb_get"} {
-		out := callTool(name, `{"kind":"projects","id":"garden"}`)
+	for name, args := range map[string]string{"kb_list": `{"kind":"projects","include_provenance":true}`, "kb_get": `{"kind":"projects","id":"garden"}`} {
+		out := callTool(name, args)
 		for _, want := range []string{`"needs_review":true`, `"review_reason":"summary_edited"`, `"timeline_through":`, `"review_by":"persona"`, `"uncovered_evidence_count":1`} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s is missing %s: %s", name, want, out)

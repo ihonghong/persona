@@ -891,9 +891,7 @@ func TestSessionStartVersionMatrix(t *testing.T) {
 			})
 			if manager == "new" {
 				connectAssistant(t, h)
-				if !h.managerCan(assistantwire.AssistantID, assistantwire.CapabilityAgentStartPlan) {
-					t.Fatal("missing plan capability")
-				}
+				requireThat(t, h.managerCan(assistantwire.AssistantID, assistantwire.CapabilityAgentStartPlan), "missing plan capability")
 			} else {
 				poolTestManager(t, h, assistantwire.AssistantID, func(_ context.Context, method string, raw json.RawMessage) (any, error) {
 					var p assistantwire.AgentStartParams
@@ -910,15 +908,17 @@ func TestSessionStartVersionMatrix(t *testing.T) {
 					Params assistantwire.AgentStartSelection
 				}
 				in := assistantwire.AgentStartParams{MachineID: "machine", Params: map[string]any{"prompt": "original"}}
-				if err := h.asstOf(assistantwire.AssistantID).call(t.Context(), assistantwire.MethodAgentStartParams, in, &out); err != nil || out.Params.Launcher != "claude" || out.Params.Model != "chosen" {
-					t.Fatalf("legacy reply: %+v, %v", out, err)
-				}
+				err := h.asstOf(assistantwire.AssistantID).call(t.Context(), assistantwire.MethodAgentStartParams, in, &out)
+				requireThat(t, err == nil && out.Params.Launcher == "claude" && out.Params.Model == "chosen", "legacy reply: %+v, %v", out, err)
 			})
 			t.Run("new hub", func(t *testing.T) {
-				w := httptest.NewRecorder()
-				h.startSession(w, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", strings.NewReader(`{"machine_id":"machine","prompt":"original","tab_name":"existing"}`)))
-				if w.Code != http.StatusOK || starts.Load() != 1 {
-					t.Fatalf("HTTP %d %s, starts=%d", w.Code, w.Body, starts.Load())
+				for _, tc := range []struct{ capability, mode string }{
+					{"", ""}, {"default", ""}, {"acceptEdits", ""}, {"auto", ""}, {"bypassPermissions", ""}, {"dontask", ""}, {"readonly", ""}, {"readonly", proto.ModeBypass},
+				} {
+					body := fmt.Sprintf(`{"machine_id":"machine","prompt":"original","tab_name":"existing","capability":%q,"permission_mode":%q}`, tc.capability, tc.mode)
+					w := modelsRequest(h, http.MethodPost, "/api/v1/sessions", body)
+					checkThat(t, w.Code == http.StatusOK, "%+v: HTTP %d %s", tc, w.Code, w.Body)
+					checkEqual(t, starts.Swap(0), 1, "node starts")
 				}
 			})
 		})

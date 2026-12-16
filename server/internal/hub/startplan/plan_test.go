@@ -71,13 +71,56 @@ func TestAgentStartPlanRejectsOverrides(t *testing.T) {
 	}
 }
 
-func TestAgentStartPlanKeepsReadonly(t *testing.T) {
-	var dst assistantwire.AgentStartParams
-	if err := json.Unmarshal([]byte(`{"machine_id":"box","params":{},"plan":{"capability":"readonly"}}`), &dst); err != nil {
-		t.Fatal(err)
+func TestAgentStartPlanPermissionAliases(t *testing.T) {
+	for _, capability := range []string{"default", "acceptEdits", "auto", "bypassPermissions", "dontask", "  AcCePtEdItS  ", "unknown"} {
+		t.Run(capability, func(t *testing.T) {
+			in := assistantwire.AgentStartIntent{Capability: capability}
+			full := capability == "bypassPermissions" || capability == "dontask"
+			for _, tc := range []struct {
+				mode, then string
+				want       bool
+			}{
+				{"acceptEdits", "", capability != "unknown"},
+				{proto.ModeBypass, "", full},
+				{proto.ModePlan, proto.ModeBypass, full},
+			} {
+				plan := assistantwire.AgentStartPlan{AgentStartSelection: assistantwire.AgentStartSelection{PermissionMode: tc.mode}, PlanThen: tc.then}
+				if allowedPermission(in, plan) != tc.want {
+					t.Errorf("mode %q, plan_then %q: want allowed=%t", tc.mode, tc.then, tc.want)
+				}
+			}
+		})
 	}
-	plan := assistantwire.AgentStartPlan{MachineID: "box", EnforceReadonly: true, AgentStartSelection: assistantwire.AgentStartSelection{Launcher: "cli", PermissionMode: proto.ModePlan}}
-	if err := Apply(dst, plan); err != nil || dst.Params["enforce_readonly"] != true {
-		t.Fatalf("readonly: %v %v", dst.Params, err)
+}
+
+func TestAgentStartPlanKeepsReadonly(t *testing.T) {
+	for _, tc := range []struct {
+		name, requested, mode, then string
+		hook, want                  bool
+	}{
+		{"default plan", "", proto.ModePlan, "", true, true},
+		{"explicit bypass", proto.ModeBypass, proto.ModeBypass, "", true, true},
+		{"missing hook", proto.ModeBypass, proto.ModeBypass, "", false, false},
+		{"unsolicited bypass", "", proto.ModeBypass, "", true, false},
+		{"changed mode", proto.ModePlan, proto.ModeBypass, "", true, false},
+		{"bypass with continuation", proto.ModeBypass, proto.ModeBypass, "default", true, false},
+		{"elevated continuation", "", proto.ModePlan, proto.ModeBypass, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dst assistantwire.AgentStartParams
+			if err := json.Unmarshal([]byte(`{"machine_id":"box","params":{},"plan":{"capability":"readonly"}}`), &dst); err != nil {
+				t.Fatal(err)
+			}
+			dst.Plan.PermissionMode = tc.requested
+			plan := assistantwire.AgentStartPlan{MachineID: "box", EnforceReadonly: tc.hook, PlanThen: tc.then,
+				AgentStartSelection: assistantwire.AgentStartSelection{Launcher: "claude", PermissionMode: tc.mode}}
+			err := Apply(dst, plan)
+			if (err == nil) != tc.want {
+				t.Fatalf("want allowed=%t, got %v", tc.want, err)
+			}
+			if tc.want && (dst.Params["enforce_readonly"] != true || dst.Params["permission_mode"] != tc.mode) {
+				t.Fatalf("readonly projection: %v", dst.Params)
+			}
+		})
 	}
 }

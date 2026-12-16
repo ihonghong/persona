@@ -47,3 +47,21 @@ func TestLogicalActivityTrackerPrefersItemTimestampsAndIgnoresSentinels(t *testi
 		t.Fatalf("sentinel-only best() = %v, want zero time", got)
 	}
 }
+
+func TestLogicalActivityTrackerNoteTimestamp(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	want := time.Date(2026, 12, 4, 12, 59, 29, 109_000_000, time.UTC)
+
+	var tracker logicalActivityTracker
+	tracker.noteTimestamp(nil)
+	tracker.noteTimestamp(strPtr(""))
+	tracker.noteTimestamp(strPtr("not-a-timestamp"))
+	tracker.noteTimestamp(strPtr("0001-01-01T00:00:00Z"))
+	tracker.noteTimestamp(strPtr("1970-01-01T00:00:00Z"))
+	tracker.noteTimestamp(strPtr(" 2026-12-04T12:59:29.109Z "))
+	tracker.noteTimestamp(strPtr("2026-12-03T23:15:36Z"))
+
+	if got := tracker.best(); !got.Equal(want) {
+		t.Fatalf("best() = %v, want %v", got, want)
+	}
+}

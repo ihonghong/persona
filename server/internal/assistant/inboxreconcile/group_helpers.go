@@ -308,3 +308,12 @@ func ValidateFallbackGroup[A any, N any, P any](
 	}
 	return out, nil
 }
+
+// GroupNewMax is the suggested number of new events in one grouping answer.
+const GroupNewMax = 3
+
+// GroupOutputBudget sizes every grouping response from the batch's messages and candidate events, within the model's
+// usual 1024-token floor and a 4096-token ceiling.
+func GroupOutputBudget(fresh, candidates int) int {
+	return max(1024, min(4096, 256+48*fresh+160*min(fresh, candidates+GroupNewMax)))
+}

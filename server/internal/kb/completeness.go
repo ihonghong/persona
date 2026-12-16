@@ -82,7 +82,7 @@ type searchCoverage struct {
 	total    int
 	maxCount int
 	ids      []string
-	seen     map[string]bool
+	lastPath string
 }
 
 const maxBodylessIDs = 50
@@ -93,15 +93,20 @@ func (c *searchCoverage) match(rel, raw string) {
 	if c == nil {
 		return
 	}
-	c.total++
-	if len(c.ids) >= maxBodylessIDs {
+	if !c.full() {
+		c.total++
+	}
+	// Each file contributes one contiguous group of lines. Check its
+	// snapshot once, including when earlier files filled the count.
+	if c.lastPath == rel || len(c.ids) >= maxBodylessIDs {
 		return
 	}
+	c.lastPath = rel
 	kind, id, ok := entryOf(rel)
-	if !ok || (kind != KindDoc && kind != KindMeeting && kind != KindEvent) || c.seen[rel] {
+	if !ok || (kind != KindDoc && kind != KindMeeting && kind != KindEvent) {
 		return
 	}
-	c.seen[rel] = true
+
 	// Use the same snapshot that matched. Reopening by ID could observe a
 	// later version, and would perform a second disk read for every hit.
 	var it Item
@@ -119,13 +124,7 @@ func (c *searchCoverage) match(rel, raw string) {
 }
 
 func (e *Engine) SearchCoverageText(query, kind string, messages bool, limit int, skipPath func(string) bool, skip ...func(string) bool) (string, int, []string, bool) {
-	c := &searchCoverage{maxCount: max(10*limit, 500), ids: []string{}, seen: map[string]bool{}}
-	if kind != "" {
-		hits := e.searchKindCovered(c, query, kind, messages, limit, skipPath, skip...)
-		if len(hits) > 0 {
-			return FormatSearchHits(hits), c.total, c.ids, c.full() || c.total > len(hits)
-		}
-	}
+	c := &searchCoverage{maxCount: max(10*limit, 500), ids: []string{}}
 	report := e.searchTieredCovered(c, query, kind, messages, limit, skipPath, skip...)
-	return FormatSearchReport(report), c.total, c.ids, c.full() || c.total > len(report.Hits)
+	return formatScopedSearch(report, kind), c.total, c.ids, c.full() || c.total > len(report.Hits)
 }

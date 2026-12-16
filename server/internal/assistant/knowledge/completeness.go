@@ -17,10 +17,14 @@ func BodyInfo(x kb.Entry) string {
 		return ""
 	}
 	it := kb.Item{Kind: x.Kind, BodyState: x.BodyState, BodyBytes: x.BodyBytes, BodyFetchedAt: x.BodyFetchedAt, BodySourceUpdatedAt: x.BodySourceUpdatedAt, ModifiedAt: x.ModifiedAt}
-	return bodyInfo(it)
+	return renderBodyInfo(it, true)
 }
 
 func bodyInfo(it kb.Item) string {
+	return renderBodyInfo(it, false)
+}
+
+func renderBodyInfo(it kb.Item, list bool) string {
 	if it.BodyState == "" && it.Content != "" {
 		it.BodyState = "complete"
 	}
@@ -30,6 +34,11 @@ func bodyInfo(it kb.Item) string {
 	if it.BodySourceUpdatedAt.IsZero() {
 		it.BodySourceUpdatedAt = it.ModifiedAt
 	}
+	stale := it.Stale()
+	if list {
+		// Preserve the stale signal and leave the exact timestamps to kb_get.
+		it.BodyFetchedAt, it.BodySourceUpdatedAt = time.Time{}, time.Time{}
+	}
 	raw, _ := json.Marshal(struct {
 		State    string    `json:"body_state"`
 		Bytes    int       `json:"body_bytes"`
@@ -37,7 +46,7 @@ func bodyInfo(it kb.Item) string {
 		Metadata bool      `json:"metadata_only"`
 		Fetched  time.Time `json:"body_fetched_at,omitzero"`
 		Updated  time.Time `json:"body_source_updated_at,omitzero"`
-	}{it.BodyState, it.BodyBytes, it.Stale(), it.MetadataOnly(), it.BodyFetchedAt, it.BodySourceUpdatedAt})
+	}{it.BodyState, it.BodyBytes, stale, it.MetadataOnly(), it.BodyFetchedAt, it.BodySourceUpdatedAt})
 	return string(raw)
 }
 
@@ -154,7 +163,25 @@ func RecordingListInfo(e *kb.Engine, r *kb.Recording, paused string) string {
 			recap = *v
 		}
 	}
-	raw, _ := json.Marshal(recordingCoverage(r, &m, &recap, paused, false))
+	info := recordingCoverage(r, &m, &recap, paused, false)
+	// Keep short coverage objects intact. Replace long gap arrays with
+	// counts before encoding. The intervals remain available in kb_get.
+	if gaps, ok := info["gaps"].([]recordingwire.CoverageGap); ok && len(gaps) > 0 {
+		delete(info, "gaps")
+		info["gap_count"] = len(gaps)
+	}
+	if gaps, ok := info["transcription_gaps"].([][2]float64); ok {
+		delete(info, "transcription_gaps")
+		info["transcription_gap_count"] = len(gaps)
+	}
+	raw, _ := json.Marshal(info)
+	if len(raw) > 200 {
+		delete(info, "minutes_state")
+		if len(paused) > 24 {
+			info["paused"] = "…"
+		}
+		raw, _ = json.Marshal(info)
+	}
 	return string(raw)
 }
 

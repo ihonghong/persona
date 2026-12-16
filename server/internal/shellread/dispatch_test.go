@@ -564,3 +564,145 @@ func TestDockerAndGitMetadataReadOnlyFalsePositives(t *testing.T) {
 		t.Error("GitMetadata([-v extra]) = true, want false")
 	}
 }
+
+func TestStreamFilterAndKubeReadOnlyFalsePositives(t *testing.T) {
+	allowedFilter := [][]string{
+		// sed / awk stdin `--` terminator and GNU awk `--field-separator`
+		{"sed", "-n", "--", "1,5p"},
+		{"sed", "--", "s/foo/bar/g"},
+		{"awk", "--", "{print $1}"},
+		{"awk", "-F:", "--", "{print $1}"},
+		{"awk", "--field-separator=:", "{print $1}"},
+		{"awk", "--field-separator", ":", "{print $1}"},
+		{"awk", "--field-separator=:", "--", "{print $1, $2}"},
+		// grep / rg read-only flags
+		{"grep", "--color", "needle"},
+		{"grep", "--colour", "needle"},
+		{"grep", "--colour=never", "needle"},
+		{"grep", "--colour=auto", "needle"},
+		{"grep", "--line-buffered", "needle"},
+		{"grep", "-b", "needle"},
+		{"grep", "--byte-offset", "needle"},
+		{"grep", "-G", "needle"},
+		{"grep", "--basic-regexp", "needle"},
+		{"rg", "--line-buffered", "needle"},
+		{"rg", "--block-buffered", "needle"},
+		{"rg", "--no-context-separator", "-C", "2", "needle"},
+		{"rg", "--passthru", "needle"},
+		// jq read-only formatting flags, negative indices, and numeric slices
+		{"jq", "-j", ".name"},
+		{"jq", "--join-output", ".name"},
+		{"jq", "-C", ".name"},
+		{"jq", "--color-output", ".name"},
+		{"jq", "-R", "."},
+		{"jq", "--raw-input", "."},
+		{"jq", "--tab", "."},
+		{"jq", "--raw-output0", ".items[]"},
+		{"jq", ".[-1]"},
+		{"jq", ".items[-2].name"},
+		{"jq", ".items[0:5]"},
+		{"jq", ".items[:5]"},
+		{"jq", ".items[2:]"},
+		{"jq", ".items[-3:]"},
+		{"jq", ".items[1:-1]"},
+		{"jq", ".items[-5:-1] | length"},
+	}
+	for _, w := range allowedFilter {
+		if !StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = false, want true", w)
+		}
+	}
+
+	refusedFilter := [][]string{
+		{"sed", "-n", "--", "1,5p", "file.txt"},
+		{"sed", "-e", "s/a/b/", "--", "file.txt"},
+		{"sed", "--"},
+		{"awk", "--", "{print $1}", "file.txt"},
+		{"awk", "--field-separator=", "{print $1}"},
+		{"awk", "--field-separator", "{print $1}"},
+		{"awk", "--field-separator"},
+		{"grep", "--colour=invalid", "needle"},
+		{"grep", "--colour", "never", "needle"},
+		{"rg", "--colour", "never", "needle"},
+		{"rg", "--basic-regexp", "needle"},
+		{"grep", "--passthru", "needle"},
+		{"grep", "--block-buffered", "needle"},
+		{"grep", "--no-context-separator", "needle"},
+		{"jq", "-j", ".name", "file.json"},
+		{"jq", "-R", ".", "file.txt"},
+		{"jq", "-n", "."},
+		{"jq", ".items[:]"},
+		{"jq", ".items[-]"},
+		{"jq", ".items[--1]"},
+		{"jq", ".items[1:2:3]"},
+		{"jq", ".items[1:-]"},
+		{"jq", ".items[-:2]"},
+		{"jq", ".items[::]"},
+	}
+	for _, w := range refusedFilter {
+		if StreamFilter(w) {
+			t.Errorf("StreamFilter(%q) = true, want false", w)
+		}
+	}
+
+	if !AwkReads([]string{"--field-separator=:", "{print $1}", "data.txt"}) {
+		t.Error("AwkReads(--field-separator=: ...) = false, want true")
+	}
+	if !AwkReads([]string{"--field-separator", ":", "{print $1}", "data.txt"}) {
+		t.Error("AwkReads(--field-separator : ...) = false, want true")
+	}
+	if !GitHubQuery([]string{"api", "repos/o/r/pulls", "--jq", ".[-1].number"}) {
+		t.Error("GitHubQuery(api --jq .[-1].number) = false, want true")
+	}
+
+	allowedKube := [][]string{
+		{"kubectl", "logs", "pod-1", "-p"},
+		{"kubectl", "logs", "pod-1", "--previous"},
+		{"kubectl", "logs", "pod-1", "--timestamps", "--tail", "50"},
+		{"kubectl", "logs", "pod-1", "--all-containers", "--prefix"},
+		{"kubectl", "logs", "pod-1", "--since-time=2026-12-16T00:00:00Z"},
+		{"kubectl", "logs", "pod-1", "--since-time", "2026-12-16T00:00:00Z"},
+		{"kubectl", "get", "pods", "--show-labels"},
+		{"kubectl", "get", "pods", "--ignore-not-found"},
+		{"kubectl", "get", "pods", "--field-selector=status.phase=Running"},
+		{"kubectl", "get", "pods", "--field-selector", "spec.nodeName=node1"},
+		{"kubectl", "get", "pods", "--sort-by=.metadata.creationTimestamp"},
+		{"kubectl", "get", "pods", "--sort-by", ".status.startTime"},
+		{"kubectl", "describe", "pod", "pod-1", "--ignore-not-found"},
+		{"kubectl", "top", "pods", "--containers"},
+		{"kubectl", "top", "pods", "--sort-by=cpu"},
+		{"kubectl", "top", "nodes", "--sort-by", "memory"},
+	}
+	for _, w := range allowedKube {
+		if !KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = false, want true", w)
+		}
+	}
+
+	refusedKube := [][]string{
+		{"kubectl", "get", "pods", "-p"},
+		{"kubectl", "get", "pods", "--previous"},
+		{"kubectl", "get", "pods", "--timestamps"},
+		{"kubectl", "get", "pods", "--all-containers"},
+		{"kubectl", "get", "pods", "--prefix"},
+		{"kubectl", "get", "pods", "--containers"},
+		{"kubectl", "logs", "pod-1", "--show-labels"},
+		{"kubectl", "logs", "pod-1", "--since-time=not-a-timestamp"},
+		{"kubectl", "logs", "pod-1", "--since-time=5m"},
+		{"kubectl", "logs", "pod-1", "-f"},
+		{"kubectl", "logs", "pod-1", "--follow"},
+		{"kubectl", "get", "pods", "-w"},
+		{"kubectl", "get", "pods", "--watch"},
+		{"kubectl", "get", "pods", "--sort-by=cpu"},
+		{"kubectl", "get", "pods", "--sort-by=.metadata..name"},
+		{"kubectl", "get", "pods", "--sort-by=.secrets[0]"},
+		{"kubectl", "top", "pods", "--sort-by=.metadata.name"},
+		{"kubectl", "get", "secrets", "--show-labels"},
+		{"kubectl", "get", "pods", "--field-selector=metadata.name=secret-pod"},
+	}
+	for _, w := range refusedKube {
+		if KubeQuery(w) {
+			t.Errorf("KubeQuery(%q) = true, want false", w)
+		}
+	}
+}

@@ -1137,3 +1137,60 @@ func TestCheckCommandGitAndGHVersionHelpFalsePositives(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckCommandGitSubmoduleReflogTagRgSortFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"git --glob-pathspecs status",
+		"git --noglob-pathspecs diff",
+		"git --icase-pathspecs ls-files",
+		"git --bare log -n 5",
+		"git reflog HEAD",
+		"git reflog main -n 5",
+		"git branch -q",
+		"git branch --quiet --list 'feat/*'",
+		"git tag -in5",
+		"git tag -iln10 'v*'",
+		"git tag -lin3 'v*'",
+		"git submodule summary",
+		"git submodule summary --cached",
+		"git submodule summary --files -n 5",
+		"git submodule summary --summary-limit=10 HEAD",
+		"git submodule summary --summary-limit 10 HEAD",
+		"rg --passthru -- --pre=sh README.md",
+		"rg --passthru -e --pre=sh README.md",
+		"sort --ignore-nonprinting README.md",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	for _, cmd := range []string{
+		"git --glob-pathspecs push",
+		"git reflog expire --all",
+		"git reflog delete HEAD@{0}",
+		"git reflog drop HEAD@{0}",
+		"git reflog write HEAD",
+		"git tag -q",
+		"git tag --quiet",
+		"git tag -inabc",
+		"git submodule summary --unknown",
+		"git submodule summary -n bad",
+		"git submodule summary --summary-limit=bad",
+		"git submodule summary --summary-limit",
+		"git submodule update --init",
+		"rg --passthru --pre=sh needle README.md",
+		"sort --ignore-nonprinting -o " + f.repo + "/out.txt README.md",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}

@@ -126,7 +126,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		for _, src := range r.Sources {
 			for _, thing := range src.Things {
 				for _, it := range b.items {
-					if it.open() && it.Source == src.ID && it.Connector != nil && it.Connector.Thread == thing.Thread && it.Last == thing.Last {
+					if it.open() && it.Source == src.ID && it.Connector != nil && it.Connector.Thread == thing.Thread && it.holdsLast(thing.Last) {
 						batch.only[it.ID] = true
 					}
 				}
@@ -145,11 +145,30 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	for _, it := range changed {
 		b.roundWrite(it)
 	}
+	for it := range batch.silent {
+		b.roundWrite(it)
+	}
 	changed = append(changed, b.roundMuted(b.applyMutes(now, batch.only))...)
 	if !r.Replay {
 		// Normal merge maintenance may change rows outside an explicit recovery's selection.
 		changed = b.correlateReleases(changed, now)
 		changed = b.followMerged(append(changed, b.releaseMembers()...), now)
+	}
+	// Settle alias-only writes before unlocking so rollback preserves owner actions during routing.
+	// Rows also in changed can still be updated after routing and settle with the rest of the round.
+	if len(batch.silent) > 0 {
+		changedItems := make(map[*InboxItem]bool, len(changed))
+		for _, it := range changed {
+			changedItems[it] = true
+		}
+		for it := range batch.silent {
+			if changedItems[it] {
+				continue
+			}
+			if w := batch.writes[it.ID]; w != nil && w.it == it && w.applied == nil {
+				b.settle(w)
+			}
+		}
 	}
 	b.mu.Unlock()
 	s.prepareExternalInbox(ctx, changed)
@@ -171,6 +190,14 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	b.applyRuledPolicies(changed)
 	b.settleRound()
 	ws := b.roundSaved(changed)
+	for _, it := range changed {
+		delete(batch.silent, it)
+	}
+	var silent []*InboxItem
+	for it := range batch.silent {
+		silent = append(silent, it)
+	}
+	ws = append(ws, b.roundSaved(silent)...)
 	var replayIDs []string
 	var replayMoves []inboxMove
 	for id := range batch.only {
@@ -181,7 +208,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	}
 	b.batch = nil
 	b.mu.Unlock()
-	failed := s.saveInboxUndo(ctx, changed, s.undoWrites(ws, "what the round changed"))
+	failed := s.saveInboxRows(ctx, changed, silent, nil, s.undoWrites(ws, "what the round changed"))
 	if r.Replay && len(failed) > 0 {
 		return fmt.Errorf("Inbox replay could not save %d item(s); inspect retained items before retrying", len(failed))
 	}

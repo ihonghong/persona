@@ -131,4 +131,27 @@ describe("feed-cache IndexedDB integration", () => {
     await sync.writeCachedFeedPage(scope, page());
     expect(await sync.hydrateCachedFeedPage(scope, "machine-demo", "agent-demo")).not.toBeNull();
   });
+
+  it("persists heavy two-turn pages and their freshness metadata, and keeps the existing page when nothing fits", async () => {
+    const scope = cache.feedCacheScope()!;
+    const turn = (base: number) => [
+      item(base, "user", "Question"),
+      ...Array.from({ length: 99 }, (_, i) => item(base + i + 1, "assistant", `reply-${i}-${"x".repeat(1400)}`)),
+    ];
+    const heavy = page({ items: [...turn(1), ...turn(200)], hasMore: false, rev: 11, updatedAt: 2222, coveredSeq: 299 });
+    expect(await sync.writeCachedFeedPage(scope, heavy)).toBe(true);
+    expect(cache.readMemoryPage(scope, "machine-demo", "agent-demo")).toMatchObject({ rev: 11, updatedAt: 2222, coveredSeq: 299 });
+    vi.resetModules();
+    localStorage.setItem("persona.token", "token-demo");
+    localStorage.setItem("persona.tokenId", "device-demo");
+    const freshSync = await import("./feed-cache-sync");
+    const hydrated = await freshSync.hydrateCachedFeedPage(scope, "machine-demo", "agent-demo");
+    expect(hydrated?.items).toHaveLength(200);
+    expect(hydrated?.rev).toBe(11);
+    expect(hydrated?.updatedAt).toBe(2222);
+
+    const huge = page({ items: [item(1, "user", "x".repeat(cache.FEED_CACHE_MAX_SESSION_BYTES + 1))], rev: 12 });
+    expect(await freshSync.writeCachedFeedPage(scope, huge)).toBe(false);
+    expect((await freshSync.hydrateCachedFeedPage(scope, "machine-demo", "agent-demo"))?.rev).toBe(11);
+  });
 });

@@ -1,13 +1,11 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -29,22 +27,7 @@ const migratedConnectorID = "lark"
 // other than the primary one), "doc:<notice>" or "doc:<account>:<notice>", "moment:<post>"; "" for anything else.
 func migratedThread(it *InboxItem) string {
 	var buf [64]byte
-	return string(appendMigratedThread(buf[:0], it))
-}
-
-func appendMigratedThread(b []byte, it *InboxItem) []byte {
-	var larkAcc, docAcc int
-	var larkFeed, docNotice, momentPost string
-	if it.Lark != nil {
-		larkAcc, larkFeed = it.Lark.AccountID, it.Lark.FeedID
-	}
-	if it.Doc != nil {
-		docAcc, docNotice = it.Doc.AccountID, it.Doc.NoticeID
-	}
-	if it.Moment != nil {
-		momentPost = it.Moment.PostID
-	}
-	return inboxview.AppendMigratedThread(b, it.Lark != nil, larkAcc, larkFeed, it.Doc != nil, docAcc, docNotice, it.ID, it.Moment != nil, momentPost)
+	return string(sourceBlocks(it).AppendThread(buf[:0], it.ID))
 }
 
 // migratedKey is "<source>\x00<migratedThread>", what applyMigrated finds an item's thread by, built as one string: a
@@ -55,7 +38,7 @@ func migratedKey(it *InboxItem) string {
 }
 
 func appendMigratedKey(b []byte, it *InboxItem) []byte {
-	return appendMigratedThread(append(append(b, it.Source...), 0), it)
+	return sourceBlocks(it).AppendKey(b, it.Source, it.ID)
 }
 
 func migratedDocumentIDAccount(it *InboxItem) int {
@@ -100,7 +83,7 @@ func (b *inboxBook) adoptMigratedDocumentAccount(id string, t connector.InboxThi
 		sum := sha1.Sum([]byte(t.Thread + "\n" + it.Last))
 		fallbackID := id + ":" + hex.EncodeToString(sum[:8])
 		if migratedDocumentIDAccount(it) != block.AccountID &&
-			!(it.ID == t.Extra.LegacyID && it.Last == t.Last) && it.ID != fallbackID {
+			!(it.ID == t.Extra.LegacyID && it.holdsLast(t.Last)) && it.ID != fallbackID {
 			continue
 		}
 		b.roundWrite(it)
@@ -253,7 +236,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 		if open != nil {
 			wrote := false
 			switch {
-			case open.Last != t.Last:
+			case !open.holdsLast(t.Last):
 				prev := seenOf(open)
 				b.roundWrite(open)
 				wrote = true
@@ -265,7 +248,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 				}
 				open.Read = false
 				changed = append(changed, open)
-			case blocksDiffer(open, t.Extra):
+			case sourceBlocks(open).Differs(t.Extra):
 				// The same move, read further (a chat's read position) or read again (a document's rows): blocks and a
 				// renamed chat, not a new move.
 				b.roundWrite(open)
@@ -305,7 +288,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 			}
 			continue
 		}
-		if t.Read || now.Sub(t.At) > inboxWindow || done != nil && (done.Last == t.Last || !t.At.After(done.UpdatedAt)) {
+		if t.Read || now.Sub(t.At) > inboxWindow || done != nil && (done.holdsLast(t.Last) || !t.At.After(done.UpdatedAt)) {
 			continue
 		}
 		itemID := t.Extra.LegacyID
@@ -340,7 +323,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 // tiered without the model, and a rule the connector sends again as the tier changes re-tiers it (applyMigrated).
 func fillMigrated(it *InboxItem, t connector.InboxThing) {
 	it.Kind, it.Title, it.Sender, it.Preview, it.Context = t.Kind, t.Title, t.Sender, t.Preview, t.Context
-	it.UpdatedAt, it.Last, it.Rules = t.At, t.Last, t.Rules
+	it.UpdatedAt, it.Last, it.LastAlias, it.Rules = t.At, t.Last, "", t.Rules
 	it.lastText, it.lastTextOf = cleanExternalText(t.LastText, inboxLastTextMax), t.Last
 	it.Avatar, it.Count = t.Extra.Avatar, max(t.Extra.Count, 1)
 	setBlocks(it, t.Extra)
@@ -374,106 +357,15 @@ func whereOf(tags []connector.Tag) string {
 	return ""
 }
 
+func sourceBlocks(it *InboxItem) inboxview.SourceBlocks {
+	return inboxview.NewSourceBlocks(it.Lark, it.Doc, it.Moment)
+}
+
 func setBlocks(it *InboxItem, x *connector.ThingExtra) {
-	it.Lark, it.Doc, it.Moment = thingBlocks(it, x)
+	it.Lark, it.Doc, it.Moment = inboxview.DecodeSourceBlocks(it.Lark, x)
 }
 
-// thingBlocks are the blocks a thing's extra carries, as setBlocks sets them on it: a chat's block keeps the item's
-// start position.
-func thingBlocks(it *InboxItem, x *connector.ThingExtra) (lark *InboxLark, doc *InboxDoc, moment *InboxMoment) {
-	start := ""
-	if it.Lark != nil {
-		start = it.Lark.StartPosition
-	}
-	if len(x.Lark) > 0 && json.Unmarshal(x.Lark, &lark) == nil && lark != nil && start != "" {
-		lark.StartPosition = start
-	}
-	if len(x.Doc) > 0 {
-		_ = json.Unmarshal(x.Doc, &doc)
-	}
-	if len(x.Moment) > 0 {
-		_ = json.Unmarshal(x.Moment, &moment)
-	}
-	return lark, doc, moment
-}
-
-// blocksDiffer: the thing's block says something else than the item's (a chat's start position aside: the item keeps
-// its own), as their JSON tells. A collection asks it of every open item its things name, which mostly say the same
-// again: blocks with the same values (sameBlocks) encode alike, so only the others are encoded to compare.
-func blocksDiffer(it *InboxItem, x *connector.ThingExtra) bool {
-	lark, doc, moment := thingBlocks(it, x)
-	if sameLark(it.Lark, lark) && sameDoc(it.Doc, doc) && sameMoment(it.Moment, moment) {
-		return false
-	}
-	enc := func(lark *InboxLark, doc *InboxDoc, moment *InboxMoment) []byte {
-		b, _ := json.Marshal([]any{lark, doc, moment})
-		return b
-	}
-	return !bytes.Equal(enc(it.Lark, it.Doc, it.Moment), enc(lark, doc, moment))
-}
-
-// sameLark, sameDoc and sameMoment say two blocks hold the same values, so their JSON is the same. They can say
-// false of two whose JSON is the same all the same (a nil list and an empty one, a time on two zones' clocks, invalid
-// UTF-8): blocksDiffer then compares the JSON. A field added to a block's types is compared here too
-// (TestBlocksDifferAsJSON finds one left out).
-func sameLark(a, b *InboxLark) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func sameDoc(a, b *InboxDoc) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.URL == b.URL && a.Link == b.Link && a.Type == b.Type && a.Notice == b.Notice && a.NoticeID == b.NoticeID && a.AccountID == b.AccountID && a.Quote == b.Quote &&
-		a.Error == b.Error && sameTime(a.ReadAt, b.ReadAt) && (a.Reply == nil) == (b.Reply == nil) &&
-		(a.Reply == nil || *a.Reply == *b.Reply) && sameList(a.Rows, b.Rows, sameRow)
-}
-
-func sameRow(a, b *DocRow) bool {
-	return a.Ref == b.Ref && a.Table == b.Table && a.Title == b.Title && sameValues(a.Fields, b.Fields) &&
-		sameList(a.Status, b.Status, func(a, b *DocStatus) bool {
-			return a.Field == b.Field && a.Name == b.Name && a.Value == b.Value && sameValues(a.Options, b.Options)
-		})
-}
-
-func sameMoment(a, b *InboxMoment) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.PostID == b.PostID && a.Notice == b.Notice && a.ReplyTo == b.ReplyTo && a.MyPost == b.MyPost &&
-		a.PostText == b.PostText && a.Anonymous == b.Anonymous && sameValues(a.Notices, b.Notices) &&
-		sameTime(a.ReadAt, b.ReadAt)
-}
-
-// sameTime: the same instant on the same zone offset, which JSON writes alike.
-func sameTime(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	_, ao := a.Zone()
-	_, bo := b.Zone()
-	return a.Equal(*b) && ao == bo
-}
-
-// sameValues and sameList: lists of the same elements, both nil or neither.
-func sameValues[T comparable](a, b []T) bool {
-	return (a == nil) == (b == nil) && slices.Equal(a, b)
-}
-
-func sameList[T any](a, b []T, same func(a, b *T) bool) bool {
-	if len(a) != len(b) || (a == nil) != (b == nil) {
-		return false
-	}
-	for i := range a {
-		if !same(&a[i], &b[i]) {
-			return false
-		}
-	}
-	return true
-}
+func sameTime(a, b *time.Time) bool { return inboxview.SameJSONTime(a, b) }
 
 // replyMigrated sends the reply (and a document's status moves) of a Feishu item through the plugin. The client id
 // is the one the hub would have used itself, so a retry across the move is still dropped by the Lark gateway.

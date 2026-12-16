@@ -248,7 +248,8 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		// noteReceived proves that this member advanced in this collection. The timestamp fallback preserves the direct
 		// followMerged callers' behavior for older/manual updates, but must not suppress a genuinely new, older member event.
 		// A survivor changing in the same round is not member advancement: migrated account adoption also changes both rows.
-		if !advanced && !it.UpdatedAt.After(baseline) {
+		// Metadata can still change on a member whose current move has a cursor alias.
+		if !advanced && (it.LastAlias != "" || !it.UpdatedAt.After(baseline)) {
 			continue
 		}
 		b.roundWrite(sv)

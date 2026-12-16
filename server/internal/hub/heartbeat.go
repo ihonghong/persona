@@ -118,7 +118,42 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 	defer pong.Stop()
 	var pongDeadline <-chan time.Time
 	var pingStarted time.Time
+	var pingCancel context.CancelFunc
+	defer func() {
+		if pingCancel != nil {
+			pingCancel()
+		}
+	}()
 	result := make(chan error, 1)
+	startPing := func() error {
+		if c.hub.rejectDisabledReadOnly(c) {
+			return errReadOnlyDisabled
+		}
+		if pongDeadline != nil {
+			return nil // Only one protocol ping may be outstanding.
+		}
+		pingStarted = time.Now()
+		c.recordSocketTraffic("websocket_ping", "started", 0, 0)
+		pong.Reset(time.Duration(hb.PongTimeout) * time.Second)
+		pongDeadline = pong.C
+		pingCtx, stopPing := context.WithCancel(ctx)
+		pingCancel = stopPing
+		go func() { result <- conn.Ping(pingCtx) }()
+		return nil
+	}
+	finishPing := func(err error) error {
+		if pingCancel != nil {
+			pingCancel()
+			pingCancel = nil
+		}
+		if err != nil {
+			return err
+		}
+		pong.Stop()
+		c.recordSocketTraffic("websocket_pong", "received", 0, time.Since(pingStarted))
+		pongDeadline = nil
+		return nil
+	}
 	c.mu.Lock()
 	negotiations := c.meta.updates
 	c.mu.Unlock()
@@ -136,6 +171,31 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 	}
 	var pending [][]byte
 	for {
+		// Prioritize cancellation, ping completion, expired pong deadlines, and overdue pings
+		// ahead of queued frames in both bootstrap pending batches and c.out.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		select {
+		case err := <-result:
+			if err := finishPing(err); err != nil {
+				return err
+			}
+			continue
+		case <-pongDeadline:
+			return errDeviceSessionPongTimeout
+		default:
+		}
+		if pongDeadline == nil {
+			select {
+			case <-ping.C:
+				if err := startPing(); err != nil {
+					return err
+				}
+				continue
+			default:
+			}
+		}
 		var b []byte
 		if len(pending) != 0 {
 			b = pending[0]
@@ -157,25 +217,14 @@ func (c *client) writeWS(ctx context.Context, conn wsWriter, keepAlive func(hear
 				return ctx.Err()
 			case b = <-out:
 			case <-ping.C:
-				if c.hub.rejectDisabledReadOnly(c) {
-					return errReadOnlyDisabled
-				}
-				if pongDeadline != nil {
-					continue // Only one protocol ping may be outstanding.
-				}
-				pingStarted = time.Now()
-				c.recordSocketTraffic("websocket_ping", "started", 0, 0)
-				pong.Reset(time.Duration(hb.PongTimeout) * time.Second)
-				pongDeadline = pong.C
-				go func() { result <- conn.Ping(ctx) }()
-				continue
-			case err := <-result:
-				if err != nil {
+				if err := startPing(); err != nil {
 					return err
 				}
-				pong.Stop()
-				c.recordSocketTraffic("websocket_pong", "received", 0, time.Since(pingStarted))
-				pongDeadline = nil
+				continue
+			case err := <-result:
+				if err := finishPing(err); err != nil {
+					return err
+				}
 				continue
 			case <-pongDeadline:
 				return errDeviceSessionPongTimeout

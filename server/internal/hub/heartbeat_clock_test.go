@@ -283,3 +283,136 @@ func TestHeartbeatRenegotiationKeepsQueuedFramesBeforeAck(t *testing.T) {
 		<-done
 	})
 }
+
+type pacedHeartbeatSocket struct {
+	writeDelay time.Duration
+	writes     int
+	pings      chan context.Context
+	pongs      chan struct{}
+	onWrite    func()
+}
+
+func (s *pacedHeartbeatSocket) Write(ctx context.Context, _ websocket.MessageType, _ []byte) error {
+	if s.writeDelay > 0 {
+		select {
+		case <-time.After(s.writeDelay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.writes++
+	if s.onWrite != nil {
+		s.onWrite()
+	}
+	return nil
+}
+
+func (s *pacedHeartbeatSocket) Ping(ctx context.Context) error {
+	s.pings <- ctx
+	select {
+	case <-s.pongs:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestHeartbeatPongDeadlineNotStarvedByQueuedFrames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &client{out: make(chan []byte, 32), meta: clientMeta{updates: make(chan heartbeatConfig, 1), done: ctx.Done()}}
+		s := &pacedHeartbeatSocket{
+			writeDelay: time.Second,
+			pings:      make(chan context.Context, 4),
+			pongs:      make(chan struct{}, 4),
+			onWrite: func() {
+				// Keep c.out saturated so a non-prioritized select could keep choosing out past pongDeadline.
+				select {
+				case c.out <- []byte(`{"type":"event"}`):
+				default:
+				}
+			},
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.writeWS(ctx, s, func(heartbeatConfig) {}) }()
+		synctest.Wait()
+
+		// Advance to the first protocol ping (20s), then flood c.out continuously for the 15s pong timeout.
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		pingCtx := <-s.pings
+		for range cap(c.out) {
+			c.out <- []byte(`{"type":"event"}`)
+		}
+		time.Sleep(15 * time.Second)
+		synctest.Wait()
+
+		requireErrorIs(t, <-done, context.DeadlineExceeded)
+		requireEqual(t, s.writes, 15, "must stop writing immediately once pong deadline expires")
+		requireErrorIs(t, pingCtx.Err(), context.Canceled)
+	})
+}
+
+func TestHeartbeatPongDeadlineInterruptsBootstrapPending(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		batches := make(chan [][]byte, 1)
+		batch := make([][]byte, 50)
+		for i := range batch {
+			batch[i] = []byte(`{"type":"snapshot"}`)
+		}
+		batches <- batch
+		close(batches)
+
+		c := &client{
+			out:       make(chan []byte, 8),
+			bootstrap: &socketBootstrap{batches: batches},
+			meta:      clientMeta{updates: make(chan heartbeatConfig, 1), done: ctx.Done()},
+		}
+		s := &pacedHeartbeatSocket{
+			writeDelay: time.Second,
+			pings:      make(chan context.Context, 4),
+			pongs:      make(chan struct{}, 4),
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.writeWS(ctx, s, func(heartbeatConfig) {}) }()
+
+		// 20s triggers ping during pending drain; 15s later pongDeadline must abort before all 50 frames write.
+		time.Sleep(35 * time.Second)
+		synctest.Wait()
+
+		pingCtx := <-s.pings
+		requireErrorIs(t, <-done, context.DeadlineExceeded)
+		requireEqual(t, s.writes, 35, "pending bootstrap batch must not starve ping/pong deadline")
+		requireErrorIs(t, pingCtx.Err(), context.Canceled)
+	})
+}
+
+func TestHeartbeatPingContextCanceledOnPong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := &client{out: make(chan []byte, 4), meta: clientMeta{updates: make(chan heartbeatConfig, 1), done: ctx.Done()}}
+		s := &pacedHeartbeatSocket{
+			pings: make(chan context.Context, 4),
+			pongs: make(chan struct{}, 4),
+		}
+		done := make(chan error, 1)
+		go func() { done <- c.writeWS(ctx, s, func(heartbeatConfig) {}) }()
+		synctest.Wait()
+
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		pingCtx := <-s.pings
+		requireThat(t, pingCtx.Err() == nil, "ping context should stay live while awaiting pong")
+
+		s.pongs <- struct{}{}
+		synctest.Wait()
+		requireErrorIs(t, pingCtx.Err(), context.Canceled)
+
+		cancel()
+		requireErrorIs(t, <-done, context.Canceled)
+	})
+}

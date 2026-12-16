@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearFeedCache, FEED_CACHE_MAX_BYTES, feedCacheScope, readFeedCache, readMemoryPage, writeFeedCache, type FeedCache } from "../../lib/feed-cache";
+import { clearFeedCache, FEED_CACHE_MAX_BYTES, feedCacheScope, readFeedCache, readMemoryPage, writeFeedCache, writeMemoryPage, type FeedCache } from "../../lib/feed-cache";
 import { displayLines, loadedFrom, type FeedItem } from "../../lib/feed";
 import { chatLines } from "../../lib/turns";
 import { getState, markConversationDeleted, type listenSession, type ItemsEvent } from "../../lib/store";
@@ -40,13 +40,18 @@ const item = (id: string, seq: number, text = id, role: Item["role"] = "assistan
 const saved = (patch: Partial<FeedCache> = {}): FeedCache => ({
   machineID: "m", sessionID: "main", items: [item("question", 10, "Question", "user"), item("answer", 11, "Cached answer")], hasMore: true, history: "v1", ...patch,
 });
-function Probe({ sid = "main", main = true, manager = "", isFollowing, readOnly }: { sid?: string; main?: boolean; manager?: string; isFollowing?: () => boolean; readOnly?: boolean }) {
-  shown = useTranscript("m", sid, { cache: main ? { scope, manager } : undefined, isFollowing, readOnly });
+function Probe({ sid = "main", main = true, manager = "", isFollowing, readOnly, updatedAt, rev, clearFloorSeq, cachedAssistant }: {
+  sid?: string; main?: boolean; manager?: string; isFollowing?: () => boolean; readOnly?: boolean;
+  updatedAt?: string; rev?: number; clearFloorSeq?: number; cachedAssistant?: boolean;
+}) {
+  const cache = cachedAssistant ? { scope, manager, main: false } : main ? { scope, manager } : undefined;
+  shown = useTranscript("m", sid, { cache, isFollowing, readOnly, updatedAt, rev, clearFloorSeq });
   renders.push({ loading: shown.loading, ids: shown.items.map((row) => row.id) });
   return <div>{shown.items.map((row) => row.text).join("|")}</div>;
 }
 const render = (props: Parameters<typeof Probe>[0] = {}) => act(() => root.render(<Probe {...props} />));
 const answer = (page: ItemsPage, index = 0) => act(async () => calls.splice(index, 1)[0].resolve(page));
+const settle = async () => { await act(async () => { await vi.dynamicImportSettled(); }); };
 const fail = () => act(async () => calls.shift()!.reject(new Error("offline")));
 const push = (page: Partial<ItemsEvent>) => act(() => listener!.items!(page as ItemsEvent));
 const ids = () => shown.items.map((row) => row.id);
@@ -855,6 +860,12 @@ describe("main conversation first-screen cache", () => {
       items: [item("u140", 140, "u140", "user"), item("u141", 141, "u141"), item("u150", 150, "u150", "user")],
       history: "v1", to_seq: 150, has_more: true,
     });
+    await settle();
+    expect(calls[0].path).toContain("turns=2");
+    await answer({
+      items: [item("u140", 140, "u140", "user"), item("u141", 141, "u141"), item("u150", 150, "u150", "user")],
+      history: "v1", to_seq: 150, has_more: true,
+    });
     expect(ids()).toEqual(["u140", "u141", "u150"]);
     act(() => { void shown.loadEarlier(); });
     expect(calls[0].path).toContain("before_seq=140");
@@ -1000,28 +1011,161 @@ describe("main conversation first-screen cache", () => {
     expect(readFeedCache(scope)).toBeNull();
   });
 
-  it("avoids repeated serialization and removeItem calls across pushes in an oversized main conversation", async () => {
+  it("keeps the existing snapshot when an oversized answer cannot be cached, then caches a bounded tail as small steps arrive", async () => {
     vi.useFakeTimers();
     writeFeedCache(scope, saved());
-    const removeSpy = vi.spyOn(Storage.prototype, "removeItem");
-    const stringifySpy = vi.spyOn(JSON, "stringify");
     render();
     await answer({
       items: [item("q1", 1, "Question", "user"), item("big", 2, "x".repeat(FEED_CACHE_MAX_BYTES + 4096))],
       history: "v1",
       to_seq: 2,
     });
-    expect(readFeedCache(scope)).toBeNull();
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-
-    removeSpy.mockClear();
-    stringifySpy.mockClear();
+    expect(readFeedCache(scope)?.items.map((row) => row.id)).toEqual(["question", "answer"]);
     for (let seq = 3; seq <= 12; seq++) {
       push({ items: [item(`step-${seq}`, seq, `Step ${seq}`)], history: "v1", from_seq: seq - 1, to_seq: seq });
     }
     act(() => { vi.advanceTimersByTime(FEED_CACHE_SAVE_MS * 2); });
-    expect(removeSpy).not.toHaveBeenCalled();
-    expect(stringifySpy.mock.calls.filter(([, replacer]) => typeof replacer === "function")).toHaveLength(0);
+    const cached = readFeedCache(scope)!;
+    expect(cached.items.at(-1)?.id).toBe("step-12");
+    expect(cached.hasMore).toBe(true);
+  });
+});
+
+describe("stale-while-revalidate freshness", () => {
+  const stamp = 1_000_000;
+  const cachedAt = (patch: Partial<FeedCache> = {}) => saved({ rev: 9, updatedAt: stamp, clearFloorSeq: 0, coveredSeq: 11, ...patch });
+
+  it("renders a fresh cache silently at 0ms and reconciles in the background", async () => {
+    writeFeedCache(scope, cachedAt());
+    render({ rev: 9, updatedAt: new Date(stamp).toISOString() });
+    expect(renders[0]).toEqual({ loading: false, ids: ["question", "answer"] });
+    expect(shown.cacheRefreshing).toBe(false);
+    expect(calls[0].path).toContain("after_seq=11");
+    await answer({ items: [item("next", 12)], history: "v1", to_seq: 12 });
+    await settle();
+    expect(shown.cacheRefreshing).toBe(false);
+    expect(ids()).toEqual(["question", "answer", "next"]);
+  });
+
+  it("keeps a stale cached page readable while surfacing refreshing until the tail read settles", async () => {
+    writeFeedCache(scope, cachedAt({ rev: 4 }));
+    render({ rev: 9, updatedAt: new Date(stamp).toISOString() });
+    expect(renders[0]).toEqual({ loading: false, ids: ["question", "answer"] });
+    expect(shown.loading).toBe(false);
+    expect(shown.cacheRefreshing).toBe(true);
+    expect(calls[0].path).toContain("after_seq=11");
+    await answer({ items: [item("later", 12)], history: "v1", to_seq: 12 });
+    await settle();
+    expect(shown.cacheRefreshing).toBe(false);
+    expect(ids()).toEqual(["question", "answer", "later"]);
+    expect(readFeedCache(scope)).toMatchObject({ rev: 9 });
+  });
+
+  it("treats a materially newer session.updated_at as stale even when rev matches", () => {
+    writeFeedCache(scope, cachedAt());
+    render({ rev: 9, updatedAt: new Date(stamp + 60_000).toISOString() });
+    expect(renders[0]).toEqual({ loading: false, ids: ["question", "answer"] });
+    expect(shown.cacheRefreshing).toBe(true);
+  });
+
+  it("compares cached freshness against the sidebar store's live session row", () => {
+    writeFeedCache(scope, cachedAt({ rev: 4 }));
+    Object.assign(getState(), {
+      sessions: {
+        m: [{ machine_id: "m", session_id: "main", updated_at: new Date(stamp + 60_000).toISOString(), rev: 9 } as never],
+      },
+    });
+    try {
+      render();
+      expect(renders[0]).toEqual({ loading: false, ids: ["question", "answer"] });
+      expect(shown.cacheRefreshing).toBe(true);
+    } finally {
+      Object.assign(getState(), { sessions: {} });
+    }
+  });
+
+  it("drops cached items at or before an advanced clear floor immediately so cleared history never flashes", () => {
+    writeMemoryPage(scope, {
+      machineID: "m", sessionID: "main", items: [item("old", 10, "Old"), item("kept", 20, "Kept")], hasMore: false, history: "v1", clearFloorSeq: 15,
+    });
+    render();
+    expect(renders[0]).toEqual({ loading: false, ids: ["kept"] });
+    expect(shown.items.map((row) => row.id)).toEqual(["kept"]);
+  });
+
+  it("invalidates the cached page at once when the clear floor advanced past all cached items", () => {
+    writeMemoryPage(scope, {
+      machineID: "m", sessionID: "main", items: [item("old", 10, "Old"), item("old2", 20, "Old2")], hasMore: false, history: "v1", clearFloorSeq: 50,
+    });
+    render();
+    expect(renders[0]).toEqual({ loading: true, ids: [] });
+    expect(shown.items).toEqual([]);
+    expect(readMemoryPage(scope, "m", "main")).toBeNull();
+  });
+
+  it("drops stale cached items when the live clear boundary advanced past them", () => {
+    writeMemoryPage(scope, {
+      machineID: "m", sessionID: "main", items: [item("old", 10, "Old"), item("old2", 20, "Old2")], hasMore: false, history: "v1",
+    });
+    render({ clearFloorSeq: 50 });
+    expect(renders[0]).toEqual({ loading: true, ids: [] });
+    expect(readMemoryPage(scope, "m", "main")).toBeNull();
+  });
+
+  it("caches a heavy Assistant conversation at 0ms and hits by memory on switch", async () => {
+    vi.useFakeTimers();
+    render({ sid: "heavy", main: false });
+    const heavy = [
+      item("q1", 1, "Question", "user"),
+      ...Array.from({ length: 99 }, (_, i) => item(`a-${i}`, i + 2, "x".repeat(3000))),
+      item("q2", 200, "Question 2", "user"),
+      ...Array.from({ length: 99 }, (_, i) => item(`b-${i}`, i + 201, "y".repeat(3000))),
+    ];
+    await answer({ history: "h1", items: heavy, to_seq: 299, has_more: false });
+    act(() => { vi.advanceTimersByTime(FEED_CACHE_SAVE_MS * 2); });
+    expect(readMemoryPage(scope, "m", "heavy")?.items).toHaveLength(200);
+    act(() => root.unmount());
+    root = createRoot(document.createElement("div"));
+    renders = [];
+    render({ sid: "other", main: false });
+    act(() => root.unmount());
+    root = createRoot(document.createElement("div"));
+    renders = [];
+    calls.length = 0;
+    render({ sid: "heavy", main: false });
+    expect(renders[0].loading).toBe(false);
+    expect(renders[0].ids).toHaveLength(200);
+    expect(calls[0].path).toContain("after_seq=299");
+  });
+
+  it("caches a non-main Assistant conversation in memory without touching the main localStorage page", async () => {
+    vi.useFakeTimers();
+    const mainBefore = readFeedCache(scope);
+    render({ sid: "pinned", main: false, cachedAssistant: true, manager: "" });
+    await answer({ history: "p1", items: [item("pq", 1, "Pinned Q", "user"), item("pa", 2, "Pinned A")], to_seq: 2, has_more: false });
+    act(() => { vi.advanceTimersByTime(FEED_CACHE_SAVE_MS * 2); });
+    expect(readMemoryPage(scope, "m", "pinned")?.items.map((row) => row.id)).toEqual(["pq", "pa"]);
+    expect(readFeedCache(scope)).toEqual(mainBefore);
+    act(() => root.unmount());
+    root = createRoot(document.createElement("div"));
+    renders = [];
+    calls.length = 0;
+    render({ sid: "pinned", main: false, cachedAssistant: true, manager: "" });
+    expect(renders[0]).toEqual({ loading: false, ids: ["pq", "pa"] });
+  });
+
+  it("wipes heavy and freshness metadata on logout and credential change", async () => {
+    writeMemoryPage(scope, {
+      machineID: "m", sessionID: "heavy", items: [item("q", 1, "Q", "user"), item("a", 2, "A")],
+      hasMore: false, rev: 9, updatedAt: stamp, coveredSeq: 2, clearFloorSeq: 0,
+    });
+    expect(readMemoryPage(scope, "m", "heavy")).not.toBeNull();
+    clearFeedCache();
+    expect(readMemoryPage(scope, "m", "heavy")).toBeNull();
+    localStorage.setItem("persona.token", "another-test-credential");
+    expect(readFeedCache(scope)).toBeNull();
+    expect(readMemoryPage(scope, "m", "heavy")).toBeNull();
+    expect(readMemoryPage(feedCacheScope(), "m", "heavy")).toBeNull();
   });
 });
 
@@ -1071,6 +1215,9 @@ describe("other chats' memory cache", () => {
     await readOnce();
     reopen();
     await answer({ items: [item("q2", 40, "Later question", "user"), item("a2", 41)], has_more: true, history: "v1", to_seq: 41 });
+    await settle();
+    expect(calls[0].path).toContain("turns=2");
+    await answer({ items: [item("q2", 40, "Later question", "user"), item("a2", 41)], has_more: true, history: "v1", to_seq: 41 });
     expect(ids()).toEqual(["q2", "a2"]);
     expect(shown.hasMore).toBe(true);
   });
@@ -1083,6 +1230,7 @@ describe("other chats' memory cache", () => {
     expect(ids()).toEqual(["question", "answer", "tool"]);
     const fold: Item = { id: "fold:tool", seq: 12, role: "assistant", kind: "fold", fold: { items: 9, tools: 4, thoughts: 1, through_seq: 20 } };
     await answer({ items: [item("question", 10, "Question", "user"), item("answer", 11), fold, item("done", 21)], has_more: true, history: "v1", to_seq: 21 });
+    await settle();
     expect(ids()).toEqual(["question", "answer", "fold:tool", "done"]);
   });
 
@@ -1092,6 +1240,8 @@ describe("other chats' memory cache", () => {
     expect(shown.loadingEarlier).toBe(true);
     reopen();
     expect(shown.loadingEarlier).toBe(false);
+    await answer({ items: [item("q2", 40, "Later question", "user"), item("a2", 41)], has_more: true, history: "v1", to_seq: 41 }, 1);
+    await settle();
     await answer({ items: [item("q2", 40, "Later question", "user"), item("a2", 41)], has_more: true, history: "v1", to_seq: 41 }, 1);
     await answer({ items: [item("older", 5, "Older", "user")], has_more: false }, 0);
     expect(ids()).toEqual(["q2", "a2"]);

@@ -65,7 +65,7 @@ type move struct {
 
 // describe reads what the notification is about: the PR / issue, its newest comments and reviews, whether it is
 // over (merged, closed, the review request withdrawn) or the user has answered.
-func (c *Poller) describe(ctx context.Context, n Notification, me, previousLast string) (wire.InboxThing, error) {
+func (c *Poller) describe(ctx context.Context, n Notification, me, previousLast string, epoch uint64) (wire.InboxThing, error) {
 	t := wire.InboxThing{Title: n.Subject.Title, At: n.UpdatedAt}
 	repo, number, ok := Subject(n.Subject.URL)
 	if !ok { // a CI run: there is nothing to read or answer, only the failure to look at
@@ -109,7 +109,8 @@ func (c *Poller) describe(ctx context.Context, n Notification, me, previousLast 
 		}
 		it.Comments = iss.Comments
 	}
-	var moves, messages []move
+	var moves, messages, legacyMessages []move
+	var latestInlineAt time.Time
 	cs, err := c.latestIssueComments(ctx, repo, number, it.Comments)
 	if err != nil {
 		return t, err
@@ -155,6 +156,7 @@ func (c *Poller) describe(ctx context.Context, n Notification, me, previousLast 
 		}
 		// A review can consist entirely of comments on lines. They live on the pull request's comments endpoint.
 		if it.ReviewComments > 0 {
+			legacyMessages = messages
 			var lines []Remark
 			path := fmt.Sprintf("/repos/%s/pulls/%s/comments?sort=created&direction=desc&per_page=100", repo, number)
 			if _, err := c.request.get(ctx, path, &lines); err != nil {
@@ -162,6 +164,9 @@ func (c *Poller) describe(ctx context.Context, n Notification, me, previousLast 
 			}
 			for _, cm := range lines {
 				if text := strings.TrimSpace(cm.Body); text != "" && !cm.CreatedAt.IsZero() {
+					if cm.CreatedAt.After(latestInlineAt) {
+						latestInlineAt = cm.CreatedAt
+					}
 					message := move{id: fmt.Sprintf("review-comment:%d", cm.ID), who: cm.User.DisplayName(), text: text, at: cm.CreatedAt, bot: cm.User.IsBot(), by: cm.User}
 					moves, messages = append(moves, message), append(messages, message)
 				}
@@ -187,6 +192,13 @@ func (c *Poller) describe(ctx context.Context, n Notification, me, previousLast 
 	}
 	lastStamp, newestID := newestMessageLast(messages, previousLast)
 	t.Last = lastStamp
+	// 0.5.7 had no login epoch or inline comments in its cursor. An inline reply
+	// newer than the notification can be real activity that arrived during this read.
+	if epoch == 0 && !latestInlineAt.IsZero() && !latestInlineAt.After(n.UpdatedAt) {
+		if legacy, _ := newestMessageLast(legacyMessages, previousLast); legacy != lastStamp && !strings.Contains(legacy, `"review-comment:`) {
+			t.LegacyLast = legacy
+		}
+	}
 	var last move
 	if len(moves) > 0 {
 		last = moves[len(moves)-1]

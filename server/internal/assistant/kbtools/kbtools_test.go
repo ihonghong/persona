@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -532,8 +533,8 @@ func TestKBSearchPrivateProfileForAnOutwardReader(t *testing.T) {
 	}
 }
 
-// kb_search reads the chats' messages unless it is told not to, and answers with at most 40 lines when it is given
-// no limit, and with at most 200 whatever limit it is given.
+// The per-chat cap uses the effective page size, including the default
+// and maximum. Messages stay enabled by default in mixed and scoped searches.
 func TestKBSearchMessagesAndLimits(t *testing.T) {
 	h := newHost(t)
 	ctx := context.Background()
@@ -553,11 +554,11 @@ func TestKBSearchMessagesAndLimits(t *testing.T) {
 		args string
 		want int
 	}{
-		{`{"query":"RolloutToken"}`, 40},
+		{`{"query":"RolloutToken"}`, 5},
 		{`{"query":"RolloutToken","messages":true,"limit":3}`, 3},
-		{`{"query":"RolloutToken","limit":500}`, 200},
-		{`{"query":"RolloutToken","kind":"chats"}`, 40},
-		{`{"query":"RolloutToken","kind":"chats","limit":500}`, 200},
+		{`{"query":"RolloutToken","limit":500}`, 25},
+		{`{"query":"RolloutToken","kind":"chats"}`, 5},
+		{`{"query":"RolloutToken","kind":"chats","limit":500}`, 25},
 	} {
 		out := h.tool(t, ctx, "kb_search", tc.args)
 		if n, m := strings.Count(out, "\n")-1, strings.Count(out, "chats/lark-f1/messages/"); n != tc.want || m != tc.want {
@@ -589,8 +590,12 @@ func TestKBProjectReview(t *testing.T) {
 	}
 	h.tool(t, ctx, "kb_update", `{"kind":"projects","id":"garden","summary":"Owner summary","log":"Newer evidence"}`)
 	h.SetHello(assistantwire.Hello{Locale: "ja"})
-	for _, name := range []string{"kb_list", "kb_get"} {
-		out := h.tool(t, ctx, name, `{"kind":"projects","id":"garden"}`)
+	lite := h.tool(t, ctx, "kb_list", `{"kind":"projects"}`)
+	if !strings.Contains(lite, `"needs_review":true`) || !strings.Contains(lite, i18n.T("ja", "assistant-kb_tools.needs_review")) || strings.Contains(lite, "review_reason") {
+		t.Fatal(lite)
+	}
+	for name, args := range map[string]string{"kb_list": `{"kind":"projects","include_provenance":true}`, "kb_get": `{"kind":"projects","id":"garden"}`} {
+		out := h.tool(t, ctx, name, args)
 		for _, want := range []string{i18n.T("ja", "assistant-kb_tools.needs_review"), `"needs_review":true`, `"review_reason":"summary_edited"`} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s is missing %s:\n%s", name, want, out)
@@ -690,6 +695,61 @@ func TestRecordingScopeHidesMeetingLinks(t *testing.T) {
 			if !strings.HasPrefix(out, "{") || strings.Contains(out, "restricted-") || strings.Contains(out, "denied_permission") || strings.Contains(out, `"imported_meeting":`) || strings.Contains(out, `"meeting":`) {
 				t.Fatalf("section %s: %s", section, out)
 			}
+		}
+	}
+}
+
+func TestKBListNavigationBudget(t *testing.T) {
+	h := newHost(t)
+	ctx := context.Background()
+	long := strings.Repeat("é\n🚀\r\n", 100)
+	var links []string
+	for i := range 60 {
+		links = append(links, fmt.Sprintf("https://example.org/source/%d", i))
+	}
+	for i := range 80 {
+		p := &kb.Project{Slug: fmt.Sprintf("entry-%02d", i), Name: "Title " + long, OneLine: "Brief " + long, SourceURLs: links, Tagging: kb.Tagging{Relevance: 80}}
+		if err := h.e.Store.PutProject(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		h.SetHello(assistantwire.Hello{Locale: locale})
+		got := h.tool(t, ctx, "kb_list", `{"kind":"projects","limit":80}`)
+		rows := strings.SplitAfter(got, "\n")
+		if len(rows) != 81 || rows[80] != "" || len(got) > 24000 || !utf8.ValidString(got) {
+			t.Fatalf("rows=%d bytes=%d", len(rows)-1, len(got))
+		}
+		maxBytes := 0
+		for i, row := range rows[:80] {
+			maxBytes = max(maxBytes, len(row))
+			if len(row) > 300 || !strings.Contains(row, "Title") || !strings.Contains(row, "<|80>") || !strings.Contains(row, "Brief") || !strings.Contains(row, `"needs_review":`) || strings.Contains(row, "freshness") || strings.Contains(row, "sources") || strings.Contains(row, "example.org") {
+				t.Fatalf("row %d: %d bytes %q", i, len(row), row)
+			}
+			if !strings.Contains(got, fmt.Sprintf("- entry-%02d · ", i)) {
+				t.Fatalf("missing entry %d", i)
+			}
+		}
+		t.Logf("%s: 80 rows, %d bytes, longest %d", locale, len(got), maxBytes)
+	}
+	out := h.tool(t, ctx, "kb_list", `{"kind":"projects","limit":1,"include_provenance":true}`)
+	if !strings.Contains(out, `"freshness":`) || !strings.Contains(out, `"sources":`) || !strings.Contains(out, links[59]) {
+		t.Fatal(out)
+	}
+}
+
+func TestKBListLongFieldsKeepStatus(t *testing.T) {
+	long := strings.Repeat("🚀\r\n", 300)
+	for _, kind := range []string{kb.KindProject, kb.KindDoc, kb.KindRecording, kb.KindMeeting, kb.KindChat, kb.KindPerson, kb.KindTopic, kb.KindEvent} {
+		var b strings.Builder
+		entry := kb.Entry{Kind: kind, ID: long, Name: long, OneLine: long, Extra: long, Tags: []string{long}, BodyState: "pending_sync"}
+		writeListRow(&b, "en", entry, long, "", false)
+		row := b.String()
+		if len(row) > 300 || !utf8.ValidString(row) || strings.Count(row, "\n") != 1 || strings.Contains(row, "\r") {
+			t.Fatal(kind, len(row), row)
+		}
+		if kind == kb.KindDoc && !strings.Contains(row, `"body_state":"pending_sync"`) {
+			t.Fatal(row)
 		}
 	}
 }

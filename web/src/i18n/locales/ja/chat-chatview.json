@@ -138,5 +138,6 @@
   "items_retrying": "再試行中…",
   "screen": "画面",
   "share_button": "共有",
-  "locate_in_sidebar": "サイドバーで現在の会話を表示"
+  "locate_in_sidebar": "サイドバーで現在の会話を表示",
+  "updating": "更新中…"
 }

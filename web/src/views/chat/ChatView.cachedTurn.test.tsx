@@ -513,3 +513,45 @@ describe("reading a cached tail while the newest page arrives", () => {
     expect(returnButton()).toBeUndefined();
   });
 });
+
+describe("cache freshness pill", () => {
+  const UPDATED = "2026-01-02T03:04:05Z";
+
+  it("shows a non-blocking updating pill for a stale cached page until the tail read settles", async () => {
+    await connectHub([question, search, found, reply]);
+    const scope = feedCacheScope()!;
+    expect(writeFeedCache(scope, {
+      machineID: MID, sessionID: SID, items: [question, reply], hasMore: true, history: "h1", rev: 99, updatedAt: Date.parse(UPDATED),
+    })).toBe(true);
+    hub.hold("/items");
+    root = createRoot(host);
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope }} />));
+    await settle(100);
+    expect(shown().map((m) => m.text)).toEqual([question.text, reply.text]);
+    const pill = host.querySelector('[data-testid="chat-cache-updating"]');
+    expect(pill).not.toBeNull();
+    expect(pill?.getAttribute("role")).toBe("status");
+    expect(pill?.textContent).toContain(t("chat-chatview.updating"));
+    await act(async () => hub.release("/items"));
+    await settle();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+    expect(host.querySelector('[data-testid="chat-cache-updating"]')).toBeNull();
+  });
+
+  it("keeps a fresh cached page silent at 0ms", async () => {
+    await connectHub([question, reply]);
+    const scope = feedCacheScope()!;
+    expect(writeFeedCache(scope, {
+      machineID: MID, sessionID: SID, items: [question, reply], hasMore: false, history: "h1", rev: 100, updatedAt: Date.parse(UPDATED),
+    })).toBe(true);
+    hub.hold("/items");
+    root = createRoot(host);
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant mainCache={{ scope }} />));
+    await settle(100);
+    expect(shown().map((m) => m.text)).toEqual([question.text, reply.text]);
+    expect(host.querySelector('[data-testid="chat-cache-updating"]')).toBeNull();
+    await act(async () => hub.release("/items"));
+    await settle();
+  });
+});

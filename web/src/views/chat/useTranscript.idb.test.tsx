@@ -34,12 +34,12 @@ let shown: Transcript;
 let renders: { loading: boolean; ids: string[] }[];
 const item = (id: string, seq: number, role: Item["role"] = "assistant", text = id): Item => ({ id, seq, role, kind: "text", text, ts: "2026-11-15T10:00:00Z" });
 
-function Probe({ sid = "agent" }: { sid?: string }) {
-  shown = useTranscript("m", sid, {});
+function Probe({ sid = "agent", updatedAt, rev, clearFloorSeq }: { sid?: string; updatedAt?: string; rev?: number; clearFloorSeq?: number }) {
+  shown = useTranscript("m", sid, { updatedAt, rev, clearFloorSeq });
   renders.push({ loading: shown.loading, ids: shown.items.map((row) => row.id) });
   return <div>{shown.items.map((row) => row.text).join("|")}</div>;
 }
-const render = (sid = "agent") => act(async () => root.render(<Probe sid={sid} />));
+const render = (sid = "agent", opts: { updatedAt?: string; rev?: number; clearFloorSeq?: number } = {}) => act(async () => root.render(<Probe sid={sid} {...opts} />));
 const answer = (page: ItemsPage, index = 0) => act(async () => calls.splice(index, 1)[0].resolve(page));
 const ids = () => shown.items.map((row) => row.id);
 
@@ -195,5 +195,47 @@ describe("multi-session IndexedDB transcript cache", () => {
     const feed = await import("../../lib/feed-cache");
     feed.clearFeedCache();
     await waitFor(async () => (await idbCount()) === 0);
+  });
+
+  it("hydrates a stale IndexedDB page with cacheRefreshing until after_seq settles", async () => {
+    const feed = await import("../../lib/feed-cache");
+    const sync = await import("../../lib/feed-cache-sync");
+    const scope = feed.feedCacheScope()!;
+    expect(await sync.writeCachedFeedPage(scope, {
+      machineID: "m", sessionID: "agent", items: [item("q1", 1, "user"), item("a1", 2)],
+      hasMore: true, history: "h1", coveredSeq: 2, rev: 4, updatedAt: 1000, clearFloorSeq: 0,
+    })).toBe(true);
+    feed.clearMemoryPages();
+    calls.length = 0;
+    renders = [];
+    mount();
+    await render("agent", { rev: 9, updatedAt: new Date(60_000).toISOString() });
+    await waitFor(() => ids().join(",") === "q1,a1");
+    expect(shown.loading).toBe(false);
+    expect(shown.cacheRefreshing).toBe(true);
+    await waitFor(() => calls.length === 1);
+    expect(calls[0].path).toContain("after_seq=2");
+    await answer({ history: "h1", items: [item("a2", 3)], to_seq: 3, from_seq: 2 });
+    await waitFor(() => ids().join(",") === "q1,a1,a2");
+    await waitFor(() => shown.cacheRefreshing === false);
+  });
+
+  it("drops cached items at once when the live clear boundary is above the cached page", async () => {
+    const feed = await import("../../lib/feed-cache");
+    const sync = await import("../../lib/feed-cache-sync");
+    const scope = feed.feedCacheScope()!;
+    expect(await sync.writeCachedFeedPage(scope, {
+      machineID: "m", sessionID: "agent", items: [item("q1", 1, "user"), item("a1", 2)],
+      hasMore: false, history: "h1", coveredSeq: 2, rev: 4, updatedAt: 1000, clearFloorSeq: 0,
+    })).toBe(true);
+    feed.clearMemoryPages();
+    calls.length = 0;
+    renders = [];
+    mount();
+    await render("agent", { clearFloorSeq: 10 });
+    expect(ids()).toEqual([]);
+    expect(shown.loading).toBe(true);
+    await waitFor(() => calls.length === 1);
+    expect(calls[0].path).toContain("turns=2");
   });
 });

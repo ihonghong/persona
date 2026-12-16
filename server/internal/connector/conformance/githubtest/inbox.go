@@ -2,6 +2,7 @@ package githubtest
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,7 +22,13 @@ type Inbox interface {
 // OpenInbox primes the Inbox through the first Watch update with the same notifications as the module tests.
 func OpenInbox(t *testing.T) Inbox {
 	t.Helper()
-	list, prs, comments := Notifications(Yesterday())
+	day := Yesterday()
+	list, prs, comments := Notifications(day)
+	const pr = "/repos/example-org/example-repo/pulls/12"
+	at := day.Add(9 * time.Hour).Format(time.RFC3339)
+	prs[pr] = strings.TrimSuffix(prs[pr], "}") + `,"review_comments":1}`
+	comments[pr+"/reviews"] = fmt.Sprintf(`[{"id":201,"user":{"login":"bob"},"state":"COMMENTED","submitted_at":%q}]`, at)
+	comments[pr+"/comments"] = fmt.Sprintf(`[{"id":202,"user":{"login":"bob"},"body":"Synthetic inline comment","created_at":%q}]`, at)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-RateLimit-Limit", "5000")
 		w.Header().Set("X-RateLimit-Remaining", "4000")

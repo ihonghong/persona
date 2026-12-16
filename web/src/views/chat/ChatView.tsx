@@ -592,7 +592,7 @@ export function ChatView(props: Parameters<typeof ActiveChatView>[0]) {
   return <ApprovalHostChat.Provider value={props}><ActiveChatView {...props} /></ApprovalHostChat.Provider>;
 }
 
-function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launching, onToggleSidebar, topCenter, inPage, embedded, embeddedPanel, panel: chrome, terminalAvailable, banner, offline, mainCache, onNewestItemsRequested, onFirstItemsRead, refreshError, onRefresh, headerActions, landAt: requestedAt, findSource, placeholder: askPlaceholder }: {
+function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launching, onToggleSidebar, topCenter, inPage, embedded, embeddedPanel, panel: chrome, terminalAvailable, banner, offline, mainCache, cache, onNewestItemsRequested, onFirstItemsRead, refreshError, onRefresh, headerActions, landAt: requestedAt, findSource, placeholder: askPlaceholder }: {
   mid: string;
   sid: string;
   assistant?: boolean;
@@ -621,6 +621,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   offline?: string;
   /** Only the main conversation keeps its latest page across browser loads. */
   mainCache?: { scope: string; manager?: string };
+  /** Unified multi-session page cache; main conversations also mirror to `mainCache`'s localStorage page. */
+  cache?: { scope: string; manager?: string; main?: boolean };
   onNewestItemsRequested?: () => void;
   onFirstItemsRead?: () => void;
   refreshError?: string;
@@ -788,7 +790,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     warmMarkdown();
   }, [onNewestItemsRequested]);
   const live = useTranscript(mid, sid, {
-    starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, cache: mainCache, assistant,
+    starting: Boolean(launching), updatedAt: session?.updated_at, rev: session?.rev, clearFloorSeq: session?.clear_floor_seq,
+    cache: cache ?? (mainCache ? { ...mainCache, main: true } : undefined), assistant,
     idle: idle || state === "needs_you", pendingInput: () => previewInput.current,
     onNewestItemsRequested: isMain ? onMainNewestItemsRequested : onNewestItemsRequested, onFirstItemsRead, isFollowing,
   });
@@ -4989,6 +4992,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             }}
             lower={Boolean(picked && !search.open)}
           />
+        )}
+        {live.cacheRefreshing && !viewingHistory && !embedded && (
+          <div role="status" data-testid="chat-cache-updating"
+            className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-line bg-surface px-3 py-1 text-label leading-none whitespace-nowrap text-ink-2 shadow-raised">
+            {t("chat-chatview.updating")}
+          </div>
         )}
       </div>
 

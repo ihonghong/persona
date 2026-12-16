@@ -2,7 +2,8 @@
 // page and its sync cursors, bounded by bytes and entries with a least-recently-used eviction order. Every record is
 // partitioned by the caller's feedCacheScope(), and clearing removes all rows so sign-out, credential changes,
 // conversation deletion and history resets never leave a transcript behind.
-import type { FeedCache } from "./feed-cache";
+import { FEED_CACHE_MAX_SESSION_BYTES, selectFeedCachePage, withoutImageBodies, type FeedCache, type FeedItemCleaner } from "./feed-cache";
+import { publicRefusalItem } from "./refusal-public";
 import type { Item } from "./types";
 
 export const FEED_CACHE_IDB_NAME = "persona-feed-cache";
@@ -10,6 +11,8 @@ export const FEED_CACHE_IDB_STORE = "pages";
 export const FEED_CACHE_IDB_MAX_BYTES = 50 * 1024 * 1024;
 export const FEED_CACHE_IDB_MAX_ENTRIES = 500;
 export const FEED_CACHE_IDB_MAX_ITEMS = 2000;
+/** Per-session record budget; the store-wide LRU cap above is shared across sessions. */
+export const FEED_CACHE_IDB_MAX_SESSION_BYTES = FEED_CACHE_MAX_SESSION_BYTES;
 
 const VERSION = 1;
 const BY_AGE = "byAge";
@@ -265,33 +268,71 @@ export async function readFeedCachePage(
   return page;
 }
 
-// Write one session's cached page, replacing its previous record and evicting least-recently-used records to keep
-// the store within its byte and entry bounds.
-export async function writeFeedCachePage(
-  scope: string, page: FeedCache, current: () => boolean = () => true,
-): Promise<boolean> {
-  if (!scope || !current() || !object(page) || typeof page.machineID !== "string" || !page.machineID
+function cleanItems(items: Item[]): Item[] | null {
+  try {
+    return JSON.parse(JSON.stringify(items.map(publicRefusalItem), withoutImageBodies)) as Item[];
+  } catch {
+    return null;
+  }
+}
+
+function pageShapeValid(page: unknown): page is FeedCache {
+  if (!object(page) || typeof page.machineID !== "string" || !page.machineID
     || typeof page.sessionID !== "string" || !page.sessionID) return false;
-  if (typeof page.hasMore !== "boolean" || !Array.isArray(page.items) || page.items.length > FEED_CACHE_IDB_MAX_ITEMS) return false;
-  if (!page.items.every(validItem)) return false;
-  if (!numbers(page as unknown as Record<string, unknown>, ["clearFloorSeq", "coveredSeq", "rev", "updatedAt"])) return false;
+  if (typeof page.hasMore !== "boolean" || !Array.isArray(page.items) || !page.items.every(validItem)) return false;
+  if (!numbers(page, ["clearFloorSeq", "coveredSeq", "rev", "updatedAt"])) return false;
   if (page.manager !== undefined && typeof page.manager !== "string") return false;
   if (page.history !== undefined && typeof page.history !== "string") return false;
-  const clean: FeedCache = {
-    machineID: page.machineID,
-    sessionID: page.sessionID,
-    items: page.items,
-    hasMore: page.hasMore,
-  };
+  return true;
+}
+
+function pageFields(page: FeedCache): FeedCache {
+  const clean: FeedCache = { machineID: page.machineID, sessionID: page.sessionID, items: page.items, hasMore: page.hasMore };
   if (page.manager !== undefined) clean.manager = page.manager;
   if (page.history !== undefined) clean.history = page.history;
   if (page.clearFloorSeq !== undefined) clean.clearFloorSeq = page.clearFloorSeq;
   if (page.coveredSeq !== undefined) clean.coveredSeq = page.coveredSeq;
   if (page.rev !== undefined) clean.rev = page.rev;
   if (page.updatedAt !== undefined) clean.updatedAt = page.updatedAt;
-  const record: StoredPage = { scope, ...clean, bytes: 0, lastUsed: stamp() };
+  return clean;
+}
+
+function recordFor(scope: string, page: FeedCache, lastUsed = 0): StoredPage {
+  return { scope, ...pageFields(page), bytes: 0, lastUsed };
+}
+
+function preparedRecord(scope: string, page: unknown): { page: FeedCache; record: StoredPage } | null {
+  if (typeof scope !== "string" || !scope || !pageShapeValid(page)) return null;
+  const question = (item: Item) => item.role === "user" && item.kind === "text" && !item.queued && !item.wake && !item.injected;
+  const questions = page.items.filter(question).length;
+  const fullWindow = questions < 2 || (questions === 2 && question(page.items[0]));
+  if (fullWindow && page.items.length <= FEED_CACHE_IDB_MAX_ITEMS) {
+    const items = cleanItems(page.items);
+    if (!items) return null;
+    const direct = pageFields({ ...page, items });
+    const record = recordFor(scope, direct, stamp());
+    record.bytes = estimateBytes(record);
+    if (record.bytes <= FEED_CACHE_IDB_MAX_SESSION_BYTES) return { page: direct, record };
+  }
+  // selectFeedCachePage degrades heavy turns (two turns -> one turn -> bounded item tail) before the per-session
+  // byte budget rejects the page, so high-context conversations still get a usable tail.
+  const clean = selectFeedCachePage(page, FEED_CACHE_IDB_MAX_ITEMS, (candidate) => {
+    const probe = recordFor(scope, candidate);
+    probe.bytes = estimateBytes(probe);
+    return probe.bytes <= FEED_CACHE_IDB_MAX_SESSION_BYTES;
+  }, cleanItems as FeedItemCleaner);
+  if (!clean) return null;
+  const record = recordFor(scope, clean, stamp());
   record.bytes = estimateBytes(record);
-  if (record.bytes > FEED_CACHE_IDB_MAX_BYTES) return false;
+  return record.bytes <= FEED_CACHE_IDB_MAX_SESSION_BYTES ? { page: clean, record } : null;
+}
+
+/** Prepare the exact degraded page IndexedDB would store for `page` without writing it. */
+export function prepareFeedCachePage(scope: string, page: FeedCache): FeedCache | null {
+  return preparedRecord(scope, page)?.page ?? null;
+}
+
+async function writeRecord(record: StoredPage, current: () => boolean): Promise<boolean> {
   const generation = wipeGeneration;
   const db = await database();
   if (!db || generation !== wipeGeneration || !current()) return false;
@@ -307,6 +348,28 @@ export async function writeFeedCachePage(
     return false;
   }
   return written && current();
+}
+
+// Write one session's cached page, replacing its previous record and evicting least-recently-used records to keep
+// the store within its byte and entry bounds. A page that cannot be prepared leaves any existing record untouched.
+export async function writeFeedCachePage(
+  scope: string, page: FeedCache, current: () => boolean = () => true,
+): Promise<boolean> {
+  if (!scope || !current()) return false;
+  const prepared = preparedRecord(scope, page);
+  if (!prepared) return false;
+  return writeRecord(prepared.record, current);
+}
+
+/** Write a page already returned by `prepareFeedCachePage`, skipping a second sanitize/degrade pass. */
+export async function writePreparedFeedCachePage(
+  scope: string, page: FeedCache, current: () => boolean = () => true,
+): Promise<boolean> {
+  if (!scope || !current() || !pageShapeValid(page) || page.items.length > FEED_CACHE_IDB_MAX_ITEMS) return false;
+  const record = recordFor(scope, page, stamp());
+  record.bytes = estimateBytes(record);
+  if (record.bytes > FEED_CACHE_IDB_MAX_SESSION_BYTES) return false;
+  return writeRecord(record, current);
 }
 
 export async function deleteFeedCachePage(scope: string, machineID: string, sessionID: string): Promise<void> {

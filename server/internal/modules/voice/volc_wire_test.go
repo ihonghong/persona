@@ -188,6 +188,7 @@ func TestVolcWireRealFrames(t *testing.T) {
 		event{kind: evUser, text: "你好。", replace: true, final: true}) // i18n-ignore: a real-key frame
 	check(`{"type":"response.output_audio.done","response_id":"r1"}`,
 		event{kind: evTurnEnd, id: "r1"})
+	w = &volcWire{}
 	// A normal turn ends at output_audio.done; the response.done after it adds nothing.
 	check(`{"type":"response.output_audio.started","response_id":"r1"}`, event{kind: evReply, id: "r1"})
 	check(`{"type":"response.output_audio.done","response_id":"r1"}`, event{kind: evTurnEnd, id: "r1"})
@@ -200,6 +201,39 @@ func TestVolcWireRealFrames(t *testing.T) {
 	// start() drops the previous session's state.
 	w.start(session{})
 	check(`{"type":"response.done","response":{"usage":{"total_tokens":1}}}`)
+}
+
+// A late response.done belongs to the turn whose output_audio.done came before it, so it never cuts off the reply that
+// started since (#33749 review).
+func TestVolcWireStaleResponseDone(t *testing.T) {
+	check := func(w *volcWire, raw string, want ...event) {
+		t.Helper()
+		got := w.decode([]byte(raw))
+		if len(got) != len(want) {
+			t.Fatalf("%s: decoded %d events, want %d: %+v", raw, len(got), len(want), got)
+		}
+		for i, wn := range want {
+			g := got[i]
+			if g.kind != wn.kind || g.id != wn.id {
+				t.Errorf("%s: event %d = %+v, want %+v", raw, i, g, wn)
+			}
+		}
+	}
+	w := &volcWire{}
+	check(w, `{"type":"response.output_audio.started","response_id":"r1"}`, event{kind: evReply, id: "r1"})
+	check(w, `{"type":"response.output_audio.done","response_id":"r1"}`, event{kind: evTurnEnd, id: "r1"})
+	check(w, `{"type":"response.output_audio.started","response_id":"r2"}`, event{kind: evReply, id: "r2"})
+	check(w, `{"type":"response.done","response":{"usage":{"total_tokens":1}}}`)
+	check(w, `{"type":"response.output_audio.done","response_id":"r2"}`, event{kind: evTurnEnd, id: "r2"})
+	check(w, `{"type":"response.done","response":{"usage":{"total_tokens":1}}}`)
+	// Two response.done frames: the first pays r1's debt, the second cuts off r2.
+	w = &volcWire{}
+	check(w, `{"type":"response.output_audio.started","response_id":"r1"}`, event{kind: evReply, id: "r1"})
+	check(w, `{"type":"response.output_audio.done","response_id":"r1"}`, event{kind: evTurnEnd, id: "r1"})
+	check(w, `{"type":"response.output_audio.started","response_id":"r2"}`, event{kind: evReply, id: "r2"})
+	check(w, `{"type":"response.done","response":{"usage":{"total_tokens":1}}}`)
+	check(w, `{"type":"response.done","response":{"usage":{"total_tokens":1}}}`,
+		event{kind: evInterrupted, id: "r2"}, event{kind: evTurnEnd, id: "r2"})
 }
 
 // What the dialect makes of the recorded frames (testdata/volc): the session starts at 24 kHz, the user's words come as

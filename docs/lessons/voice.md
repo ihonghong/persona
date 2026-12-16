@@ -638,7 +638,8 @@ page, updated 2026-12-04, and its "must read" page), without a key: its tests re
   without `input_audio_buffer.commit`; `commit` alone gets an empty `response.done`. User caption deltas are the whole
   caption so far (a snapshot, punctuation changing), not increments. `response.create` fails with 45000000 "unknown
   event" and disconnects (never send it). The Windows path in `session.instructions` failing with 55000000 is fixed in
-  #33702 (backslashes doubled).
+  #33702 (backslashes doubled). A late `response.done` is matched to the turn whose `output_audio.done` came before it,
+  not to the reply under way.
 
 ## The official package lags the module (#28665, 2026-12-10)
 

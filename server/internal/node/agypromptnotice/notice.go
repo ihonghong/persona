@@ -192,6 +192,21 @@ func InterruptedErrorStep(stepType, status, errorText, content string) bool {
 	return InterruptedText(text)
 }
 
+// RenderedStatus normalizes step statuses that alter transcript rendering
+// (error and cancelled states) while collapsing non-rendered progress states
+// such as RUNNING and DONE to the empty string.
+func RenderedStatus(status string) string {
+	upper := strings.ToUpper(strings.TrimSpace(status))
+	switch {
+	case upper == "ERROR" || upper == "CORTEX_STEP_STATUS_ERROR":
+		return "ERROR"
+	case cancelledStatus(upper):
+		return "CANCELLED"
+	default:
+		return ""
+	}
+}
+
 // PlannerFailure classifies a PLANNER_RESPONSE error step, mirroring map.js plannerFailure.
 func PlannerFailure(status, errorText, content string) Failure {
 	upper := strings.ToUpper(strings.TrimSpace(status))

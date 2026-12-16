@@ -66,10 +66,11 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		return out, nil
 	case "kb_list":
 		var a struct {
-			Kind, Tag       string
-			BodyState       []string `json:"body_state,omitempty"`
-			IncludeUntitled bool     `json:"include_untitled,omitempty"`
-			Limit           int
+			Kind, Tag         string
+			IncludeProvenance bool     `json:"include_provenance,omitempty"`
+			BodyState         []string `json:"body_state,omitempty"`
+			IncludeUntitled   bool     `json:"include_untitled,omitempty"`
+			Limit             int
 		}
 		if err := json.Unmarshal(args, &a); err != nil || !kbwire.ValidBodyFilter(a.BodyState) {
 			return "", fmt.Errorf("invalid kb_list parameters")
@@ -77,7 +78,7 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if a.Limit <= 0 {
 			a.Limit = 30
 		}
-		items := e.ListByBodyState(a.Kind, a.Tag, a.IncludeUntitled, a.BodyState)
+		items := e.ListForTool(a.Kind, a.Tag, a.IncludeUntitled, a.BodyState, a.IncludeProvenance)
 		if a.Kind == kb.KindDoc && c.host.OutwardReader(ctx) {
 			filtered := items[:0]
 			for _, it := range items {
@@ -90,8 +91,10 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		if meetingtools.IsRoomScope(ctx) {
 			items = meetingtools.FilterRoomKBItems(e, a.Kind, items)
 		}
+		var recordingInfo map[string]string
 		if a.Kind == kb.KindRecording {
-			items = c.recordingLines(ctx, e, items, a.Limit, true)
+			recordingInfo = make(map[string]string)
+			items = c.recordingLines(ctx, e, items, a.Limit, recordingInfo)
 		}
 		if len(items) > a.Limit {
 			items = items[:a.Limit]
@@ -110,16 +113,11 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		var b strings.Builder
 		lang := c.host.Lang(ctx)
 		for _, x := range items {
-			if (a.Kind == kb.KindTopic || a.Kind == kb.KindPerson) && x.Importance == "" && x.Relevance == 0 {
-				fmt.Fprintf(&b, "- %s · %s %s %s%s", x.ID, x.Name,
-					strings.Join(x.Tags, ","), x.Extra, prefix(" — ", x.OneLine))
-			} else {
-				fmt.Fprintf(&b, "- %s · %s %s %s %s%s", x.ID, x.Name, c.host.ListRank(x.Importance, x.Relevance),
-					strings.Join(x.Tags, ","), x.Extra, prefix(" — ", x.OneLine))
+			var rank string
+			if (a.Kind != kb.KindTopic && a.Kind != kb.KindPerson) || x.Importance != "" || x.Relevance != 0 {
+				rank = c.host.ListRank(x.Importance, x.Relevance)
 			}
-			b.WriteString(prefix(" ", knowledge.BodyInfo(x)))
-			knowledge.WriteProjectReview(&b, lang, x.ProjectMode, x.Freshness, x.Sources, true)
-			b.WriteByte('\n')
+			writeListRow(&b, lang, x, rank, recordingInfo[x.ID], a.IncludeProvenance)
 		}
 		return b.String(), nil
 	case "kb_get":
@@ -213,7 +211,7 @@ func (c *Component) recordingsAt(ctx context.Context, e *kb.Engine, kind, id str
 	var b strings.Builder
 	b.WriteString("\nRecorded at it (kb_get kind=recordings for the minutes and the transcript):\n")
 	format := knowledge.RecordingFormatter(e, c.host.OutwardReader(ctx) || meetingtools.IsRoomScope(ctx))
-	for _, x := range c.recordingLines(ctx, e, at, 10, false) {
+	for _, x := range c.recordingLines(ctx, e, at, 10, nil) {
 		if d, err := e.Get(kb.KindRecording, x.ID, 0); err == nil {
 			x.Extra += " " + format(d)
 		}
@@ -224,7 +222,7 @@ func (c *Component) recordingsAt(ctx context.Context, e *kb.Engine, kind, id str
 
 // recordingLines is kb_list's first limit recordings newest first (what "the meeting just now" asks for), each saying
 // when it started, for how long, and whether it has minutes.
-func (c *Component) recordingLines(ctx context.Context, e *kb.Engine, items []kb.Entry, limit int, list bool) []kb.Entry {
+func (c *Component) recordingLines(ctx context.Context, e *kb.Engine, items []kb.Entry, limit int, info map[string]string) []kb.Entry {
 	loc := c.host.Location(ctx)
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Updated.After(items[j].Updated) })
 	items = items[:min(limit, len(items))]
@@ -251,8 +249,8 @@ func (c *Component) recordingLines(ctx context.Context, e *kb.Engine, items []kb
 		if r.Trimmed() {
 			extra += " transcript-expired"
 		}
-		if list {
-			extra += " " + knowledge.RecordingListInfo(e, r, x.Paused)
+		if info != nil {
+			info[x.ID] = knowledge.RecordingListInfo(e, r, x.Paused)
 		}
 		items[i].Extra = extra
 	}

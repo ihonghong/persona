@@ -38,6 +38,11 @@ func TestTheSwitchedGitHubFeedHandsCollectsRows(t *testing.T) {
 	if len(want) != 2 {
 		t.Fatalf("want the review request and assignment, got %+v", want)
 	}
+	for _, row := range want {
+		if row.Thread == "example-org/example-repo#12" && row.LegacyLast == "" {
+			t.Fatalf("the program's Collect lost the PR's legacy cursor: %+v", row)
+		}
+	}
 	again, err := c.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)

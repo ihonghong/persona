@@ -29,6 +29,27 @@ func TestPlannerFailureClassification(t *testing.T) {
 	}
 }
 
+func TestRenderedStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status, want string
+	}{
+		{"ERROR", "ERROR"},
+		{"CORTEX_STEP_STATUS_ERROR", "ERROR"},
+		{" error ", "ERROR"},
+		{"CANCELLED", "CANCELLED"},
+		{"CANCELED", "CANCELLED"},
+		{"CORTEX_STEP_STATUS_CANCELLED", "CANCELLED"},
+		{"CORTEX_STEP_STATUS_CANCELED", "CANCELLED"},
+		{"RUNNING", ""},
+		{"DONE", ""},
+		{"", ""},
+	} {
+		if got := RenderedStatus(tc.status); got != tc.want {
+			t.Fatalf("RenderedStatus(%q) = %q, want %q", tc.status, got, tc.want)
+		}
+	}
+}
+
 func TestComparableTextAndDigest(t *testing.T) {
 	if got := ComparableText("/plan  Check <attached_images>\n/tmp/a.png\n</attached_images>\n"); got != "Check" {
 		t.Fatalf("ComparableText() = %q", got)

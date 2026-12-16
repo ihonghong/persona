@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -312,7 +313,7 @@ func TestInboxGroupCorrectionShownOnce(t *testing.T) {
 	}
 	// Every step, the correction included, carries the batch's computed budget (never the old 0 = default).
 	budgets := model.tokenBudgets()
-	want := groupOutputBudget(len(groupBatch().Group.New), 2)
+	want := inboxreconcile.GroupOutputBudget(len(groupBatch().Group.New), 2)
 	if len(budgets) != 3 {
 		t.Fatalf("%d budgets for 3 calls: %v", len(budgets), budgets)
 	}
@@ -662,31 +663,6 @@ func TestInboxGroupNeedsTheCapability(t *testing.T) {
 	}
 }
 
-// The response budget grows with the batch but stays within the model's lower and upper bounds.
-func TestInboxGroupOutputBudget(t *testing.T) {
-	for _, tc := range []struct {
-		fresh, candidates, want int
-	}{
-		{fresh: 1, candidates: 0, want: 1024},
-		{fresh: 8, candidates: 2, want: 1440},
-		{fresh: 100, candidates: 100, want: 4096},
-		// The floor: a small batch, and a batch whose candidates are many still counts only the messages.
-		{fresh: 0, candidates: 0, want: 1024},
-		{fresh: 3, candidates: 0, want: 1024},
-		{fresh: 2, candidates: 10, want: 1024},
-		// Above the floor: 4 messages and 4 candidates → 256 + 192 + 640.
-		{fresh: 4, candidates: 4, want: 1088},
-		// min(fresh, candidates+3) tops out at the messages themselves.
-		{fresh: 8, candidates: 100, want: 1920},
-		// The ceiling.
-		{fresh: 1000, candidates: 1000, want: 4096},
-	} {
-		if got := groupOutputBudget(tc.fresh, tc.candidates); got != tc.want {
-			t.Errorf("groupOutputBudget(%d, %d) = %d, want %d", tc.fresh, tc.candidates, got, tc.want)
-		}
-	}
-}
-
 // askGroup passes the computed budget to the model, rather than relying on JSON's default budget.
 func TestInboxGroupPassesOutputBudget(t *testing.T) {
 	batch := groupBatch()
@@ -742,7 +718,7 @@ func TestInboxGroupAnswerChecks(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// The prompt suggests at most groupNewMax new events, but a larger valid answer is accepted.
+	// A valid answer can exceed the prompt's suggested number of new events.
 	var a groupAnswer
 	_ = json.Unmarshal([]byte(`{"assign":[{"message":"m1","event":"new:1"},{"message":"m2","event":"new:2"},{"message":"m3","event":"new:3"},
 		{"message":"m4","event":"new:4"}],"events":[`+ev("new:1", "fyi")+`,`+ev("new:2", "fyi")+`,`+ev("new:3", "fyi")+`,`+ev("new:4", "fyi")+`]}`), &a)
@@ -1997,7 +1973,7 @@ func TestInboxGroupEventsOpenQuotaSurvivesManyDone(t *testing.T) {
 // The prompt's numbers come from the constants: changing the constant changes the rendered prompt, and rendering zero
 // values (as a caller that forgets them would) shows the numbers unset rather than silently keeping the old sentence.
 func TestInboxGroupPromptNumbersBindToConstants(t *testing.T) {
-	text := prompts.RenderInboxGroup(prompts.InboxGroup{MaxCalls: groupCalls, NewMax: groupNewMax,
+	text := prompts.RenderInboxGroup(prompts.InboxGroup{MaxCalls: groupCalls, NewMax: inboxreconcile.GroupNewMax,
 		OpenMax: groupOpenMax, DoneMax: groupDoneMax, DoneDays: int(groupDoneFor / (24 * time.Hour))})
 	want := fmt.Sprintf("还开着的事（最多 %d 件）和 %d 天内处理过的事（最多 %d 件）", groupOpenMax, int(groupDoneFor/(24*time.Hour)), groupDoneMax)
 	if !strings.Contains(text, want) {

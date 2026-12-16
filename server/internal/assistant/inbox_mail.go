@@ -305,7 +305,7 @@ func fillMail(it *InboxItem, a assistantwire.InboxMailAccount, msgs []assistantw
 	it.Preview = clip(oneLine(newest.Snippet), 200)
 	it.Count = len(msgs)
 	it.UpdatedAt, _ = time.Parse(time.RFC3339, newest.Date)
-	it.Last = strconv.FormatUint(uint64(newest.UID), 10)
+	it.Last, it.LastAlias = strconv.FormatUint(uint64(newest.UID), 10), ""
 	it.Mail.UIDs, it.MailReceipts = inboxreconcile.RememberMail(it.MailReceipts, it.Mail.MessageID, msgs)
 	it.Mail.MessageID, it.Mail.From = newest.MessageID, newest.From
 	setInboxExternalPath(it, "", connector.InboxThing{})

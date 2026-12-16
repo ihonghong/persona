@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -89,14 +90,20 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 	for _, t := range things {
 		selected[move{t.Thread, t.Last}] = nil
 	}
+	selectMove := func(it *InboxItem, last string) {
+		key := move{it.Connector.Thread, last}
+		if prior, ok := selected[key]; ok && (prior == nil || newerItem(it, prior)) {
+			selected[key] = it
+		}
+	}
 	b.each(func(it *InboxItem) {
 		if it.Source != id || it.Connector == nil || (!scoped && !it.Connector.Replay) {
 			return
 		}
 		thread := it.Connector.Thread
-		key := move{thread, it.Last}
-		if prior, ok := selected[key]; ok && (prior == nil || newerItem(it, prior)) {
-			selected[key] = it
+		selectMove(it, it.Last)
+		if it.LastAlias != "" {
+			selectMove(it, it.LastAlias)
 		}
 		if !scoped && it.DoneAt == nil {
 			if prior := recoveredOpen[thread]; prior == nil || newerItem(it, prior) {
@@ -109,7 +116,9 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			return "", false
 		}
 		if scoped {
-			if _, ok := selected[move{it.Connector.Thread, it.Last}]; ok {
+			_, lastSelected := selected[move{it.Connector.Thread, it.Last}]
+			_, aliasSelected := selected[move{it.Connector.Thread, it.LastAlias}]
+			if lastSelected || it.LastAlias != "" && aliasSelected {
 				return "", false // another selected move must not absorb this activity, even on a retry
 			}
 		}
@@ -124,7 +133,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		migratedDuplicate := false
 		if t.ReleaseEntity.Key() != "" {
 			b.each(func(it *InboxItem) {
-				if it.Source == id && it.Connector != nil && it.Last == t.Last && it.Connector.ReleaseEntity.Key() == t.ReleaseEntity.Key() && slices.Contains(t.ReleaseLegacyThreads, it.Connector.Thread) {
+				if it.Source == id && it.Connector != nil && it.holdsLast(t.Last) && it.Connector.ReleaseEntity.Key() == t.ReleaseEntity.Key() && slices.Contains(t.ReleaseLegacyThreads, it.Connector.Thread) {
 					migratedDuplicate = true
 				}
 			})
@@ -133,13 +142,24 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			continue
 		}
 		open, done := index.openFor(t.Thread)
+		if open != nil && inboxreconcile.CanAliasLast(t, open.Last, open.LastAlias, open.UpdatedAt, scoped,
+			len(open.MergedFrom) != 0 || len(open.VisibilityContentRefs) != 0) {
+			b.roundWrite(open)
+			open.LastAlias = t.Last
+			if r := b.batch; r != nil {
+				if r.silent == nil {
+					r.silent = map[*InboxItem]struct{}{}
+				}
+				r.silent[open] = struct{}{}
+			}
+		}
 		if open == nil && done != nil && (t.ReleaseEntity.Key() != "" || done.Connector.ReleaseEntity.Key() != "") {
 			open, done = done, nil
 		}
 		// Media enriches an exact saved move even when Done or a selected recovery
 		// takes an early return below. Completion and unread/count state stay intact.
 		for _, item := range []*InboxItem{open, done, selected[move{t.Thread, t.Last}]} {
-			if item == nil || item.Connector == nil || item.Last != t.Last || len(t.PreviewMedia) == 0 ||
+			if item == nil || item.Connector == nil || !item.holdsLast(t.Last) || len(t.PreviewMedia) == 0 ||
 				slices.Equal(item.Connector.PreviewMedia, t.PreviewMedia) {
 				continue
 			}
@@ -150,7 +170,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			}
 		}
 		if exact := selected[move{t.Thread, t.Last}]; exact != nil {
-			if exact.Last != t.Last {
+			if !exact.holdsLast(t.Last) {
 				continue // ordinary activity already advanced this recovered row in the same batch
 			}
 			if exact.Connector.OwnerAssigned != t.OwnerAssigned || !slices.Equal(exact.Connector.Tags, t.Tags) ||
@@ -173,7 +193,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		} else if recovered := recoveredOpen[t.Thread]; recovered != nil && recovered.DoneAt == nil &&
 			recovered.Connector.Replay && t.At.After(recovered.UpdatedAt) &&
 			(open == nil || newerItem(recovered, open)) &&
-			(done == nil || (t.Last != done.Last && t.At.After(done.UpdatedAt))) {
+			(done == nil || (!done.holdsLast(t.Last) && t.At.After(done.UpdatedAt))) {
 			open = recovered
 		}
 		if t.Done != "" {
@@ -203,7 +223,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		if open != nil {
 			// A thing older than the item's newest move is an earlier move read again (a connector restarted, or
 			// several notifications of one thread): not a new move, and it never winds the item back.
-			if open.Last != t.Last && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
+			if !open.holdsLast(t.Last) && (t.At.IsZero() || !t.At.Before(open.UpdatedAt)) {
 				prev := seenOf(open)
 				b.roundWrite(open)
 				open.Count += moveCount(t)
@@ -239,7 +259,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 				}
 			}
 			// An open move can also lose its media; positive projections were copied above.
-			if open.Connector != nil && open.Last == t.Last && len(t.PreviewMedia) == 0 && len(open.Connector.PreviewMedia) > 0 {
+			if open.Connector != nil && open.holdsLast(t.Last) && len(t.PreviewMedia) == 0 && len(open.Connector.PreviewMedia) > 0 {
 				b.roundWrite(open)
 				open.Connector.PreviewMedia = nil
 				if !containsItem(changed, open) {
@@ -265,7 +285,7 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			continue
 		}
 		// Nothing open: only a move not yet seen, unread, recent, starts an item.
-		if t.Read || now.Sub(t.At) > inboxWindow || done != nil && (done.Last == t.Last || !t.At.After(done.UpdatedAt)) {
+		if t.Read || now.Sub(t.At) > inboxWindow || done != nil && (done.holdsLast(t.Last) || !t.At.After(done.UpdatedAt)) {
 			continue
 		}
 		itemID := connectorInboxItemID(id, t.Thread, t.Last)
@@ -304,6 +324,11 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 		changed = b.reconcileExternalEntityStateItemsLocked(changed, nil, now, true, b.roundEntityRecon())
 	}
 	return b.correlateReleases(changed, now)
+}
+
+// holdsLast matches a connector's cursor against the current activity.
+func (it *InboxItem) holdsLast(last string) bool {
+	return inboxreconcile.HoldsLast(it.Last, it.LastAlias, last)
 }
 
 func (b *inboxBook) applyConnectorTerminalEntityLocked(id string, open, done *InboxItem, t connector.InboxThing, now time.Time, changed []*InboxItem) []*InboxItem {
@@ -439,7 +464,7 @@ func moveCount(t connector.InboxThing) int {
 
 func fillConnectorItem(it *InboxItem, t connector.InboxThing) {
 	it.Kind, it.Title, it.Sender, it.Preview, it.Context = t.Kind, t.Title, t.Sender, t.Preview, t.Context
-	it.UpdatedAt, it.Last, it.Rules = t.At, t.Last, t.Rules
+	it.UpdatedAt, it.Last, it.LastAlias, it.Rules = t.At, t.Last, "", t.Rules
 	it.lastText, it.lastTextOf = cleanExternalText(t.LastText, inboxLastTextMax), t.Last
 	// A connector may use the existing document block while it is still a
 	// generic connector source (lark-cli does this for read-only comments). The

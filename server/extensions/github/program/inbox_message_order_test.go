@@ -2,12 +2,67 @@ package program
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	gh "github.com/nwverse/persona/server/extensions/github"
 )
+
+func TestInboxLegacyLast(t *testing.T) {
+	head := func(at, ids string) string { return fmt.Sprintf(`gh-message:{"at":%q,"ids":%s}`, at, ids) }
+	review := head(t1, `["review:201"]`)
+	inline := head(t1, `["review-comment:202","review:201"]`)
+	approval := head(t1, `["review:301"]`)
+	reply := head(t2, `["review-comment:302"]`)
+	for _, tc := range []struct {
+		name, previous, reviewAt, reviewState, inlineAt, notifyAt, wantLast, wantLegacy string
+		reviewID, inlineID                                                              int
+		epoch                                                                           uint64
+	}{
+		{name: "F2 same second", reviewID: 201, reviewAt: t1, reviewState: "COMMENTED", inlineID: 202, inlineAt: t1, notifyAt: t1, previous: review, wantLast: inline, wantLegacy: review},
+		{name: "F3 later reply", reviewID: 301, reviewAt: t1, reviewState: "APPROVED", inlineID: 302, inlineAt: t2, notifyAt: t2, previous: approval, wantLast: reply, wantLegacy: approval},
+		{name: "review only", reviewID: 201, reviewAt: t1, reviewState: "COMMENTED", notifyAt: t1, wantLast: review},
+		{name: "same cursor", reviewID: 301, reviewAt: t2, reviewState: "APPROVED", inlineID: 302, inlineAt: t1, notifyAt: t2, wantLast: head(t2, `["review:301"]`)},
+		{name: "different account", reviewID: 201, reviewAt: t1, reviewState: "COMMENTED", inlineID: 202, inlineAt: t1, notifyAt: t1, epoch: 2, wantLast: inline + "#2"},
+		{name: "built-in checkpoint", reviewID: 201, reviewAt: t1, reviewState: "COMMENTED", inlineID: 202, inlineAt: t1, notifyAt: t1, previous: inline, wantLast: inline},
+		{name: "new reply after notification", reviewID: 301, reviewAt: t1, reviewState: "APPROVED", inlineID: 302, inlineAt: t2, notifyAt: t1, wantLast: reply},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := notificationsFixture()
+			f.notifications = "[" + note("1", "mention", "PullRequest", "https://api.github.com"+api12, tc.notifyAt) + "]"
+			f.comments["/repos/example-org/example-repo/issues/12/comments"] = "[]"
+			f.comments[api12+"/reviews"] = fmt.Sprintf(`[{"id":%d,"user":{"login":"alex"},"state":%q,"submitted_at":%q}]`, tc.reviewID, tc.reviewState, tc.reviewAt)
+			if tc.inlineID != 0 {
+				f.prs[api12] = strings.TrimSuffix(f.prs[api12], "}") + `,"review_comments":1}`
+				f.comments[api12+"/comments"] = fmt.Sprintf(`[{"id":%d,"user":{"login":"blair"},"body":"Synthetic inline reply","created_at":%q}]`, tc.inlineID, tc.inlineAt)
+			}
+			saved := login{Token: oldToken}
+			if tc.previous != "" {
+				saved.InboxMessages = map[string]gh.MessageRecord{newestMessageThread: {Last: tc.previous, Seen: fixtureDay.Add(10 * time.Hour)}}
+			}
+			if tc.epoch != 0 {
+				saved.Account = &gh.AccountRecord{Login: "me", Epoch: tc.epoch}
+			}
+			raw, err := json.Marshal(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := &checkpoints{data: raw}
+			c := store.start(t, f)
+			if _, _, err := c.poller().Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got := things(t, c)[newestMessageThread]
+			if got.Last != tc.wantLast || got.LegacyLast != tc.wantLegacy || got.At.Format(time.RFC3339) != tc.notifyAt {
+				t.Fatalf("collect: Last=%q LegacyLast=%q At=%v, want %q, %q, %s", got.Last, got.LegacyLast, got.At, tc.wantLast, tc.wantLegacy, tc.notifyAt)
+			}
+		})
+	}
+}
 
 const newestMessageThread = "example-org/example-repo#12"
 

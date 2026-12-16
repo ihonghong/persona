@@ -130,6 +130,18 @@ class WebHostTests(unittest.TestCase):
         self.assertFalse(self.page_diff(before, after))
         self.assertTrue(self.page_diff(before, {HOST: page % ("<aside>Info</aside><Extra />", "")}))
 
+    def test_banner_conjunctions_do_not_split_alternatives_or_negations(self):
+        frame = CHAT + "ConversationFrame.tsx"
+        source = 'export function ConversationFrame() { return %s && <Notice /> }'
+        before = {frame: source % "enabled && !(busy && locked) && (embedded || !hidden)"}
+        stricter = source % "((embedded || !hidden) && enabled) && hasItems && !(busy && locked)"
+        self.assertFalse(self.page_diff(before, {frame: stricter}))
+        for exposed in ("enabled && !(busy && locked) && (embedded || !hidden || ready)",
+                        "enabled && !(busy && locked && ready) && (embedded || !hidden)",
+                        "enabled || !(busy && locked) && (embedded || !hidden)"):
+            with self.subTest(exposed=exposed):
+                self.assertTrue(self.page_diff(before, {frame: source % exposed}))
+
     def test_frame_keeps_visibility_inherited_from_its_mount(self):
         frame = CHAT + "ConversationFrame.tsx"
         page = header(imports='import { ConversationFrame } from "./ConversationFrame";')

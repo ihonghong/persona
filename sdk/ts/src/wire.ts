@@ -7272,6 +7272,11 @@ export interface ConnectorInboxThing {
   at?: string;
   /** Marks the newest move: a different last adds to the open item. */
   last?: string;
+  /**
+   * The previous connector program's cursor for this activity. An open item still holding it can take last without
+   * counting a move.
+   */
+  legacy_last?: string;
   url?: string;
   /** The observed lifecycle of a GitHub pull request: open, closed or merged. */
   thread_state?: string;

@@ -523,10 +523,6 @@ func (e *Engine) SearchRanked(query string, messages bool, limit int, skip ...fu
 // SearchKindFiltered is SearchKind with an optional path predicate; files for which skipPath returns true are skipped
 // before being read and never consume limit.
 func (e *Engine) SearchKindFiltered(query, kind string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) []Hit {
-	return e.searchKindCovered(nil, query, kind, messages, limit, skipPath, skip...)
-}
-
-func (e *Engine) searchKindCovered(coverage *searchCoverage, query, kind string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) []Hit {
 	switch kind {
 	case KindProject, KindChat, KindPerson, KindDoc, KindMeeting, KindEvent, KindRecording, KindTopic:
 	default:
@@ -538,7 +534,6 @@ func (e *Engine) searchKindCovered(coverage *searchCoverage, query, kind string,
 	}
 	s.skip = skip
 	s.skipPath = skipPath
-	s.coverage = coverage
 	list := e.List(kind, "")
 	if kind == KindRecording { // kb_list's order for recordings, newest first (List ranks them by the model's importance)
 		start := map[string]time.Time{}
@@ -600,7 +595,6 @@ func (e *Engine) SearchKind(query, kind string, messages bool, limit int, skip .
 
 // searcher gathers the hits of Search and SearchKind: the lines with every word of the query, at most limit.
 type searcher struct {
-	coverage  *searchCoverage
 	e         *Engine
 	match     func(string) bool
 	ws        []string
@@ -687,7 +681,7 @@ func (s *searcher) scanAll(l []*dirEnt, keep ...func(*dirEnt) bool) {
 }
 
 func (s *searcher) full() bool {
-	return s.coverage.full() || s.coverage == nil && len(s.hits) >= s.limit
+	return len(s.hits) >= s.limit
 }
 
 // scan adds the lines of file p that match, until the limit.
@@ -708,10 +702,6 @@ func (s *searcher) scan(p string) {
 			return
 		}
 		if s.match(l) && !s.skipped(l) {
-			s.coverage.match(rel, t.raw)
-			if len(s.hits) >= s.limit {
-				continue
-			}
 			s.hits = append(s.hits, Hit{Path: rel, Line: clip(strings.TrimSpace(l), 300)})
 		}
 	}
@@ -757,6 +747,12 @@ func (e *Engine) List(kind, tag string, includeUntitled ...bool) []Entry {
 
 // ListByBodyState filters at enumeration time, before ranking and paging.
 func (e *Engine) ListByBodyState(kind, tag string, includeUntitled bool, states []string) []Entry {
+	return e.ListForTool(kind, tag, includeUntitled, states, true)
+}
+
+// ListForTool skips resolving linked project sources for navigation rows.
+// Other readers keep the full entry contract through ListByBodyState.
+func (e *Engine) ListForTool(kind, tag string, includeUntitled bool, states []string, provenance bool) []Entry {
 	var out []Entry
 	has := func(t []string) bool {
 		if tag == "" {
@@ -771,7 +767,7 @@ func (e *Engine) ListByBodyState(kind, tag string, includeUntitled bool, states 
 	}
 	switch kind {
 	case KindProject:
-		return e.listProjectEntries(has)
+		return e.listProjectEntries(has, provenance)
 	case KindChat:
 		for _, c := range e.Store.Chats() {
 			if has(c.Tags) {
@@ -810,10 +806,13 @@ func (e *Engine) ListByBodyState(kind, tag string, includeUntitled bool, states 
 	return out
 }
 
-func (e *Engine) listProjectEntries(has func([]string) bool) []Entry {
+func (e *Engine) listProjectEntries(has func([]string) bool, provenance bool) []Entry {
 	e.Store.metaMu.Lock()
 	defer e.Store.metaMu.Unlock()
 	catalog := e.projectSourceLookup()
+	if !provenance {
+		catalog = nil
+	}
 	var out []Entry
 	for _, project := range e.Store.Projects() {
 		if has(project.Tags) && project.Live() {

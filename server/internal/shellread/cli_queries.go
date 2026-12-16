@@ -195,7 +195,7 @@ var (
 func stdinJq(args []string) bool {
 	// Deliberately excludes -n/--null-input, -L/--library-path, -f/--from-file,
 	// --rawfile, --slurpfile, --argfile, --arg, --argjson.
-	const shortBool = "rceSMas"
+	const shortBool = "rceSMasjCR"
 	afterEnd := false
 	filterSeen := false
 	for _, a := range args {
@@ -206,7 +206,8 @@ func stdinJq(args []string) bool {
 		if !afterEnd && !filterSeen && strings.HasPrefix(a, "--") {
 			switch a {
 			case "--raw-output", "--compact-output", "--exit-status", "--sort-keys",
-				"--monochrome-output", "--ascii-output", "--slurp":
+				"--monochrome-output", "--ascii-output", "--slurp",
+				"--join-output", "--color-output", "--raw-input", "--tab", "--raw-output0":
 				continue
 			default:
 				return false
@@ -264,8 +265,15 @@ func isSafeJqFilterExpr(expr string) bool {
 	return true
 }
 
+func isSafeJqInt(s string) bool {
+	if strings.HasPrefix(s, "-") {
+		s = s[1:]
+	}
+	return digits(s)
+}
+
 // isSafeJqFieldPath accepts pure JSON path projections such as `.`, `.name`,
-// `.data.id`, `.items[]`, `.items[0].name`, `.a?.b`.
+// `.data.id`, `.items[]`, `.items[0].name`, `.items[-1]`, `.items[0:5]`, `.a?.b`.
 func isSafeJqFieldPath(s string) bool {
 	if s == "." {
 		return true
@@ -292,19 +300,24 @@ func isSafeJqFieldPath(s string) bool {
 				return false
 			}
 		case '[':
-			i++
-			if i < len(s) && s[i] == ']' {
-				i++
-			} else {
-				start := i
-				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-					i++
-				}
-				if i == start || i >= len(s) || s[i] != ']' {
+			closeIdx := strings.IndexByte(s[i+1:], ']')
+			if closeIdx < 0 {
+				return false
+			}
+			inner := s[i+1 : i+1+closeIdx]
+			if inner != "" {
+				if left, right, hasColon := strings.Cut(inner, ":"); hasColon {
+					if left == "" && right == "" {
+						return false
+					}
+					if (left != "" && !isSafeJqInt(left)) || (right != "" && !isSafeJqInt(right)) {
+						return false
+					}
+				} else if !isSafeJqInt(inner) {
 					return false
 				}
-				i++
 			}
+			i += closeIdx + 2
 		case '?':
 			i++
 		default:
@@ -527,6 +540,8 @@ func ContainerQuery(w []string) bool {
 	return true
 }
 
+var kubeSortPathRe = lazyre.New(`^\.[A-Za-z0-9_.\[\]-]+$`)
+
 func KubeQuery(w []string) bool {
 	if len(w) < 2 || w[0] != "kubectl" {
 		return false
@@ -553,7 +568,8 @@ func KubeQuery(w []string) bool {
 	if subIdx >= len(w) {
 		return false
 	}
-	switch w[subIdx] {
+	sub := w[subIdx]
+	switch sub {
 	case "get", "describe", "logs", "explain", "version", "top", "api-resources":
 	default:
 		return false
@@ -564,6 +580,26 @@ func KubeQuery(w []string) bool {
 		}
 		switch w[i] {
 		case "-A", "--all-namespaces", "--client", "--no-headers":
+			continue
+		case "-p", "--previous", "--timestamps", "--all-containers", "--prefix":
+			if sub != "logs" {
+				return false
+			}
+			continue
+		case "--show-labels":
+			if sub != "get" {
+				return false
+			}
+			continue
+		case "--ignore-not-found":
+			if sub != "get" && sub != "describe" {
+				return false
+			}
+			continue
+		case "--containers":
+			if sub != "top" {
+				return false
+			}
 			continue
 		}
 		k, v, ok := optionValue(w, &i)
@@ -581,6 +617,30 @@ func KubeQuery(w []string) bool {
 			}
 		case "--since":
 			if !safeSince(v) {
+				return false
+			}
+		case "--since-time":
+			if sub != "logs" {
+				return false
+			}
+			if _, err := time.Parse(time.RFC3339, v); err != nil {
+				return false
+			}
+		case "--field-selector":
+			if sub != "get" {
+				return false
+			}
+		case "--sort-by":
+			switch sub {
+			case "top":
+				if v != "cpu" && v != "memory" {
+					return false
+				}
+			case "get":
+				if !kubeSortPathRe.MatchString(v) {
+					return false
+				}
+			default:
 				return false
 			}
 		case "-o", "--output":

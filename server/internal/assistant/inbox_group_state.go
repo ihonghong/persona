@@ -40,7 +40,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 	for _, t := range states {
 		it := b.items[t.ID]
 		if it == nil || !it.open() || it.Group == nil || it.Group.Connector != src.ID ||
-			!sameConversation(it.Group.Thread, t.Thread) || t.Last != it.Last {
+			!sameConversation(it.Group.Thread, t.Thread) || !it.holdsLast(t.Last) {
 			continue
 		}
 		replied := t.Done == connector.DoneReplied
@@ -55,7 +55,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 		}
 
 		if replied {
-			if groupStateHasSelfReply(it, t.Last) {
+			if groupStateHasSelfReply(it, it.Last) {
 				continue
 			}
 			b.noteOwnerChatActive(it, t.At, now)
@@ -63,7 +63,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			b.noteSelfReplied(it, now)
 			entry := &it.Chain[len(it.Chain)-1]
 			entry.Via, entry.Link.Type, entry.Link.Position = it.Source, LinkSource, t.Last
-			it.RepliedOf = t.Last
+			it.RepliedOf = it.Last
 			action := inboxreconcile.DecideGroupRepliedAction(it.Suggestion != nil, replaceableReplyDraft(it, it.Suggestion),
 				it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && !it.Suggestion.Handback,
 				legacySuggestion(it) != nil, it.Handling != nil && it.Handling.State == HandlingAgent)
@@ -106,7 +106,7 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			it.Read = true
 			hasPendingWake := it.Agent != nil && (it.Agent.Wake || it.Agent.DeferredAt != nil || it.Agent.State == AgentQueued)
 			legacyRunning := it.Handling == nil && it.Agent != nil && it.Agent.State == AgentRunning
-			switch inboxreconcile.DecideGroupReadAction(own || groupStateHasSelfReply(it, t.Last), currentSuggestion(it) != nil,
+			switch inboxreconcile.DecideGroupReadAction(own || groupStateHasSelfReply(it, it.Last), currentSuggestion(it) != nil,
 				it.handlingActive() || reuseSlot || legacyRunning, hasConversation, twinEnabled, it.Follow != nil, hasPendingWake, it.Tier) {
 			case inboxreconcile.GroupReadWake():
 				b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, reuseSlot, now)

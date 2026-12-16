@@ -1013,6 +1013,9 @@ class CoreUIGovernanceTests(CommandCase):
         for imports, mount, allowed in (
             (source, banner, True),
             (source, banner.replace("showLeaderTimeline", "showLeaderTimeline && !dismissed"), True),
+            (source, banner.replace("showLeaderTimeline", "showRelationBar && chromePlacements.showLeaderTimeline"), True),
+            (source, banner.replace(" && ", " ? ").replace("/>}", "/> : null}"), True),
+            (source, banner.replace(" && ", " ? null : "), False),
             (source.replace("LEADER_TIMELINE", "GOAL_BAR"), banner, False),
             (source.replace("conversation-chrome-placements", "other"), banner, False),
             (source, banner.replace("{timeline}", '"timeline"'), False),
@@ -1034,7 +1037,13 @@ class CoreUIGovernanceTests(CommandCase):
 
         self.on_main(lambda: self.seed_header(page % " && ".join(gates)))
         self.git("merge", "-q", "main")
-        for removed in gates[1:]:
+        for required in ([*gates, "hasItems"], gates[::-1]):
+            with self.subTest(required=required):
+                self.write(HEADER_PATH, page % " && ".join(required))
+                self.commit("Tighten or reorder existing banner gates")
+                code, _, error = self.ui()
+                self.assertEqual(code, 0, error)
+        for removed in gates:
             with self.subTest(removed=removed):
                 self.write(HEADER_PATH, page % " && ".join(g for g in gates if g != removed))
                 self.commit("Drop one local gate while keeping the projection")

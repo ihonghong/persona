@@ -528,7 +528,7 @@ func (s *Service) setInboxDone(ctx context.Context, id string, done, dismiss boo
 
 // ---- what the hub asks of the inbox ----
 
-// InboxItemJSON is inbox.item: one item as it is stored (an extension's inbox_item slot draws it).
+// InboxItemJSON is inbox.item: the item record for an extension's inbox_item slot.
 func (s *Service) InboxItemJSON(ctx context.Context, id string) (json.RawMessage, bool) {
 	if s.inboxReady(ctx) != nil {
 		return nil, false
@@ -540,7 +540,9 @@ func (s *Service) InboxItemJSON(ctx context.Context, id string) (json.RawMessage
 	if it == nil {
 		return nil, false
 	}
-	raw, _ := json.Marshal(it)
+	c := *it
+	c.LastAlias = ""
+	raw, _ := json.Marshal(&c)
 	return raw, true
 }
 

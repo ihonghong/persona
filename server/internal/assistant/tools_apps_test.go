@@ -138,7 +138,7 @@ func TestKBToolsFormatTheData(t *testing.T) {
 	}
 
 	out, err = runTool(s, "c1", "kb_list", map[string]any{"kind": "projects"})
-	if err != nil || !strings.HasPrefix(out, "- persona-发布 · Persona 发布 [P0 相关95] 发布,客户端 ") || !strings.Contains(out, "\n- 别的 · 别的 [- 相关0] ") {
+	if err != nil || !strings.HasPrefix(out, "- persona-发布 · Persona 发布 ") || !strings.Contains(out, `"needs_review":`) || !strings.Contains(out, "\n- 别的 · 别的 [- 相关0] ") {
 		t.Fatalf("list: %q %v", out, err)
 	}
 	if out, err := runTool(s, "c1", "kb_list", map[string]any{"kind": "projects", "limit": 1}); err != nil || strings.Count(out, "\n") != 1 {
