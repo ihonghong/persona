@@ -138,6 +138,83 @@ func TestBuildDispatchRecommendationsFallsBackOnlyWithoutStructuralNonHub(t *tes
 	})
 }
 
+// hub_as_worker ranks the hub with the workers: it wins when it ranks best, as an ordinary choice rather than a hub
+// fallback, and its own exclusions and the task's hard constraints still apply.
+func TestBuildDispatchRecommendationsHubAsWorker(t *testing.T) {
+	hubBest := func(id string, working *int, exclude bool) ResourceReview {
+		if id != "hub" {
+			return dispatchReview(id, working, exclude)
+		}
+		headroom, score := BuildHeadroomAndScore(id, 48*giB, 64*giB, i64(400*giB), i64(500*giB), "/", intPtr(0), 0, 16, f64(0.2))
+		return NewResourceReview(headroom, score, nil)
+	}
+	snaps := func() []ResourceSnapshot {
+		return []ResourceSnapshot{
+			dispatchSnapshot("worker-a", false, "online", "linux", "amd64"),
+			dispatchSnapshot("hub", true, "online", "linux", "amd64"),
+		}
+	}
+
+	t.Run("off keeps the idle hub excluded", func(t *testing.T) {
+		response := BuildDispatchRecommendations(context.Background(), snaps(), assistantwire.PlacementRecommendRequest{}, i18n.En, false, hubBest, dispatchHooks().WithHubAsWorker(false))
+		if response.AutoMachineID != "worker-a" || response.HubFallback {
+			t.Fatalf("switch off = %+v", response)
+		}
+		dispatchExclusion(t, dispatchRec(t, response, "hub"), "hub_excluded")
+	})
+
+	t.Run("on picks the best-ranked hub without marking a fallback", func(t *testing.T) {
+		response := BuildDispatchRecommendations(context.Background(), snaps(), assistantwire.PlacementRecommendRequest{}, i18n.En, false, hubBest, dispatchHooks().WithHubAsWorker(true))
+		if response.AutoMachineID != "hub" || response.HubFallback || response.PinnedLocal {
+			t.Fatalf("switch on = %+v", response)
+		}
+		if rec := dispatchRec(t, response, "hub"); !rec.Eligible || len(rec.Exclusions) != 0 {
+			t.Fatalf("hub recommendation = %+v", rec)
+		}
+		if worker := dispatchRec(t, response, "worker-a"); !worker.Eligible {
+			t.Fatalf("worker must stay eligible: %+v", worker)
+		}
+	})
+
+	t.Run("on still ranks a better worker first", func(t *testing.T) {
+		response := BuildDispatchRecommendations(context.Background(), snaps(), assistantwire.PlacementRecommendRequest{}, i18n.En, false, dispatchReview, dispatchHooks().WithHubAsWorker(true))
+		if response.AutoMachineID != "worker-a" || !dispatchRec(t, response, "hub").Eligible {
+			t.Fatalf("switch on with a better worker = %+v", response)
+		}
+	})
+
+	t.Run("on skips a hub over its own lines", func(t *testing.T) {
+		review := func(id string, working *int, exclude bool) ResourceReview {
+			result := hubBest(id, working, exclude)
+			if id == "hub" {
+				result.score = nil
+				result.exclusions = []Hit{NewHit("assistant-tasks.admission_procs", nil)}
+			}
+			return result
+		}
+		response := BuildDispatchRecommendations(context.Background(), snaps(), assistantwire.PlacementRecommendRequest{}, i18n.En, false, review, dispatchHooks().WithHubAsWorker(true))
+		if response.AutoMachineID != "worker-a" || response.HubFallback {
+			t.Fatalf("hub over its lines = %+v", response)
+		}
+		dispatchExclusion(t, dispatchRec(t, response, "hub"), "assistant-tasks.admission_procs")
+	})
+
+	t.Run("on keeps the task's hard constraints", func(t *testing.T) {
+		req := assistantwire.PlacementRecommendRequest{CandidateMachines: []string{"worker-a"}}
+		response := BuildDispatchRecommendations(context.Background(), snaps(), req, i18n.En, false, hubBest, dispatchHooks().WithHubAsWorker(true))
+		if response.AutoMachineID != "worker-a" {
+			t.Fatalf("candidate_machines response = %+v", response)
+		}
+		dispatchExclusion(t, dispatchRec(t, response, "hub"), "not_candidate")
+
+		darwin := BuildDispatchRecommendations(context.Background(), snaps(), assistantwire.PlacementRecommendRequest{OS: "darwin"}, i18n.En, false, hubBest, dispatchHooks().WithHubAsWorker(true))
+		if darwin.AutoMachineID != "" {
+			t.Fatalf("os constraint response = %+v", darwin)
+		}
+		dispatchExclusion(t, dispatchRec(t, darwin, "hub"), "os_mismatch")
+	})
+}
+
 func TestBuildDispatchRecommendationsFiltersTaskConstraints(t *testing.T) {
 	snaps := []ResourceSnapshot{
 		dispatchSnapshot("wrong-os", false, "online", "darwin", "arm64"),

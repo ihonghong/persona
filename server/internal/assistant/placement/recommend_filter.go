@@ -71,6 +71,7 @@ type DispatchHooks struct {
 	launcherUnusable   func(context.Context, string, string) (string, bool)
 	assistantWorkspace func(assistantwire.Device, string) bool
 	directoryStatus    func(context.Context, string, string) string
+	hubAsWorker        bool
 }
 
 // NewDispatchHooks constructs the operations shared with automatic dispatch. directoryStatus must use the assistant's
@@ -85,6 +86,13 @@ func NewDispatchHooks(
 ) DispatchHooks {
 	return DispatchHooks{canonical: canonical, resolveLauncher: resolveLauncher, launcherOn: launcherOn,
 		launcherUnusable: launcherUnusable, assistantWorkspace: assistantWorkspace, directoryStatus: directoryStatus}
+}
+
+// WithHubAsWorker returns hooks that rank the hub's computer with every other computer, as automatic placement does
+// when assistant.admission.hub_as_worker is on, instead of keeping it for the hub fallback.
+func (h DispatchHooks) WithHubAsWorker(on bool) DispatchHooks {
+	h.hubAsWorker = on
+	return h
 }
 
 func dispatchMachineLabel(d assistantwire.Device) string {
@@ -121,7 +129,7 @@ func filterDispatchCandidate(ctx context.Context, req assistantwire.PlacementRec
 	if req.WorkspaceMode == assistantwire.WorkspaceModeSpace {
 		return []Hit{NewHit("space_host_fixed", nil)}, false, false
 	}
-	if !req.RequireHub && in.isHub && !allowHubFallback {
+	if !req.RequireHub && in.isHub && !allowHubFallback && !hooks.hubAsWorker {
 		return []Hit{NewHit("hub_excluded", nil)}, false, false
 	}
 	if req.RequireHub && !in.isHub {

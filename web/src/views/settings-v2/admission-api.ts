@@ -52,6 +52,7 @@ export interface AdmissionSettings {
   max_claude_procs?: number;
   hub_min_memory_bytes?: number;
   hub_max_claude_procs?: number;
+  hub_as_worker?: boolean;
   min_free_disk_bytes?: number;
   windows?: AdmissionWindow[];
   timezone?: string;

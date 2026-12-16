@@ -57,6 +57,12 @@ func TestAdmissionChangeCardLines(t *testing.T) {
 				"- Free memory an Agent’s start needs, the computer running the Persona server: 3.0 GiB → 2.5 GiB (default)",
 				"- Agents working at once, the computer running the Persona server: 20 (default) → 4",
 			}},
+		{"the hub joins automatic placement, then returns to the default",
+			`{}`, `{"hub_as_worker":true}`,
+			[]string{"- Automatic placement treats the computer running the Persona server like your other computers: Off (default) → On"}},
+		{"hub_as_worker false is written down as the user's own Off",
+			`{"hub_as_worker":true}`, `{"hub_as_worker":false}`,
+			[]string{"- Automatic placement treats the computer running the Persona server like your other computers: On → Off"}},
 		{"direction caps: general, by direction and by project, names in order",
 			`{"direction_cap_by_direction":{"dir-9":2,"alpha":5},"direction_cap_by_project":{"docs":1}}`,
 			`{"direction_cap":3,"direction_cap_by_direction":{"dir-9":4,"alpha":5,"beta":1}}`,
@@ -199,7 +205,7 @@ func TestAdmissionChangeCardInEveryLanguage(t *testing.T) {
 	before := `{"machines":{"old":{"load_per_core":2}},"direction_cap_by_project":{"docs":1},` +
 		`"launcher_groups":[{"name":"night","launchers":["codex"],"cap":1}]}`
 	after := `{"enabled":false,"load_per_core":6,"min_memory_bytes":1073741824,"max_claude_procs":12,` +
-		`"hub_min_memory_bytes":3221225472,"hub_max_claude_procs":4,"direction_cap":3,"min_free_disk_bytes":53687091200,` +
+		`"hub_min_memory_bytes":3221225472,"hub_max_claude_procs":4,"hub_as_worker":true,"direction_cap":3,"min_free_disk_bytes":53687091200,` +
 		`"direction_cap_by_direction":{"dir-9":4},"machines":{"hub":{"max_claude_procs":3},"laptop":{"min_memory_bytes":4294967296,"min_free_disk_bytes":0,"dedicated_capabilities":["gpu","signing"]}},` +
 		`"launcher_groups":[{"name":"shared","launchers":["claude"],"cap":2,"quota_pool":{"source":"team-pool","provider":"claude"}}]}`
 	want := len(admissionCardFor(t, i18n.En, before, after, "hub"))

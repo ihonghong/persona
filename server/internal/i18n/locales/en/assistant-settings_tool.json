@@ -328,6 +328,7 @@
   "admission_working": "Agents working at once, every computer",
   "admission_hub_memory": "Free memory an Agent’s start needs, the computer running the Persona server",
   "admission_hub_working": "Agents working at once, the computer running the Persona server",
+  "admission_hub_as_worker": "Automatic placement treats the computer running the Persona server like your other computers",
   "admission_disk": "Free disk space an Agent’s start needs, every computer",
   "admission_disk_none": "no line",
   "admission_disk_exempt": "no line (exempt)",

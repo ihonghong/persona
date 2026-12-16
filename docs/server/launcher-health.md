@@ -363,6 +363,16 @@ not lower it. Without the line (or on a computer explicitly opted out with `0`),
 
 Dedicated-machine capability isolation is also optional (`machines.<id>.dedicated_capabilities`, empty by default; up to 16 trimmed, lowercased, deduplicated tags of at most 64 characters each, rejecting blank entries). A computer with non-empty `dedicated_capabilities` is skipped by automatic placement (including hub fallback), external scheduler assignments (`force_machine` does not bypass this kernel hard constraint), admission reroutes and fixed-refusal recommendations, health detours (including `agent_start`), machine/dispatch recommendations, and channel auto-selection unless the task requests at least one matching capability (case-insensitive intersection unlock) or explicitly targets that computer (directly via `machine` or by listing it in `placement_constraints.candidate_machines`). When no eligible computer remains, tasks stay queued with localized per-computer reasons. Shared computers with empty `dedicated_capabilities` keep their existing behavior.
 
+Automatic placement leaves the hub's own computer out by default (`hub_excluded`): it uses the hub only when no online
+non-hub computer meets the task's hard constraints (`os`, `capabilities`, `candidate_machines`, dedicated computers,
+directory and launcher), and keeps it out while such a computer is merely over its admission lines or its launcher is
+transiently unhealthy. That default suits a hub on a small always-on server. When the hub is itself the main
+workstation, `hub_as_worker: true` makes automatic placement and dispatch recommendations rank the hub with every
+other computer instead. The hub still meets every hard constraint and its own admission lines (`hub_min_memory_bytes`,
+`hub_max_claude_procs`, load, swap, free disk, the direction cap and launcher groups), so a hub over its lines is skipped
+like any other computer; `require_hub` keeps its meaning, and the switch has no effect on explicit `machine` targets.
+The hub then wins whenever it ranks best, and a pick of the hub is an ordinary selection rather than a hub fallback.
+
 Automatic placement ranking also accounts for reported free disk headroom alongside available memory and active
 workload (deprioritizing computers with tight or low free disk space behind healthy-disk hosts and breaking memory ties
 by free disk space before load per core), degrading safely when a node does not report disk metrics. Read-only machine

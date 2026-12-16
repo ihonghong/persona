@@ -97,6 +97,12 @@ func StaticLimits(osName string, isHub bool, cfg assistantwire.AdmissionSettings
 	return lim
 }
 
+// HubAsWorker reports whether automatic placement ranks the hub's computer with every other computer instead of
+// using it only as the fallback when no online non-hub computer meets a task's hard constraints (off by default).
+func HubAsWorker(cfg assistantwire.AdmissionSettings) bool {
+	return cfg.HubAsWorker != nil && *cfg.HubAsWorker
+}
+
 // DefaultAdmissionDefaults returns the built-in default admission limits exposed by the settings API.
 func DefaultAdmissionDefaults() assistantwire.AdmissionDefaults {
 	return assistantwire.AdmissionDefaults{

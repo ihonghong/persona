@@ -87,6 +87,10 @@ type AdmissionSettings struct {
 	// HubMachine* override the generic lines for the hub's own computer.
 	HubMinMemoryBytes *int64 `json:"hub_min_memory_bytes,omitempty"`
 	HubMaxClaudeProcs *int   `json:"hub_max_claude_procs,omitempty"`
+	// HubAsWorker nil or false keeps the hub's computer out of automatic placement unless no online non-hub computer
+	// meets a task's hard constraints. True ranks it with every other computer; its own lines (the hub_* lines,
+	// load, swap, free disk and the direction cap) still decide whether it can take a task.
+	HubAsWorker *bool `json:"hub_as_worker,omitempty"`
 	// MinFreeDiskBytes refuses a start while any writable disk the computer's latest sample reports has less free
 	// space than this or when no valid writable disk reading is present; nil or 0 disables the line.
 	// Machines.<id>.MinFreeDiskBytes overrides it for one computer, and 0 on a computer opts it out of a global line.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func dispatchRecommendation(t *testing.T, recs []assistantwire.MachinePlacementRecommendation, id string) assistantwire.MachinePlacementRecommendation {
@@ -138,6 +139,55 @@ func TestDispatchRecommendationFallsBackToHubWhenWorkersOffline(t *testing.T) {
 		t.Fatalf("offline-worker fallback = %+v", response)
 	}
 	assertRecommendationReadOnly(t, hub, st)
+}
+
+// assistant.admission.hub_as_worker, read from the stored setting, lets an idle hub that ranks best be the automatic
+// choice of both dispatch routes, as an ordinary pick; the default leaves it excluded with the same workers online.
+func TestDispatchRecommendationHubAsWorkerRanksHub(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		setting map[string]any
+		want    string
+	}{
+		{"default", map[string]any{"enabled": true}, "healthy-disk"},
+		{"switch on", map[string]any{"enabled": true, "hub_as_worker": true}, "hub-box"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			svc, hub, devs, st := newIntegrationService(t, c.setting)
+			devs.mu.Lock()
+			devs.samples["hub-box"] = makeSample(0.1, 32, 4, 0, proto.DiskSpace{Mount: "/", Free: 400 * testGiB, Total: 500 * testGiB})
+			devs.mu.Unlock()
+
+			rec := httptest.NewRecorder()
+			svc.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/machine-resources?for_dispatch=1", nil))
+			var dispatch assistantwire.DispatchMachineResourcesResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &dispatch); rec.Code != http.StatusOK || err != nil {
+				t.Fatalf("dispatch status=%d err=%v body=%s", rec.Code, err, rec.Body)
+			}
+			if string(dispatch.AutoMachineID) != c.want || dispatch.HubFallback {
+				t.Fatalf("dispatch automatic choice = %+v, want %s without hub fallback", dispatch, c.want)
+			}
+
+			post := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/placement/recommend", strings.NewReader(`{"plan_id":"draft-1","task_index":0,"os":"linux"}`))
+			req.Header.Set(assistant.RoleHeader, "extension")
+			svc.ServeHTTP(post, req)
+			var response assistantwire.PlacementRecommendResponse
+			if err := json.Unmarshal(post.Body.Bytes(), &response); post.Code != http.StatusOK || err != nil {
+				t.Fatalf("recommend status=%d err=%v body=%s", post.Code, err, post.Body)
+			}
+			if string(response.AutoMachineID) != c.want || response.HubFallback {
+				t.Fatalf("task-aware automatic choice = %+v, want %s without hub fallback", response, c.want)
+			}
+			hubRec := dispatchRecommendation(t, response.Recommendations, "hub-box")
+			if c.want == "healthy-disk" {
+				dispatchExclusion(t, hubRec, "hub_excluded")
+			} else if !hubRec.Eligible {
+				t.Fatalf("hub-box recommendation = %+v", hubRec)
+			}
+			assertRecommendationReadOnly(t, hub, st)
+		})
+	}
 }
 
 func TestDispatchRecommendationCwdTimeoutDegradesWithoutWrites(t *testing.T) {

@@ -245,7 +245,7 @@ func (s *Service) dispatchPlacementRecommendations(ctx context.Context, snaps []
 		assistantWorkspace,
 		func(ctx context.Context, machine, dir string) string {
 			return s.taskDirectoryStatus(context.WithValue(ctx, placementKey{}, probe), machine, dir)
-		})
+		}).WithHubAsWorker(admissionline.HubAsWorker(s.admissionSettings(ctx)))
 	if req.CheckCwd {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, placementrank.DispatchCwdProbeTimeout)
