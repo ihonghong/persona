@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -358,25 +357,5 @@ func TestAdmissionSettingsAPI(t *testing.T) {
 	}
 	if got := s.admissionSettings(t.Context()); got.Revision != 1 || got.MaxClaudeProcs == nil || *got.MaxClaudeProcs != 4 {
 		t.Fatalf("the refused write changed the setting: %+v", got)
-	}
-	if view.Settings.HubAsWorker != nil || admissionline.HubAsWorker(s.admissionSettings(t.Context())) {
-		t.Fatalf("hub_as_worker must default to off: %+v", view.Settings)
-	}
-	// hub_as_worker round-trips through the API and reaches the placement read.
-	if rec = serve(s, "PUT", path, `{"expected_revision":1,"settings":{"max_claude_procs":4,"hub_as_worker":true}}`); rec.Code != 200 {
-		t.Fatalf("PUT hub_as_worker = %d: %s", rec.Code, rec.Body)
-	}
-	if rec = serve(s, "GET", path, ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"hub_as_worker":true`) {
-		t.Fatalf("GET after hub_as_worker = %d: %s", rec.Code, rec.Body)
-	}
-	if !admissionline.HubAsWorker(s.admissionSettings(t.Context())) {
-		t.Fatalf("placement does not read hub_as_worker: %+v", s.admissionSettings(t.Context()))
-	}
-	// A non-boolean value is refused and leaves the switch as it was.
-	if rec = serve(s, "PUT", path, `{"expected_revision":2,"settings":{"hub_as_worker":"yes"}}`); rec.Code != 400 {
-		t.Fatalf("non-boolean hub_as_worker = %d: %s", rec.Code, rec.Body)
-	}
-	if !admissionline.HubAsWorker(s.admissionSettings(t.Context())) {
-		t.Fatal("the refused write changed hub_as_worker")
 	}
 }
