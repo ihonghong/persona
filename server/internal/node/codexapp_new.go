@@ -11,16 +11,15 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/assistantskills"
-	"github.com/nwverse/persona/server/internal/node/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
@@ -105,24 +104,7 @@ func codexAppCLIOnDisk() string {
 
 // Prefer Codex's own bundle, then the older ChatGPT bundle. Keep discovery shared with queue delivery.
 func codexMacCLIs(stat func(string) (os.FileInfo, error)) []string {
-	var paths []string
-	for _, app := range []string{"/Applications/Codex.app", "/Applications/ChatGPT.app"} {
-		if st, err := stat(app); err != nil || !st.IsDir() {
-			continue
-		}
-		resources := filepath.Join(app, "Contents", "Resources")
-		relative := []string{"codex", "codex-cli/bin/codex"}
-		if filepath.Base(app) == "ChatGPT.app" {
-			relative = []string{"codex-cli/bin/codex", "codex"}
-		}
-		for _, rel := range relative {
-			path := filepath.Join(resources, filepath.FromSlash(rel))
-			if st, err := stat(path); err == nil && !st.IsDir() && st.Mode().Perm()&0111 != 0 {
-				paths = append(paths, path)
-			}
-		}
-	}
-	return paths
+	return codexstart.MacCLIs(stat)
 }
 
 // isCodexAppLauncher: name is the Codex App's launcher, not a login shell's of that name.
@@ -182,20 +164,21 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 	if !codexDesktopAvailable(home) {
 		return nil, codexDesktopUnavailable(ctx)
 	}
-	if p.PermissionMode == "plan" {
+	gate := codexstart.NewChatStartGate(p.Prompt, p.Model, p.Effort, p.PermissionMode)
+	if gate.PlanMode() {
 		// The App runs the chat in its own mode, and a plan waiting for approval there could not be answered here.
 		return nil, readonlyStartUnsupported()
 	}
-	prompt := strings.TrimSpace(p.Prompt)
-	if prompt == "" {
+	prompt := gate.Prompt()
+	if gate.EmptyPrompt() {
 		// The App lists a chat once it has a message: one with none would be nowhere to be seen.
 		return nil, refusal("codex_needs_prompt", "在 Codex App 里新开对话需要第一条消息，这次没有发送。", nil)
 	}
-	model, effort := strings.TrimSpace(p.Model), strings.TrimSpace(p.Effort)
-	if (model != "" || effort != "") && runtime.GOOS != "windows" && !codexDesktopBusAvailable(home) {
+	model, effort := gate.Model(), gate.Effort()
+	if gate.HasModelSetting() && runtime.GOOS != "windows" && !codexDesktopBusAvailable(home) {
 		return nil, codexDesktopUnavailable(ctx)
 	}
-	if model != "" && !proto.ValidModelID(model) {
+	if gate.InvalidModel() {
 		return nil, fmt.Errorf("invalid model %q", model)
 	}
 	cli, winQueue, err := codexAppStartCLI(home)
@@ -329,48 +312,12 @@ func (n *Node) codexAppStartDir(dir, first string) (string, error) {
 	if strings.TrimSpace(dir) != "" {
 		return n.desktopStartDir(dir)
 	}
-	day := filepath.Join(n.home, "Documents", "Codex", time.Now().Format("2006-01-02"))
-	line, _, _ := strings.Cut(strings.TrimSpace(first), "\n")
-	base := codexAppSlug(line)
-	for i := 1; ; i++ {
-		name := base
-		if i > 1 {
-			name = fmt.Sprintf("%s-%d", base, i)
-		}
-		p := filepath.Join(day, name)
-		if err := os.MkdirAll(day, 0o755); err != nil {
-			return "", fmt.Errorf("建不了文件夹 %s：%v", day, err)
-		}
-		switch err := os.Mkdir(p, 0o755); {
-		case err == nil:
-			return p, nil
-		case errors.Is(err, os.ErrExist) && i < 100:
-			continue // another chat's: one of its own
-		default:
-			return "", fmt.Errorf("建不了文件夹 %s：%v", p, err)
-		}
-	}
+	return codexstart.NewChatHomeDir(n.home, first)
 }
 
 // codexAppSlug is a folder name from a line of text, as the App names one: its ASCII words, lower case, joined by "-",
 // whole words up to 40 characters; "chat" when it has none.
-func codexAppSlug(title string) string {
-	words := strings.FieldsFunc(strings.ToLower(title), func(r rune) bool {
-		return r > unicode.MaxASCII || !(unicode.IsLetter(r) || unicode.IsDigit(r))
-	})
-	slug := ""
-	for _, w := range words {
-		next := w
-		if slug != "" {
-			next = slug + "-" + w
-		}
-		if len(next) > 40 {
-			break
-		}
-		slug = next
-	}
-	return cmp.Or(slug, "chat")
-}
+func codexAppSlug(title string) string { return codexstart.Slug(title) }
 
 // startCodexAppChat runs `codex app-server` (stdio, JSON lines) in dir for home, starts a thread there and names it
 // title, which writes it, then ends the app-server. It never starts a turn.
@@ -467,27 +414,15 @@ func startCodexStdio(ctx context.Context, cli, home, dir string) (*codexStdio, e
 
 func startCodexStdioWithEnv(ctx context.Context, cli, home, dir string, extraEnv []string) (*codexStdio, error) {
 	ctx, cancel := context.WithTimeout(ctx, codexAppSeedWait)
-	baseEnv := desktopSeedEnv(os.Environ())
-	if len(extraEnv) > 0 {
-		var clear []string
-		for _, kv := range extraEnv {
-			if k, _, ok := strings.Cut(kv, "="); ok && k != "" {
-				clear = append(clear, k)
-			}
-		}
-		baseEnv = append(withoutEnv(baseEnv, clear), extraEnv...)
-	}
-	program, env, err := codexStartProgram(cli, true, append(withoutEnv(baseEnv, []string{"CODEX_HOME"}), "CODEX_HOME="+home))
+	seedEnv := codexstart.ComposeSeedEnv(desktopSeedEnv(os.Environ()), extraEnv, home)
+	program, env, err := codexStartProgram(cli, true, seedEnv)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, program, "app-server")
 	cmd.Dir, cmd.Env = dir, env
-	if bin := codexAppNodeBin(cli); bin != "" {
-		path := withDirsAfter(envValue(cmd.Env, "PATH"), []string{bin})
-		cmd.Env = append(withoutEnv(cmd.Env, []string{"PATH"}), "PATH="+path)
-	}
+	cmd.Env = codexstart.WithAppNodeBin(cmd.Env, cli)
 	killGroupOnCancel(cmd)
 	prepareDesktopChild(cmd)
 	in, err := cmd.StdinPipe()
@@ -536,27 +471,7 @@ func startCodexStdioWithEnv(ctx context.Context, cli, home, dir string, extraEnv
 
 // codexAppNodeBin is the interpreter directory for the official npm launcher when the service has no node on PATH.
 // npm links bin/codex to the script, which uses /usr/bin/env node rather than an absolute interpreter path.
-func codexAppNodeBin(cli string) string {
-	if runtime.GOOS == "windows" {
-		return ""
-	}
-	if _, err := exec.LookPath("node"); err == nil {
-		return ""
-	}
-	real, err := filepath.EvalSymlinks(cli)
-	if err != nil {
-		return ""
-	}
-	prefix, ok := strings.CutSuffix(real, "/lib/node_modules/@openai/codex/bin/codex.js")
-	if !ok || !filepath.IsAbs(prefix) {
-		return ""
-	}
-	bin := filepath.Join(prefix, "bin")
-	if _, err := exec.LookPath(filepath.Join(bin, "node")); err != nil {
-		return ""
-	}
-	return bin
-}
+func codexAppNodeBin(cli string) string { return codexstart.AppNodeBin(cli) }
 
 func (s *codexStdio) close() {
 	s.cancel()
@@ -581,22 +496,15 @@ func (s *codexStdio) call(ctx context.Context, method string, params, into any) 
 		return err
 	}
 	for s.lines.Scan() {
-		var m struct {
-			ID     *int            `json:"id"`
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(s.lines.Bytes(), &m) != nil || m.ID == nil || *m.ID != id {
+		reply, ok := codexstart.ParseReply(s.lines.Bytes(), id)
+		if !ok {
 			continue
 		}
-		if m.Error != nil {
-			return &codexAppServerError{Method: method, Code: m.Error.Code, Message: m.Error.Message}
+		if reply.IsError() {
+			return &codexAppServerError{Method: method, Code: reply.Code(), Message: reply.Message()}
 		}
 		if into != nil {
-			if err := json.Unmarshal(m.Result, into); err != nil {
+			if err := reply.DecodeResult(into); err != nil {
 				return fmt.Errorf("%s: invalid response: %w", method, err)
 			}
 		}

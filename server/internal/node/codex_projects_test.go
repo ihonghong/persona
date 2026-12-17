@@ -109,10 +109,10 @@ func TestParseCodexDesktopProjectIDUsesVerifiedNativeAliases(t *testing.T) {
 		if got != canonicalHome {
 			t.Fatalf("read home = %q, want %q", got, canonicalHome)
 		}
-		return codexProjectSnapshot{
-			Projects:         map[string]codexAppProject{"legacy": {}, "native-only": {}, "old-only": {}},
-			NativeProjectIDs: map[string]string{"native": "legacy", "native-only": "native-only"},
-		}, nil
+		snap := codexProjectSnapshot{}
+		snap.SetProjects(map[string]codexAppProject{"legacy": {}, "native-only": {}, "old-only": {}})
+		snap.SetNativeProjectIDs(map[string]string{"native": "legacy", "native-only": "native-only"})
+		return snap, nil
 	}
 	for _, tc := range []struct{ source, want string }{
 		{"", ""},
@@ -140,10 +140,10 @@ func TestParseCodexDesktopProjectIDUsesVerifiedNativeAliases(t *testing.T) {
 		t.Fatal("accepted unavailable snapshot")
 	}
 	readCodexProjectSelection = func(string) (codexProjectSnapshot, error) {
-		return codexProjectSnapshot{
-			Projects:         map[string]codexAppProject{"legacy": {}},
-			NativeProjectIDs: map[string]string{"first": "legacy", "second": "legacy"},
-		}, nil
+		snap := codexProjectSnapshot{}
+		snap.SetProjects(map[string]codexAppProject{"legacy": {}})
+		snap.SetNativeProjectIDs(map[string]string{"first": "legacy", "second": "legacy"})
+		return snap, nil
 	}
 	if _, err := parseCodexDesktopProjectID(home, codexDesktopProjectID(canonicalHome, "legacy")); err == nil {
 		t.Fatal("accepted ambiguous native mappings")

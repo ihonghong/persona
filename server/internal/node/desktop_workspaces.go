@@ -62,10 +62,10 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 		for i, id := range ids {
 			p := projects[id]
 			projectID := codexDesktopProjectID(home, id)
-			roots := p.RootPaths
+			roots := p.RootPaths()
 			if len(roots) == 0 {
 				out = append(out, proto.Workspace{ID: projectID, Source: "codex_app", SourceID: projectID,
-					Title: p.Name, ProjectID: projectID, ProjectName: p.Name, Index: i + 1, Online: true})
+					Title: p.Name(), ProjectID: projectID, ProjectName: p.Name(), Index: i + 1, Online: true})
 				continue
 			}
 			seenRoots := map[string]bool{}
@@ -85,8 +85,8 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 				// Saved project identity distinguishes projects sharing a directory. Root-specific row IDs keep
 				// every directory of one project independently selectable.
 				out = append(out, proto.Workspace{ID: projectID + ":" + folderKey(cwd), Source: "codex_app", SourceID: projectID,
-					Title: firstNonEmpty(strings.TrimSpace(p.Name), filepath.Base(cwd)), Cwd: cwd,
-					ProjectID: projectID, ProjectName: p.Name, ProjectPath: cwd, Index: i + 1, Online: true, Available: real != ""})
+					Title: firstNonEmpty(strings.TrimSpace(p.Name()), filepath.Base(cwd)), Cwd: cwd,
+					ProjectID: projectID, ProjectName: p.Name(), ProjectPath: cwd, Index: i + 1, Online: true, Available: real != ""})
 			}
 		}
 	}

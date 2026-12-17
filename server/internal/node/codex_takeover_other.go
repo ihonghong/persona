@@ -4,9 +4,8 @@ package node
 
 import (
 	"context"
-	"errors"
-	"os"
-	"path/filepath"
+
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codextakeover"
 )
 
 func (*Node) stopCodexWriter(context.Context, codexWriter) error {
@@ -17,12 +16,8 @@ func (*Node) prepareCodexWriterQuit(context.Context, codexWriter) (func() error,
 	return nil, takeoverRefusal("unavailable")
 }
 
-// codexWriterLockHeldOS fails closed when a thread writer lock file exists on a platform without OS lock probing.
+// codexWriterLockHeldOS is the node shim over the leaf's fail-closed lock-file
+// existence probe for platforms without OS lock probing.
 func codexWriterLockHeldOS(src codexSource) bool {
-	if src.home == "" || src.thread == "" {
-		return false
-	}
-	lockPath := filepath.Join(src.home, "thread-writer-locks", src.thread+".lock")
-	_, err := os.Stat(lockPath)
-	return !errors.Is(err, os.ErrNotExist)
+	return codextakeover.WriterLockHeld(src.home, src.thread)
 }

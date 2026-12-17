@@ -3,14 +3,12 @@ package node
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/traex"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/procinfo"
 )
 
 const (
@@ -38,16 +36,7 @@ func (n *Node) saveTraexHostEvidence(kind string, proof traexHostEvidence) {
 }
 
 func traexWriterContested(pane string, ids []string, fresh map[string]string) bool {
-	if len(ids) < 2 {
-		return false
-	} // fresh inference cannot displace a dedicated single-thread writer
-	for other, id := range fresh {
-		owns := slices.Contains(ids, id)
-		if (other != pane && owns) || (other == pane && !owns) {
-			return true
-		}
-	}
-	return false
+	return traex.WriterContested(pane, ids, fresh)
 }
 
 // Startup confirmation may run after the classic terminal changed its title.
@@ -82,55 +71,15 @@ func (n *Node) traexCurrentPane(ctx context.Context, pane string) *host.Agent {
 // when the suffix is the directory that this terminal reports. Both spellings must
 // resolve to at most one thread, including when a title on screen is truncated.
 func traexPaneTitles(p host.Agent) []string {
-	title := p.RawTitle
-	if title == "" {
-		title = p.Title
-	}
-	if title == "" {
-		return nil
-	}
-	if r := []rune(title); len(r) > 2 && r[0] >= 0x2800 && r[0] <= 0x28ff && r[1] == ' ' {
-		title = string(r[2:])
-	}
-	titles := []string{title}
-	if i := strings.LastIndex(title, " | "); i > 0 {
-		dir := title[i+3:]
-		for _, cwd := range []string{p.ForegroundCwd, p.Cwd} {
-			if cwd != "" && (dir == cwd || dir == filepath.Base(cwd)) {
-				return append(titles, title[:i])
-			}
-		}
-	}
-	return titles
+	return traex.PaneTitles(p)
 }
 
 func traexPaneDirectoryMatches(p host.Agent, cwd string) bool {
-	title := p.RawTitle
-	if title == "" {
-		title = p.Title
-	}
-	if i := strings.LastIndex(title, " | "); i > 0 {
-		dir := title[i+3:]
-		for _, candidate := range []string{p.ForegroundCwd, p.Cwd, cwd} {
-			if candidate != "" && (dir == candidate || dir == filepath.Base(candidate)) {
-				return true
-			}
-		}
-	}
-	return false
+	return traex.PaneDirectoryMatches(p, cwd)
 }
 
 func traexLogStart(pid int) (time.Time, bool) {
-	if runtime.GOOS == "windows" {
-		return procinfo.WindowsStartMarkTime(procinfo.StartMark(pid))
-	}
-	t, ok := procinfo.StartTime(pid)
-	if ok && runtime.GOOS == "linux" {
-		// procfs rounds btime down to seconds and the process start to ticks.
-		// Only times beyond the upper bound distinguish a recycled PID.
-		t = t.Add(time.Second + time.Second/procinfo.UserHZ)
-	}
-	return t, ok
+	return traex.LogStart(pid)
 }
 
 type traexFreshClient struct {
@@ -173,11 +122,7 @@ func traexNewWriterThread(ctx context.Context, db string, owners []string, start
 }
 
 func traexPaneTitleSQL(p host.Agent) []string {
-	var out []string
-	for _, title := range traexPaneTitles(p) {
-		out = append(out, fmt.Sprintf("CAST(X'%x' AS TEXT)", title))
-	}
-	return out
+	return traex.PaneTitleSQL(p)
 }
 
 // Read the full titles from state, including legacy rows. The display cache

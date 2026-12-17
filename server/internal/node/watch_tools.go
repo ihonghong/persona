@@ -51,7 +51,7 @@ func (n *Node) pumpTools(w *watch) {
 			if n.sessionScope == nil {
 				if src, ok := n.codexSource(w.id); ok {
 					home = src.home
-					position = toolActivityPosition{src.thread, w.tools.reader.turn, w.tools.reader.lastModelActivity}
+					position = toolActivityPosition{src.thread, w.tools.reader.Turn(), w.tools.reader.LastModelActivity()}
 				}
 			}
 		} else if n.sessionScope == nil {

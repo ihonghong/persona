@@ -2,27 +2,19 @@ package node
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdaemon"
 )
 
-const codexDaemonRestartInterval = time.Minute
+const codexDaemonRestartInterval = codexdaemon.RestartInterval
 
 // The shared daemon can outlive every task worktree. Codex creates its own home if needed.
 func (n *Node) codexDaemonDir() string {
-	for _, dir := range []string{n.home, n.dir} {
-		if filepath.IsAbs(dir) && dirExists(dir) {
-			return dir
-		}
-	}
-	return ""
+	return codexdaemon.StableDir([]string{n.home, n.dir}, dirExists)
 }
 
 func (n *Node) restartCodexDaemon(ctx context.Context, home string) error {
@@ -36,12 +28,7 @@ func (n *Node) restartCodexDaemon(ctx context.Context, home string) error {
 	}
 	cmd := exec.CommandContext(ctx, cli, "app-server", "daemon", "restart")
 	cmd.Dir = dir
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "CODEX_HOME=") {
-			cmd.Env = append(cmd.Env, entry)
-		}
-	}
-	cmd.Env = append(cmd.Env, "CODEX_HOME="+home)
+	cmd.Env = codexdaemon.RestartEnv(os.Environ(), home)
 	cmd.WaitDelay = time.Second
 	return cmd.Run()
 }
@@ -117,46 +104,13 @@ func (n *Node) healCodexDaemonSocket(ctx context.Context, home string) error {
 // flags that keep it in its own process, and not on an app-server of its own). A managed launcher (personad launch)
 // passes its provider with -c and runs in its own process.
 func (n *Node) codexOnSharedDaemon(argv []string) bool {
-	return len(argv) > 0 && argv[0] != n.bin && codexOwnProcess(argv) == "" && !codexOnRemote(argv)
+	return codexdaemon.OnSharedDaemon(argv, n.bin, codexOwnProcess(argv), codexOnRemote(argv))
 }
 
 // codexDaemonSocketGone reports a missing control socket target while a daemon PID file names a live process
 // of this user. The error names the fix. Without a daemon or a dangling Codex alias, it returns nil.
 func codexDaemonSocketGone(home string) error {
-	if home == "" {
-		return nil
-	}
-	alias := filepath.Join(home, "app-server-control", "app-server-control.sock")
-	st, err := os.Lstat(alias)
-	if err != nil || st.Mode()&os.ModeSymlink == 0 {
-		return nil // no alias: no 0.163 daemon here, or a plain socket whose absence codex reports itself
-	}
-	if _, err := codexSocketPath(alias); !errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if !codexHasLiveDaemonPID(home) {
-		return nil // no daemon running: codex starts one and makes the socket again
-	}
-	return refusal("codex_daemon_socket_gone",
-		"这台电脑上 Codex 的共享 app-server 还在运行，但它的控制 socket（/tmp/codex-daemon-*）已经不在了（多半是 /tmp 被清理过），新开的 Codex 都连不上它。"+
-			"在这台电脑上运行 `codex app-server daemon restart` 后再试（会断开挂在它上面的 Codex 会话，会话记录还在，可以恢复）。", nil)
+	return codexdaemon.SocketGone(home, codexSocketPath)
 }
 
-func codexHasLiveDaemonPID(home string) bool {
-	state := filepath.Join(home, "app-server-daemon")
-	// Codex writes daemon.pid for a daemon-owned install and app-server.pid for standalone installs.
-	// The check only informs the hint; Codex verifies process identity for lifecycle operations.
-	for _, name := range []string{"daemon.pid", "app-server.pid"} {
-		b, err := os.ReadFile(filepath.Join(state, name))
-		if err != nil {
-			continue
-		}
-		var record struct {
-			PID int32 `json:"pid"`
-		}
-		if json.Unmarshal(b, &record) == nil && osproc.AliveMine(int(record.PID)) {
-			return true
-		}
-	}
-	return false
-}
+func codexHasLiveDaemonPID(home string) bool { return codexdaemon.HasLiveDaemonPID(home) }

@@ -4,22 +4,13 @@ package node
 
 import (
 	"context"
-	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
-	"slices"
-	"strconv"
-	"strings"
-	"syscall"
-	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codextakeover"
 	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // Test hooks for OS process-environment and tmux-foreground verification.
@@ -28,138 +19,79 @@ var (
 	checkTmuxWriterForeground = sameTmuxPaneForegroundOS
 )
 
-// codexWriterLockHeldOS performs a non-destructive flock probe on Codex's per-thread writer lock.
-// It never creates, writes, or deletes the lock file.
+// codexWriterLockHeldOS is the node shim over the leaf's non-destructive
+// flock/LockFileEx probe. It never creates, writes, or deletes the lock file.
 func codexWriterLockHeldOS(src codexSource) bool {
-	if src.home == "" || src.thread == "" {
-		return false
-	}
-	lockPath := filepath.Join(src.home, "thread-writer-locks", src.thread+".lock")
-	f, err := os.Open(lockPath)
-	if err != nil {
-		return !errors.Is(err, os.ErrNotExist)
-	}
-	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		return true
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	return false
+	return codextakeover.WriterLockHeld(src.home, src.thread)
 }
 
 // Ctrl+D enters Codex's shutdown-first TUI path. Process signals do not: never
 // replace this with SIGTERM/SIGKILL, or treat a timeout as a released writer.
 func (n *Node) stopCodexWriter(ctx context.Context, writer codexWriter) error {
-	send, err := n.prepareCodexWriterQuit(ctx, writer)
-	if err != nil {
-		return err
-	}
-	if !sameProcess(writer.PID, writer.Start) {
-		return takeoverRefusal("changed")
-	}
-	if err := send(); err != nil {
-		return err
-	}
-	wait, cancel := context.WithTimeout(ctx, takeoverExitWait)
-	defer cancel()
-	for sameProcess(writer.PID, writer.Start) {
-		select {
-		case <-wait.Done():
-			// No escalation: a stuck writer stays in its original terminal.
-			return takeoverRefusal("writer_busy")
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	return nil
+	return codextakeover.StopWriter(ctx, n.quitPorts(writer))
 }
 
 func (n *Node) prepareCodexWriterQuit(ctx context.Context, writer codexWriter) (func() error, error) {
-	if writer.PID <= 1 || writer.Start == "" || !sameProcess(writer.PID, writer.Start) {
-		return nil, takeoverRefusal("changed")
+	return codextakeover.PrepareQuit(ctx, n.quitPorts(writer))
+}
+
+// quitPorts adapts the node host registry, Orca table and test hooks to the
+// leaf's narrow quit-dispatch ports.
+func (n *Node) quitPorts(writer codexWriter) codextakeover.QuitPorts {
+	w := codextakeover.NewWriter(writer.PID, writer.Start)
+	alive := func(p codextakeover.Writer) bool { return sameProcess(p.PID(), p.Start()) }
+	readProcess := func(pid int) (codexdiscovery.Process, bool) {
+		p, ok := readCodexWriterProcess(pid)
+		if !ok {
+			return codexdiscovery.Process{}, false
+		}
+		return codexDiscoveryFromProcess(p), true
 	}
-	if procs, err := scanOrcaProcs(); err == nil {
+	orcaPane := func(pid int) (string, bool) {
+		procs, err := scanOrcaProcs()
+		if err != nil {
+			return "", false
+		}
 		for key, ps := range procs {
 			for _, p := range ps {
-				if p.pid == writer.PID {
-					return codexQuitTerminal(ctx, writer, key)
+				if p.pid == pid {
+					return key, true
 				}
 			}
 		}
+		return "", false
 	}
-	proc, ok := readCodexWriterProcess(writer.PID)
-	if !ok {
-		return nil, takeoverRefusal("unavailable")
+	quitOrca := func(ctx context.Context, qw codextakeover.Writer, pane string) (func() error, error) {
+		return codexQuitTerminal(ctx, codexWriter{PID: qw.PID(), Start: qw.Start()}, pane)
 	}
-	if proc.tmuxPane != "" {
-		send, owned, err := n.codexQuitTmux(ctx, writer, proc.tmuxPane, proc.tmuxSocket)
-		if err == nil {
-			return send, nil
-		}
-		if owned {
-			return nil, err
-		}
+	quitTmux := func(ctx context.Context, qw codextakeover.Writer, p codexdiscovery.Process) (func() error, bool, error) {
+		return n.codexQuitTmux(ctx, codexWriter{PID: qw.PID(), Start: qw.Start()}, p.TmuxPane, p.TmuxSocket)
 	}
-	if proc.pane != "" {
+	quitHost := func(ctx context.Context, qw codextakeover.Writer, kind string, ref host.PaneRef) (func() error, bool, error) {
+		return n.codexQuitHostPane(ctx, n.takeoverScreenHost(kind), ref, codexWriter{PID: qw.PID(), Start: qw.Start()})
+	}
+	resolveHerdr := func(p codexdiscovery.Process) host.PaneRef {
 		h := n.takeoverScreenHost(host.Herdr)
-		paneID := proc.pane
+		paneID := p.Pane
 		if hh, ok := h.(*herdrHost); ok {
-			paneID = herdr.PaneOf(proc.pane, proc.herdrSession, hh.OwnSession())
+			paneID = herdr.PaneOf(p.Pane, p.HerdrSession, hh.OwnSession())
 		} else if n != nil && n.hosts != nil {
-			paneID = n.herdrPaneIn(proc.pane, proc.herdrSession)
-		} else if proc.herdrSession != "" {
-			paneID = herdr.PaneOf(proc.pane, proc.herdrSession, "")
+			paneID = n.herdrPaneIn(p.Pane, p.HerdrSession)
+		} else if p.HerdrSession != "" {
+			paneID = herdr.PaneOf(p.Pane, p.HerdrSession, "")
 		}
-		send, owned, err := n.codexQuitHostPane(ctx, h, host.ParsePane(paneID), writer)
-		if err == nil {
-			return send, nil
-		}
-		if owned {
-			return nil, err
-		}
+		return host.ParsePane(paneID)
 	}
-	if proc.herdrCore != "" {
-		send, owned, err := n.codexQuitHostPane(ctx, n.takeoverScreenHost(host.HerdrCore), host.PaneRef{Kind: host.HerdrCore, ID: proc.herdrCore}, writer)
-		if err == nil {
-			return send, nil
-		}
-		if owned {
-			return nil, err
-		}
-	}
-	if proc.ternPane != "" {
-		send, owned, err := n.codexQuitHostPane(ctx, n.takeoverScreenHost(host.Tern), host.PaneRef{Kind: host.Tern, ID: proc.ternPane}, writer)
-		if err == nil {
-			return send, nil
-		}
-		if owned {
-			return nil, err
-		}
-	}
-	// Ordinary external terminals (iTerm2, Ghostty, VSCode, SSH, etc.) have no safe screen-verified quit path:
-	// never fall back to OS signals.
-	return nil, takeoverRefusal("unavailable")
+	return codextakeover.NewQuitPorts(w, alive, takeoverRefusal, readProcess, orcaPane, quitOrca, quitTmux, quitHost, resolveHerdr)
 }
 
 func readCodexWriterProcessOS(pid int) (codexProcess, bool) {
-	if pid <= 1 {
-		return codexProcess{}, false
-	}
-	var raw []byte
-	var err error
-	if runtime.GOOS == "linux" {
-		raw, err = os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
-		if err != nil || len(raw) > 1<<20 {
-			return codexProcess{}, false
-		}
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		raw, err = exec.CommandContext(ctx, "ps", "-E", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-		cancel()
-		if err != nil || len(raw) == 0 {
-			return codexProcess{}, false
-		}
-	}
-	return codexProcessArgs(pid, []string{"codex"}, string(raw))
+	p, ok := codextakeover.ReadWriterProcess(pid)
+	return mapCodexDiscoveryProcess(p), ok
+}
+
+func sameTmuxPaneForegroundOS(writerPID, panePID int, paneTTY string) bool {
+	return codextakeover.SameTmuxForeground(writerPID, panePID, paneTTY)
 }
 
 func (n *Node) takeoverScreenHost(kind string) host.Host {
@@ -191,217 +123,26 @@ func (n *Node) codexQuitTmux(ctx context.Context, writer codexWriter, pane, sock
 	if h == nil {
 		return nil, false, takeoverRefusal("unavailable")
 	}
-	verifyOwner := func(recheck bool) (bool, error) {
-		if !sameProcess(writer.PID, writer.Start) {
-			return false, takeoverRefusal("changed")
-		}
-		if th, ok := h.(*tmuxHost); ok {
-			sock, id := splitTmuxPane(ref.ID)
+	var inspect codextakeover.TmuxInspector
+	if th, ok := h.(*tmuxHost); ok {
+		sock, id := splitTmuxPane(ref.ID)
+		inspect = func(ctx context.Context) (codextakeover.TmuxPaneInfo, error) {
 			info, err := th.ClientFor(sock).PaneInfo(ctx, id)
-			if err != nil || info.Dead || !checkTmuxWriterForeground(writer.PID, info.PID, info.TTY) {
-				if recheck {
-					return false, takeoverRefusal("changed")
-				}
-				return false, takeoverRefusal("unavailable")
+			if err != nil {
+				return codextakeover.TmuxPaneInfo{}, err
 			}
-			if info.InMode {
-				if recheck {
-					return true, takeoverRefusal("changed")
-				}
-				return true, takeoverRefusal("unavailable")
-			}
-			return true, nil
+			return codextakeover.NewTmuxPaneInfo(info.PID, info.TTY, info.Dead, info.InMode), nil
 		}
-		pids, err := h.PaneProcesses(ctx, ref)
-		if err != nil || !slices.Contains(pids, writer.PID) {
-			if recheck {
-				return false, takeoverRefusal("changed")
-			}
-			return false, takeoverRefusal("unavailable")
-		}
-		return true, nil
 	}
-	checkComposer := func() error {
-		text, err := h.Read(ctx, ref, host.ReadOpts{Source: "visible", Lines: 120})
-		if err != nil || !codexQuitComposer(text) {
-			return takeoverRefusal("unavailable")
-		}
-		return nil
-	}
-	owned, err := verifyOwner(false)
-	if err != nil {
-		return nil, owned, err
-	}
-	if err := checkComposer(); err != nil {
-		return nil, true, err
-	}
-	return func() error {
-		if _, err := verifyOwner(true); err != nil {
-			return err
-		}
-		if err := checkComposer(); err != nil {
-			return err
-		}
-		// Re-verify immediately before Ctrl+D so a Codex that exited during the screen RPC cannot send Ctrl+D to a shell.
-		if _, err := verifyOwner(true); err != nil {
-			return err
-		}
-		if err := h.SendKeys(ctx, ref, "ctrl+d"); err != nil {
-			return takeoverRefusal("unavailable")
-		}
-		return nil
-	}, true, nil
+	w := codextakeover.NewWriter(writer.PID, writer.Start)
+	alive := func(qw codextakeover.Writer) bool { return sameProcess(qw.PID(), qw.Start()) }
+	return codextakeover.PlanTmuxCtrlD(ctx, w, h, ref, inspect, checkTmuxWriterForeground, alive, takeoverRefusal)
 }
 
 func (n *Node) codexQuitHostPane(ctx context.Context, h host.Host, ref host.PaneRef, writer codexWriter) (func() error, bool, error) {
-	if h == nil {
-		return nil, false, takeoverRefusal("unavailable")
-	}
-	verifyOwner := func(recheck bool) (bool, error) {
-		if !sameProcess(writer.PID, writer.Start) {
-			return false, takeoverRefusal("changed")
-		}
-		pids, err := h.PaneProcesses(ctx, ref)
-		if err != nil || !slices.Contains(pids, writer.PID) {
-			if recheck {
-				return false, takeoverRefusal("changed")
-			}
-			return false, takeoverRefusal("unavailable")
-		}
-		return true, nil
-	}
-	readSource := "visible"
-	if ref.Kind == host.Herdr {
-		// Herdr's visible source returns scrolled-up history, and recent scrollback can hit macOS herdr's 8 KB
-		// socket truncation limit; detection reads the live bottom grid directly.
-		readSource = "detection"
-	}
-	checkComposer := func() error {
-		text, err := h.Read(ctx, ref, host.ReadOpts{Source: readSource, Lines: 120})
-		if err != nil || !codexQuitComposer(text) {
-			return takeoverRefusal("unavailable")
-		}
-		return nil
-	}
-	owned, err := verifyOwner(false)
-	if err != nil {
-		return nil, owned, err
-	}
-	if err := checkComposer(); err != nil {
-		return nil, true, err
-	}
-	return func() error {
-		if _, err := verifyOwner(true); err != nil {
-			return err
-		}
-		if err := checkComposer(); err != nil {
-			return err
-		}
-		// Re-verify immediately before Ctrl+D so a Codex that exited during the screen RPC cannot send Ctrl+D to a shell.
-		if _, err := verifyOwner(true); err != nil {
-			return err
-		}
-		if err := h.SendKeys(ctx, ref, "ctrl+d"); err != nil {
-			return takeoverRefusal("unavailable")
-		}
-		return nil
-	}, true, nil
-}
-
-// sameTmuxPaneForegroundOS confirms writerPID is running in the foreground of the tmux pane rooted at panePID
-// without crossing into a nested pty (such as herdr or another tmux inside the pane).
-func sameTmuxPaneForegroundOS(writerPID, panePID int, paneTTY string) bool {
-	if writerPID <= 1 || panePID <= 1 {
-		return false
-	}
-	if runtime.GOOS == "linux" {
-		stat, err := os.ReadFile("/proc/" + strconv.Itoa(writerPID) + "/stat")
-		if err != nil {
-			return false
-		}
-		if writerPID == panePID {
-			i := strings.LastIndexByte(string(stat), ')')
-			if i < 0 {
-				return false
-			}
-			f := strings.Fields(string(stat)[i+1:])
-			return len(f) > 0 && f[0] != "T" && f[0] != "t"
-		}
-		if !procInFront(string(stat)) {
-			return false
-		}
-		_, writerTTY, ok := statPPIDTTY(writerPID)
-		if !ok || writerTTY == "0" {
-			return false
-		}
-		for cur, hops := writerPID, 0; hops < 64; hops++ {
-			ppid, tty, ok := statPPIDTTY(cur)
-			if !ok || tty != writerTTY {
-				return false
-			}
-			if cur == panePID {
-				return true
-			}
-			if ppid <= 1 || ppid == cur {
-				return false
-			}
-			cur = ppid
-		}
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	b, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=,ppid=,stat=,tty=").Output()
-	cancel()
-	if err != nil {
-		return false
-	}
-	type darwinProc struct {
-		ppid int
-		stat string
-		tty  string
-	}
-	tree := map[int]darwinProc{}
-	for line := range strings.SplitSeq(string(b), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(f[0])
-		ppid, err2 := strconv.Atoi(f[1])
-		if err1 == nil && err2 == nil {
-			tree[pid] = darwinProc{ppid: ppid, stat: f[2], tty: f[3]}
-		}
-	}
-	w, ok := tree[writerPID]
-	if !ok || strings.HasPrefix(w.stat, "T") {
-		return false
-	}
-	if writerPID == panePID {
-		return true
-	}
-	if !strings.Contains(w.stat, "+") || w.tty == "" || w.tty == "??" {
-		return false
-	}
-	if paneTTY != "" {
-		short := strings.TrimPrefix(paneTTY, "/dev/")
-		if w.tty != short && "/dev/"+w.tty != paneTTY {
-			return false
-		}
-	}
-	for cur, hops := writerPID, 0; hops < 64; hops++ {
-		node, ok := tree[cur]
-		if !ok || node.tty != w.tty {
-			return false
-		}
-		if cur == panePID {
-			return true
-		}
-		if node.ppid <= 1 || node.ppid == cur {
-			return false
-		}
-		cur = node.ppid
-	}
-	return false
+	w := codextakeover.NewWriter(writer.PID, writer.Start)
+	alive := func(qw codextakeover.Writer) bool { return sameProcess(qw.PID(), qw.Start()) }
+	return codextakeover.PlanHostCtrlD(ctx, w, h, ref, "", alive, takeoverRefusal)
 }
 
 func codexQuitTerminal(ctx context.Context, writer codexWriter, pane string) (func() error, error) {
@@ -411,18 +152,5 @@ func codexQuitTerminal(ctx context.Context, writer codexWriter, pane string) (fu
 }
 
 func codexQuitComposer(text string) bool {
-	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	// Some CLI status bars show remaining context instead of a directory. Keep
-	// every draft row, but do not mistake this exact final footer pair for one.
-	if len(lines) >= 3 {
-		status := strings.TrimRight(screen.Plain(lines[len(lines)-2]), " \t")
-		hint := strings.TrimSpace(screen.Plain(lines[len(lines)-1]))
-		if strings.HasPrefix(status, "  ") && strings.Contains(status, " \u00b7 Context ") &&
-			strings.HasSuffix(status, " window") && hint == "\u2190 for agents \u00b7 ? for shortcuts" {
-			lines[len(lines)-2] = ""
-			text = strings.Join(lines, "\n")
-		}
-	}
-	s := screen.ReadCodex(text)
-	return s.View == screen.CodexComposer && strings.TrimSpace(s.Draft) == "" && len(s.Queued) == 0
+	return codextakeover.ComposerQuitReady(text)
 }

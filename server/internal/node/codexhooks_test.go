@@ -186,7 +186,11 @@ func TestCodexHooksTrustRejectsUnsafeMetadata(t *testing.T) {
 				hook[key] = value
 			}
 			raw, _ = json.Marshal(hook)
-			entries := []codexHooksListEntry{{Hooks: []json.RawMessage{raw}}}
+			var entry codexHooksListEntry
+			if err := json.Unmarshal([]byte(`{"hooks":[`+string(raw)+`]}`), &entry); err != nil {
+				t.Fatal(err)
+			}
+			entries := []codexHooksListEntry{entry}
 			if issues := codexHooksTrustIssues(entries, t.TempDir(), "en", true); len(issues) == 0 {
 				t.Fatalf("unsafe metadata was accepted: %s", raw)
 			}

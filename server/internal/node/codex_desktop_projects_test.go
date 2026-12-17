@@ -72,7 +72,7 @@ func TestCodexNativeProjectsDriveSessionCatalogAndGrouping(t *testing.T) {
 func TestCodexAppStateRefreshesNativeAssignmentsWithoutJSONChange(t *testing.T) {
 	home := t.TempDir()
 	state := projectState(t, home, map[string]any{
-		"local-projects":                                     map[string]codexAppProject{"legacy": {Name: "Old name"}},
+		"local-projects":                                     map[string]codexAppProject{"legacy": newCodexAppProject("Old name", nil)},
 		"thread-project-assignments":                         map[string]any{appOld: map[string]string{"projectId": "native"}},
 		"projectless-thread-ids":                             []string{appChat},
 		"app-server-project-id-by-legacy-project-id-by-host": map[string]any{"local:" + home: map[string]string{"legacy": "native"}},
@@ -83,12 +83,12 @@ func TestCodexAppStateRefreshesNativeAssignmentsWithoutJSONChange(t *testing.T) 
 		`INSERT INTO threads VALUES ('`+appChat+`', 'native', 0);`)
 	beforeJSON, _ := os.ReadFile(state)
 	first := loadCodexAppState(home)
-	if first == nil || first.assigned[appChat] != "legacy" || first.assigned[appOld] != "legacy" || first.inNoProject(appChat) || first.projects["legacy"].Name != "First name" {
+	if first == nil || first.assigned[appChat] != "legacy" || first.assigned[appOld] != "legacy" || first.inNoProject(appChat) || first.projects["legacy"].Name() != "First name" {
 		t.Fatalf("merged state = %+v", first)
 	}
 	projectSQL(t, home, `UPDATE projects SET name = 'Renamed project' WHERE id = 'native'; UPDATE threads SET project_id = 'other';`)
 	second := loadCodexAppState(home)
-	if second == nil || second == first || second.assigned[appChat] != "other" || second.projects["legacy"].Name != "Renamed project" {
+	if second == nil || second == first || second.assigned[appChat] != "other" || second.projects["legacy"].Name() != "Renamed project" {
 		t.Fatalf("native changes did not refresh state: %+v", second)
 	}
 	afterJSON, _ := os.ReadFile(state)
@@ -104,7 +104,7 @@ func TestCodexAppStateRefreshesNativeAssignmentsWithoutJSONChange(t *testing.T) 
 func TestCodexAppStateFindsNativeProjectsWhenSQLiteBecomesAvailable(t *testing.T) {
 	home := t.TempDir()
 	projectState(t, home, map[string]any{
-		"local-projects": map[string]codexAppProject{"legacy": {Name: "Old name"}},
+		"local-projects": map[string]codexAppProject{"legacy": newCodexAppProject("Old name", nil)},
 		"app-server-project-id-by-legacy-project-id-by-host": map[string]any{"local:" + home: map[string]string{"legacy": "native"}},
 	})
 	projectSQL(t, home, nativeProjectSchema+`INSERT INTO projects VALUES ('native', 'Current name', 0);`)
@@ -112,13 +112,13 @@ func TestCodexAppStateFindsNativeProjectsWhenSQLiteBecomesAvailable(t *testing.T
 	codexSQLiteFallbackDirs = func() []string { return nil }
 	t.Cleanup(func() { codexSQLiteFallbackDirs = previousDirs })
 	t.Setenv("PATH", t.TempDir())
-	if first := loadCodexAppState(home); first == nil || first.projects["legacy"].Name != "Old name" {
+	if first := loadCodexAppState(home); first == nil || first.projects["legacy"].Name() != "Old name" {
 		t.Fatalf("legacy state without SQLite = %+v", first)
 	}
 	codexSQLiteFallbackDirs = previousDirs
 	t.Setenv("PATH", previousPath)
 	expireProjectCatalog(home)
-	if recovered := loadCodexAppState(home); recovered == nil || recovered.projects["legacy"].Name != "Current name" {
+	if recovered := loadCodexAppState(home); recovered == nil || recovered.projects["legacy"].Name() != "Current name" {
 		t.Fatalf("reader recovery with unchanged files = %+v", recovered)
 	}
 }
@@ -126,7 +126,7 @@ func TestCodexAppStateFindsNativeProjectsWhenSQLiteBecomesAvailable(t *testing.T
 func TestCodexAppStateClearsOnlyMigratedNativeUnassignments(t *testing.T) {
 	home := t.TempDir()
 	projectState(t, home, map[string]any{
-		"local-projects": map[string]codexAppProject{"legacy": {Name: "Saved project"}},
+		"local-projects": map[string]codexAppProject{"legacy": newCodexAppProject("Saved project", nil)},
 		"thread-project-assignments": map[string]any{
 			appChat: map[string]string{"projectId": "legacy"},
 			appOld:  map[string]string{"projectId": "legacy"},

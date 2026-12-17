@@ -78,25 +78,3 @@ func readCodexRetry(ctx context.Context, db string, pos toolActivityPosition, no
 	}
 	return rows[0], nil
 }
-
-func (m codexLiveRecord) modelProgress() bool {
-	p := m.Payload
-	switch m.Type {
-	case "response_item":
-		return p.Type == "function_call" || p.Type == "custom_tool_call"
-	case "event_msg":
-		switch p.Type {
-		case "agent_reasoning_delta", "agent_reasoning_raw_content_delta", "agent_message_delta":
-			return true
-		case "item_started", "item_completed":
-			return p.Item.Type == "Reasoning" || p.Item.Type == "AgentMessage"
-		}
-	case "history_mutation":
-		for _, c := range p.Completions {
-			if c.Item.Type == "Reasoning" || c.Item.Type == "AgentMessage" {
-				return true
-			}
-		}
-	}
-	return false
-}

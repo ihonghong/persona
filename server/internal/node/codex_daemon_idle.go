@@ -2,139 +2,121 @@ package node
 
 import (
 	"os"
-	"path/filepath"
-	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/osproc"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// codexHomeHasActiveTurn reports whether the home has any evidence of a turn
+// still running. The classification core lives in codexdaemon; these narrow
+// ports keep the registry locks, process table and Node metadata reads here.
 func (n *Node) codexHomeHasActiveTurn(home string) bool {
 	r := n.codices
 	if r == nil {
 		return true
 	} // No inventory means no evidence that restarting is safe.
-	home = canonicalCodexHome(home, n.home)
-	var remotes []*codexRemote
-	sources := map[string]codexSource{}
-	live := map[string]bool{}
-	r.mu.Lock()
-	checked := r.checked
-	for _, c := range r.remotes {
-		if c.spec.Home == home {
-			remotes = append(remotes, c)
-		}
-	}
-	for id, src := range r.threads {
-		if src.home == home {
-			sources[id] = src
-			live[id] = r.liveRollouts[id] != ""
-		}
-	}
-	r.mu.Unlock()
-	verified := false
-	for _, c := range remotes {
-		c.mu.Lock()
-		active := len(c.asks) != 0
-		idle := c.ready && c.wire != nil && len(c.slow) == 0
-		for id, seen := range c.seen {
-			_, known := c.threads[id]
-			idle = idle && (seen.ephemeral || known && !seen.cut.After(seen.read))
-		}
-		for _, t := range c.threads {
-			idle = idle && (t.status == proto.StatusIdle || t.status == proto.StatusDone)
-			if t.turn != "" || t.status == proto.StatusWorking || t.status == proto.StatusBlocked || t.startingPersonaTurn {
-				active = true
-				break
+	return codexdaemon.HomeHasActiveTurn(home, codexdaemon.NewHomePorts(
+		time.Now,
+		func(h string) string { return canonicalCodexHome(h, n.home) },
+		func(home string) []codexdaemon.RemoteState {
+			r.mu.Lock()
+			var remotes []*codexRemote
+			for _, c := range r.remotes {
+				if c.spec.Home == home {
+					remotes = append(remotes, c)
+				}
 			}
-		}
-		verified = verified || idle && !active
-		c.mu.Unlock()
-		if active {
-			return true
-		}
-	}
-	n.mu.Lock()
-	for id, hook := range n.codexHooks {
-		hookHome := firstNonEmpty(hook.Home, codexHomeOf(hook.TranscriptPath), sources[id].home)
-		if canonicalCodexHome(hookHome, n.home) != home {
-			continue
-		}
-		if hook.activeTurn() {
-			n.mu.Unlock()
-			return true
-		}
-	}
-	n.mu.Unlock()
-	if !verified {
-		if checked == nil {
-			return true
-		}
-		// Discovery may be using an earlier process snapshot.
-		procSnapshot.Lock()
-		procSnapshot.at = time.Time{}
-		procSnapshot.Unlock()
-		procs, listed := checked()
-		writers, read := scanOpenRollouts(procs)
-		if !listed || !read {
-			return true
-		}
-		for _, paths := range writers {
-			if slices.ContainsFunc(paths, func(path string) bool { return pathWithin(realPath(path), home) }) {
-				return true
+			r.mu.Unlock()
+			states := make([]codexdaemon.RemoteState, 0, len(remotes))
+			for _, c := range remotes {
+				c.mu.Lock()
+				seen := make([]codexdaemon.SeenState, 0, len(c.seen))
+				for id, s := range c.seen {
+					_, known := c.threads[id]
+					seen = append(seen, codexdaemon.NewSeenState(s.ephemeral, known, s.cut, s.read))
+				}
+				threads := make([]codexdaemon.ThreadState, 0, len(c.threads))
+				for _, t := range c.threads {
+					threads = append(threads, codexdaemon.NewThreadState(t.status, t.turn, t.startingPersonaTurn))
+				}
+				states = append(states, codexdaemon.NewRemoteState(c.ready, c.wire != nil, len(c.slow), len(c.asks), seen, threads))
+				c.mu.Unlock()
 			}
-		}
-	}
-	for id, src := range sources {
-		path := src.path
-		if path == "" {
-			path = rolloutPath(home, src.thread)
-		}
-		if path == "" {
-			if live[id] {
-				return true
+			return states
+		},
+		func(home string) []codexdaemon.HookState {
+			r.mu.Lock()
+			sourceHome := map[string]string{}
+			for id, src := range r.threads {
+				if src.home == home {
+					sourceHome[id] = src.home
+				}
 			}
-			continue
-		}
-		st, err := os.Stat(path)
-		if err != nil {
-			if live[id] {
-				return true
+			r.mu.Unlock()
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			var out []codexdaemon.HookState
+			for id, hook := range n.codexHooks {
+				hookHome := firstNonEmpty(hook.Home, codexHomeOf(hook.TranscriptPath), sourceHome[id])
+				if canonicalCodexHome(hookHome, n.home) != home {
+					continue
+				}
+				out = append(out, codexdaemon.NewHookState(hook.status, hook.Event, hook.subagent, hook.At, hook.ParentPID))
 			}
-			continue
-		}
-		if !live[id] && time.Since(st.ModTime()) >= codexFreshWorking {
-			continue
-		}
-		if m := n.meta(path, st); m.turnOpen && !m.turnClosed {
-			return true
-		}
-		if status := n.codexDesktopTurn(path); status == proto.StatusWorking || status == proto.StatusUnknown {
-			return true
-		}
-	}
-	// A newly started CLI may not have reached the registry yet. Check recent rollouts in this home too.
-	rollouts, readable := rolloutsIn(home, nil)
-	if !readable {
-		return true
-	}
-	for _, src := range rollouts {
-		if st, err := os.Stat(src.path); err == nil && time.Since(st.ModTime()) < codexFreshWorking && pathWithin(src.path, filepath.Join(home, "sessions")) {
-			if m := n.meta(src.path, st); m.turnOpen && !m.turnClosed {
-				return true
+			return out
+		},
+		func() (map[int][]string, bool, bool, bool) {
+			r.mu.Lock()
+			checked := r.checked
+			r.mu.Unlock()
+			if checked == nil {
+				return nil, false, false, false
 			}
-			if status := n.codexDesktopTurn(src.path); status == proto.StatusWorking || status == proto.StatusUnknown {
-				return true
+			// Discovery may be using an earlier process snapshot.
+			procSnapshot.Lock()
+			procSnapshot.at = time.Time{}
+			procSnapshot.Unlock()
+			procs, listed := checked()
+			writers, read := scanOpenRollouts(procs)
+			return writers, listed, read, true
+		},
+		realPath,
+		pathWithin,
+		rolloutPath,
+		func(home string) []codexdaemon.RolloutSource {
+			r.mu.Lock()
+			out := make([]codexdaemon.RolloutSource, 0, len(r.threads))
+			for id, src := range r.threads {
+				if src.home == home {
+					out = append(out, codexdaemon.NewRolloutSource(id, src.path, src.thread, r.liveRollouts[id] != ""))
+				}
 			}
-		}
-	}
-	return false
+			r.mu.Unlock()
+			return out
+		},
+		func(path string) codexdaemon.RolloutInspection {
+			st, err := os.Stat(path)
+			if err != nil {
+				return codexdaemon.NewRolloutInspection(false, time.Time{}, false)
+			}
+			m := n.meta(path, st)
+			return codexdaemon.NewRolloutInspection(true, st.ModTime(), m.turnOpen && !m.turnClosed)
+		},
+		n.codexDesktopTurn,
+		func(home string) ([]string, bool) {
+			rollouts, readable := rolloutsIn(home, nil)
+			paths := make([]string, 0, len(rollouts))
+			for _, src := range rollouts {
+				paths = append(paths, src.path)
+			}
+			return paths, readable
+		},
+		codexFreshWorking,
+	))
 }
 
 func (hook codexHookState) activeTurn() bool {
-	active := hook.status == proto.StatusWorking || hook.status == proto.StatusBlocked || hook.subagent &&
-		(hook.Event == codexHookSubagentStart || hook.Event == codexHookPrompt || hook.Event == codexHookPreTool || hook.Event == codexHookPostTool)
-	// Long-running tools can be quiet for minutes; elapsed time alone never proves their turn ended.
-	return active && (hook.fresh() || hook.Event != codexHookStop && (hook.ParentPID == 0 || osproc.AliveMine(hook.ParentPID)))
+	return codexdaemon.NewHookState(hook.status, hook.Event, hook.subagent, hook.At, hook.ParentPID).
+		Active(time.Now(), codexFreshWorking, osproc.AliveMine)
 }

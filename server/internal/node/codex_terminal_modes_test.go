@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -577,9 +578,7 @@ func resetCodexVersionTestHooks(t *testing.T) {
 	oldExec, oldArgv, oldRun := codexProcessExecPath, codexProcessArgv, codexRunVersion
 	oldTimeout, oldRetry := codexBinaryVersionTimeout, codexBinaryVersionRetry
 	clearCache := func() {
-		codexBinaryVersions.Lock()
-		codexBinaryVersions.byPath = map[string]codexBinaryVersionEntry{}
-		codexBinaryVersions.Unlock()
+		codexdiscovery.ResetBinaryVersionCache()
 	}
 	clearCache()
 	t.Cleanup(func() {

@@ -114,14 +114,14 @@ func parseCodexDesktopProjectID(home, sourceID string) (string, error) {
 	}
 	// A card created by Persona may still hold the native id after the desktop
 	// migrates its catalog row to the equivalent legacy id.
-	if _, exists := snapshot.NativeProjectIDs[id]; exists {
+	if _, exists := snapshot.NativeProjectIDs()[id]; exists {
 		return id, nil
 	}
-	if _, exists := snapshot.Projects[id]; !exists {
+	if _, exists := snapshot.Projects()[id]; !exists {
 		return "", errors.New("the selected Codex project no longer exists")
 	}
 	nativeID := ""
-	for native, canonical := range snapshot.NativeProjectIDs {
+	for native, canonical := range snapshot.NativeProjectIDs() {
 		if canonical != id {
 			continue
 		}

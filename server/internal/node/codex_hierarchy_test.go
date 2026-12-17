@@ -201,7 +201,7 @@ func TestCodexDesktopProjectsSharingDirectoryKeepTheirAssignments(t *testing.T) 
 	root := t.TempDir()
 	state := map[string]any{
 		"thread-project-assignments": map[string]any{"a": map[string]string{"projectId": "p1"}, "b": map[string]string{"projectId": "p2"}},
-		"local-projects":             map[string]any{"p1": codexAppProject{Name: "One", RootPaths: []string{root}}, "p2": codexAppProject{Name: "Two", RootPaths: []string{root}}},
+		"local-projects":             map[string]any{"p1": newCodexAppProject("One", []string{root}), "p2": newCodexAppProject("Two", []string{root})},
 	}
 	raw, err := json.Marshal(state)
 	if err != nil {
@@ -303,7 +303,7 @@ func TestCodexAppChatInNoProjectIsUnderCodexChats(t *testing.T) {
 	state := map[string]any{
 		"projectless-thread-ids":     []string{"chat"},
 		"thread-project-assignments": map[string]any{"assigned": map[string]string{"projectId": "p1"}},
-		"local-projects":             map[string]any{"p1": codexAppProject{Name: "One", RootPaths: []string{root}}},
+		"local-projects":             map[string]any{"p1": newCodexAppProject("One", []string{root})},
 	}
 	raw, _ := json.Marshal(state)
 	if err := os.WriteFile(filepath.Join(home, ".codex-global-state.json"), raw, 0o600); err != nil {
@@ -355,11 +355,11 @@ func TestCodexAppProjectsGoByTheAppsNames(t *testing.T) {
 			"renamed": assign("p1"), "chatgpt": assign("p2"), "first": assign("p3"), "second": assign("p4"), "loose": assign("p5"),
 		},
 		"local-projects": map[string]any{
-			"p1": codexAppProject{Name: "Website", RootPaths: []string{renamed}},
-			"p2": codexAppProject{Name: "GenImageX", RootPaths: []string{chatgpt}},
-			"p3": codexAppProject{Name: "Beta", RootPaths: []string{shared}},
-			"p4": codexAppProject{Name: "Alpha", RootPaths: []string{shared + "/"}},
-			"p5": codexAppProject{Name: " ", RootPaths: []string{unnamed}},
+			"p1": newCodexAppProject("Website", []string{renamed}),
+			"p2": newCodexAppProject("GenImageX", []string{chatgpt}),
+			"p3": newCodexAppProject("Beta", []string{shared}),
+			"p4": newCodexAppProject("Alpha", []string{shared + "/"}),
+			"p5": newCodexAppProject(" ", []string{unnamed}),
 		},
 	}
 	raw, _ := json.Marshal(state)
@@ -406,11 +406,11 @@ func TestCodexAppProjectsAreNumberedInTheAppsOrder(t *testing.T) {
 			"site": assign("p1"), "tools": assign("p2"), "shared": assign("p3"), "chatgpt": assign("p5"),
 		},
 		"local-projects": map[string]any{
-			"p1": codexAppProject{Name: "Site", RootPaths: []string{site}},
-			"p2": codexAppProject{Name: "Tools", RootPaths: []string{tools}},
-			"p3": codexAppProject{Name: "Shared", RootPaths: []string{shared}},
-			"p4": codexAppProject{Name: "Shared too", RootPaths: []string{shared}},
-			"p5": codexAppProject{Name: "GenImageX", RootPaths: []string{chatgpt}},
+			"p1": newCodexAppProject("Site", []string{site}),
+			"p2": newCodexAppProject("Tools", []string{tools}),
+			"p3": newCodexAppProject("Shared", []string{shared}),
+			"p4": newCodexAppProject("Shared too", []string{shared}),
+			"p5": newCodexAppProject("GenImageX", []string{chatgpt}),
 		},
 		"project-order": []string{"p2", "p1", "gone", "p4", "p3", "p2"},
 	}

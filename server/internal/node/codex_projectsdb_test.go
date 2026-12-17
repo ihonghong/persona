@@ -65,7 +65,7 @@ func TestCodexDesktopProjectsLegacyAndEmptySources(t *testing.T) {
 		t.Fatalf("empty source = %v, %v, %v", p, order, err)
 	}
 	projectState(t, home, map[string]any{
-		"local-projects": map[string]any{"z": codexAppProject{Name: "Last"}, "a": codexAppProject{Name: "First"}},
+		"local-projects": map[string]any{"z": newCodexAppProject("Last", nil), "a": newCodexAppProject("First", nil)},
 		"project-order":  []string{"z", "z", "gone"},
 	})
 	p, order, err = codexDesktopProjects(home)
@@ -80,8 +80,8 @@ func TestCodexDesktopProjectsMergeNativeAndPending(t *testing.T) {
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	state := projectState(t, home, map[string]any{
 		"local-projects": map[string]any{
-			"legacy":  codexAppProject{Name: "Old name", RootPaths: []string{filepath.Join(home, "old")}},
-			"pending": codexAppProject{Name: "Pending", RootPaths: []string{other}},
+			"legacy":  newCodexAppProject("Old name", []string{filepath.Join(home, "old")}),
+			"pending": newCodexAppProject("Pending", []string{other}),
 		},
 		"project-order": []string{"legacy", "pending"},
 		"app-server-project-id-by-legacy-project-id-by-host": map[string]any{
@@ -98,10 +98,10 @@ func TestCodexDesktopProjectsMergeNativeAndPending(t *testing.T) {
 	if err != nil || len(p) != 4 || !reflect.DeepEqual(order, []string{"empty", "legacy", "new", "pending"}) {
 		t.Fatalf("merged = %v, %v, %v", p, order, err)
 	}
-	if p["legacy"].Name != "Renamed" || !reflect.DeepEqual(p["legacy"].RootPaths, []string{root, other}) {
+	if p["legacy"].Name() != "Renamed" || !reflect.DeepEqual(p["legacy"].RootPaths(), []string{root, other}) {
 		t.Fatalf("native values did not replace mapped row: %+v", p["legacy"])
 	}
-	if _, duplicate := p["native"]; duplicate || p["pending"].Name != "Pending" || p["empty"].Name != "No roots yet" {
+	if _, duplicate := p["native"]; duplicate || p["pending"].Name() != "Pending" || p["empty"].Name() != "No roots yet" {
 		t.Fatalf("migration lost or duplicated project: %v", p)
 	}
 	afterState, _ := os.ReadFile(state)
@@ -114,12 +114,12 @@ func TestCodexDesktopProjectsMergeNativeAndPending(t *testing.T) {
 func TestCodexDesktopProjectsIgnoreOtherHomeMapping(t *testing.T) {
 	home := t.TempDir()
 	projectState(t, home, map[string]any{
-		"local-projects": map[string]any{"legacy": codexAppProject{Name: "Unmigrated"}},
+		"local-projects": map[string]any{"legacy": newCodexAppProject("Unmigrated", nil)},
 		"app-server-project-id-by-legacy-project-id-by-host": map[string]any{"local:" + t.TempDir(): map[string]string{"legacy": "native"}},
 	})
 	projectSQL(t, home, nativeProjectSchema+`INSERT INTO projects VALUES ('native', 'This home', 0);`)
 	p, _, err := codexDesktopProjects(home)
-	if err != nil || len(p) != 2 || p["legacy"].Name != "Unmigrated" || p["native"].Name != "This home" {
+	if err != nil || len(p) != 2 || p["legacy"].Name() != "Unmigrated" || p["native"].Name() != "This home" {
 		t.Fatalf("borrowed another home's mapping: %v, %v", p, err)
 	}
 }
@@ -128,17 +128,17 @@ func TestCodexDesktopProjectsNativeWithoutLegacyState(t *testing.T) {
 	home := t.TempDir()
 	projectSQL(t, home, nativeProjectSchema+`INSERT INTO projects VALUES ('empty', 'Empty project', 0);`)
 	p, order, err := codexDesktopProjects(home)
-	if err != nil || len(p) != 1 || p["empty"].Name != "Empty project" || !reflect.DeepEqual(order, []string{"empty"}) {
+	if err != nil || len(p) != 1 || p["empty"].Name() != "Empty project" || !reflect.DeepEqual(order, []string{"empty"}) {
 		t.Fatalf("native-only projects = %v, %v, %v", p, order, err)
 	}
 }
 
 func TestCodexDesktopProjectsOldSchemaKeepsLegacy(t *testing.T) {
 	home := t.TempDir()
-	projectState(t, home, map[string]any{"local-projects": map[string]any{"legacy": codexAppProject{Name: "Still here"}}})
+	projectState(t, home, map[string]any{"local-projects": map[string]any{"legacy": newCodexAppProject("Still here", nil)}})
 	projectSQL(t, home, `CREATE TABLE threads (id TEXT);`)
 	p, order, err := codexDesktopProjects(home)
-	if err != nil || len(p) != 1 || p["legacy"].Name != "Still here" || !reflect.DeepEqual(order, []string{"legacy"}) {
+	if err != nil || len(p) != 1 || p["legacy"].Name() != "Still here" || !reflect.DeepEqual(order, []string{"legacy"}) {
 		t.Fatalf("old schema = %v, %v, %v", p, order, err)
 	}
 }
@@ -182,7 +182,7 @@ INSERT INTO project_roots VALUES ('b', %s%s), ('b', %s%s);`,
 					wantRoots = []string{lastRoot, firstRoot}
 				}
 				if err != nil || !supported || len(projects) != 2 || !reflect.DeepEqual(order, wantOrder) ||
-					!reflect.DeepEqual(projects["b"].RootPaths, wantRoots) || projects["a"].Name != "Empty project" {
+					!reflect.DeepEqual(projects["b"].RootPaths(), wantRoots) || projects["a"].Name() != "Empty project" {
 					t.Fatalf("schema %s = %v, %v, supported %v, %v", rootColumn, projects, order, supported, err)
 				}
 			})
@@ -199,20 +199,20 @@ func TestCodexDesktopProjectsFailedRefreshKeepsLastCatalog(t *testing.T) {
 	projectSQL(t, home, `ALTER TABLE projects RENAME COLUMN name TO other_name;`)
 	expireProjectCatalog(home)
 	p, order, err := codexDesktopProjects(home)
-	if err == nil || p["native"].Name != "Keep me" || !reflect.DeepEqual(order, []string{"native"}) {
+	if err == nil || p["native"].Name() != "Keep me" || !reflect.DeepEqual(order, []string{"native"}) {
 		t.Fatalf("failed refresh = %v, %v, %v", p, order, err)
 	}
 	projectSQL(t, home, `ALTER TABLE projects RENAME COLUMN other_name TO name; UPDATE projects SET name = 'Recovered';`)
 	expireProjectCatalog(home)
 	p, _, err = codexDesktopProjects(home)
-	if err != nil || p["native"].Name != "Recovered" {
+	if err != nil || p["native"].Name() != "Recovered" {
 		t.Fatalf("recovered refresh = %v, %v", p, err)
 	}
 }
 
 func TestCodexNativeProjectsMissingProgramKeepsLegacy(t *testing.T) {
 	home := t.TempDir()
-	projectState(t, home, map[string]any{"local-projects": map[string]any{"legacy": codexAppProject{Name: "Available"}}})
+	projectState(t, home, map[string]any{"local-projects": map[string]any{"legacy": newCodexAppProject("Available", nil)}})
 	db := projectSQL(t, home, nativeProjectSchema)
 	old := codexSQLiteFallbackDirs
 	codexSQLiteFallbackDirs = func() []string { return nil }
@@ -222,16 +222,16 @@ func TestCodexNativeProjectsMissingProgramKeepsLegacy(t *testing.T) {
 		t.Fatalf("missing sqlite = %v, %v", supported, err)
 	}
 	p, _, err := codexDesktopProjects(home)
-	if err != nil || p["legacy"].Name != "Available" {
+	if err != nil || p["legacy"].Name() != "Available" {
 		t.Fatalf("legacy without sqlite = %v, %v", p, err)
 	}
 }
 
 func TestCodexDesktopProjectsCacheAndCorruptState(t *testing.T) {
 	home := t.TempDir()
-	state := projectState(t, home, map[string]any{"local-projects": map[string]any{"legacy": codexAppProject{Name: "Keep me"}}})
+	state := projectState(t, home, map[string]any{"local-projects": map[string]any{"legacy": newCodexAppProject("Keep me", nil)}})
 	p, _, err := codexDesktopProjects(home)
-	if err != nil || p["legacy"].Name != "Keep me" {
+	if err != nil || p["legacy"].Name() != "Keep me" {
 		t.Fatal(p, err)
 	}
 	codexProjectCatalogs.Lock()
@@ -251,7 +251,7 @@ func TestCodexDesktopProjectsCacheAndCorruptState(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _, err = codexDesktopProjects(home)
-	if err == nil || p["legacy"].Name != "Keep me" {
+	if err == nil || p["legacy"].Name() != "Keep me" {
 		t.Fatalf("corrupt state discarded last catalog: %v, %v", p, err)
 	}
 }
@@ -265,7 +265,7 @@ func TestCodexDesktopProjectsMissingRootsKeepsLastCatalog(t *testing.T) {
 	projectSQL(t, home, `DROP TABLE project_roots;`)
 	expireProjectCatalog(home)
 	p, order, err := codexDesktopProjects(home)
-	if err == nil || p["native"].Name != "Keep me" || !reflect.DeepEqual(order, []string{"native"}) {
+	if err == nil || p["native"].Name() != "Keep me" || !reflect.DeepEqual(order, []string{"native"}) {
 		t.Fatalf("partial schema discarded last catalog = %v, %v, %v", p, order, err)
 	}
 }
@@ -275,7 +275,7 @@ const nativeProjectThreadSchema = `CREATE TABLE threads (id TEXT PRIMARY KEY, pr
 func TestCodexDesktopProjectSnapshotNativeAssignments(t *testing.T) {
 	home := t.TempDir()
 	projectState(t, home, map[string]any{
-		"local-projects": map[string]any{"legacy": codexAppProject{Name: "Before migration"}},
+		"local-projects": map[string]any{"legacy": newCodexAppProject("Before migration", nil)},
 		"app-server-project-id-by-legacy-project-id-by-host": map[string]any{
 			"local:" + home: map[string]string{"legacy": "native"},
 		},
@@ -288,14 +288,14 @@ func TestCodexDesktopProjectSnapshotNativeAssignments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshot.Stamp == "" || len(snapshot.Projects) != 2 || !reflect.DeepEqual(snapshot.Order, []string{"legacy", "new"}) {
+	if snapshot.Stamp() == "" || len(snapshot.Projects()) != 2 || !reflect.DeepEqual(snapshot.Order(), []string{"legacy", "new"}) {
 		t.Fatalf("merged snapshot = %+v", snapshot)
 	}
-	if !reflect.DeepEqual(snapshot.NativeProjectIDs, map[string]string{"native": "legacy", "new": "new"}) {
-		t.Fatalf("native project aliases = %v", snapshot.NativeProjectIDs)
+	if !reflect.DeepEqual(snapshot.NativeProjectIDs(), map[string]string{"native": "legacy", "new": "new"}) {
+		t.Fatalf("native project aliases = %v", snapshot.NativeProjectIDs())
 	}
-	if !reflect.DeepEqual(snapshot.ThreadProjects, map[string]string{"migrated": "legacy", "native-only": "new"}) {
-		t.Fatalf("active project assignments = %v", snapshot.ThreadProjects)
+	if !reflect.DeepEqual(snapshot.ThreadProjects(), map[string]string{"migrated": "legacy", "native-only": "new"}) {
+		t.Fatalf("active project assignments = %v", snapshot.ThreadProjects())
 	}
 }
 
@@ -310,7 +310,7 @@ func TestCodexDesktopProjectSnapshotOldThreadSchemas(t *testing.T) {
 			home := t.TempDir()
 			projectSQL(t, home, nativeProjectSchema+tc.schema+`INSERT INTO projects VALUES ('native', 'Still available', 0);`)
 			snapshot, err := codexDesktopProjectSnapshot(home)
-			if err != nil || snapshot.Projects["native"].Name != "Still available" || len(snapshot.ThreadProjects) != 0 {
+			if err != nil || snapshot.Projects()["native"].Name() != "Still available" || len(snapshot.ThreadProjects()) != 0 {
 				t.Fatalf("old assignment schema = %+v, %v", snapshot, err)
 			}
 		})
@@ -322,20 +322,20 @@ func TestCodexDesktopProjectSnapshotRefreshNativeAssignments(t *testing.T) {
 	projectSQL(t, home, nativeProjectSchema+nativeProjectThreadSchema+
 		`INSERT INTO projects VALUES ('first', 'First', 0), ('second', 'Second', 1); INSERT INTO threads VALUES ('thread', 'first', 0);`)
 	before, err := codexDesktopProjectSnapshot(home)
-	if err != nil || before.ThreadProjects["thread"] != "first" {
+	if err != nil || before.ThreadProjects()["thread"] != "first" {
 		t.Fatalf("initial assignment = %+v, %v", before, err)
 	}
 	projectSQL(t, home, `UPDATE threads SET project_id = 'second';`)
 	after, err := codexDesktopProjectSnapshot(home)
-	if err != nil || after.ThreadProjects["thread"] != "second" || after.Stamp == before.Stamp {
+	if err != nil || after.ThreadProjects()["thread"] != "second" || after.Stamp() == before.Stamp() {
 		t.Fatalf("database update did not refresh snapshot = %+v, %v", after, err)
 	}
-	if before.ThreadProjects["thread"] != "first" {
+	if before.ThreadProjects()["thread"] != "first" {
 		t.Fatal("refresh mutated the previous snapshot")
 	}
 	projectSQL(t, home, `UPDATE threads SET archived = 1;`)
 	archived, err := codexDesktopProjectSnapshot(home)
-	if err != nil || len(archived.ThreadProjects) != 0 || archived.Stamp == after.Stamp {
+	if err != nil || len(archived.ThreadProjects()) != 0 || archived.Stamp() == after.Stamp() {
 		t.Fatalf("archive did not refresh assignments = %+v, %v", archived, err)
 	}
 }
@@ -346,16 +346,16 @@ func TestCodexDesktopProjectSnapshotReadsOnlyChanges(t *testing.T) {
 	home := t.TempDir()
 	projectSQL(t, home, nativeProjectSchema+`INSERT INTO projects VALUES ('native', 'First', 0);`)
 	first, err := codexDesktopProjectSnapshot(home)
-	if err != nil || first.Projects["native"].Name != "First" {
+	if err != nil || first.Projects()["native"].Name() != "First" {
 		t.Fatalf("first read = %+v, %v", first, err)
 	}
 	expireProjectCatalog(home)
-	if again, err := codexDesktopProjectSnapshot(home); err != nil || again.Revision != first.Revision {
-		t.Fatalf("unchanged sources read again: revision %d → %d, %v", first.Revision, again.Revision, err)
+	if again, err := codexDesktopProjectSnapshot(home); err != nil || again.Revision() != first.Revision() {
+		t.Fatalf("unchanged sources read again: revision %d → %d, %v", first.Revision(), again.Revision(), err)
 	}
 	projectSQL(t, home, `UPDATE projects SET name = 'Second';`)
 	changed, err := codexDesktopProjectSnapshot(home)
-	if err != nil || changed.Projects["native"].Name != "Second" || changed.Revision == first.Revision {
+	if err != nil || changed.Projects()["native"].Name() != "Second" || changed.Revision() == first.Revision() {
 		t.Fatalf("changed database not read = %+v, %v", changed, err)
 	}
 }
@@ -375,7 +375,7 @@ func TestCodexDesktopProjectSnapshotFailedAssignmentRefreshKeepsSnapshot(t *test
 	}
 	projectSQL(t, home, `ALTER TABLE threads RENAME COLUMN broken_archived TO archived; UPDATE projects SET name = 'Recovered';`)
 	recovered, err := codexDesktopProjectSnapshot(home)
-	if err != nil || recovered.Projects["native"].Name != "Recovered" || recovered.ThreadProjects["thread"] != "native" || recovered.Stamp == before.Stamp {
+	if err != nil || recovered.Projects()["native"].Name() != "Recovered" || recovered.ThreadProjects()["thread"] != "native" || recovered.Stamp() == before.Stamp() {
 		t.Fatalf("snapshot did not recover = %+v, %v", recovered, err)
 	}
 }
@@ -387,7 +387,7 @@ func TestCodexDesktopProjectSnapshotProjectlessMigrationAuthority(t *testing.T) 
 		`INSERT INTO threads VALUES ('legacy-null', NULL, 0), ('legacy-empty', '', 0), ('projectless-null', NULL, 0), `+
 		`('live-native', 'native', 0), ('unrelated-null', NULL, 0), ('unrelated-empty', '', 0), `+
 		`('archived', NULL, 1), ('missing-project', 'gone', 0);`)
-	complete := codexProjectMigration{ThreadAssignmentsMigrated: true, ThreadAssignmentsReadMigrated: true}
+	complete := newCodexProjectMigration(true, true, nil)
 	for _, tc := range []struct {
 		name     string
 		host     string
@@ -395,13 +395,10 @@ func TestCodexDesktopProjectSnapshotProjectlessMigrationAuthority(t *testing.T) 
 		explicit []string
 	}{
 		{name: "no migration marker"},
-		{name: "assignment migration only", host: "local:" + home, marker: codexProjectMigration{ThreadAssignmentsMigrated: true}},
-		{name: "read migration only", host: "local:" + home, marker: codexProjectMigration{ThreadAssignmentsReadMigrated: true}},
+		{name: "assignment migration only", host: "local:" + home, marker: newCodexProjectMigration(true, false, nil)},
+		{name: "read migration only", host: "local:" + home, marker: newCodexProjectMigration(false, true, nil)},
 		{name: "complete migration", host: "local:" + home, marker: complete, explicit: []string{"legacy-null", "legacy-empty", "projectless-null"}},
-		{name: "pending memberships", host: "local:" + home, marker: codexProjectMigration{
-			ThreadAssignmentsMigrated: true, ThreadAssignmentsReadMigrated: true,
-			PendingThreadAssignmentIDs: []string{"legacy-null", "projectless-null"},
-		}, explicit: []string{"legacy-empty"}},
+		{name: "pending memberships", host: "local:" + home, marker: newCodexProjectMigration(true, true, []string{"legacy-null", "projectless-null"}), explicit: []string{"legacy-empty"}},
 		{name: "other local home", host: "local:" + t.TempDir(), marker: complete},
 		{name: "remote host", host: "remote:" + home, marker: complete},
 		{name: "relative home", host: "local:relative", marker: complete},
@@ -412,7 +409,7 @@ func TestCodexDesktopProjectSnapshotProjectlessMigrationAuthority(t *testing.T) 
 				migration[tc.host] = tc.marker
 			}
 			projectState(t, home, map[string]any{
-				"local-projects": map[string]any{"legacy": codexAppProject{Name: "Legacy"}},
+				"local-projects": map[string]any{"legacy": newCodexAppProject("Legacy", nil)},
 				"thread-project-assignments": map[string]any{
 					"legacy-null":  map[string]string{"projectKind": "local", "projectId": "legacy"},
 					"legacy-empty": map[string]string{"projectKind": "local", "projectId": "legacy"},
@@ -429,8 +426,8 @@ func TestCodexDesktopProjectSnapshotProjectlessMigrationAuthority(t *testing.T) 
 			for _, thread := range tc.explicit {
 				want[thread] = ""
 			}
-			if !reflect.DeepEqual(snapshot.ThreadProjects, want) {
-				t.Fatalf("projectless authority = %v, want %v", snapshot.ThreadProjects, want)
+			if !reflect.DeepEqual(snapshot.ThreadProjects(), want) {
+				t.Fatalf("projectless authority = %v, want %v", snapshot.ThreadProjects(), want)
 			}
 		})
 	}
@@ -446,9 +443,7 @@ func TestCodexDesktopProjectSnapshotLegacyMigrationMarkers(t *testing.T) {
 		{name: "numeric current host", local: 1},
 		{name: "unknown current host format", local: []any{true}},
 		{name: "malformed current host fields", local: map[string]any{"threadAssignmentsMigrated": "yes"}},
-		{name: "complete current host ignores foreign markers", local: codexProjectMigration{
-			ThreadAssignmentsMigrated: true, ThreadAssignmentsReadMigrated: true,
-		}, complete: true},
+		{name: "complete current host ignores foreign markers", local: newCodexProjectMigration(true, true, nil), complete: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
@@ -459,7 +454,7 @@ func TestCodexDesktopProjectSnapshotLegacyMigrationMarkers(t *testing.T) {
 				markers["local:"+home] = tc.local
 			}
 			projectState(t, home, map[string]any{
-				"local-projects":                        map[string]any{"legacy": codexAppProject{Name: "Keep assignment"}},
+				"local-projects":                        map[string]any{"legacy": newCodexAppProject("Keep assignment", nil)},
 				"thread-project-assignments":            map[string]any{"old-null": map[string]string{"projectId": "legacy"}},
 				"app-server-projects-migration-by-host": markers,
 			})
@@ -467,15 +462,15 @@ func TestCodexDesktopProjectSnapshotLegacyMigrationMarkers(t *testing.T) {
 				`INSERT INTO projects VALUES ('native', 'Native project', 0);
 INSERT INTO threads VALUES ('old-null', NULL, 0), ('native-chat', 'native', 0);`)
 			snapshot, err := codexDesktopProjectSnapshot(home)
-			if err != nil || snapshot.Projects["legacy"].Name != "Keep assignment" || snapshot.Projects["native"].Name != "Native project" {
+			if err != nil || snapshot.Projects()["legacy"].Name() != "Keep assignment" || snapshot.Projects()["native"].Name() != "Native project" {
 				t.Fatalf("markers discarded project catalog = %+v, %v", snapshot, err)
 			}
 			want := map[string]string{"native-chat": "native"}
 			if tc.complete {
 				want["old-null"] = ""
 			}
-			if !reflect.DeepEqual(snapshot.ThreadProjects, want) {
-				t.Fatalf("marker authority = %v, want %v", snapshot.ThreadProjects, want)
+			if !reflect.DeepEqual(snapshot.ThreadProjects(), want) {
+				t.Fatalf("marker authority = %v, want %v", snapshot.ThreadProjects(), want)
 			}
 		})
 	}

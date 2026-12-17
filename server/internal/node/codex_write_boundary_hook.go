@@ -5,18 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const codexBoundaryMatcher = "^(Bash|apply_patch)$"
+const codexBoundaryMatcher = codexhooks.BoundaryMatcher
 
 func (n *Node) codexBoundaryCommand(key string) string {
 	return codexHookCommandLineFor(n.dir, n.bin, nodeclient.CodexBoundaryCommand) + " " + key
@@ -40,14 +40,7 @@ type codexBoundaryHook struct {
 // Native synchronous hooks can rewrite another hook's checked input. Scope the attestation to the built-in tool
 // aliases and leave unrelated or asynchronous observation hooks alone.
 func (h codexBoundaryHook) canRewriteBoundaryTool() bool {
-	if !h.Enabled || h.Async || h.EventName != "preToolUse" || h.TrustStatus == "untrusted" || h.TrustStatus == "modified" {
-		return false
-	}
-	if h.Matcher == "" {
-		return true
-	}
-	matcher, err := regexp.Compile(h.Matcher)
-	return err != nil || slices.ContainsFunc([]string{"Bash", "apply_patch", "Edit", "Write"}, matcher.MatchString)
+	return codexhooks.CanRewriteBoundaryTool(h.Enabled, h.Async, h.EventName, h.TrustStatus, h.Matcher)
 }
 
 func (c *codexConn) boundaryHook(ctx context.Context, params map[string]any) (codexBoundaryHook, error) {
@@ -211,32 +204,7 @@ func (n *Node) handleCodexBoundaryHook(ctx context.Context, req sockRequest) nod
 // Only Codex patch headers can name a write target. Diff body lines carry a context/add/delete prefix, and a move has
 // a second path. An unrecognized envelope has no verified targets and is checked as such.
 func codexBoundaryPatchPaths(patch string) []string {
-	patch = strings.TrimSpace(patch)
-	lines := strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
-	if len(lines) < 3 || lines[0] != "*** Begin Patch" || lines[len(lines)-1] != "*** End Patch" {
-		return []string{}
-	}
-	var paths []string
-	for _, line := range lines[1 : len(lines)-1] {
-		if !strings.HasPrefix(line, "***") {
-			continue
-		}
-		if line == "*** End of File" {
-			continue
-		}
-		for _, header := range []string{"*** Add File: ", "*** Delete File: ", "*** Update File: ", "*** Move to: "} {
-			if path, ok := strings.CutPrefix(line, header); ok && path != "" && strings.TrimSpace(path) == path {
-				paths = append(paths, path)
-				goto nextLine
-			}
-		}
-		return []string{}
-	nextLine:
-	}
-	if paths == nil {
-		return []string{}
-	}
-	return paths
+	return codexhooks.PatchPaths(patch)
 }
 
 type codexBoundaryApproval struct {

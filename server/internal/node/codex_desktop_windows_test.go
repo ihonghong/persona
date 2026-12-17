@@ -126,7 +126,7 @@ func TestSendCodexDesktopSendsImagesAsLocalFiles(t *testing.T) {
 // The App's chat lists with the App's sidebar on Windows paths too: a project's root and a thread's directory in
 // another case are the same place.
 func TestCodexDesktopProjectRootIgnoresCase(t *testing.T) {
-	a := &codexAppState{projects: map[string]codexAppProject{"p1": {Name: "Alpha", RootPaths: []string{`C:\Work\Alpha`}}}}
+	a := &codexAppState{projects: map[string]codexAppProject{"p1": newCodexAppProject("Alpha", []string{`C:\Work\Alpha`})}}
 	if id, name := a.project("t", `c:\work\alpha\sub`); id != "p1" || name != "Alpha" {
 		t.Fatalf("project = %q %q", id, name)
 	}

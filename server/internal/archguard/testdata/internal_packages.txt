@@ -319,6 +319,7 @@ internal/assistant/supervisepure legacy
 internal/assistant/supervisequeue legacy
 internal/assistant/supervisionrole legacy
 internal/assistant/supervisors legacy
+internal/assistant/swarmboard core-capability Live Swarm Board read-only board core from PR 34453
 internal/assistant/task legacy
 internal/assistant/threadguard legacy
 internal/assistant/titleguard legacy
@@ -469,6 +470,7 @@ internal/node/actionbatchgate legacy
 internal/node/agygeminidir legacy
 internal/node/agyplan legacy
 internal/node/agysubagent legacy
+internal/node/agyswarm core-capability Live Swarm Board node side from PR 34453
 internal/node/bgmatch legacy
 internal/node/checkpointrewind legacy
 internal/node/claudediscovery legacy
@@ -476,6 +478,7 @@ internal/node/claudemodelpick legacy
 internal/node/clipshare legacy
 internal/node/codexapptest legacy
 internal/node/codexdesktop legacy
+internal/node/codexqueue refactor-split extracted from the node root codex queue files in PR 32591
 internal/node/codexrewrite legacy
 internal/node/codexspare legacy
 internal/node/compactbeforeinput legacy

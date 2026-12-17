@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexresume"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -56,45 +57,10 @@ func codexMethodMissing(err error) bool {
 }
 
 // Read oldest first. A target's occurrence and prompts_after count user inputs, while legacy rollback counts turns.
+// The pagination, legacy fallback and page-repeat guard live in codexresume; the node keeps its row type so the
+// assistant rewind path and tests keep the full item shape.
 func readCodexRewindTurns(ctx context.Context, c *codexConn, id string) ([]codexRewindTurn, error) {
-	var turns []codexRewindTurn
-	cursor := ""
-	seen := map[string]bool{}
-	for {
-		var page struct {
-			Data       []codexRewindTurn `json:"data"`
-			NextCursor string            `json:"nextCursor"`
-		}
-		params := map[string]any{"threadId": id, "sortDirection": "asc", "itemsView": "full", "limit": 100}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		err := c.call(ctx, "thread/turns/list", params, &page)
-		if codexMethodMissing(err) && cursor == "" {
-			var old struct {
-				Thread struct {
-					ID    string            `json:"id"`
-					Turns []codexRewindTurn `json:"turns"`
-				} `json:"thread"`
-			}
-			err = c.call(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": true}, &old)
-			if err == nil && old.Thread.ID != "" && old.Thread.ID != id {
-				return nil, rewindError(rewindMismatch, "The Codex conversation changed.")
-			}
-			return old.Thread.Turns, err
-		}
-		if err != nil {
-			return nil, err
-		}
-		turns = append(turns, page.Data...)
-		if page.NextCursor == "" {
-			return turns, nil
-		}
-		if seen[page.NextCursor] {
-			return nil, rewindError(rewindFailed, "Codex repeated a history page. Reload the conversation before rewinding.")
-		}
-		seen[page.NextCursor], cursor = true, page.NextCursor
-	}
+	return codexresume.ReadTurns[codexRewindTurn](ctx, codexresume.CallerFunc(c.call), id, codexMethodMissing)
 }
 
 func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {
@@ -240,17 +206,12 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	return map[string]any{"prompt": prompt, "restore": RestoreConversation, "code_restored": false, "input_cleared": true}, nil
 }
 
+// codexRewindTarget keeps the node row type and rewindOpts signature for the
+// white-box tests and callers; the planning itself is codexresume.PlanTarget.
 func codexRewindTarget(turns []codexRewindTurn, o rewindOpts) (int, string, error) {
-	type input struct {
-		turn, inTurn int
-		text         string
-	}
-	var inputs []input
-	for ti, turn := range turns {
-		if turn.Status == "inProgress" {
-			return 0, "", rewindError(rewindBusy, "Codex has an unfinished turn.")
-		}
-		n := 0
+	core := make([]codexresume.Turn, 0, len(turns))
+	for _, turn := range turns {
+		var texts []string
 		for _, item := range turn.Items {
 			if item.Type != "userMessage" {
 				continue
@@ -261,28 +222,9 @@ func codexRewindTarget(turns []codexRewindTurn, o rewindOpts) (int, string, erro
 					parts = append(parts, part.Text)
 				}
 			}
-			inputs = append(inputs, input{ti, n, strings.Join(parts, "\n")})
-			n++
+			texts = append(texts, strings.Join(parts, "\n"))
 		}
+		core = append(core, codexresume.NewTurn(turn.ID, turn.Status, texts))
 	}
-	squash := func(s string) string { return strings.Join(strings.Fields(s), "") }
-	occurrence := 0
-	for i := len(inputs) - 1; i >= 0; i-- {
-		p := inputs[i]
-		if squash(p.text) != squash(o.Prompt) {
-			continue
-		}
-		occurrence++
-		if occurrence != o.Occurrence {
-			continue
-		}
-		if o.PromptsAfter != nil && len(inputs)-1-i != *o.PromptsAfter {
-			break
-		}
-		if p.inTurn != 0 {
-			return 0, "", rewindError(rewindUnsupported, "Codex can rewind to the first message of a turn. Select that message to rewind this turn.")
-		}
-		return p.turn, p.text, nil
-	}
-	return 0, "", rewindError(rewindMismatch, "The selected message moved. Reload the conversation before rewinding.")
+	return codexresume.PlanTarget(core, codexresume.NewOptions(o.Prompt, o.Occurrence, o.PromptsAfter))
 }

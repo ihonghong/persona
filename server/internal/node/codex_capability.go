@@ -1,39 +1,26 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
-	"strings"
 )
 
-// codexCapability is the closed capability level set mapped to Codex sandbox
-// and approval settings, aligned with the unified capability table:
-//   - readonly:  readOnly + networkAccess: true + approval never
-//   - workspace: workspaceWrite + approval on-request
-//   - full:      danger-full-access + approval never
-//
-// Keeping this table self-contained in one place avoids scattered mode branches
-// and provides a clean boundary for the full runtime capability_map.
-type codexCapability struct {
-	name string
-}
+// codexCapability is the closed capability level set; the canonical value type
+// and mode classification live in the node-free codex leaf.
+type codexCapability = codex.Capability
 
 var (
-	codexCapReadOnly  = codexCapability{name: "readonly"}
-	codexCapWorkspace = codexCapability{name: "workspace"}
-	codexCapFull      = codexCapability{name: "full"}
+	codexCapReadOnly  = codex.CapabilityReadOnly
+	codexCapWorkspace = codex.CapabilityWorkspace
+	codexCapFull      = codex.CapabilityFull
 )
 
 const (
-	// Codex CLI `--sandbox read-only` forces networkAccess=false and overrides
-	// `default_permissions`. Passing `-c sandbox_mode="read-only"` alongside a
-	// `:read-only` permissions profile with `network.enabled=true` enables
-	// loopback reporting and HTTPS reads from turn 1 while keeping disk writes
-	// kernel-denied (and failing closed to read-only on older Codex builds).
-	codexReadOnlyNetworkProfile = "persona_readonly_network"
-	codexReadOnlySandboxConfig  = `sandbox_mode="read-only"`
-	codexReadOnlyDefaultPermCfg = `default_permissions="` + codexReadOnlyNetworkProfile + `"`
-	codexReadOnlyExtendsCfg     = `permissions.` + codexReadOnlyNetworkProfile + `.extends=":read-only"`
-	codexReadOnlyNetworkCfg     = `permissions.` + codexReadOnlyNetworkProfile + `.network.enabled=true`
+	codexReadOnlyNetworkProfile = codex.ReadOnlyNetworkProfile
+	codexReadOnlySandboxConfig  = codex.ReadOnlySandboxConfig
+	codexReadOnlyDefaultPermCfg = codex.ReadOnlyDefaultPermCfg
+	codexReadOnlyExtendsCfg     = codex.ReadOnlyExtendsCfg
+	codexReadOnlyNetworkCfg     = codex.ReadOnlyNetworkCfg
 )
 
 type codexCapabilitySpec struct {
@@ -86,33 +73,23 @@ func codexCapabilitySpecFor(level codexCapability) codexCapabilitySpec {
 // codexCapabilityOfMode classifies a unified capability level or legacy
 // permission_mode string into its Codex capability level.
 func codexCapabilityOfMode(mode string) (codexCapability, bool) {
-	switch mode {
-	case codexCapReadOnly.name, "read-only", proto.ModePlan:
-		return codexCapReadOnly, true
-	case codexCapWorkspace.name, "auto", proto.ModeDefault, "acceptEdits":
-		return codexCapWorkspace, true
-	case codexCapFull.name, proto.ModeBypass:
-		return codexCapFull, true
-	default:
-		return codexCapability{}, false
-	}
+	return codex.CapabilityOfMode(mode)
 }
 
 // codexModeIsReadOnly reports whether mode maps to the Codex readonly capability.
 func codexModeIsReadOnly(mode string) bool {
-	level, ok := codexCapabilityOfMode(mode)
-	return ok && level == codexCapReadOnly
+	return codex.ModeIsReadOnly(mode)
 }
 
 // codexPolicySpec resolves a unified capability level or legacy permission mode
 // to its Codex thread/turn sandbox and approval specification.
 func codexPolicySpec(mode string) codexCapabilitySpec {
 	switch mode {
-	case codexCapReadOnly.name, "read-only", proto.ModePlan:
+	case codexCapReadOnly.Name(), "read-only", proto.ModePlan:
 		return codexCapabilitySpecFor(codexCapReadOnly)
-	case codexCapWorkspace.name, "auto":
+	case codexCapWorkspace.Name(), "auto":
 		return codexCapabilitySpecFor(codexCapWorkspace)
-	case codexCapFull.name, proto.ModeBypass:
+	case codexCapFull.Name(), proto.ModeBypass:
 		return codexCapabilitySpecFor(codexCapFull)
 	default:
 		return codexLegacyWorkspaceSpec
@@ -161,71 +138,19 @@ func (s codexCapabilitySpec) cliReadOnlyArgs() []string {
 	return []string{"--sandbox", s.threadSandbox, "--ask-for-approval", s.approval}
 }
 
-const codexReadOnlyNetworkConfigAllBits uint8 = 1<<0 | 1<<1 | 1<<2 | 1<<3
+const codexReadOnlyNetworkConfigAllBits = codex.ReadOnlyNetworkConfigAllBits
 
 // codexReadOnlyNetworkConfigBit identifies one of the exact `-c` overrides
 // emitted by cliReadOnlyArgs for networked read-only starts.
 func codexReadOnlyNetworkConfigBit(raw string) uint8 {
-	switch raw {
-	case codexReadOnlySandboxConfig:
-		return 1 << 0
-	case codexReadOnlyDefaultPermCfg:
-		return 1 << 1
-	case codexReadOnlyExtendsCfg:
-		return 1 << 2
-	case codexReadOnlyNetworkCfg:
-		return 1 << 3
-	default:
-		return 0
-	}
+	return codex.ReadOnlyNetworkConfigBit(raw)
 }
 
 // codexHasReadOnlyNetworkArgs recognizes the complete CLI profile while allowing
 // independent model/effort overrides. Permission selectors or conflicting
 // permission overrides cannot be mistaken for that profile.
 func codexHasReadOnlyNetworkArgs(argv []string) bool {
-	var profile uint8
-	for i := 1; i < len(argv); i++ {
-		arg := argv[i]
-		if arg == "--" {
-			break
-		}
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		flag, value, attached := strings.Cut(arg, "=")
-		if !strings.HasPrefix(arg, "--") && len(arg) > 2 {
-			flag, value, attached = arg[:2], arg[2:], true
-			value = strings.TrimPrefix(value, "=")
-		}
-		if !attached && (codexValueFlags[flag] || flag == "-P" || flag == "--permissions" || flag == "--permissions-profile") {
-			if i+1 >= len(argv) {
-				return false
-			}
-			i++
-			value = argv[i]
-		}
-		switch flag {
-		case "-c", "--config":
-			if bit := codexReadOnlyNetworkConfigBit(value); bit != 0 {
-				profile |= bit
-				continue
-			}
-			key, _, _ := strings.Cut(value, "=")
-			key = strings.Trim(key, " \t\"'")
-			key = strings.ReplaceAll(strings.ReplaceAll(key, " ", ""), "\t", "")
-			if key == "sandbox_mode" || key == "default_permissions" || key == "permissions" || strings.HasPrefix(key, "permissions.") {
-				return false
-			}
-		case "-s", "--sandbox", "--full-auto", "--yolo", "--dangerously-bypass-approvals-and-sandbox", "--add-dir", "--remote":
-			return false
-		case "-P", "--permissions", "--permissions-profile":
-			if value != codexReadOnlyNetworkProfile {
-				return false
-			}
-		}
-	}
-	return profile == codexReadOnlyNetworkConfigAllBits
+	return codex.HasReadOnlyNetworkArgs(argv, codexValueFlags)
 }
 
 // codexStartHasReadOnlyNetworkConfig reports whether thread/start params carry

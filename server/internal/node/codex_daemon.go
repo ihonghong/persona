@@ -3,11 +3,11 @@ package node
 import (
 	"context"
 	"errors"
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -25,46 +25,22 @@ import (
 // Background join throttling and retry backoff (#13578): cap concurrent joins per app-server so an app-server restart
 // with hundreds of resumable panes never stampedes the daemon, and space retries with capped exponential backoff + jitter.
 var (
-	codexJoinConcurrency = 4
+	codexJoinConcurrency = codexdaemon.JoinConcurrency
 	codexJoinRetry       = 30 * time.Second
 	codexJoinRetryMax    = 5 * time.Minute
 	codexJoinJitter      = defaultCodexJoinJitter
 )
 
-func defaultCodexJoinJitter(base time.Duration) time.Duration {
-	if base <= 0 {
-		return 0
-	}
-	span := base / 4
-	if span <= 0 {
-		return 0
-	}
-	return time.Duration(rand.Int64N(int64(span) + 1))
-}
+func defaultCodexJoinJitter(base time.Duration) time.Duration { return codexdaemon.DefaultJitter(base) }
 
 func codexJoinBackoff(fails int) time.Duration {
-	base := codexJoinRetry
-	if base <= 0 {
-		return 0
-	}
-	shift := min(max(fails-1, 0), 4)
-	wait := base << shift
-	capWait := max(codexJoinRetryMax, base)
-	if wait > capWait || wait < base {
-		wait = capWait
-	}
-	if codexJoinJitter != nil {
-		if extra := codexJoinJitter(wait); extra > 0 {
-			wait += extra
-		}
-	}
-	return wait
+	return codexdaemon.Backoff(fails, codexJoinRetry, codexJoinRetryMax, codexJoinJitter)
 }
 
 // Routes of a live Codex pane (proto.Session.CodexRoute).
 const (
-	codexRouteAppServer = "app_server"
-	codexRouteTerminal  = "terminal"
+	codexRouteAppServer = codexdaemon.RouteAppServer
+	codexRouteTerminal  = codexdaemon.RouteTerminal
 )
 
 type codexJoinState struct {
@@ -187,26 +163,20 @@ func (c *codexCards) joinNote(id string) string {
 func (n *Node) codexRoute(id string) (route, note string) {
 	_, t, err := n.codexOwner(id)
 	switch {
-	case err == nil && t.joined:
-		return codexRouteAppServer, ""
-	case err == nil && t.parent != "":
-		return codexRouteTerminal, "子 Agent 由父 Agent 驱动"
 	case err == nil:
-		if note := n.cx.joinNote(id); note != "" {
-			return codexRouteTerminal, note
-		}
-		return codexRouteTerminal, "正在接入它所在的 app-server"
+		return codexdaemon.RouteDecision(codexdaemon.NewRouteFacts(t.joined, t.parent, n.cx.joinNote(id), false, "", "", ""))
 	case errors.Is(err, errCodexNoOwner):
+		launcher, flag := "", ""
 		if st, ok := n.state.get(id); ok && st.Launcher != "" {
+			launcher = st.Launcher
 			if argv, ok := n.codexArgv(st.Launcher); ok {
-				if flag := codexOwnProcess(argv); flag != "" {
-					return codexRouteTerminal, "用启动器「" + st.Launcher + "」起的：它带了 " + flag + "，Codex 这时在自己的进程里跑，不在共享的 app-server 上"
-				}
+				flag = codexOwnProcess(argv)
 			}
 		}
-		return codexRouteTerminal, "不在共享的 app-server 上（带 -c 的启动器、在自己进程里跑的会话、还没有共享 app-server 的 Codex 0.153）"
+		return codexdaemon.RouteDecision(codexdaemon.NewRouteFacts(false, "", "", true, launcher, flag, ""))
+	default:
+		return codexdaemon.RouteDecision(codexdaemon.NewRouteFacts(false, "", "", false, "", "", err.Error()))
 	}
-	return codexRouteTerminal, err.Error()
 }
 
 // codexReplyRemote answers async questions of a joined thread: the same reply envelope as typed into its box

@@ -925,7 +925,7 @@ func TestCodexBlockedHomeDoesNotStallDesktopWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		desktopCatalogJSON(t, filepath.Join(n.codexHome(), codexGlobalStateJSONName), map[string]any{
-			"local-projects": map[string]codexAppProject{"p1": {Name: "Healthy Project", RootPaths: []string{projectRoot}}},
+			"local-projects": map[string]codexAppProject{"p1": newCodexAppProject("Healthy Project", []string{projectRoot})},
 		})
 		slowRoot := t.TempDir()
 		slowHome := canonicalCodexHome(filepath.Join(slowRoot, ".codex"), n.home)

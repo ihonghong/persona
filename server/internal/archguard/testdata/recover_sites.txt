@@ -20,7 +20,7 @@ internal/extmgr/serve.go the extension host logs a failed worker or request with
 internal/hub/error_reports.go recoverPanics answers a hub handler's panic with 500 and reports it, so one request does not take the hub down
 internal/kb/topic_distill.go a distill worker logs its panic and stops the batch, so one bad source cannot end the process
 internal/modules/lark/feishubot/conn.go a Feishu event handler's panic becomes that event's error, so the bot's connection stays up
-internal/node/codex_catalog.go survive logs a panic in a launcher's catalog lookup goroutine instead of ending the node
+internal/node/codex_catalog_shim.go survive logs a panic in a launcher's catalog lookup goroutine instead of ending the node
 internal/node/lcu_installer_shape.go the installer shape check reads a tokenizer panic as an installer it does not accept
 internal/node/thumb.go the SVG thumbnail drawer panics on some malformed images, and a thumbnail that cannot be drawn is an error
 internal/rpc/rpc.go a caller-provided writer or line hook can panic in a worker, so the waiting caller receives the panic or the transport owner receives the detached failure

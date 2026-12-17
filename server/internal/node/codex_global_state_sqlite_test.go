@@ -56,7 +56,7 @@ func TestCodexGlobalStateSQLiteOverridesStaleJSON(t *testing.T) {
 
 	// Stale JSON frozen before Codex Desktop moved global state into SQLite.
 	projectState(t, home, map[string]any{
-		"local-projects":             map[string]codexAppProject{"stale": {Name: "Stale JSON"}},
+		"local-projects":             map[string]codexAppProject{"stale": newCodexAppProject("Stale JSON", nil)},
 		"project-order":              []string{"stale"},
 		"projectless-thread-ids":     []string{threadStaleOnly},
 		"thread-project-assignments": map[string]any{threadAssigned: map[string]string{"projectId": "stale"}},
@@ -72,8 +72,8 @@ func TestCodexGlobalStateSQLiteOverridesStaleJSON(t *testing.T) {
 	ownerMigrationKey := "electron-owner-value:app-server-projects-migration-by-host:owner-hash"
 	writeGlobalStateSQLite(t, home, map[string]any{
 		"local-projects": map[string]codexAppProject{
-			"legacy": {Name: "Old SQLite Name", RootPaths: []string{filepath.Join(home, "alpha")}},
-			"second": {Name: "Beta", RootPaths: []string{filepath.Join(home, "beta")}},
+			"legacy": newCodexAppProject("Old SQLite Name", []string{filepath.Join(home, "alpha")}),
+			"second": newCodexAppProject("Beta", []string{filepath.Join(home, "beta")}),
 		},
 		"project-order":          []string{"second", "legacy"},
 		"projectless-thread-ids": []string{threadProjectless},
@@ -94,10 +94,7 @@ func TestCodexGlobalStateSQLiteOverridesStaleJSON(t *testing.T) {
 			"local:" + home: map[string]string{"legacy": "native"},
 		},
 		ownerMigrationKey: map[string]any{
-			"local:" + home: codexProjectMigration{
-				ThreadAssignmentsMigrated:     true,
-				ThreadAssignmentsReadMigrated: true,
-			},
+			"local:" + home: newCodexProjectMigration(true, true, nil),
 		},
 	})
 	projectSQL(t, home, nativeProjectSchema+nativeProjectThreadSchema+
@@ -108,11 +105,11 @@ func TestCodexGlobalStateSQLiteOverridesStaleJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, hasStale := snap.Projects["stale"]; hasStale {
-		t.Fatalf("stale JSON project leaked into SQLite snapshot: %+v", snap.Projects)
+	if _, hasStale := snap.Projects()["stale"]; hasStale {
+		t.Fatalf("stale JSON project leaked into SQLite snapshot: %+v", snap.Projects())
 	}
-	if !reflect.DeepEqual(snap.Order, []string{"legacy", "second"}) || snap.Projects["legacy"].Name != "Renamed Native" {
-		t.Fatalf("projects/order = %+v, %v", snap.Projects, snap.Order)
+	if !reflect.DeepEqual(snap.Order(), []string{"legacy", "second"}) || snap.Projects()["legacy"].Name() != "Renamed Native" {
+		t.Fatalf("projects/order = %+v, %v", snap.Projects(), snap.Order())
 	}
 
 	app := loadCodexAppState(home)
@@ -139,22 +136,22 @@ func TestCodexGlobalStateSQLiteOverridesStaleJSON(t *testing.T) {
 	// Unchanged SQLite global state must not be re-read after the cache refresh window.
 	expireProjectCatalog(home)
 	again, err := codexDesktopProjectSnapshot(home)
-	if err != nil || again.Revision != snap.Revision {
-		t.Fatalf("unchanged sqlite global state re-read: rev %d -> %d, err=%v", snap.Revision, again.Revision, err)
+	if err != nil || again.Revision() != snap.Revision() {
+		t.Fatalf("unchanged sqlite global state re-read: rev %d -> %d, err=%v", snap.Revision(), again.Revision(), err)
 	}
 
 	// Updating SQLite global state refreshes immediately.
 	const threadAdded = "019a0000-0000-7000-8000-000000000106"
 	writeGlobalStateSQLite(t, home, map[string]any{
-		"local-projects":         map[string]codexAppProject{"second": {Name: "Beta Updated"}},
+		"local-projects":         map[string]codexAppProject{"second": newCodexAppProject("Beta Updated", nil)},
 		"projectless-thread-ids": []string{threadProjectless, threadAdded},
 	})
 	updatedSnap, err := codexDesktopProjectSnapshot(home)
-	if err != nil || updatedSnap.Revision == snap.Revision {
-		t.Fatalf("updated sqlite global state did not refresh: rev %d -> %d, err=%v", snap.Revision, updatedSnap.Revision, err)
+	if err != nil || updatedSnap.Revision() == snap.Revision() {
+		t.Fatalf("updated sqlite global state did not refresh: rev %d -> %d, err=%v", snap.Revision(), updatedSnap.Revision(), err)
 	}
 	updatedApp := loadCodexAppState(home)
-	if updatedApp == nil || !updatedApp.listed(threadAdded) || updatedApp.projects["second"].Name != "Beta Updated" {
+	if updatedApp == nil || !updatedApp.listed(threadAdded) || updatedApp.projects["second"].Name() != "Beta Updated" {
 		t.Fatalf("updated app state = %+v", updatedApp)
 	}
 
@@ -165,7 +162,7 @@ func TestCodexGlobalStateSQLiteOverridesStaleJSON(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("corrupt sqlite: %v: %s", err, out)
 	}
-	if kept, err := codexDesktopProjectSnapshot(home); err == nil || kept.Projects["second"].Name != "Beta Updated" {
+	if kept, err := codexDesktopProjectSnapshot(home); err == nil || kept.Projects()["second"].Name() != "Beta Updated" {
 		t.Fatalf("corrupt sqlite did not keep last snapshot: %+v, err=%v", kept, err)
 	}
 	if keptApp := loadCodexAppState(home); keptApp != updatedApp {
@@ -178,7 +175,7 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 		home := t.TempDir()
 		const sharedThread = "019a0000-0000-7000-8000-000000000201"
 		writeGlobalStateSQLite(t, home, map[string]any{
-			"local-projects":             map[string]codexAppProject{"p1": {Name: "SQLite Only"}},
+			"local-projects":             map[string]codexAppProject{"p1": newCodexAppProject("SQLite Only", nil)},
 			"thread-project-assignments": map[string]any{sharedThread: map[string]string{"projectKind": "local", "projectId": "p1"}},
 		})
 		rollout := filepath.Join(home, sharedThread+".jsonl")
@@ -193,10 +190,10 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 	t.Run("missing sqlite3 falls back to json and recovers", func(t *testing.T) {
 		home := t.TempDir()
 		projectState(t, home, map[string]any{
-			"local-projects": map[string]codexAppProject{"json": {Name: "From JSON"}},
+			"local-projects": map[string]codexAppProject{"json": newCodexAppProject("From JSON", nil)},
 		})
 		writeGlobalStateSQLite(t, home, map[string]any{
-			"local-projects": map[string]codexAppProject{"sqlite": {Name: "From SQLite"}},
+			"local-projects": map[string]codexAppProject{"sqlite": newCodexAppProject("From SQLite", nil)},
 		})
 		prevDirs, prevPath := codexSQLiteFallbackDirs, os.Getenv("PATH")
 		codexSQLiteFallbackDirs = func() []string { return nil }
@@ -204,7 +201,7 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 
 		fallback := loadCodexAppState(home)
-		if fallback == nil || fallback.projects["json"].Name != "From JSON" {
+		if fallback == nil || fallback.projects["json"].Name() != "From JSON" {
 			t.Fatalf("fallback without sqlite3 = %+v", fallback)
 		}
 
@@ -212,7 +209,7 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 		t.Setenv("PATH", prevPath)
 		expireProjectCatalog(home)
 		recovered := loadCodexAppState(home)
-		if recovered == nil || recovered.projects["sqlite"].Name != "From SQLite" {
+		if recovered == nil || recovered.projects["sqlite"].Name() != "From SQLite" {
 			t.Fatalf("did not recover to sqlite when sqlite3 returned: %+v", recovered)
 		}
 	})
@@ -220,7 +217,7 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 	t.Run("sqlite without settings table falls back to json", func(t *testing.T) {
 		home := t.TempDir()
 		projectState(t, home, map[string]any{
-			"local-projects": map[string]codexAppProject{"json": {Name: "From JSON"}},
+			"local-projects": map[string]codexAppProject{"json": newCodexAppProject("From JSON", nil)},
 		})
 		cmd := exec.Command(sqlite3WithJSON(t), filepath.Join(home, ".codex-global-state.sqlite"), `CREATE TABLE unrelated (id INTEGER);`)
 		hideCodexSQLiteWindow(cmd)
@@ -228,7 +225,7 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 			t.Fatalf("sqlite3 unrelated: %v: %s", err, out)
 		}
 		app := loadCodexAppState(home)
-		if app == nil || app.projects["json"].Name != "From JSON" {
+		if app == nil || app.projects["json"].Name() != "From JSON" {
 			t.Fatalf("missing settings table did not fall back to JSON: %+v", app)
 		}
 	})
@@ -236,7 +233,7 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 	t.Run("wal mode without shm reads cleanly", func(t *testing.T) {
 		home := t.TempDir()
 		dbPath := writeGlobalStateSQLite(t, home, map[string]any{
-			"local-projects": map[string]codexAppProject{"wal": {Name: "WAL Project"}},
+			"local-projects": map[string]codexAppProject{"wal": newCodexAppProject("WAL Project", nil)},
 		})
 		cmd := exec.Command(sqlite3WithJSON(t), dbPath, `PRAGMA journal_mode=WAL;`)
 		hideCodexSQLiteWindow(cmd)
@@ -247,7 +244,7 @@ func TestCodexGlobalStateSQLiteWithoutJSONAndFallbacks(t *testing.T) {
 		_ = os.Remove(dbPath + "-shm")
 		_ = os.Remove(dbPath + "-wal")
 		app := loadCodexAppState(home)
-		if app == nil || app.projects["wal"].Name != "WAL Project" {
+		if app == nil || app.projects["wal"].Name() != "WAL Project" {
 			t.Fatalf("wal global state without shm = %+v", app)
 		}
 	})

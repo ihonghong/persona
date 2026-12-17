@@ -1,25 +1,23 @@
 package node
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codextakeover"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 const (
@@ -190,18 +188,7 @@ func (n *Node) codexEncryptedFailed(id string, m quickMeta) bool {
 }
 
 func codexHomeArgv(argv []string, srcHome, defaultHome string) []string {
-	if srcHome == "" || (defaultHome != "" && srcHome == defaultHome) {
-		return argv
-	}
-	for _, w := range argv {
-		if strings.HasPrefix(w, "CODEX_HOME=") {
-			return argv
-		}
-		if !strings.Contains(w, "=") {
-			break
-		}
-	}
-	return append([]string{"CODEX_HOME=" + srcHome}, argv...)
+	return codextakeover.HomeArgv(argv, srcHome, defaultHome)
 }
 
 // takeoverHost selects an enabled terminal host.Launcher (herdr, herdr-core, Orca, tern, ...): the start's host first,
@@ -299,46 +286,32 @@ func (n *Node) codexTakeoverRowIn(id string, src codexSource, m quickMeta, runni
 		return nil
 	}
 	state := &proto.CodexTakeover{Running: running, CanResume: canResumeTarget, AppOwned: desktop}
-	switch {
-	case n.codexEncryptedFailed(id, m):
-		state.CanResume, state.Reason = false, "encrypted_context"
-	case !canResumeTarget:
-		state.CanResume, state.Reason = false, "unavailable"
-	case desktop:
+	encryptedFailed := n.codexEncryptedFailed(id, m)
+	var desktopAppRunning, desktopComplete bool
+	if desktop {
 		if pass != nil {
-			if pass.desktopRunning(n, src.home) {
-				state.CanResume, state.Reason = false, "app_running"
-			}
+			desktopAppRunning = pass.desktopRunning(n, src.home)
+			desktopComplete = true
 		} else {
-			appRunning, complete := n.codexAppRunningNow(src.home)
-			switch {
-			case appRunning:
-				state.CanResume, state.Reason = false, "app_running"
-			case !complete:
-				state.CanResume, state.Reason = false, "unavailable"
-			}
+			desktopAppRunning, desktopComplete = n.codexAppRunningNow(src.home)
 		}
-		// App takeover, like ordinary terminal resume, is supported only in the legacy home.
-		if state.CanResume && (src.path == "" || src.thread != id || n.codexTurnRunning(src, m) || n.codexWriterLockHeldIn(src, pass)) {
-			state.CanResume, state.Reason = false, "unavailable"
-		}
-	case !running && n.codexWriterLockHeldIn(src, pass):
-		state.Running = true
-		state.CanResume, state.Reason = false, "unavailable"
-	case running && (runtime.GOOS == "windows" || n.codexLiveCannotQuit(id)):
-		state.CanResume, state.Reason = false, "unavailable"
 	}
+	writerLockHeld := n.codexWriterLockHeldIn(src, pass)
+	decision := codextakeover.DecideRow(codextakeover.NewRowFacts(
+		running, encryptedFailed, canResumeTarget, desktop,
+		desktopAppRunning, desktopComplete,
+		src.path == "" || src.thread != id || n.codexTurnRunning(src, m) || writerLockHeld,
+		writerLockHeld,
+		runtime.GOOS == "windows" || n.codexLiveCannotQuit(id),
+	))
+	state.Running = decision.Running()
+	state.CanResume = decision.CanResume()
+	state.Reason = decision.Reason()
 	return state
 }
 
 func encryptedCodexFailure(text string) bool {
-	text = strings.ToLower(text)
-	return strings.Contains(text, "invalid_encrypted_content") ||
-		strings.Contains(text, "failed to decrypt") ||
-		strings.Contains(text, "could not decrypt") ||
-		strings.Contains(text, "could not be decrypted") ||
-		strings.Contains(text, "unable to decrypt") ||
-		strings.Contains(text, "encryption key is no longer available")
+	return codextakeover.EncryptedFailure(text)
 }
 
 func (n *Node) prepareCodexTakeover(ctx context.Context, id string) (*codexTakeoverPlan, error) {
@@ -602,16 +575,7 @@ func (n *Node) commitCodexTakeover(ctx context.Context, id, token string, confir
 }
 
 func hasLeadingEnvArg(argv []string, name string) bool {
-	prefix := name + "="
-	for _, w := range argv {
-		if !strings.Contains(w, "=") || strings.HasPrefix(w, "-") {
-			return false
-		}
-		if strings.HasPrefix(w, prefix) {
-			return true
-		}
-	}
-	return false
+	return codextakeover.HasLeadingEnvArg(argv, name)
 }
 
 // Takeover has its own budget for joining an existing thread on the shared server.
@@ -666,28 +630,39 @@ func (n *Node) takeoverWriters(src codexSource) ([]codexWriter, error) {
 	if !complete || !read {
 		return nil, takeoverRefusal("unavailable")
 	}
-	var writers []codexWriter
+	disco := make([]codexdiscovery.Process, 0, len(procs))
 	for _, p := range procs {
-		for _, path := range files[p.pid] {
-			if !pathWithin(path, src.home) || rolloutThreadID(src.home, path) != src.thread {
-				continue
-			}
-			// A shared/stdio app-server may own many other threads. Never stop it.
-			if p.endpoint != "" {
-				return nil, takeoverRefusal("unsupported")
-			}
-			mark := procStartMark(p.pid)
-			if mark == "" {
-				return nil, takeoverRefusal("unavailable")
-			}
-			writers = append(writers, codexWriter{p.pid, mark})
-			break
-		}
+		disco = append(disco, codexDiscoveryFromProcess(p))
 	}
-	if len(writers) > 1 {
-		return nil, takeoverRefusal("writer_busy")
+	writers, blocked := codextakeover.CorrelateWriters(disco, files, src.home, src.thread,
+		pathWithin, rolloutThreadID, procStartMark)
+	if blocked != "" {
+		return nil, takeoverRefusal(blocked)
 	}
-	return writers, nil
+	out := make([]codexWriter, 0, len(writers))
+	for _, w := range writers {
+		out = append(out, codexWriter{PID: w.PID(), Start: w.Start()})
+	}
+	return out, nil
+}
+
+// codexDiscoveryFromProcess maps the node codexProcess onto the leaf discovery
+// shape (the reverse of mapCodexDiscoveryProcess).
+func codexDiscoveryFromProcess(p codexProcess) codexdiscovery.Process {
+	return codexdiscovery.Process{
+		PID:          p.pid,
+		Home:         p.home,
+		Endpoint:     p.endpoint,
+		Pane:         p.pane,
+		HerdrSession: p.herdrSession,
+		Desktop:      p.desktop,
+		TmuxPane:     p.tmuxPane,
+		TmuxSocket:   p.tmuxSocket,
+		HerdrCore:    p.herdrCore,
+		TernPane:     p.ternPane,
+		OrcaHandle:   p.orcaHandle,
+		OrcaPane:     p.orcaPane,
+	}
 }
 
 func (n *Node) sharedTakeoverCodex(ctx context.Context, src codexSource) ([]string, error) {
@@ -719,80 +694,13 @@ func (n *Node) sharedTakeoverCodex(ctx context.Context, src codexSource) ([]stri
 }
 
 func settledTakeoverTranscript(ctx context.Context, path string, busy error) error {
-	first, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(300 * time.Millisecond):
-	}
-	second, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(first, second) || first.Size() != second.Size() || !first.ModTime().Equal(second.ModTime()) {
-		return busy
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if second.Size() > 0 {
-		var last [1]byte
-		if _, err := f.ReadAt(last[:], second.Size()-1); err != nil || last[0] != '\n' {
-			return busy
-		}
-	}
-	return nil
+	return codextakeover.SettledTranscript(ctx, path, busy)
 }
 
 // Only bounded plain conversation excerpts cross into the new Agent. Tool arguments,
 // system instructions, and encrypted compacted input are not copied into its prompt.
 func codexContinuation(path string) ([]prompts.CodexContinuationMessage, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	const tailBytes = 2 << 20
-	offset := max(int64(0), st.Size()-tailBytes)
-	r := bufio.NewReader(io.NewSectionReader(f, offset, tailBytes))
-	if offset > 0 {
-		_, _ = r.ReadBytes('\n')
-	}
-	var recent []prompts.CodexContinuationMessage
-	var meta transcript.Meta
-	for seq := 0; ; seq++ {
-		line, readErr := r.ReadBytes('\n')
-		if len(line) > 0 {
-			for _, item := range transcript.ParseLine(seq, line, &meta) {
-				if item.Kind != "text" || (item.Role != "user" && item.Role != "assistant") || strings.TrimSpace(item.Text) == "" {
-					continue
-				}
-				text := []rune(item.Text)
-				if len(text) > 2000 {
-					text = append(text[:2000], []rune(" [excerpt truncated]")...)
-				}
-				recent = append(recent, prompts.CodexContinuationMessage{Role: item.Role, Text: string(text)})
-				if len(recent) > 6 {
-					recent = recent[1:]
-				}
-			}
-		}
-		if readErr == io.EOF {
-			return recent, nil
-		}
-		if readErr != nil {
-			return nil, readErr
-		}
-	}
+	return codextakeover.Continuation(path)
 }
 
 func (n *Node) codexTakeoverCall(ctx context.Context, method string, params json.RawMessage) (any, error) {
