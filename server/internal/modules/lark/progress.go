@@ -33,13 +33,19 @@ func listSep(l i18n.Lang) string {
 	return "、" // i18n-ignore: the CJK enumeration comma between list items, punctuation not prose
 }
 
-// progressCard is a run's card while it goes on; v.Waiting is the note while its message is not found in the
-// conversation yet, "" once it is. A zero v.Target means no live run: the card carries no Stop button.
+// progressCard shows the run's own activity. A passive receipt check has no
+// Stop button because the conversation may already be working on another request.
 func progressCard(l i18n.Lang, label string, took time.Duration, steps []string, live string, v assistantwire.RunProgress) *botcard.Card {
 	summary := i18n.T(l, "assistant-feishu.working_summary_took", i18n.Args{"took": channel.Duration(l, took)})
 	state, color := i18n.T(l, "assistant-feishu.state_working"), botcard.Blue
 	switch v.Waiting {
 	case "":
+	case "checking":
+		note := i18n.T(l, "assistant-channels_runs.checking")
+		return botcard.NewCard(i18n.T(l, "assistant-feishu.state_unconfirmed"), botcard.Orange, note).Markdown(note).MarkdownID(progressLiveID, "")
+	case "received":
+		state, color = i18n.T(l, "assistant-feishu.state_received"), botcard.Neutral
+		summary = state
 	case "queued":
 		summary, state, color = i18n.T(l, "assistant-feishu.queued_summary"), i18n.T(l, "assistant-feishu.state_queued"), botcard.Neutral
 	default:

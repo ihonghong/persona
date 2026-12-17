@@ -12,7 +12,7 @@ func TestWatchInputValidationAndNormalization(t *testing.T) {
 	got, err := externalbindingadapt.WatchInput(assistantwire.ExternalWatchInput{
 		Title:       "  Alice billing  ",
 		ExternalRef: assistantwire.ExternalRef{Provider: "Feishu", Container: assistantwire.ExternalRefNode{Kind: "CHAT", ID: "oc_group"}},
-		PreFilter:   assistantwire.ExternalPreFilter{Keywords: []string{"Billing", "billing"}, Senders: []string{"Alice"}, Mentions: []string{"me"}},
+		PreFilter:   assistantwire.ExternalPreFilter{Kinds: []string{"Review_Requested", "comment"}, Keywords: []string{"Billing", "billing"}, Senders: []string{"Alice"}, Mentions: []string{"me"}},
 		OnMatch:     "NOTIFY",
 		Instruction: "  Check due date\nNotify if urgent  ",
 	})
@@ -24,6 +24,9 @@ func TestWatchInputValidationAndNormalization(t *testing.T) {
 	}
 	if !slices.Equal(got.PreFilter.Keywords, []string{"billing"}) || got.Title != "Alice billing" {
 		t.Fatalf("normalized filter/title: %+v", got)
+	}
+	if !slices.Equal(got.PreFilter.Kinds, []string{"Review_Requested", "comment"}) {
+		t.Fatalf("normalized kinds: %+v", got.PreFilter.Kinds)
 	}
 	if kind, err := externalbindingadapt.TargetKind("WATCH"); err != nil || kind != assistantwire.ExternalTargetWatch {
 		t.Fatalf("watch target kind: %q, %v", kind, err)

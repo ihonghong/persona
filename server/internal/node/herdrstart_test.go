@@ -284,7 +284,7 @@ func TestStartStartsHerdrFirst(t *testing.T) {
 		t.Cleanup(func() { os.RemoveAll(dir) })
 		down := filepath.Join(dir, "herdr.sock")
 		h := n.hosts.Get(host.Herdr).(*herdrHost)
-		h.c.Socket = down // herdr is not running…
+		h.Client().Socket = down // herdr is not running…
 		fl := &fakeLaunch{}
 		withLaunchHerdr(t, fl)
 		launchHerdr = func(_ context.Context, _, sock string) (<-chan error, error) { // …until it is started: the fake
@@ -385,7 +385,7 @@ func TestHerdrServerOfACustomDataDirIsItsOwn(t *testing.T) {
 	t.Setenv("HERDR_SESSION", "")
 	clientOf := func(persona string) *herdr.Client {
 		t.Setenv("PERSONA_HOME", persona)
-		return engineHostsFor(proto.EngineChoice{Hosts: []string{proto.EngineHerdr}}, nil)[0].(*herdrHost).c
+		return engineHostsFor(proto.EngineChoice{Hosts: []string{proto.EngineHerdr}}, nil)[0].(*herdrHost).Client()
 	}
 	def, a, b := clientOf(""), clientOf(filepath.Join(home, "test-a")), clientOf(filepath.Join(home, "test-b"))
 	if def.Session != "" || def.Socket != filepath.Join(cfg, "herdr", "herdr.sock") {
@@ -657,7 +657,7 @@ func TestResumeCommandOnAHerdrThatDropsIt(t *testing.T) {
 	n.mu.Lock()
 	server := n.launches["w1:p2"].Server
 	n.mu.Unlock()
-	if server == "" || server != launch.c.ServerID() {
+	if server == "" || server != launch.Client().ServerID() {
 		t.Fatalf("not settled against this server: %q", server)
 	}
 

@@ -342,7 +342,7 @@ func TestWatchManualRefreshLifecycleRateLimitAndTiming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.viewsComp().PageReadingWritten(ctx, updated)
+	pageReadingWrittenAtLatestForTest(t, s, database, updated)
 	afterReading := mustPage(t, s, p.ID, wire.UIRequest{}).View
 	if pageItem(afterReading, "persona.status").Type != "" {
 		t.Fatalf("reading must clear Checking now…: %+v", pageItem(afterReading, "persona.status"))

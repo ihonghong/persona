@@ -9,6 +9,8 @@ import {
   startBrowserLogin,
 } from "./lib/hub-client.js";
 import { renderQrSvg } from "./lib/qr-render.js";
+import "./lib/actions.js";
+import "./lib/hotkeys.js";
 import "./lib/extension-theme.js";
 import "./lib/destination-picker.js";
 // Side-effect module: installs globalThis.PersonaUrlRules (classic + ESM shared).
@@ -48,56 +50,43 @@ function applyI18n() {
   if (urlInput) urlInput.placeholder = msg("popupServerPlaceholder");
 }
 
+const { popup, shortcuts, tools } = globalThis.PersonaActions;
+const {
+  webAuthSetupBtn, connectForm, connectBtn, confirmForm, confirmBtn, qrWebAuthBtn, qrBackBtn, qrRefreshBtn,
+  commentForm, pickElementBtn, pickElementRetry, openPersonaBtn, shortcutsSettingsBtn,
+  signOutBtn, signOutCancelBtn, signOutYesBtn, toggleSelectionBtn, toggleContextMenus,
+  toggleAnnotateBtn, toggleInPageHotkeys, urlRuleCurrentSiteBtn,
+} = Object.fromEntries(Object.entries(popup).map(([name, { elementId }]) => [name, document.getElementById(elementId)]));
+
 const viewSetup = document.getElementById("view-setup");
 const viewQr = document.getElementById("view-qr");
 const viewConnected = document.getElementById("view-connected");
 const connectedBadge = document.getElementById("connected-badge");
 
-const connectForm = document.getElementById("connect-form");
 const hubUrlInput = document.getElementById("hub-url-input");
 const setupError = document.getElementById("setup-error");
-const webAuthSetupBtn = document.getElementById("web-auth-setup-btn");
-const connectBtn = document.getElementById("connect-btn");
 
 const qrBox = document.getElementById("qr-box");
-const confirmForm = document.getElementById("confirm-form");
 const confirmNumber = document.getElementById("confirm-number");
-const confirmBtn = document.getElementById("confirm-btn");
 const qrStatus = document.getElementById("qr-status");
 const qrError = document.getElementById("qr-error");
-const qrWebAuthBtn = document.getElementById("qr-web-auth-btn");
-const qrBackBtn = document.getElementById("qr-back-btn");
-const qrRefreshBtn = document.getElementById("qr-refresh-btn");
 
 const hubNameEl = document.getElementById("hub-name");
 const hubUrlDisplay = document.getElementById("hub-url-display");
-const commentForm = document.getElementById("comment-selection-form");
 const commentError = document.getElementById("comment-selection-error");
-const toggleContextMenus = document.getElementById("toggle-context-menus");
-const shortcutsCard = document.querySelector(".shortcuts-card");
-const toggleSelectionBtn = document.getElementById("toggle-selection-btn");
+const shortcutsHint = document.querySelector(".shortcuts-hint");
 const urlRulesMode = document.getElementById("url-rules-mode");
 const urlRulesList = document.getElementById("url-rules-list");
 const urlRulesSaved = document.getElementById("url-rules-saved");
 const urlRulesChips = document.getElementById("url-rules-chips");
 const urlRulesEmpty = document.getElementById("url-rules-empty");
-const urlRuleCurrentSiteBtn = document.getElementById("url-rule-current-site");
-const shortcutToggleKeys = document.getElementById("shortcut-toggle-keys");
-const shortcutAnnotateKeys = document.getElementById("shortcut-annotate-keys");
-const shortcutsSettingsBtn = document.getElementById("shortcuts-settings-btn");
-const toggleAnnotateBtn = document.getElementById("toggle-annotate-btn");
-const toggleInPageHotkeys = document.getElementById("toggle-inpage-hotkeys");
-const pickElementBtn = document.getElementById("pick-element-btn");
+const shortcutToggleKeys = document.getElementById(shortcuts.toggle.label);
+const shortcutAnnotateKeys = document.getElementById(shortcuts.annotate.label);
 const pickElementStatus = document.getElementById("pick-element-status");
 const pickElementStatusText = document.getElementById("pick-element-status-text");
-const pickElementRetry = document.getElementById("pick-element-retry");
-const openPersonaBtn = document.getElementById("open-persona-btn");
-const signOutBtn = document.getElementById("signout-btn");
 const connectedActions = document.getElementById("connected-actions");
 const signOutConfirm = document.getElementById("signout-confirm");
 const signOutMessage = document.getElementById("signout-message");
-const signOutCancelBtn = document.getElementById("signout-cancel-btn");
-const signOutYesBtn = document.getElementById("signout-yes-btn");
 
 let state = null;
 let activeChallenge = null;
@@ -181,10 +170,10 @@ function renderConnected(current) {
   state = current;
   hubNameEl.textContent = current.hubName || current.hubUrl;
   hubUrlDisplay.textContent = current.hubUrl;
-  toggleSelectionBtn.checked = current.showSelectionButton;
-  toggleContextMenus.checked = current.contextMenusEnabled;
-  toggleAnnotateBtn.checked = current.annotateEnabled;
-  toggleInPageHotkeys.checked = current.inPageHotkeys;
+  toggleSelectionBtn.checked = tools.selection(current);
+  toggleContextMenus.checked = tools.menus(current);
+  toggleAnnotateBtn.checked = tools.picker(current);
+  toggleInPageHotkeys.checked = tools.shortcuts(current);
   renderPageTools();
   urlRulesMode.value = current.urlRulesMode === "whitelist" ? "whitelist" : "blacklist";
   if (document.activeElement !== urlRulesList) {
@@ -244,37 +233,26 @@ function refreshCurrentSiteButton() {
 
 function renderPageTools() {
   pickElementBtn.hidden = !toggleAnnotateBtn.checked;
-  shortcutAnnotateKeys.closest(".shortcut-line").hidden = !toggleAnnotateBtn.checked;
-  shortcutsCard.hidden = !toggleInPageHotkeys.checked;
-  if (!shortcutsCard.hidden) refreshShortcutLabel();
+  const enabled = toggleInPageHotkeys.checked;
+  shortcutToggleKeys.closest(".shortcut-line").hidden = !enabled;
+  shortcutAnnotateKeys.closest(".shortcut-line").hidden = !enabled || !toggleAnnotateBtn.checked;
+  shortcutsHint.hidden = !enabled;
+  if (enabled) refreshShortcutLabel();
 }
 
 function refreshShortcutLabel() {
-  if (typeof chrome === "undefined" || !chrome.commands?.getAll) return;
-  const isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || "");
-  const fallbackKey = (name) => {
-    if (name === "toggle-persona") return isMac ? "⌘⇧P" : "Ctrl+Shift+P";
-    return isMac ? "⌘⇧E" : "Ctrl+Shift+E";
+  const render = (commands) => {
+    for (const shortcut of Object.values(shortcuts)) {
+      const el = document.getElementById(shortcut.label);
+      const { text, fallback } = globalThis.PersonaHotkeys.shortcutFor(shortcut, commands);
+      el.textContent = text;
+      el.classList.toggle("is-fallback", fallback);
+      el.title = fallback ? msg("popupShortcutFallbackTitle") : "";
+    }
   };
-  chrome.commands.getAll((commands) => {
-    if (chrome.runtime?.lastError || !Array.isArray(commands)) return;
-    // Only show fallback chords when in-page shortcuts are enabled.
-    const bindKey = (el, name) => {
-      if (!el) return;
-      const cmd = commands.find((c) => c.name === name);
-      if (cmd?.shortcut) {
-        el.textContent = cmd.shortcut;
-        el.classList.remove("is-unset", "is-fallback");
-        el.title = "";
-      } else {
-        el.textContent = fallbackKey(name);
-        el.classList.add("is-fallback");
-        el.classList.remove("is-unset");
-        el.title = msg("popupShortcutFallbackTitle", "Browser command unbound; Persona listens for this chord directly on web pages. Click Change shortcuts to bind it globally.");
-      }
-    };
-    bindKey(shortcutToggleKeys, "toggle-persona");
-    bindKey(shortcutAnnotateKeys, "annotate-page");
+  render([]);
+  chrome.commands?.getAll?.((commands) => {
+    if (!chrome.runtime?.lastError && Array.isArray(commands)) render(commands);
   });
 }
 
@@ -570,7 +548,7 @@ commentForm.addEventListener("submit", async (event) => {
     if (!tab?.id || !/^https?:/i.test(tab.url || "")) {
       key = "popupPickElementUnsupportedPage";
     } else {
-      const reply = await chrome.tabs.sendMessage(tab.id, { type: "persona.commentSelection" });
+      const reply = await chrome.tabs.sendMessage(tab.id, { type: popup.commentForm.message });
       if (reply?.ok) {
         window.close();
         return;
@@ -610,7 +588,7 @@ function hidePickerStatus() {
 
 function sendPickerStart(tabId, attempt = 0) {
   if (!toggleAnnotateBtn.checked) return;
-  chrome.tabs.sendMessage(tabId, { type: "persona.startAnnotationFromPopup" }, (res) => {
+  chrome.tabs.sendMessage(tabId, { type: popup.pickElementBtn.message }, (res) => {
     const err = chrome.runtime?.lastError;
     if (err || !res) {
       // Right after a reload the content script is not listening yet; retry briefly.

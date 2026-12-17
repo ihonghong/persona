@@ -235,7 +235,7 @@ func TestAssistantWorkerPeerProcess(t *testing.T) {
 	if _, err := io.WriteString(conn, role+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(io.Discard, conn); err != nil {
+	if _, err := io.Copy(os.Stdout, conn); err != nil {
 		t.Fatal(err)
 	}
 }

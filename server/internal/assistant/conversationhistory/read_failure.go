@@ -1,6 +1,7 @@
 package conversationhistory
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -31,12 +32,9 @@ type refusalCoder interface {
 }
 
 // ClassifyReadFailure separates a missing transcript, a deterministic logical-segment refusal and a machine another
-// manager owns from offline, timeout, history-changed and other transient failures. key identifies the refusal class
-// for log throttling.
+// manager owns from offline, timeout, history-changed, bare no_device (a machine the hub does not know yet) and other
+// transient failures. key identifies the refusal class for log throttling.
 func ClassifyReadFailure(err error) (class int, key string) {
-	if errors.Is(err, assistantwire.ErrNoDevice) {
-		return ReadFailurePermanent, assistantwire.CodeNoDevice
-	}
 	var refusal refusalCoder
 	if errors.As(err, &refusal) {
 		switch refusal.RefusalCode() {
@@ -49,11 +47,28 @@ func ClassifyReadFailure(err error) (class int, key string) {
 		switch re.Code {
 		case "not_found":
 			return ReadFailureMissing, "missing"
-		case "private_segment", "retired", assistantwire.CodeNoDevice:
+		case "private_segment", "retired":
 			return ReadFailurePermanent, re.Code
+		case assistantwire.CodeNoDevice:
+			if refusalReason(re.Data) == devicewire.RefusalOtherManager {
+				return ReadFailurePermanent, devicewire.RefusalOtherManager
+			}
 		}
 	}
 	return ReadFailureTransient, ""
+}
+
+func refusalReason(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var data struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(raw, &data) != nil {
+		return ""
+	}
+	return data.Reason
 }
 
 // PermanentReadRetryAfter doubles the previous permanent-refusal wait up to a fixed ceiling. A transient failure

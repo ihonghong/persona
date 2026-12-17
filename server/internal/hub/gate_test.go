@@ -15,7 +15,7 @@ import (
 func securityRequest(handler http.Handler, method, path, token, body, remote string, tlsOn bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.RemoteAddr = remote
-	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if tlsOn {
 		r.TLS = &tls.ConnectionState{}
 	}

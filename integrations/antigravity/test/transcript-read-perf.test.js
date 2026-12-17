@@ -434,7 +434,7 @@ for (const sizes of [[32], [90], [14, 15, 16, 17, 18, 19, 20, 21]]) {
     })
     writeFileSync(fakeAcp, String.raw`
 import { createInterface } from 'node:readline'
-import { existsSync, watch, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const home = process.argv[2]
 const send = msg => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n')
@@ -446,7 +446,9 @@ createInterface({ input: process.stdin }).on('line', line => {
   const gate = join(home, sessionId + '.chunks')
   const finish = join(home, sessionId + '.done')
   let streamed = false
-  const watcher = watch(home, () => {
+  // A retry can open after its finish marker exists. Check the marker
+  // directly so the fake does not depend on a subsequent directory event.
+  const poll = setInterval(() => {
     if (!streamed && existsSync(gate)) {
       streamed = true
       for (const text of ['new ', 'stream ', 'text']) {
@@ -454,10 +456,10 @@ createInterface({ input: process.stdin }).on('line', line => {
       }
     }
     if (existsSync(finish)) {
-      watcher.close()
+      clearInterval(poll)
       send({ id, result: { stopReason: 'end_turn' } })
     }
-  })
+  }, 20)
   writeFileSync(join(home, sessionId + '.held'), '')
 })
 `)

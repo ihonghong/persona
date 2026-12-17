@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -11,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/channel"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -57,6 +55,8 @@ type chanLive struct {
 	updated  time.Time
 	checked  time.Time // the answer was last read (while the turn was not seen to end, or the message not found)
 	notFound bool      // the last read did not find the message in the conversation yet
+	queued   bool      // the located input was explicitly queued
+	notified bool      // the channel has been told about the missing receipt
 	finished bool
 	done     chan struct{}
 	// stoppedCard is the successfully interrupted progress message; under mu, so redelivered presses act once.
@@ -79,91 +79,7 @@ type chanLive struct {
 	// upTo the last item noted; looked when locateRun last read the conversation.
 	from, upTo int
 	looked     time.Time
-	// What the progress card shows besides the steps, noted as the items come (liveNote): the calls with no result
-	// yet (oldest first), how many calls, the files read and changed, the subagents.
-	open         []openCall
-	calls        int
-	read, edited map[string]bool
-	subs         []subtask
-	subsMore     int // subtasks dropped from subs (it keeps the latest)
-}
-
-// openCall is a tool call with no result yet.
-type openCall struct {
-	id, step string
-	since    time.Time
-}
-
-// subtask is a Task / Agent call of the turn.
-type subtask struct {
-	id, desc, kind string
-	done           bool
-}
-
-// Bounds of chanLive's notes: a turn of thousands of calls stays small.
-const (
-	liveOpenMost  = 50
-	liveFilesMost = assistantwire.RunFilesMost
-	liveSubsMost  = 50
-)
-
-// liveNote notes a new item for the progress card; now is when it was seen (for an item with no time).
-func (p *chanLive) liveNote(l i18n.Lang, it proto.Item, now time.Time) {
-	switch it.Kind {
-	case proto.KindToolUse:
-		p.calls++
-		since := it.TS
-		if since.IsZero() {
-			since = now
-		}
-		if it.ToolUseID != "" && !slices.ContainsFunc(p.open, func(o openCall) bool { return o.id == it.ToolUseID }) {
-			p.open = append(p.open, openCall{id: it.ToolUseID, step: turnread.BotStep(l, it), since: since})
-			if len(p.open) > liveOpenMost {
-				p.open = p.open[len(p.open)-liveOpenMost:]
-			}
-		}
-		var in struct {
-			FilePath     string `json:"file_path"`
-			NotebookPath string `json:"notebook_path"`
-			Description  string `json:"description"`
-			SubagentType string `json:"subagent_type"`
-		}
-		_ = json.Unmarshal(it.ToolInput, &in)
-		file := in.FilePath
-		if file == "" {
-			file = in.NotebookPath
-		}
-		switch it.ToolName {
-		case "Read":
-			p.read = noteFile(p.read, file)
-		case "Edit", "MultiEdit", "Write", "NotebookEdit":
-			p.edited = noteFile(p.edited, file)
-		case "Task", "Agent":
-			p.subs = append(p.subs, subtask{id: it.ToolUseID, desc: clip(oneLine(in.Description), 60), kind: clip(oneLine(in.SubagentType), 30)})
-			if len(p.subs) > liveSubsMost {
-				p.subsMore += len(p.subs) - liveSubsMost
-				p.subs = p.subs[len(p.subs)-liveSubsMost:]
-			}
-		}
-	case proto.KindToolResult:
-		p.open = slices.DeleteFunc(p.open, func(o openCall) bool { return o.id == it.ToolUseID })
-		for i := range p.subs {
-			if p.subs[i].id == it.ToolUseID {
-				p.subs[i].done = true
-			}
-		}
-	}
-}
-
-func noteFile(m map[string]bool, file string) map[string]bool {
-	if file == "" || len(m) >= liveFilesMost {
-		return m
-	}
-	if m == nil {
-		m = map[string]bool{}
-	}
-	m[file] = true
-	return m
+	notes      turnread.Progress
 }
 
 // chanMutex is a mutex the watch loop can try without blocking.
@@ -267,7 +183,7 @@ func (c *channelsBook) foldChannelRun(r *channel.Run) ([]*channel.Run, []*channe
 	for _, o := range c.st.Runs {
 		// One answer covers both only when both go to the same place: a topic's reply never turns up in the private chat
 		// (or another topic), nor the other way round.
-		if o.Channel == r.Channel && o.MachineID == r.MachineID && o.SessionID == r.SessionID && !c.answering[o.ID] && !o.Recalled &&
+		if o.Channel == r.Channel && o.MachineID == r.MachineID && o.SessionID == r.SessionID && !c.answering[o.ID] && !o.Recalled && !o.ReceiptPending &&
 			r.SharesReplyDestination(o) && o.Ext["clarify"] == "" && r.Ext["clarify"] == "" &&
 			o.Ext[assistantwire.FeishuReadChatKey] == "" && r.Ext[assistantwire.FeishuReadChatKey] == "" { // a /read is answered under its own message, alone
 			folded = append(folded, o)
@@ -439,12 +355,7 @@ func (s *Service) channelWaiting(id string) channel.Waiting {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.loadChannelStateLocked(context.Background())
-	var w channel.Waiting
-	for _, r := range c.st.Runs {
-		if r.Channel == id {
-			w.Answers++
-		}
-	}
+	w := channel.Waiting{Answers: channel.ActiveAnswers(c.st.Runs, id)}
 	for _, a := range c.st.Asks {
 		if a.Channel == id {
 			w.Asks++

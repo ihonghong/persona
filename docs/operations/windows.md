@@ -274,10 +274,12 @@ herdr has a native Windows build since 0.9.5 (ConPTY panes, [official notes](htt
 
   Background shell commands use the same PowerShell 7 resolver: `PERSONA_PWSH` when explicitly set, Herdr's configured
   `pwsh.exe`, PATH, then standard PowerShell 7 installation directories. An invalid explicit path fails without a
-  fallback. Stock native background Codex keeps its direct argv/file-stdin route. The node does not start Windows
-  PowerShell 5, and starts Git Bash only for a gated skill tool's bash script (see Shell below). Orca must support
-  explicit shell selection; Herdr App terminals receive PowerShell 7 explicitly. Missing support returns an error before
-  terminal creation.
+  fallback; with none set, a candidate that does not work is passed over for the next. The Microsoft Store's
+  `pwsh.exe` alias counts, explicit or on PATH, and gives the executable in the installed package (#34259). Stock
+  native background Codex keeps its direct argv/file-stdin route. The node does not start Windows PowerShell 5, and
+  starts Git Bash only for a gated skill tool's bash script (see Shell below). Orca must support explicit shell
+  selection; Herdr App terminals receive PowerShell 7 explicitly. Missing support returns an error before terminal
+  creation.
 
   A Claude Code launcher starting from exactly the Windows user home uses Persona's assistant directory instead.
   The CLI kind determines this rule, including custom Claude profiles. Ordinary projects, home subdirectories and

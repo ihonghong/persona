@@ -844,7 +844,7 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 		// second full catalog. The fold snapshot covers every permitted tool.
 		return toolSnapshot{Tools: []map[string]any{foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool)},
 			Revision: res.Revision, Session: res.Session.String(), OpIDDedup: res.OpIDDedup,
-			Fold: newFoldState(foldEntries, map[string]bool{})}, nil
+			Fold: newFoldState(foldEntries, map[string]bool{}, res.ReadHints...)}, nil
 	}
 	// The advertised prefix has the same order after a reconnect. Folding adds its meta-tools after the sorted core.
 	sortTools := func() {
@@ -854,13 +854,16 @@ func fetchToolDirectory(ctx context.Context, previous toolSnapshot) (toolSnapsho
 	}
 	if res.Folding && (len(tools) > 0 || len(foldEntries) > 0) {
 		if compact {
+			if state := sotaState(ctx); state != nil {
+				state.setBudgets(res.SOTABudgets)
+			}
 			return sotaCatalog(ctx, toolSnapshot{Revision: res.Revision, Session: res.Session.String(),
 				OpIDDedup: res.OpIDDedup, ToolLanguage: res.ToolLanguage}, scene, tools, res.SOTALoading), nil
 		}
 		sortTools()
 		tools = append(tools, foldMetaTool(foldSearchTool), foldMetaTool(foldCallTool))
 		return toolSnapshot{Tools: tools, WorkGuide: work, Revision: res.Revision, Session: res.Session.String(),
-			OpIDDedup: res.OpIDDedup, ToolLanguage: res.ToolLanguage, Fold: newFoldState(foldEntries, foldCore)}, nil
+			OpIDDedup: res.OpIDDedup, ToolLanguage: res.ToolLanguage, Fold: newFoldState(foldEntries, foldCore, res.ReadHints...)}, nil
 	}
 	if len(work) > 0 {
 		cwd, err := os.Getwd()

@@ -38,8 +38,8 @@ Use `phase: waiting` with `wait_state` only for unmet criteria awaiting an actor
           "machine": {"type": "string"}, "command": {"type": "string", "maxLength": 4096},
           "interval_s": {"type": "integer", "minimum": 60, "default": 300},
           "timeout_s": {"type": "integer", "minimum": 1, "maximum": 120, "default": 30},
-          "max_wait_s": {"type": "integer", "minimum": -1, "maximum": 2592000, "description": "Independent stall bound shorter than until; wake your supervisor if the wait lasts this long without a hit. 0 uses the hub default (4h); -1 disables."},
-          "stall_after_s": {"type": "integer", "minimum": -1, "maximum": 2592000, "description": "Wake early when successive readings have the same output hash for this long. 0 uses the hub default (90m); -1 disables."},
+          "max_wait_s": {"type": "integer", "minimum": -1, "maximum": 2592000, "description": "Stall bound below until: wake the supervisor after this long without a hit (0 = 4h, -1 = off)."},
+          "stall_after_s": {"type": "integer", "minimum": -1, "maximum": 2592000, "description": "Wake early once readings keep the same output hash this long (0 = 90m, -1 = off)."},
           "trigger": {"type": "string", "enum": ["exit_code", "changed", "match", "match_any", "match_regex"]},
           "exit_code": {"type": "integer", "enum": [0, 1]}, "match": {"type": "string", "maxLength": 2048, "description": "{{template "shared/watch_match" .}}"},
           "match_any": {"type":"array","items":{"type":"string"}},
@@ -69,7 +69,7 @@ Use `phase: waiting` with `wait_state` only for unmet criteria awaiting an actor
     "delivery_pr": { "type": "string", "description": "Delivery PR's full URL." },
     "head": {
       "type": "string",
-      "description": "Pipeline stage only: full 40/64-char SHA produced (implement) or checked (review); review names the exact commit."
+      "description": "Pipeline stage only: full 40/64-char SHA produced (implement) or exact commit checked (review)."
     },
     "artifact_ref": {
       "type": "string",
@@ -87,14 +87,14 @@ Use `phase: waiting` with `wait_state` only for unmet criteria awaiting an actor
       "properties": {
         "todo_id": { "type": "string" },
         "id": { "type": "string" },
-        "head": { "type": "string", "description": "Handoff commit head, if any." },
-        "artifact_ref": { "type": "string", "description": "Handoff artifact_ref for a non-code gate." },
+        "head": { "type": "string", "description": "Commit head, if any." },
+        "artifact_ref": { "type": "string", "description": "Ref for a non-code gate." },
         "check": { "type": "string" }
       }
     },
     "findings": {
       "type":"array",
-      "description":"Required on done for read-only or multi-issue tasks. Use [] for no findings. Keep stable IDs on updates.",
+      "description":"Required on done for read-only or multi-issue tasks ([] if none); keep stable IDs on updates.",
       "maxItems":30,
       "items":{
         "type":"object",

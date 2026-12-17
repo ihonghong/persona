@@ -6,6 +6,9 @@ import { api } from "../../lib/api";
 import { conversationHeaders, type FeedItem } from "../../lib/feed";
 import { isResumed } from "../../lib/reconnect";
 import { onHubEvent } from "../../lib/store";
+import type { OutboundCallContextPacket } from "../../lib/voice-request";
+
+export type CallFeedbackVerdict = "worth_it" | "push_enough";
 
 export interface UrgentCall {
   id: string;
@@ -25,6 +28,9 @@ export interface UrgentCall {
   seconds?: number;
   outcome?: string;
   transcript?: string;
+  context_packet?: OutboundCallContextPacket;
+  feedback?: CallFeedbackVerdict;
+  feedback_prompted?: boolean;
 }
 
 /** A call as a feed item of its conversation, at the time it first rang; one that could not ring is not shown. */

@@ -409,3 +409,122 @@ func TestReadonlyPersonaToolCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestReadonlyFindFalsePositives(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	outside := filepath.Join(base, "outside")
+	for _, dir := range []string{root, outside} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "ref.txt"), []byte("ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "ext.txt"), []byte("ext\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, ".env"), filepath.Join(root, "env-link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "ext.txt"), filepath.Join(root, "ext-link.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(cmd string, want bool) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if got := Safe(raw, root); got != want {
+			t.Errorf("Safe(%q) = %v, want %v", cmd, got, want)
+		}
+		if got := SafeForDispatch(raw, root); got != want {
+			t.Errorf("SafeForDispatch(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+
+	for _, cmd := range []string{
+		`find . -mtime -7 -type f`,
+		`find . -mmin -30 -and -not -path '*/vendor/*'`,
+		`find . -atime +30 -or -ctime -1`,
+		`find . -amin -15 -cmin +5`,
+		`find . -size +1M -size -100M`,
+		`find . -size -10k -ls`,
+		`find . -perm -0111 -type f`,
+		`find . -perm /u+x -type f`,
+		`find . -perm u=rw,go=r`,
+		`find . -perm -o= -type f`,
+		`find . -perm u=,go=`,
+		`find . -perm =`,
+		`find . -newermt '2026-01-01' -type f`,
+		`find . -newermt '-1 hour' -type f`,
+		`find . -newerat '-2 days' -newerct '-30 minutes' -newerBt '-1 day'`,
+		`find . -newerat '2026-01-01' -newerct '2026-01-01'`,
+		`find . -newer ref.txt -type f`,
+		`find . -anewer ref.txt -cnewer ref.txt -samefile ref.txt`,
+		`find . -wholename '*src*' -iwholename '*GO*'`,
+		`find . -regex '.*\.go' -iregex '.*\.md'`,
+		`find . -regextype posix-extended -regex '.*\.(go|ts)'`,
+		`find . -lname '*.go' -ilname '*.md' -xtype f`,
+		`find . -links +1 -inum 12345 -uid 0 -gid 0 -used -7`,
+		`find . -user root -group wheel -fstype apfs`,
+		`find . -maxdepth 2 -depth -xdev -mount -readable -writable -executable`,
+		`find . -nogroup -or -nouser`,
+		`find . -daystart -noleaf -nowarn -ignore_readdir_race -true -print -quit`,
+		`find . -printf '%T+ %p\n'`,
+		`find -P . -name '*.go'`,
+		`find -E . -regex '.*\.(go|ts)'`,
+		`find -O2 . -name '*.go'`,
+		`find -P -maxdepth 1 -type f`,
+	} {
+		check(cmd, true)
+	}
+
+	for _, cmd := range []string{
+		`find -L . -name '*.go'`,
+		`find -H . -name '*.go'`,
+		`find -O9 . -name '*.go'`,
+		`find . -P -name '*.go'`,
+		`find . -mtime -exec`,
+		`find . -size -exec`,
+		`find . -perm -exec`,
+		`find . -perm -`,
+		`find . -maxdepth -1`,
+		`find . -newermt`,
+		`find . -newermt ""`,
+		`find . -newermt '-1 hour' -delete`,
+		`find . -printf -exec`,
+		`find . -newer .env`,
+		`find . -newer ../.env`,
+		`find . -samefile /etc/passwd`,
+		`find . -anewer ~/.ssh/id_rsa`,
+		`find . -fprintf out.txt '%p\n'`,
+		`find . -fls out.txt`,
+		`find . -files0-from list.txt`,
+		`find . -mtime -7 -delete`,
+		`find . -mtime -7 -exec rm {} ';'`,
+	} {
+		check(cmd, false)
+	}
+
+	for _, cmd := range []string{
+		`find . -newer env-link.txt`,
+		`find . -samefile env-link.txt`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if SafeForDispatch(raw, root) {
+			t.Errorf("SafeForDispatch(%q) = true, want false for credential symlink", cmd)
+		}
+	}
+	sshDir := filepath.Join(root, ".ssh")
+	if err := os.Mkdir(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rawImplicit, _ := json.Marshal(map[string]string{"command": `find -P -maxdepth 1 -type f`})
+	if Safe(rawImplicit, sshDir) || SafeForDispatch(rawImplicit, sshDir) {
+		t.Error("expected find -P without explicit path inside guarded .ssh dir to be blocked")
+	}
+}

@@ -4,6 +4,7 @@
 // In collapsible modes, defaults to a slim single-line capsule, auto-collapses back after idle
 // inactivity when empty, and protects drafts, quotes, attachments, pasted blocks, IME, dictation, and popovers.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../core/ui-contracts";
 import { t } from "../../i18n";
 import {
   canAutoCollapseComposer,
@@ -24,12 +25,6 @@ import { draftText } from "../../lib/inline-mentions";
 import { useContexts } from "../../lib/links";
 import { NARROW, useMedia } from "../../lib/viewport";
 import { Icon } from "../../ui/icons";
-
-export const EXPAND_COMPOSER_EVENT = "persona:expand-composer";
-
-export interface ExpandComposerEventDetail {
-  targetContainer?: Element | null;
-}
 
 export interface CollapsibleComposerProps {
   draftKey: string;

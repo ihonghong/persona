@@ -2,6 +2,7 @@ package kb
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -38,8 +39,15 @@ type promptChat struct {
 // when messages arrive, so a message coming in while the model works does not reorder the input and void the
 // rewrite (commitProject compares the inputs); a chat summarized meanwhile does, as its new summary would anyway.
 func (e *Engine) projectPromptChats(p *Project) []promptChat {
+	return e.projectPromptChatsContext(context.Background(), p)
+}
+
+func (e *Engine) projectPromptChatsContext(ctx context.Context, p *Project) []promptChat {
 	chats := make([]promptChat, 0, len(p.Chats))
 	for _, id := range p.Chats {
+		if ctx.Err() != nil {
+			return nil
+		}
 		pc := promptChat{id: id}
 		if c, ok := e.Store.Chat(id); ok {
 			pc.c = c
@@ -235,6 +243,10 @@ func projectMemoryVerification(r ProjectMemoryRecord) (string, bool) {
 // projectEvidence reads the same bounded input on the read and refresh paths.
 // Pending chat messages are reported separately because they were not in the prompt.
 func (e *Engine) projectEvidence(p *Project, timeline projectTimeline) (projectInput, []kbwire.ProjectEvidenceRef) {
+	return e.projectEvidenceContext(context.Background(), p, timeline)
+}
+
+func (e *Engine) projectEvidenceContext(ctx context.Context, p *Project, timeline projectTimeline) (projectInput, []kbwire.ProjectEvidenceRef) {
 	in := projectInput{
 		KBProjectInput: prompts.KBProjectInput{Pinned: p.Pinned, Name: p.Name, Kind: p.Kind, Aliases: p.Aliases, Log: timeline.lines},
 		cutoff: kbwire.ProjectCutoff{
@@ -249,7 +261,10 @@ func (e *Engine) projectEvidence(p *Project, timeline projectTimeline) (projectI
 	if p.Pinned != "" {
 		add(KindProject+"/"+p.Slug+"/meta.json#pinned", "", p.Pinned)
 	}
-	for _, linked := range e.projectPromptChats(p) {
+	for _, linked := range e.projectPromptChatsContext(ctx, p) {
+		if ctx.Err() != nil {
+			return in, nil
+		}
 		cid := linked.id
 		sum := e.Store.Summary(KindChat, cid)
 		if r := []rune(sum); len(r) > 1500 {
@@ -278,6 +293,9 @@ func (e *Engine) projectEvidence(p *Project, timeline projectTimeline) (projectI
 			add(ref, ref, pc)
 		}
 		in.Chats = append(in.Chats, pc)
+	}
+	if ctx.Err() != nil {
+		return in, nil
 	}
 	in.Moments = e.projectMomentsForPrompt(p, 5)
 	for _, moment := range in.Moments {
@@ -323,6 +341,10 @@ func (p *Project) recordProjectField(field, text, writer, source string, in *pro
 }
 
 func (e *Engine) projectFreshness(p *Project, summary string) (*kbwire.ProjectFreshness, []string) {
+	return e.projectFreshnessContext(context.Background(), p, summary)
+}
+
+func (e *Engine) projectFreshnessContext(ctx context.Context, p *Project, summary string) (*kbwire.ProjectFreshness, []string) {
 	known := *p
 	known.FieldCoverage = map[string]projectFieldRecord{}
 	for field, value := range map[string]string{"summary": summary, "one_line": p.OneLine} {
@@ -336,7 +358,7 @@ func (e *Engine) projectFreshness(p *Project, summary string) (*kbwire.ProjectFr
 		known.OneLineNeedsReview = true
 	}
 	timeline := e.Store.projectTimeline(&known, true)
-	in, pending := e.projectEvidence(p, timeline)
+	in, pending := e.projectEvidenceContext(ctx, p, timeline)
 	current := append(slices.Clone(in.cutoff.Sources), pending...)
 	result := &kbwire.ProjectFreshness{
 		TimelineEnd: timeline.end, TimelineHash: timeline.prefixHash,

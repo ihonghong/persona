@@ -631,7 +631,7 @@ func TestHerdrResumeWithoutTranscriptDropsTaskInstructionsAndKeepsSpaceFolder(t 
 func TestHerdrOwnersResumeOfAHealthRunIsUnchecked(t *testing.T) {
 	const run = "0a1b2c3d-7777-4f60-8a7b-9c0d1e2f3a41"
 	n, f, home := herdrNode(t)
-	charts := mkdir(t, filepath.Join(home, ".persona", "health", "charts"))
+	charts := mkdir(t, filepath.Join(home, ".persona", "health", "work", "charts"))
 	writeTranscript(t, home, charts, run, time.Now().Add(-9*24*time.Hour),
 		`{"type":"user","timestamp":"2026-11-05T07:31:12Z","cwd":"`+charts+`","message":{"role":"user","content":"chart it"}}`)
 	f.reply("workspace.list", map[string]any{"workspaces": []any{}})

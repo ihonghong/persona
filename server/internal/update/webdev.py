@@ -59,7 +59,7 @@ class RuntimePathSpec(NamedTuple):
     scope: str = "runtime"
 
 
-BACKUP_POLICY_VERSION = 4
+BACKUP_POLICY_VERSION = 6
 PREVIOUS_WEB = "web.prev/"
 # The Hub generates Manager IDs with six hex digits after m-.
 MANAGER_ID_SUFFIX = "-m-" + "[0-9a-f]" * 6 + "/"
@@ -122,6 +122,8 @@ RUNTIME_PATH_SPECS = (
     RuntimePathSpec(".search/", "excluded", False, False, "knowledge_search_index", "Full-text index can be rebuilt from the knowledge files.", "knowledge"),
     RuntimePathSpec(".lock", "excluded", False, False, "knowledge_lock", "Process lock for the active knowledge-base writer.", "knowledge"),
     RuntimePathSpec("recordings/*/attachments/audio/", "excluded", False, False, "meeting_audio", "Intermediate Hub-transcribed audio is deleted after minutes are written.", "knowledge"),
+    RuntimePathSpec("outbound_compose.jsonl*", "excluded", False, False, "outbound_compose_telemetry", "Anonymous rotating outbound composer telemetry log is transient operational diagnostics.", "knowledge"),
+    RuntimePathSpec("outbound_doc_writes.jsonl*", "excluded", False, False, "outbound_doc_write_ledger", "Anonymous rotating local doc write ledger for zero-RPC freshness hints is transient operational diagnostics.", "knowledge"),
     RuntimePathSpec("docker/*", "excluded", False, True, "docker_other", "Container setup and upgrade artifacts. Only the declared database password is archived here."),
     RuntimePathSpec("start-requests/", "excluded", False, False, "start_requests", "Node-owned Agent start reservations and receipts survive Hub upgrades in place."),
     RuntimePathSpec("finished-terminal-tails/", "excluded", False, False, "finished_terminal_tails", "Node-local terminal tails saved before reclaiming finished Agent panes."),

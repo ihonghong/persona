@@ -6,8 +6,8 @@ import "time"
 // run as the core keeps it (internal/assistant), copied for the lark module to draw (#13404). The zero value is a run
 // the core has no live state for.
 type RunProgress struct {
-	// Waiting says why the run's message is not found in its conversation yet: "queued" behind a turn that works,
-	// "preparing" while it is not in yet; "" once it is.
+	// Waiting distinguishes preparing, queued, received and checking a missing
+	// result. Empty means the turn has shown activity.
 	Waiting string
 	// Open are the tool calls still running, oldest first; Calls, Read and Edited count the calls, files read and files
 	// edited so far (a count stops at RunFilesMost).

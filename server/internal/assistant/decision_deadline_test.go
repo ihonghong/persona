@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,9 +33,8 @@ func TestReversibleDecisionTakesTheDefaultAtTheDeadline(t *testing.T) {
 	pastDeadline(t, s, todo.ID)
 	s.sweepDecisionDeadlines(time.Now())
 	got := sentToAgent(f)[sent:]
-	want := i18n.T(s.botLang(context.Background()), "assistant-reports.verdict_default_to_agent", i18n.Args{"option": "先灰度 10%"})
-	if len(got) != 1 || got[0] != want {
-		t.Fatalf("to the agent: %q, want %q", got, want)
+	if len(got) != 1 || !strings.Contains(got[0], "先灰度还是直接全量") || !strings.Contains(got[0], "先灰度 10%") {
+		t.Fatalf("to the agent lost card context: %q", got)
 	}
 	if a := askOf(s, todo.ID); a.AcceptedAt.IsZero() || !a.ByDefault || a.DueAt.IsZero() {
 		t.Fatalf("ask after the deadline: %+v", a)

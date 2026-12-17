@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -69,15 +70,6 @@ type segmentTurnState struct {
 
 func (n *Node) segmentHasInteraction(id string) bool {
 	return n.hasPendingInteraction(id) || n.activeAsks.Active(id)
-}
-
-func segmentStatusAtRest(status string) bool {
-	switch status {
-	case proto.StatusIdle, proto.StatusDone, proto.StatusInterrupted, proto.StatusOffline:
-		return true
-	default:
-		return false
-	}
 }
 
 func runtimeRowSubagentRunning(row proto.Session) bool {
@@ -141,7 +133,7 @@ func (n *Node) segmentTurn(id string) (*codexConn, segmentTurnState) {
 				state.Status, state.Reason = cmp.Or(row.Status, proto.StatusUnknown), segmentBusy()
 			case len(row.Background) > 0 || runtimeRowSubagentRunning(row):
 				state.Status, state.Reason = cmp.Or(row.Status, proto.StatusIdle), segmentBackground()
-			case listed && segmentStatusAtRest(row.Status):
+			case listed && steerrest.AtRest(row.Status):
 				if runtime.agent() == agyAgent {
 					if _, _, held := n.agyOpenIn(id); held {
 						break

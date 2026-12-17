@@ -2,6 +2,7 @@
   "ModelSwitchSources": [
     {
       "balanced": true,
+      "background_opt_in": true,
       "sources": [
         {
           "provider": "launcher.claude",

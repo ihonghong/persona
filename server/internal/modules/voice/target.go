@@ -39,9 +39,12 @@ type startFrame struct {
 	// EchoCancellation false: the app records without echo cancellation (absent: not said, taken as with it).
 	EchoCancellation *bool `json:"echo_cancellation"`
 	// Mode "meeting" (protocol 2) is a meeting call bound to recording RecordingID's room (meeting.go). Mode
-	// "dictation" (protocol 2) is an unbound, text-only dictation session (dictation.go). Any other mode is an ordinary call.
-	Mode        string `json:"mode"`
-	RecordingID string `json:"recording_id"`
+	// "dictation" (protocol 2) is an unbound, text-only dictation session (dictation.go). Mode "call" (protocol 2)
+	// is an answered outbound proactive call with CallID and optional ContextPacket. Any other mode is an ordinary call.
+	Mode          string              `json:"mode"`
+	RecordingID   string              `json:"recording_id"`
+	CallRef       string              `json:"call_id,omitempty"`
+	ContextPacket *outboundCallPacket `json:"context_packet,omitempty"`
 	// Continuous (protocol 2, mode "meeting"): stream continuous meeting room audio without push-to-talk
 	// talk frames and enable the remain_silent tool so the model decides when to answer or stay silent.
 	Continuous bool `json:"continuous,omitempty"`
@@ -85,7 +88,7 @@ type resumeRun struct {
 // dictation (#2083): start mode dictation opens one unbound, text-only transcription session (dictation.go).
 // reply (#14932): paired reply{start/end} frames on protocol 2 calls when the upstream reports reply boundaries.
 // meeting_duplex: continuous full-duplex meeting calls (start mode "meeting" with continuous: true and remain_silent).
-var features = []string{"target", "runs", "asks", "resume", "suspend", "speak", "speech_gate", "meeting", "meeting_duplex", "hold", "dictation", "reply"}
+var features = []string{"target", "runs", "asks", "resume", "suspend", "speak", "speech_gate", "meeting", "meeting_duplex", "hold", "dictation", "reply", "call"}
 
 const (
 	// snapshotWait is how long the snapshot's parts that may be left out are waited for (docs/assistant/voice.md 4.5): it is
@@ -142,6 +145,7 @@ type prepared struct {
 	target    *boundTarget
 	snap      *prompts.VoiceTarget
 	artifacts []prompts.VoiceMeetingArtifact
+	packet    *outboundCallPacket
 	online    bool
 	err       error
 }
@@ -199,6 +203,24 @@ func (c *conversation) prepare(ctx context.Context, machine, session string, rec
 	}
 	bctx, bcancel := context.WithTimeout(ctx, bindTimeout)
 	defer bcancel()
+	var callCheck chan struct {
+		res urgentCallLookup
+		err error
+	}
+	if c.outboundCall != nil && c.outboundCall.callRef != "" {
+		callRef := c.outboundCall.callRef
+		callCheck = make(chan struct {
+			res urgentCallLookup
+			err error
+		}, 1)
+		go func() {
+			res, cerr := hub.urgentCall(bctx, callRef)
+			callCheck <- struct {
+				res urgentCallLookup
+				err error
+			}{res, cerr}
+		}()
+	}
 	var m *proto.Machine
 	var merr error
 	wg.Add(1)
@@ -222,6 +244,27 @@ func (c *conversation) prepare(ctx context.Context, machine, session string, rec
 		wg.Wait()
 		c.logf("bind %s/%s: %s", machine, session, hubOutcome(err))
 		return prepared{err: &codedError{msg: "连不上 Persona，没能找到要绑定的对话"}} // no code: not known to be gone
+	}
+	var packet *outboundCallPacket
+	if callCheck != nil {
+		checked := <-callCheck
+		if checked.err != nil {
+			wg.Wait()
+			return prepared{err: &codedError{code: codeCallInvalid, msg: i18n.T(c.language(), "voice-session.call_unverified")}}
+		}
+		if checked.res.callState != "answered" && checked.res.callState != "ringing" {
+			wg.Wait()
+			return prepared{err: &codedError{code: codeCallInvalid, msg: i18n.T(c.language(), "voice-session.call_inactive")}}
+		}
+		if !checked.res.answeredAt.IsZero() && time.Since(checked.res.answeredAt) > maxOutboundCallAnswerAge {
+			wg.Wait()
+			return prepared{err: &codedError{code: codeCallInvalid, msg: i18n.T(c.language(), "voice-session.call_expired")}}
+		}
+		if checked.res.conversation != "" && checked.res.conversation != session {
+			wg.Wait()
+			return prepared{err: &codedError{code: codeCallInvalid, msg: i18n.T(c.language(), "voice-session.call_wrong_conversation")}}
+		}
+		packet = checked.res.packet
 	}
 	if room != nil {
 		if err := c.checkRoom(recording, <-room, machine, session); err != nil {
@@ -270,7 +313,7 @@ func (c *conversation) prepare(ctx context.Context, machine, session string, rec
 	if extras != nil {
 		extras().into(snap, t)
 	}
-	return prepared{target: t, snap: snap, artifacts: sanitizeMeetingArtifacts(artifacts), online: online}
+	return prepared{target: t, snap: snap, artifacts: sanitizeMeetingArtifacts(artifacts), packet: packet, online: online}
 }
 
 // refreshSnapshot is a new snapshot of the bound conversation for a new upstream session, nil when it cannot be read

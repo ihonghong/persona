@@ -30,6 +30,11 @@ func Counted(r ScheduleRun) bool {
 // RunStreak counts ref's runs in a row that did not go through, newest first, and says whether one of them was
 // already told about (StreakTold) and whether the run id is one of them.
 func RunStreak(runs []ScheduleRun, ref, id string) (n, newer int, told, in bool) {
+	n, newer, told, in, _ = runStreakState(runs, ref, id)
+	return
+}
+
+func runStreakState(runs []ScheduleRun, ref, id string) (n, newer int, told, in, deferred bool) {
 	for i := len(runs) - 1; i >= 0; i-- {
 		r := runs[i]
 		if r.RefID != ref {
@@ -46,13 +51,14 @@ func RunStreak(runs []ScheduleRun, ref, id string) (n, newer int, told, in bool)
 		}
 		n++
 		told = told || r.StreakTold
+		deferred = deferred || r.StreakDeferred
 		if r.ID == id {
 			in = true
 		} else if !in {
 			newer++
 		}
 	}
-	return n, newer, told, in
+	return n, newer, told, in, deferred
 }
 
 // StreakToldLocked says whether sc.runs[i], just recorded (wasOK false) or just turned failed from ok (wasOK true),
@@ -61,11 +67,18 @@ func RunStreak(runs []ScheduleRun, ref, id string) (n, newer int, told, in bool)
 // the count can jump past streakLimit when a run recorded ok turns failed after a later one (#4785). A run that goes
 // through ends the streak and with it the mark. The schedule is locked.
 //
-// Only a streak that was below streakLimit before this run tells (#4881): one that was already over it was told, even
+// Except for explicitly deferred alerts, only a streak that was below streakLimit before this run tells (#4881):
+// one that was already over it was told, even
 // when no run in it carries the mark — it was told before marks existed (#4670), or its marked run has fallen out of
 // the maxRuns kept. Before this run the streak was n-1 for a new run; for one that turned failed it was the runs
 // newer than it, which its ok had cut off from the older ones.
 func StreakToldLocked(sc *Schedule, i int, wasOK bool) (t Task, n int, tell bool) {
+	return recordStreakLocked(sc, i, wasOK, false)
+}
+
+// A quiet recovery can complete a streak. Remember an unsent alert only
+// for this streak, keeping older histories with no marks quiet as before.
+func recordStreakLocked(sc *Schedule, i int, wasOK, suppressed bool) (t Task, n int, tell bool) {
 	r := sc.Runs[i]
 	if r.Ended || r.Status == RunOK || !Counted(r) {
 		return Task{}, 0, false
@@ -74,12 +87,16 @@ func StreakToldLocked(sc *Schedule, i int, wasOK bool) (t Task, n int, tell bool
 	if j < 0 || sc.Tasks[j].Repeat == RepeatOnce || sc.Tasks[j].PageID != "" {
 		return Task{}, 0, false
 	}
-	n, newer, told, in := RunStreak(sc.Runs, r.RefID, r.ID)
+	n, newer, told, in, deferred := runStreakState(sc.Runs, r.RefID, r.ID)
 	before := n - 1
 	if wasOK {
 		before = newer
 	}
-	if !in || told || n < StreakLimit || before >= StreakLimit {
+	if !in || told || n < StreakLimit || before >= StreakLimit && !deferred {
+		return Task{}, 0, false
+	}
+	if suppressed {
+		sc.Runs[i].StreakDeferred = true
 		return Task{}, 0, false
 	}
 	sc.Runs[i].StreakTold = true

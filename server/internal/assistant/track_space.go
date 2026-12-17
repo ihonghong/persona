@@ -5,7 +5,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -90,24 +89,16 @@ func (s *Service) initialSpaceMD(ctx context.Context, e trackEntry) string {
 	return prompts.RenderAssistantSpaceMD(prompts.AssistantSpaceMD{Lang: directionLang(s.lang(ctx)), Title: title})
 }
 
-// prepareTrackSoon makes new track slug's directory on the assistant's machine now, rather than at the next refresh
-// (refreshInstructions) or the first conversation, when that machine's node keeps track directories.
+// prepareTrackSoon initializes new documents even when no computer is online.
 func (s *Service) prepareTrackSoon(slug string) {
 	ctx := s.runCtx()
-	machine := s.settings(ctx).MachineID
-	if machine == "" || !s.trackSpaceNode(machine) {
-		return
-	}
-	if _, ok := s.spaceTrack(ctx, slug); !ok {
-		return
-	}
-	go func() {
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if _, err := s.prepareSpace(cctx, machine, slug); err != nil {
-			s.logf("tracks: prepare %q on %s: %v", slug, machine, err)
+	if e, ok := s.spaceTrack(ctx, slug); ok {
+		if docs := s.spaceDocs(); docs != nil {
+			if err := docs.InitNew(ctx, slug, s.initialSpaceMD(ctx, e)); err != nil {
+				s.logf("space document: initialize %q: %v", slug, err)
+			}
 		}
-	}()
+	}
 }
 
 func (s *Service) spaceConversationDispatch(ctx context.Context, space string) *assistantwire.TrackDispatchDefaults {

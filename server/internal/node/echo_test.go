@@ -289,8 +289,8 @@ func TestEchoMatchesWithAutomaticPromptContext(t *testing.T) {
 					log.match("s", echoInTranscript, items)
 					sameTags(t, log.tag("s", echoInTranscript, items), map[string]string{"line#0": "sent"})
 				}
-				history := mapAgySteps([]agyStep{{Type: "USER_INPUT", Content: raw, key: "line", seq: 1}}, now, nil)
-				if len(history.items) != 1 || history.items[0].Text != user {
+				history := mapAgySteps([]agyStep{*newAgyStep().SetType("USER_INPUT").SetContent(raw).SetKey("line").SetSeq(1)}, now, nil)
+				if len(history.Items()) != 1 || history.Items()[0].Text != user {
 					t.Errorf("Antigravity history did not emit only %q", user)
 				}
 			})
@@ -320,8 +320,8 @@ func TestEchoKeepsUserContextInMatching(t *testing.T) {
 func TestAgyAutomaticHandoffKeepsCompactText(t *testing.T) {
 	const user = "/compact notes"
 	raw := prompts.RenderSegmentHandoff(prompts.SegmentHandoff{Language: "en", Summary: "Earlier work", Text: user})
-	history := mapAgySteps([]agyStep{{Type: "USER_INPUT", Content: raw, key: "line", seq: 1}}, time.Now(), nil)
-	if len(history.items) != 1 || history.items[0].Kind != proto.KindText || history.items[0].Text != user {
+	history := mapAgySteps([]agyStep{*newAgyStep().SetType("USER_INPUT").SetContent(raw).SetKey("line").SetSeq(1)}, time.Now(), nil)
+	if len(history.Items()) != 1 || history.Items()[0].Kind != proto.KindText || history.Items()[0].Text != user {
 		t.Fatalf("expected a user message containing %q", user)
 	}
 }

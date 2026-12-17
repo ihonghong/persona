@@ -42,6 +42,8 @@ func groupReceiptHTTP(t *testing.T, mux http.Handler, method, path, token, manag
 	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:12345"
 	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("X-Persona-Client-Protocol", "2")
+	r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	r.Header.Set("Content-Type", "application/json")
 	if language != "" {
 		r.Header.Set("Accept-Language", language)
@@ -149,6 +151,8 @@ func CheckLostResponse(t *testing.T, open OpenMemory) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+path, strings.NewReader(body))
 	requireNoError(t, err)
 	r.Header.Set("Authorization", "Bearer "+f.Owner)
+	r.Header.Set("X-Persona-Client-Protocol", "2")
+	r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	r.Header.Set("X-Persona-Op-Id", op)
 	lost := make(chan error, 1)
 	go func() {

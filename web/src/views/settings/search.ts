@@ -1,7 +1,8 @@
 import { mailReading } from "../../lib/mail";
 import { t } from "../../i18n";
 import { LOCAL_SHORTCUTS, SHORTCUTS } from "../../lib/shortcut-catalog";
-import { enabledSettingsSearch, registeredModules } from "../../core/module-host";
+import { enabledSettingsSearch } from "../../core/module-settings";
+import { registeredModules } from "../../core/module-host";
 import { integrationSearchGroups, integrationSearchKeywords } from "./integrations-registration";
 import { isLegacyIntegrationTab } from "../../lib/deep-links";
 import { tabInfo, TABS, type Tab } from "./nav";
@@ -334,7 +335,7 @@ const SHARED_INDEX: SearchGroup[] = [
   // Messages (independent device-local Messages settings)
   { tab: "messaging", group: t("settings-messages.entry_group"), hint: t("settings-messages.show_label"), anchor: "messages-entry" },
   { tab: "messaging", group: t("settings-messages.sources_group"), anchor: "messages-sources" },
-  { tab: "messaging", group: t("settings-messages.collab_group"), hint: words(t("settings-messages.collab_label"), t("settings-messages.collab_lark_label"), t("settings-messages.collab_lark_template")), anchor: "messages-collab" },
+  { tab: "messaging", group: t("settings-messages.collab_group"), hint: words(t("settings-messages.collab_label"), t("settings-messages.collab_keywords"), t("settings-messages.collab_lark_label"), t("settings-messages.collab_lark_template"), t("settings-messages.collab_lark_access")), anchor: "messages-collab" },
   { tab: "messaging", group: t("settings-messages.agents_group"), hint: words(t("settings-messages.mix_label"), t("settings-messages.coding_mix_label")), anchor: "messages-agents" },
   // Notifications
   { tab: "notifications", group: t("settings-notifications.system_title"), anchor: "system" },
@@ -378,6 +379,7 @@ const SHARED_INDEX: SearchGroup[] = [
   { tab: "labs", group: path(t("settings-labs.area_agents"), t("settings-labs.terminal_local_output_title")), hint: t("settings-labs.terminal_local_output_hint"), anchor: "configuration-terminal-local-output-local_output" },
   { tab: "labs", group: path(t("settings-labs.area_sidebar"), t("settings-labs.sidebar_derived_nav_title")), hint: t("settings-labs.sidebar_derived_nav_hint"), anchor: "configuration-sidebar-derived-nav-derived_nav" },
   { tab: "labs", group: path(t("settings-labs.leader_timeline_area"), t("settings-labs.leader_timeline_title")), hint: t("settings-labs.leader_timeline_hint"), anchor: "leader-timeline-lab" },
+  { tab: "labs", group: path(t("settings-labs.meeting_auto_join_area"), t("settings-labs.meeting_auto_join_title")), hint: t("settings-labs.meeting_auto_join_hint"), anchor: "meeting-auto-join-lab" },
   // This hub
   { tab: "hub", group: t("settings-hubsettings.sharing_title"), hint: words(t("settings-hubsettings.sharing_address"), t("settings-hubsettings.sharing_address_hint")), anchor: "hub-sharing-site" },
   { tab: "hub", group: t("settings-recovery.title"), hint: t("settings-recovery.entry_hint"), anchor: "hub-recovery" },

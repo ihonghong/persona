@@ -1,6 +1,7 @@
 package usagesource
 
 import (
+	"bytes"
 	"encoding/json"
 	"math"
 	"strings"
@@ -25,9 +26,16 @@ const (
 
 var extProvider = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
+// QuotaMost is the most bytes of a quota document an extension's answer may carry; a larger one is left out.
+const QuotaMost = 4 << 20
+
 // ExtensionAnswer is what an extension answers usage.query with.
 type ExtensionAnswer struct {
 	Accounts []ExtensionAccount `json:"accounts"`
+	// Quota is an optional quota document ({"schema": "quota/1", …}, docs/extensions/extensions.md "The quota/1
+	// document"): the pools, account buckets and windows dispatch is routed by. It is carried as it came and checked
+	// where it is read; an extension that sends none is read from its accounts' windows as before.
+	Quota json.RawMessage `json:"quota,omitempty"`
 }
 
 // ExtensionAccount is one row of the usage bars as an extension describes it. An account with no window may still have a
@@ -56,6 +64,9 @@ type ExtensionWindow struct {
 	Note          string     `json:"note"`
 	// ProtectPercent is the gateway's protection line for this window, in percent (0-100); omitted when unknown.
 	ProtectPercent *float64 `json:"protect_percent"`
+	// Exclusive: for Model, this window replaces the account's own window of the same length. False, the default,
+	// means use counts against both. Ignored on a window that names no model.
+	Exclusive bool `json:"exclusive"`
 }
 
 // FromExtension turns an extension's answer into accounts the sidebar draws as they are (Pass: they are not merged with
@@ -68,6 +79,9 @@ func FromExtension(raw json.RawMessage, now time.Time) (Result, error) {
 		return Result{}, &Error{Code: CodeBadResponse, Detail: "not the expected JSON"}
 	}
 	res := Result{Seen: Seen{Providers: map[string]int{}, Listed: len(in.Accounts)}}
+	if quota := bytes.TrimSpace(in.Quota); len(quota) > 0 && len(quota) <= QuotaMost && quota[0] == '{' {
+		res.Quota = bytes.Clone(quota)
+	}
 	for _, a := range in.Accounts {
 		if len(res.Accounts) >= AccountsMost {
 			break
@@ -97,7 +111,8 @@ func FromExtension(raw json.RawMessage, now time.Time) (Result, error) {
 			protect := protectLine(w.ProtectPercent)
 			wins = append(wins, proto.UsageWindow{Label: proto.WindowLabel(minutes), WindowMinutes: minutes, UsedPercent: used,
 				ResetsAt: utc(w.ResetsAt), Model: clip(plain(w.Model), extShortMost),
-				Group: clip(plain(w.Group), extShortMost), Title: clip(plain(w.Title), extShortMost), Note: clip(plain(w.Note), extLineMost), ProtectPercent: protect})
+				Group: clip(plain(w.Group), extShortMost), Title: clip(plain(w.Title), extShortMost), Note: clip(plain(w.Note), extLineMost), ProtectPercent: protect,
+				Exclusive: w.Exclusive && plain(w.Model) != ""})
 		}
 		headline, notice := clip(plain(a.Headline), extLineMost), clip(plain(a.Notice), extLineMost)
 		if len(wins) == 0 && notice == "" && headline == "" {

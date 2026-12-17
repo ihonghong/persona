@@ -166,7 +166,7 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 			by = h.bySession
 		case strings.Contains(pattern, "/assistant/conversations/{id}"):
 			by = h.byConversation
-		case strings.Contains(pattern, "/todos/{id}"):
+		case routeowner.TodoOwnerRoute(pattern):
 			by = h.byTodo
 		}
 		if kind := clientop.GroupKind(pattern); kind != "" {
@@ -336,14 +336,15 @@ func (h *Hub) pushGradingForHello(ctx context.Context, id string) (bool, *assist
 	if reasons == nil {
 		reasons = []string{}
 	}
-	return true, &assistantwire.PushGradingCards{
+	cards := &assistantwire.PushGradingCards{
 		SupervisorHold:  cfg.Cards.SupervisorHold,
 		EscalateReasons: reasons,
 		HoldConclusions: cfg.Cards.HoldConclusions,
 		HoldAcceptance:  cfg.Cards.HoldAcceptance,
 		DecisionLevel:   cfg.Cards.DecisionLevel,
 		ReportLevel:     cfg.Cards.ReportLevel,
-	}, &assistantwire.PushGradingSnapshot{
+	}
+	return true, cards, &assistantwire.PushGradingSnapshot{
 		Effective: wirePushGradingEffective(cfg),
 		Base:      wirePushGradingEffective(baseCfg),
 	}
@@ -727,6 +728,9 @@ func busCodedError(err error) error {
 // managerHelloFor builds manager.hello's answer for manager id with its placement and per-manager effective push grading.
 func (h *Hub) managerHelloFor(ctx context.Context, id string) assistantwire.Hello {
 	hello := h.placedFor(assistantLink{h}.helloBase(), id)
+	if id == h.uiPlacementsOwner() {
+		hello.UIPlacementsOwner = h.publicUIPlacementOwner()
+	}
 	hello.QuietPush, hello.PushGradingCards, hello.PushGrading = h.pushGradingForHello(ctx, id)
 	hello.AssistantName = h.assistantNameFor(ctx, id)
 	return hello

@@ -1,0 +1,15 @@
+{
+  "string": [
+    { "name": "scheduled_run_phase_accepted", "value": "Accepted" },
+    { "name": "scheduled_run_phase_running", "value": "Running" },
+    { "name": "scheduled_run_phase_unconfirmed", "value": "Outcome unconfirmed" },
+    { "name": "scheduled_run_phase_succeeded", "value": "Completed" },
+    { "name": "scheduled_run_phase_failed", "value": "Failed" },
+    { "name": "scheduled_run_phase_skipped", "value": "Skipped" },
+    { "name": "scheduled_run_phase_legacy_ran", "value": "Triggered" },
+    { "name": "scheduled_run_phase_unknown", "value": "Status unknown" },
+    { "name": "scheduled_run_open_chat", "value": "Open chat" },
+    { "name": "scheduled_run_open_source_chat", "value": "Source chat" },
+    { "name": "schedule_execution_continue_chat", "value": "Continue original chat" }
+  ]
+}

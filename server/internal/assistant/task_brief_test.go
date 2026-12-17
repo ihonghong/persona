@@ -436,6 +436,7 @@ func TestBriefSurvivesTakeOvers(t *testing.T) {
 		t.Fatalf("the refused review recorded a result: %+v", b.Result)
 	}
 	// A complete acceptance has exactly one met check with evidence for each current criterion.
+	reportCleanFindings(t, s, todoNow(s, third.ID))
 	got, isErr := tool(t, s, "task_review", map[string]any{"todo_id": third.ID, "verdict": "accepted",
 		"checks": []map[string]any{
 			{"criterion": "PR merged to main", "met": true, "evidence": "merged"},

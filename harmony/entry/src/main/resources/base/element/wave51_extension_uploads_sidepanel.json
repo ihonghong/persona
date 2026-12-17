@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "extension_upload_unavailable",
+      "value": "This page cannot take files here"
+    },
+    {
+      "name": "extension_upload_wrong_type",
+      "value": "{name} is not one of the types this page takes ({types})"
+    },
+    {
+      "name": "extension_upload_too_large",
+      "value": "{name} is larger than {size}"
+    },
+    {
+      "name": "extension_upload_failed",
+      "value": "Could not upload files"
+    },
+    {
+      "name": "extension_upload_too_many_one",
+      "value": "Choose at most {count} file"
+    },
+    {
+      "name": "extension_upload_too_many_other",
+      "value": "Choose at most {count} files"
+    },
+    {
+      "name": "extension_upload_progress",
+      "value": "Uploading {name}"
+    },
+    {
+      "name": "extension_side_panel_open",
+      "value": "Open in side panel"
+    },
+    {
+      "name": "extension_side_panel_close",
+      "value": "Close side panel"
+    },
+    {
+      "name": "extension_side_panel_place",
+      "value": "{title} in side panel"
+    },
+    {
+      "name": "extension_side_panel_redraw",
+      "value": "Redraw"
+    },
+    {
+      "name": "extension_side_panel_push_not_page",
+      "value": "This page cannot open inside the side panel"
+    }
+  ]
+}

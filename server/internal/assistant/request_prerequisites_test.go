@@ -72,6 +72,7 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 		if closed, err := env.s.autoDoneTodo(ctx, second.ID, "Agent turn completed", time.Now()); err != nil || !closed {
 			t.Fatalf("judge completion: %t, %v", closed, err)
 		}
+		reportCleanFindings(t, env.s, todoNow(env.s, first.ID))
 		reviewTask(t, env.s, first.ID, map[string]any{"verdict": reviewAccepted, "note": "Checked the API output"})
 		env.s.sweepAdmissionQueue(ctx)
 		requestTestIdle(t, env.s)
@@ -88,6 +89,7 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 		env.s.sweepAdmissionQueue(ctx)
 		requestTestIdle(t, env.s)
 		requestTestBlockers(t, env.s, plan.ID, 2, second.ID)
+		reportCleanFindings(t, env.s, todoNow(env.s, second.ID))
 		reviewTask(t, env.s, second.ID, map[string]any{"verdict": reviewAccepted, "note": "Checked the UI output"})
 		// The accept's wake starts the dependent at once: let it land on this service before another takes over the
 		// database, whose recovery and sweeps must then not start it again (#18842).

@@ -3,9 +3,9 @@ package node
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -53,9 +53,7 @@ func (n *Node) mergeOpencodeRow(s *proto.Session) {
 const opencodeNoPlugin = "这个 opencode 没有装 Persona 的插件：手机上只能看终端。把插件装进 opencode（见 docs/integrations/opencode.md）并重启 opencode 服务，就能看对话、发消息"
 
 // otherNoReader is what a pane of an agent Persona cannot read says.
-func otherNoReader(agent string) string {
-	return fmt.Sprintf("Persona 还不能读 %s 的对话：手机上只能看终端、按键盘", agent)
-}
+func otherNoReader(agent string) string { return light.OtherNoReader(agent) }
 
 // otherAgent: an agent herdr reports that no branch of setAgents reads (gemini, amp…): listed with its terminal only.
 // A work agent is read elsewhere (pi through its extension, cursor and agy through the pane herdr drives), so it is not
@@ -70,22 +68,7 @@ func otherAgent(a host.Agent) bool {
 
 // otherSession is the id of the terminal-only row of the pane a runs: the agent and its pane, which is what the row
 // is (the agent's own session id is not one Persona can use).
-func otherSession(a host.Agent) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(a.Agent + "-" + a.PaneID) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	id := b.String()
-	if len(id) > 128 {
-		id = id[:128]
-	}
-	return strings.TrimLeft(id, "-")
-}
+func otherSession(a host.Agent) string { return light.OtherSessionID(a.Agent, a.PaneID) }
 
 // terminalOnly: the agent of session id has no reader here (a pi or opencode without its extension, or another agent);
 // ok false for sessions that have one.

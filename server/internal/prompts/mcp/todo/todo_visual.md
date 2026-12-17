@@ -6,8 +6,8 @@ Refresh your assigned todo's UI v14 canvas only at meaningful progress, blockers
   "additionalProperties": false,
   "required": ["view", "summary", "expected_hash"],
   "properties": {
-    "todo_id": {"type": "string", "description": "Optional assertion of your currently assigned todo; any other todo is refused."},
-    "expected_hash": {"type": "string", "minLength": 1, "description": "The exact material_revision of the todo_decisions read behind this view; a stale one is rejected."},
+    "todo_id": {"type": "string", "description": "Optional check for your assigned todo (others refused)."},
+    "expected_hash": {"type": "string", "minLength": 1, "description": "Exact material_revision from todo_decisions (stale rejected)."},
     "view": {
       "type": "object",
       "description": "UI v14 View <=32 KiB: sections contain items of typed components; no canvas wrapper. rows only in a table. type=text requires text (string or $expr object). Minimal: {\"sections\":[{\"items\":[{\"type\":\"text\",\"text\":\"Done\"}]}]}. No html/pages/secrets/image refs/controls.",
@@ -16,12 +16,12 @@ Refresh your assigned todo's UI v14 canvas only at meaningful progress, blockers
         "sections": {"type": "array", "items": {"type": "object", "required": ["items"], "properties": {
           "items": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["type"], "properties": {
             "type": {"type": "string"},
-            "text": {"type": ["string", "object"], "description": "Required for type=text: non-empty text or a BindableString $expr object."}
+            "text": {"type": ["string", "object"], "description": "Required for type=text: non-empty text or BindableString $expr."}
           }}}
         }}}
       }
     },
-    "summary": {"type": "string", "minLength": 1, "description": "Current plain-text conclusion and next step; text_only shows it."}
+    "summary": {"type": "string", "minLength": 1, "description": "Plain-text conclusion and next step (shown in text_only)."}
   }
 }
 ```

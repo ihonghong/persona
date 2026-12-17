@@ -10,7 +10,7 @@ import { saveStartPage, startPageGone, useExtensionPagesKnown, useStartPage, use
 import { useStore } from "../../lib/store";
 import { useWorkspaceBoardSetting } from "../../lib/workspace-board-setting";
 import { cx, toast } from "../../ui/atoms";
-import { useNavPages } from "../Sidebar";
+import { useNavPages } from "../SidebarParts";
 import { Group, Row, settingsFieldClass, SettingMetaBadge } from "./SettingsParts";
 
 /** Chooses a page and shows a failed save beside the user's other work, without putting those words in the first screen. */

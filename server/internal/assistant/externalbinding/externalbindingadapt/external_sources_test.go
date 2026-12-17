@@ -200,16 +200,17 @@ func TestExternalPolicyDefaultsAndValidation(t *testing.T) {
 		{Mode: &off, DigestIntervalMinutes: &interval},
 		{PreFilter: &assistantwire.ExternalPreFilter{Keywords: []string{" "}}},
 		{PreFilter: &assistantwire.ExternalPreFilter{Senders: []string{"\tinvalid\nvalue"}}},
+		{PreFilter: &assistantwire.ExternalPreFilter{Kinds: []string{"review\nrequested"}}},
 	} {
 		if _, err := externalbindingadapt.Policy(invalid); err == nil {
 			t.Errorf("accepted invalid policy %+v", invalid)
 		}
 	}
 	input := assistantwire.ExternalPolicy{PreFilter: &assistantwire.ExternalPreFilter{
-		Keywords: []string{" Zed ", "rÉLEASE", "RÉLEASE"}, Mentions: []string{"@B", "@A", "@B"}, Senders: []string{"Sender"},
+		Kinds: []string{" Review_Requested ", "comment", "comment"}, Keywords: []string{" Zed ", "rÉLEASE", "RÉLEASE"}, Mentions: []string{"@B", "@A", "@B"}, Senders: []string{"Sender"},
 	}}
 	got, err := externalbindingadapt.Policy(input)
-	want := &assistantwire.ExternalPreFilter{Keywords: []string{"rélease", "zed"}, Mentions: []string{"@A", "@B"}, Senders: []string{"Sender"}}
+	want := &assistantwire.ExternalPreFilter{Kinds: []string{"Review_Requested", "comment"}, Keywords: []string{"rélease", "zed"}, Mentions: []string{"@A", "@B"}, Senders: []string{"Sender"}}
 	if err != nil || !reflect.DeepEqual(got.PreFilter, want) || input.PreFilter.Keywords[0] != " Zed " {
 		t.Fatalf("filter = %+v, %v", got.PreFilter, err)
 	}

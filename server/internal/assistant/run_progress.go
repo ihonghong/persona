@@ -4,8 +4,6 @@ package assistant
 // core's: the lark module draws the card from it (larkHost.RunProgress).
 
 import (
-	"time"
-
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 )
@@ -32,35 +30,28 @@ func (s *Service) runLiveView(id string) assistantwire.RunProgress {
 	c := &s.chans
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.live[id].progress(c.clock())
+	if p := c.live[id]; p != nil {
+		return p.notes.Snapshot(c.clock())
+	}
+	return assistantwire.RunProgress{Now: c.clock()}
 }
 
-// progress is p's notes as the progress card shows them (a copy) at time now; p may be nil: a run with no live state.
-func (p *chanLive) progress(now time.Time) assistantwire.RunProgress {
-	v := assistantwire.RunProgress{Now: now}
-	if p == nil {
-		return v
-	}
-	for _, o := range p.open {
-		v.Open = append(v.Open, assistantwire.RunOpenCall{Step: o.step, Since: o.since})
-	}
-	for _, st := range p.subs {
-		v.Subs = append(v.Subs, assistantwire.RunSubtask{Desc: st.desc, Kind: st.kind, Done: st.done})
-	}
-	v.Calls, v.Read, v.Edited, v.SubsMore = p.calls, len(p.read), len(p.edited), p.subsMore
-	return v
-}
-
-// runWaiting says why a run's message is not found in its conversation yet: queued behind a turn that works
-// ("queued"), or not in yet ("preparing"); "" once it is.
+// A projected user input acknowledges receipt. Only the turn's own output
+// or tool activity shows that work has started.
 func (s *Service) runWaiting(r *channel.Run) string {
 	c := &s.chans
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch p := c.live[r.ID]; {
-	case p == nil || p.from != 0:
+	case p == nil:
 		return ""
-	case r.Seen:
+	case r.ReceiptPending:
+		return "checking"
+	case p.from != 0 && (len(p.items) > 0 || p.live != "" || p.notes.HasCalls()):
+		return ""
+	case p.from != 0 && !p.queued:
+		return "received"
+	case p.queued || r.Seen:
 		return "queued"
 	}
 	return "preparing"

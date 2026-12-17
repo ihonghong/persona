@@ -87,11 +87,7 @@ func deltaHellos(f *cliFixture) int {
 // restored image C takes the runner back from B's periodic record (importLegacyRunnerRecords, generation 2).
 func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	resetRunnerHandover(t)
-	dir, err := os.MkdirTemp("", "nho-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := shortTempDir(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -273,8 +269,8 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 	recordRunnersOnce(bf.n.keeper)
 	b, _ = os.ReadFile(runnerRecordPath(dir, id))
 	var brec runnerRecord
-	if json.Unmarshal(b, &brec) != nil || brec.LastSeq <= rec.LastSeq {
-		t.Fatalf("B's record did not advance: %d after %d", brec.LastSeq, rec.LastSeq)
+	if json.Unmarshal(b, &brec) != nil || brec.LastSeq <= rec.LastSeq || brec.ParentTextAt.IsZero() {
+		t.Fatalf("B recorded seq %d after %d, last parent text %v", brec.LastSeq, rec.LastSeq, brec.ParentTextAt)
 	}
 	killNodeOf(bf, q)
 
@@ -293,6 +289,9 @@ func TestRunnerHandoverAcrossNodeProcesses(t *testing.T) {
 		t.Fatalf("C's take back report %+v", r)
 	}
 	r := again[0]
+	if got := r.snapshot(0, nil).ParentTextAt; !got.Equal(brec.ParentTextAt) {
+		t.Fatalf("rollback restored parent text time %v, want %v", got, brec.ParentTextAt)
+	}
 	time.Sleep(300 * time.Millisecond) // sleep-ok: settle the rolled-back image's replay stream before asserting no prior answers replay
 	if got := deltaHellos(cf); got != 0 {
 		t.Fatalf("C replayed what B had applied: %d answers", got)

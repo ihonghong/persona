@@ -133,7 +133,8 @@ final class DirectionClearAction {
                         await refresh(key: key, api: api, features: features, isLeader: isLeader)
                         await refreshConversation()
                     case .ineligible, .unsupported: offered = false
-                    case .unknown: break
+                    // Signing in (or picking a signed-in connection) and clearing again fixes it: keep Clear offered.
+                    case .notLoggedIn, .unknown: break
                     }
                     return
                 }

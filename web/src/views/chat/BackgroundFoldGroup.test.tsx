@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { currentLanguage, initI18n } from "../../i18n";
+import { lineOfItem } from "../../lib/chat-search";
 import { displayLines, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { reset } from "../../lib/store";
@@ -14,6 +15,8 @@ import { ChatContext } from "./chat-context";
 import { BackgroundFoldGroup, summarizeBackgroundGroup } from "./BackgroundFoldGroup";
 import { forgetExpanded } from "./expanded";
 import { forgetReveals, revealItem, undoReveals } from "./search-reveal";
+import { VirtualTranscriptRows } from "./virtual/VirtualTranscriptRows";
+import type { VirtualTranscriptController, VirtualTranscriptRow } from "./virtual/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -211,6 +214,45 @@ describe("BackgroundFoldGroup", () => {
     expect(headers[2].querySelector("span.bg-inset")?.textContent).toBe("任务通知");
     expect(host.textContent).not.toContain("@Persona");
     expect(host.querySelector("[data-supervision-trace]")).toBeNull();
+  });
+
+  it("mounts an offscreen group for a reveal issued before the window mounts and releases each member pin separately", async () => {
+    const lines = buildFoldLines(threeRoundItems);
+    const owner = lineOfItem(lines, threeRoundItems, "r1-a#0");
+    expect(owner).toBe(lines[2]!.id);
+    const controller = createRef<VirtualTranscriptController>();
+    const rows: VirtualTranscriptRow[] = Array.from({ length: 60 }, (_, i) => ({ key: String(i), estimate: 120, node: null }));
+    const id = lines[0]!.id;
+    rows[30] = {
+      key: id, members: lines, kind: "background_group",
+      node: <BackgroundFoldGroup id={id} lines={lines} mid="mac" sid="s1" expandFold={async () => {}} />,
+    };
+    const scope = "mac/s1:";
+    const draw = (revealLineId?: string) => root.render(
+      <ChatContext.Provider value={{ tasks: emptyTaskIndex(), subagents: [], scope }}>
+        <VirtualTranscriptRows rows={rows} scroller={host} controllerRef={controller}
+          measurements={{ sessionKey: "mac/s1", widthBucket: 20 }} revealLineId={revealLineId} />
+      </ChatContext.Provider>,
+    );
+    revealItem(scope, "r1-a#0");
+    await act(async () => draw(owner));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const virtual = controller.current!;
+    expect(lines.map((line) => virtual.indexOfLine(line.id))).toEqual([30, 30, 30]);
+    expect(virtual.offsetOfLine(owner!)).toBeGreaterThan(0);
+    expect(virtual.mountedElement(owner!)).toBe(virtual.mountedElement(id));
+    expect(toggleBtn().getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(`[data-line="${owner}"]`)?.textContent).toContain("Relay sync archived.");
+    await act(async () => { undoReveals(); draw(); });
+    // Expanded controls retain their own pin until the observer sees the disclosure close.
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect(host.querySelector("[data-background-fold-group]")).toBeNull();
+    await act(async () => virtual.pinLine(lines[1]!.id));
+    expect(virtual.isMounted(owner!)).toBe(true);
+    await act(async () => { virtual.pinLine(owner!); virtual.unpinLine(lines[1]!.id); });
+    expect(virtual.isMounted(id)).toBe(true);
+    await act(async () => virtual.unpinLine(owner!));
+    expect(virtual.isMounted(id)).toBe(false);
   });
 
   it("auto-expands via useReveal on in-chat search hit and closes on undoReveals", async () => {

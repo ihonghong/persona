@@ -105,3 +105,27 @@ func TestFitLauncherPrefersConfiguredDefaultFamily(t *testing.T) {
 		}
 	})
 }
+
+func TestRetrySourceAgentWithoutInventory(t *testing.T) {
+	ctx := t.Context()
+	c, h := newRoleLaunchComponent(t)
+	c.models.Zshrc = nil
+	h.HandleCalls(func(_ context.Context, _, _ string, _ any) (any, error) { return nil, assistantwire.ErrNoDevice })
+	if list, known := c.LaunchersHere(ctx, "box"); known || len(list) > 0 {
+		t.Fatalf("expected no inventory, got %v", list)
+	}
+	for _, tc := range []struct{ launcher, agent string }{
+		{"codex", "codex"}, {"claude", "claude"}, {"agy", "agy"}, {"traex", "traex"},
+		{"cursor", "cursor"}, {"omp", "omp"}, {"pi", "pi"}, {"custom-wrap", ""}, {"", ""},
+	} {
+		if a := c.RetrySourceAgent(ctx, "box", tc.launcher); a.Agent != tc.agent {
+			t.Errorf("%q: runtime = %q, want %q", tc.launcher, a.Agent, tc.agent)
+		}
+	}
+	hello := h.Hello(ctx)
+	hello.Models.Launchers = map[string][]assistantwire.ConfiguredLauncher{"box": {{Launcher: proto.Launcher{Name: "codex", Source: "zshrc"}, AgentType: "claude"}}}
+	h.SetHello(hello)
+	if got := c.RetrySourceAgent(ctx, "box", "codex"); got.Agent != "claude" {
+		t.Fatalf("configured source lost to the built-in fallback: %+v", got)
+	}
+}

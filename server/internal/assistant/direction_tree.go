@@ -103,7 +103,8 @@ type directionTreeBook struct {
 	digest  [sha256.Size]byte
 	after   func(d time.Duration, f func()) // tests: a fake clock
 	run     sync.Mutex                      // one build at a time
-	compare sync.Mutex
+	busy    bool
+	pending bool // changes or a clock deadline during the current comparison
 	gen     uint64
 	latest  *directionTreeResult
 	timer   *time.Timer    // a real-clock comparison not yet run (tests can stop it during teardown)
@@ -178,6 +179,10 @@ func (s *Service) directionTreeScheduleLocked() {
 	if b.armed || s.runCtx().Err() != nil {
 		return
 	}
+	if b.busy {
+		b.pending = true
+		return
+	}
 	b.armed = true
 	after := b.after
 	if after != nil {
@@ -250,12 +255,25 @@ func (s *Service) directionTreeSync(ctx context.Context) {
 	b := &s.dtree
 	b.mu.Lock()
 	b.armed = false
+	if b.busy {
+		b.pending = true
+		b.mu.Unlock()
+		return
+	}
+	b.busy = true
 	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.busy = false
+		if b.pending {
+			b.pending = false
+			s.directionTreeScheduleLocked()
+		}
+		b.mu.Unlock()
+	}()
 	if !s.todosLoaded() {
 		return
 	}
-	b.compare.Lock()
-	defer b.compare.Unlock()
 	result := s.directionTreeRead(ctx)
 	if result == nil {
 		return

@@ -2,15 +2,9 @@
 
 package node
 
-import "syscall"
+import machinelocal "github.com/nwverse/persona/server/internal/machineops/local"
 
+// osSendProcessSignal delegates to the standalone local process helper.
 func osSendProcessSignal(pid int, sig string) error {
-	switch sig {
-	case "SIGTERM":
-		return syscall.Kill(pid, syscall.SIGTERM)
-	case "SIGKILL":
-		return syscall.Kill(pid, syscall.SIGKILL)
-	default:
-		return syscall.EINVAL
-	}
+	return machinelocal.SendProcessSignal(pid, sig)
 }

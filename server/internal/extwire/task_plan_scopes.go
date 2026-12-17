@@ -9,5 +9,8 @@ func init() {
 	addRouteScopes(map[string]string{
 		"POST /api/v1/todos/{id}/plans":          ScopeTasksPlan,
 		"GET /api/v1/todos/{id}/plans/{plan_id}": ScopeTasksPlan,
+		// Wave 0 S2 /tasks twins share the same tasks.plan grant.
+		"POST /api/v1/tasks/{id}/plans":          ScopeTasksPlan,
+		"GET /api/v1/tasks/{id}/plans/{plan_id}": ScopeTasksPlan,
 	})
 }

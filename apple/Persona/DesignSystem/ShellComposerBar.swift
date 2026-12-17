@@ -636,7 +636,8 @@ struct ShellComposerBar<Attach: View, Modes: View & Equatable, Top: View>: View 
 
     #if os(iOS)
     private func visibility(_ action: ComposerActionPlacement) -> UIPlacementVisibility {
-        placement?.deviceVisibility(of: action.id) ?? action.defaultVisibility
+        AppleShellPlacements(scope: HubLink.placementScope, composer: placement).deviceVisibility(of: action)
+            ?? action.defaultVisibility
     }
 
     @ViewBuilder private var moreTools: some View {

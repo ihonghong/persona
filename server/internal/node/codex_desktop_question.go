@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -121,7 +122,7 @@ func (n *Node) submitDesktopQuestion(ctx context.Context, session string, t *cod
 	if allowNative {
 		if c, thread, err := n.codexOwner(session); err == nil && c.wire != nil && thread.parent == "" {
 			owner = c
-			turn = n.codexActiveTurnForSendNow(ctx, c, thread)
+			turn, _ = n.codexTurnStateForSendNow(ctx, c, thread)
 		}
 	}
 	if len(t.held) != 0 || t.recentlyStarted(mark) || (working && turn == "") {
@@ -145,7 +146,7 @@ func (n *Node) submitDesktopQuestion(ctx context.Context, session string, t *cod
 		}
 		method := "turn/steer"
 		messageID, _ := ctx.Value(sendTraceKey{}).(string)
-		params := map[string]any{"threadId": src.thread, "input": codexSteerInput(msg), "clientUserMessageId": messageID}
+		params := map[string]any{"threadId": src.thread, "input": codexdesktop.SteerInput(msg), "clientUserMessageId": messageID}
 		if turn != "" {
 			params["expectedTurnId"] = turn
 		} else if c != nil && allowNative {

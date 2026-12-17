@@ -246,10 +246,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 		h := agentHub(t)
 		h.enableTwin()
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-		h.Service.inbox.cfgMu.Lock()
-		h.Service.inbox.cfg = assistantwire.InboxConfig{}
-		h.Service.inbox.cfgAt = time.Now()
-		h.Service.inbox.cfgMu.Unlock()
+		h.cacheConfig(assistantwire.InboxConfig{})
 		it := actionItem("lark:fresh-queue", time.Now())
 		it.Source = "lark"
 		it.Agent = &InboxAgent{State: AgentQueued}
@@ -266,10 +263,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 	t.Run("suggestion observes a newly enabled policy", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-		h.Service.inbox.cfgMu.Lock()
-		h.Service.inbox.cfg = assistantwire.InboxConfig{}
-		h.Service.inbox.cfgAt = time.Now()
-		h.Service.inbox.cfgMu.Unlock()
+		h.cacheConfig(assistantwire.InboxConfig{})
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Freshly forbidden synthetic draft"}`); err == nil {
 			t.Fatal("stale disabled cache published an unclassified reply")
 		}
@@ -283,10 +277,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 			oldWait := inboxDraftWait
 			inboxDraftWait = time.Second
 			t.Cleanup(func() { inboxDraftWait = oldWait })
-			h.Service.inbox.cfgMu.Lock()
-			h.Service.inbox.cfg = assistantwire.InboxConfig{}
-			h.Service.inbox.cfgAt = time.Now()
-			h.Service.inbox.cfgMu.Unlock()
+			h.cacheConfig(assistantwire.InboxConfig{})
 			h.in.mu.Lock()
 			h.in.configQueue = []assistantwire.InboxConfig{{}, {ReplyPolicy: legacyReplyPolicyTestConfig()}}
 			h.in.mu.Unlock()
@@ -314,10 +305,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 			oldWait := inboxDraftWait
 			inboxDraftWait = time.Second
 			t.Cleanup(func() { inboxDraftWait = oldWait })
-			h.Service.inbox.cfgMu.Lock()
-			h.Service.inbox.cfg = assistantwire.InboxConfig{}
-			h.Service.inbox.cfgAt = time.Now()
-			h.Service.inbox.cfgMu.Unlock()
+			h.cacheConfig(assistantwire.InboxConfig{})
 			h.in.mu.Lock()
 			h.in.configQueue = []assistantwire.InboxConfig{{}, {}}
 			reads := 0
@@ -375,10 +363,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 	t.Run("stale disabled cache does not skip an edited handback veto", func(t *testing.T) {
 		h := agentHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-		h.Service.inbox.cfgMu.Lock()
-		h.Service.inbox.cfg = assistantwire.InboxConfig{}
-		h.Service.inbox.cfgAt = time.Now()
-		h.Service.inbox.cfgMu.Unlock()
+		h.cacheConfig(assistantwire.InboxConfig{})
 		it := disabledTwinItem(h, "policy-handback-edit", HandlingDone, AgentSkipped, "parent-session")
 		it.Source = "lark"
 		it.Context = "Synthetic original handback conversation"
@@ -400,10 +385,7 @@ func TestInboxReplyPolicyFreshAdmissionAndHandbackLegacySchema(t *testing.T) {
 		oldCfg := assistantwire.InboxConfig{ReplyPolicy: legacyReplyPolicyTestConfig()}
 		newCfg := assistantwire.InboxConfig{ReplyPolicy: legacyReplyPolicyTestConfig()}
 		newCfg.ReplyPolicy.Revision = "test-v2"
-		h.Service.inbox.cfgMu.Lock()
-		h.Service.inbox.cfg = oldCfg
-		h.Service.inbox.cfgAt = time.Now()
-		h.Service.inbox.cfgMu.Unlock()
+		h.cacheConfig(oldCfg)
 		h.in.mu.Lock()
 		h.in.configQueue = []assistantwire.InboxConfig{oldCfg, newCfg}
 		h.in.mu.Unlock()
@@ -1325,9 +1307,7 @@ func TestInboxReplyPolicyMergePropagatesTruncationLegacySchema(t *testing.T) {
 		member.Source = "lark"
 		member.MergedInto = it.ID
 		it.MergedFrom = []InboxMergeRef{{ID: member.ID, Source: member.Source}}
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[member.ID] = member
-		h.Service.inbox.mu.Unlock()
+		h.putItems(member)
 		model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
 		h.in.model = model
 		h.Service.classifyInboxReplyPolicies(t.Context(), legacyReplyPolicyTestConfig())
@@ -1934,9 +1914,7 @@ func TestInboxReplyPolicyDisabledAndEmptyPreservesBehavior(t *testing.T) {
 			})
 			h, lark := newReplyPolicyHub(t, tc.cfg, model)
 			it := replyPolicyTestItem("lark:off:1", "10", "Can you share the status update?")
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.putItems(it)
 
 			// 1. Queue path works unchanged without calling classifier.
 			h.Service.handPass(context.Background())
@@ -2079,9 +2057,7 @@ func TestInboxReplyPolicyCompiledQueueGate(t *testing.T) {
 			})
 			h, _ := newReplyPolicyHub(t, assistantwire.InboxReplyPolicyConfig{Enabled: true, Revision: "q-v1"}, model)
 			it := replyPolicyTestItem("lark:q-"+cat+":1", "1", "Message for "+cat)
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
+			h.putItems(it)
 
 			h.Service.handPass(context.Background())
 
@@ -2132,9 +2108,7 @@ func TestInboxReplyPolicyCompiledQueueGate(t *testing.T) {
 				}
 				h, _ := newReplyPolicyHub(t, cfg, model)
 				it := replyPolicyTestItem("lark:q-"+mode+":1", "1", "Message for "+mode)
-				h.Service.inbox.mu.Lock()
-				h.Service.inbox.items[it.ID] = it
-				h.Service.inbox.mu.Unlock()
+				h.putItems(it)
 
 				ctx := context.Background()
 				if mode == "timeout" {
@@ -2231,9 +2205,7 @@ func TestInboxReplyPolicyCompiledQueueGate(t *testing.T) {
 		})
 		h, _ := newReplyPolicyHub(t, assistantwire.InboxReplyPolicyConfig{Enabled: true, Revision: "q-ok"}, model)
 		it := replyPolicyTestItem("lark:q-ok:1", "1", "Can you share the timeline?")
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[it.ID] = it
-		h.Service.inbox.mu.Unlock()
+		h.putItems(it)
 
 		h.Service.handPass(context.Background())
 		if h.f.made != 1 {
@@ -2759,9 +2731,7 @@ func TestInboxReplyPolicyOwnerDraftConfirmationStoresAuditSnapshot(t *testing.T)
 
 	// Direct manual owner reply via /reply remains unaffected for owner_only items (the owner can still reply themselves).
 	ownerOnlyItem := replyPolicyTestItem("lark:owner-direct:1", "9", "Please approve this contract")
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[ownerOnlyItem.ID] = ownerOnlyItem
-	h.Service.inbox.mu.Unlock()
+	h.putItems(ownerOnlyItem)
 	if _, err := h.Service.replyInboxFrom(context.Background(), ownerOnlyItem.ID, "Owner direct reply", "direct-1", false); err != nil {
 		t.Fatalf("direct owner reply must remain available: %v", err)
 	}
@@ -2788,9 +2758,7 @@ func TestInboxReplyPolicyDraftAndRetryGates(t *testing.T) {
 		h, _ := newReplyPolicyHub(t, assistantwire.InboxReplyPolicyConfig{Enabled: true, Revision: "draft-v1"}, classifier)
 		h.in.models[purposeDraft] = draftModel
 		it := replyPolicyTestItem("lark:draft-veto:1", "1", "Can we proceed?")
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[it.ID] = it
-		h.Service.inbox.mu.Unlock()
+		h.putItems(it)
 
 		if got, err := h.Service.draftReply(context.Background(), it.ID, ""); err == nil || got != "" {
 			t.Fatalf("expected generated draft text veto, got text=%q err=%v", got, err)
@@ -2816,9 +2784,7 @@ func TestInboxReplyPolicyDraftAndRetryGates(t *testing.T) {
 		h, _ := newReplyPolicyHub(t, assistantwire.InboxReplyPolicyConfig{Enabled: true, Revision: "draft-v1"}, classifier)
 		h.in.models[purposeDraft] = draftModel
 		it := replyPolicyTestItem("lark:draft-instruction:1", "1", "Can we go ahead with the payout?")
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[it.ID] = it
-		h.Service.inbox.mu.Unlock()
+		h.putItems(it)
 
 		got, err := h.Service.draftReply(context.Background(), it.ID, instruction)
 		if !replyPolicyDenied(err) || got != "" {
@@ -2849,9 +2815,7 @@ func TestInboxReplyPolicyDraftAndRetryGates(t *testing.T) {
 		h.in.models[purposeDraft] = draftModel
 		it := replyPolicyTestItem("lark:draft-removed:1", "1", "Can you share the update?")
 		itemID = it.ID
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[it.ID] = it
-		h.Service.inbox.mu.Unlock()
+		h.putItems(it)
 
 		got, err := h.Service.draftReply(context.Background(), it.ID, "")
 		if !errors.Is(err, errNoInboxItem) || got != "" {

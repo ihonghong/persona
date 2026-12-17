@@ -29,6 +29,8 @@ export interface ComposerQueueState {
   readonly relayedCount: number;
   readonly preview: string;
   readonly steersQueue: boolean;
+  readonly editableQueue: boolean;
+  readonly reordersQueue: boolean;
 }
 
 interface ParsedQueueEntry {
@@ -264,15 +266,25 @@ export function extractComposerQueue(sessionData: Record<string, Object> | undef
   const paneId = typeof data['pane_id'] === 'string' ? (data['pane_id'] as string).trim() : '';
   const assistant = data['assistant'] === true;
 
-  const steersQueue = (caps?.['queue_send_now'] === true) ||
-    (!assistant && !hasSource && isClaude && !!paneId && canSend) ||
-    (assistant === true && canSend);
+  const hasExplicitSendNow = !!caps && typeof caps['queue_send_now'] === 'boolean';
+  const steersQueue = canSend && (hasExplicitSendNow
+    ? caps['queue_send_now'] === true
+    : ((!assistant && !hasSource && isClaude && !!paneId) || assistant === true));
+  const hasExplicitQueueEdit = !!caps && typeof caps['queue_edit'] === 'boolean';
+  const editableQueue = canSend && (hasExplicitQueueEdit
+    ? caps['queue_edit'] === true
+    : (!(!assistant && sourceKind === 'runtime') && agent !== 'agy'));
+  const reordersQueue = canSend && (hasExplicitQueueEdit
+    ? caps['queue_edit'] === true
+    : (assistant === true || (!hasSource && isClaude && !!paneId)));
 
   return {
     items: items,
     ownCount: ownCount,
     relayedCount: relayedCount,
     preview: preview,
-    steersQueue: steersQueue
+    steersQueue: steersQueue,
+    editableQueue: editableQueue,
+    reordersQueue: reordersQueue
   };
 }

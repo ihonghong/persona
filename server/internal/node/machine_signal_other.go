@@ -2,8 +2,10 @@
 
 package node
 
-import "errors"
+import machinelocal "github.com/nwverse/persona/server/internal/machineops/local"
 
-func osSendProcessSignal(int, string) error {
-	return errors.New("process termination is supported on Linux and macOS")
+// osSendProcessSignal delegates to the standalone local process helper, which reports the
+// unsupported platform.
+func osSendProcessSignal(pid int, sig string) error {
+	return machinelocal.SendProcessSignal(pid, sig)
 }

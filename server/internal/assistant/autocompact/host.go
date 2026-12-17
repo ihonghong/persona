@@ -53,7 +53,7 @@ type Host interface {
 }
 
 // View is the settings as automatic compaction reads them, at one read: the policy, and the role of a conversation
-// ("main", "leader" or "", the root's compactRole), asked only when it is needed.
+// ("main", "leader", "space" or "", the root's compactRole), asked only when it is needed.
 type View struct {
 	policy maincompact.Policy
 	role   func(machine, sid string) string

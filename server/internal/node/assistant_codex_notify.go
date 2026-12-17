@@ -202,8 +202,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			n.ttft.firstToken(p.id, time.Now(), ev.TurnID)
 		}
 		p.mu.Lock()
-		p.partial.WriteString(ev.Delta)
-		text := n.partialGrewLocked(p)
+		text := n.appendDeltaLocked(p, ev.Delta)
 		p.lastActive = time.Now()
 		p.mu.Unlock()
 		if text != "" {

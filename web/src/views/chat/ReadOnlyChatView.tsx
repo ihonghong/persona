@@ -10,7 +10,7 @@ import { ReadOnlyFileContext } from "../../lib/panel";
 import { useStore } from "../../lib/store";
 import { emptyTaskIndex } from "../../lib/tasks";
 import { chatLines } from "../../lib/turns";
-import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
+import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { Button, Loading, toast } from "../../ui/atoms";
 import { conversationTitle } from "../assistant/conversations";
 import { Empty } from "../assistant/parts";

@@ -144,33 +144,41 @@ func demo() serve.Program {
 			init, hub = p, h
 			return map[string]any{"connectors": []map[string]any{{"id": "demo"}}}, nil
 		},
-		Namespaces: map[string]serve.Handler{"demo": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-			switch method {
-			case "echo":
-				return params, nil
-			case "init":
-				return init, nil
-			case "env":
-				return os.Getenv("DEMO_ENV"), nil
-			case "leak":
-				return os.Getenv("HOST_TEST_HUB_SECRET"), nil
-			case "pid":
-				return os.Getpid(), nil
-			case "sleep":
-				time.Sleep(10 * time.Second)
-				return nil, nil
-			case "exit":
-				go func() { time.Sleep(10 * time.Millisecond); os.Exit(3) }()
-				return nil, nil
-			case "ask":
-				var out string
-				err := hub.Call(ctx, "demo.secret", map[string]any{}, &out)
-				return out, err
-			case "busy": // reports its params as host.busy (busy_test.go)
-				return nil, hub.Notify(extension.EventBusy, params)
-			}
-			return nil, &rpc.Error{Code: extension.CodeUnknownMethod, Message: method}
-		}},
+		Namespaces: map[string]serve.Handler{
+			"connector": func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+				if method != "archive.changes" {
+					return nil, errors.New("unexpected connector method")
+				}
+				<-ctx.Done()
+				return nil, hub.Notify("demo.canceled", struct{}{})
+			},
+			"demo": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+				switch method {
+				case "echo":
+					return params, nil
+				case "init":
+					return init, nil
+				case "env":
+					return os.Getenv("DEMO_ENV"), nil
+				case "leak":
+					return os.Getenv("HOST_TEST_HUB_SECRET"), nil
+				case "pid":
+					return os.Getpid(), nil
+				case "sleep":
+					time.Sleep(10 * time.Second)
+					return nil, nil
+				case "exit":
+					go func() { time.Sleep(10 * time.Millisecond); os.Exit(3) }()
+					return nil, nil
+				case "ask":
+					var out string
+					err := hub.Call(ctx, "demo.secret", map[string]any{}, &out)
+					return out, err
+				case "busy": // reports its params as host.busy (busy_test.go)
+					return nil, hub.Notify(extension.EventBusy, params)
+				}
+				return nil, &rpc.Error{Code: extension.CodeUnknownMethod, Message: method}
+			}},
 	}
 }
 
@@ -977,5 +985,54 @@ func TestJobsStatusCallerDeadlineDoesNotStrike(t *testing.T) {
 	}
 	if pid(t, p) != first {
 		t.Fatal("restarted")
+	}
+}
+
+func TestArchiveTimeoutCancelsHandler(t *testing.T) {
+	s := spec(t, "rpc")
+	s.Startup, s.CallTimeout = true, 300*time.Millisecond
+	stopped := make(chan struct{}, 1)
+	s.OnEvent = func(event string, _ json.RawMessage) {
+		if event == "demo.canceled" {
+			stopped <- struct{}{}
+		}
+	}
+	p := Start(context.Background(), s)
+	defer p.Stop()
+	if err := p.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before := pid(t, p)
+	err := p.Call(t.Context(), "connector.archive.changes", struct{}{}, nil)
+	var remote *rpc.Error
+	if !errors.As(err, &remote) || remote.Code != extension.CodeTimeout {
+		t.Fatalf("expected timeout, got %v", err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not observe cancellation")
+	}
+	if pid(t, p) != before {
+		t.Fatal("process restarted")
+	}
+}
+
+func TestArchiveCancellationWithPageNegotiation(t *testing.T) {
+	for _, pages := range []bool{false, true} {
+		methods := cancelableMethods(pages)
+		for _, method := range []string{"connector.archive.changes", "connector.archive.history", "connector.archive.media"} {
+			if !methods[method] {
+				t.Errorf("missing cancellation for %s with pages=%t", method, pages)
+			}
+		}
+		for _, method := range []string{"ui.page.mount", "ui.page.event", "ui.page.resume"} {
+			if methods[method] != pages {
+				t.Errorf("unexpected cancellation for %s with pages=%t", method, pages)
+			}
+		}
+		if methods["connector.send"] {
+			t.Error("mutation opted into cancellation")
+		}
 	}
 }

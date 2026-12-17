@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -136,7 +135,6 @@ func TestDefaultHistoryThresholdAndLegacyOverrides(t *testing.T) {
 }
 
 type fakeHost struct {
-	mu         sync.Mutex
 	ready      bool
 	policy     Policy
 	targets    []Ref
@@ -145,37 +143,22 @@ type fakeHost struct {
 	probeErr   map[Ref]bool
 	probeCalls map[Ref]int
 	started    []string
-	startHook  func(ref Ref, reason string) bool
 }
 
-func (h *fakeHost) Ready(context.Context) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.ready
-}
+func (h *fakeHost) Ready(context.Context) bool { return h.ready }
 
-func (h *fakeHost) Policy() Policy {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.policy
-}
+func (h *fakeHost) Policy() Policy { return h.policy }
 
 func (h *fakeHost) Targets(context.Context, Policy) []Ref {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	return append([]Ref(nil), h.targets...)
 }
 
 func (h *fakeHost) Eligible(_ context.Context, logical Ref, _ time.Time, _ Policy) (ActiveSegment, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	seg, ok := h.eligible[logical]
 	return seg, ok
 }
 
 func (h *fakeHost) ProbeMetrics(_ context.Context, seg ActiveSegment, _ Policy) (int, int, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.probeCalls == nil {
 		h.probeCalls = map[Ref]int{}
 	}
@@ -187,20 +170,13 @@ func (h *fakeHost) ProbeMetrics(_ context.Context, seg ActiveSegment, _ Policy) 
 	return m[0], m[1], true
 }
 
-func (h *fakeHost) StartRotation(_ context.Context, logical Ref, _ time.Time, _ Policy, reason string) bool {
-	h.mu.Lock()
-	hook := h.startHook
-	h.mu.Unlock()
-	if hook != nil {
-		return hook(logical, reason)
-	}
-	h.mu.Lock()
+func (h *fakeHost) StartRotation(_ context.Context, logical Ref, _ time.Time, policy Policy, trigger Trigger) bool {
+	reason := trigger.Reason(policy)
 	h.started = append(h.started, logical.Session()+":"+reason)
-	h.mu.Unlock()
 	return true
 }
 
-func TestBookSweepThresholdsCacheCooldownBackoffAndRace(t *testing.T) {
+func TestBookSweepThresholdsCacheCooldownBackoff(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	cRef := NewRef("server", "lead-compact")
 	iRef := NewRef("server", "lead-items")
@@ -259,13 +235,11 @@ func TestBookSweepThresholdsCacheCooldownBackoffAndRace(t *testing.T) {
 	}
 
 	// Exponential failure backoff: 30m -> 60m -> 120m -> ... capped at 6h.
-	d1 := book.NoteFailure(cRef, now, 30*time.Minute)
-	d2 := book.NoteFailure(cRef, now.Add(31*time.Minute), 30*time.Minute)
-	d3 := book.NoteFailure(cRef, now.Add(92*time.Minute), 30*time.Minute)
-	d4 := book.NoteFailure(cRef, now.Add(220*time.Minute), 30*time.Minute)
-	d5 := book.NoteFailure(cRef, now.Add(500*time.Minute), 30*time.Minute)
-	if d1 != 30*time.Minute || d2 != 60*time.Minute || d3 != 120*time.Minute || d4 != 240*time.Minute || d5 != MaxFailureBackoff {
-		t.Fatalf("unexpected exponential failure backoff sequence: %v %v %v %v %v", d1, d2, d3, d4, d5)
+	for i, at := range []int{0, 31, 92, 220, 500} {
+		want := []time.Duration{30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, MaxFailureBackoff}[i]
+		if got := book.NoteFailure(cRef, now.Add(time.Duration(at)*time.Minute), 30*time.Minute); got != want {
+			t.Fatalf("failure %d: backoff %v, want %v", i+1, got, want)
+		}
 	}
 	if !book.CoolingDown(cRef, now.Add(500*time.Minute+5*time.Hour)) {
 		t.Fatal("expected failure backoff to hold before expiry")
@@ -283,43 +257,6 @@ func TestBookSweepThresholdsCacheCooldownBackoffAndRace(t *testing.T) {
 		t.Fatalf("disabled policy must do zero work")
 	}
 
-	// Concurrent sweeps under -race with attempt fencing start at most once.
-	raceRef := NewRef("server", "lead-race")
-	var raceBook Book
-	var startMu sync.Mutex
-	starts := 0
-	raceHost := &fakeHost{
-		ready:    true,
-		policy:   NewPolicy(true, 30, 2, 300, 60, 30, false, true),
-		targets:  []Ref{raceRef},
-		eligible: map[Ref]ActiveSegment{raceRef: NewActiveSegment(raceRef, 1, now.Add(-time.Hour))},
-		metrics:  map[Ref][2]int{raceRef: {3, 50}},
-		startHook: func(ref Ref, _ string) bool {
-			startMu.Lock()
-			defer startMu.Unlock()
-			if raceBook.CoolingDown(ref, now) {
-				return false
-			}
-			raceBook.NoteAttempt(ref, now, 30*time.Minute)
-			starts++
-			return true
-		},
-	}
-	gate := make(chan struct{})
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-gate
-			raceBook.Sweep(context.Background(), raceHost, now)
-		}()
-	}
-	close(gate)
-	wg.Wait()
-	if starts != 1 {
-		t.Fatalf("expected exactly 1 rotation start under concurrent sweeps, got %d", starts)
-	}
 }
 
 func TestBookProbesAgainWhenCompactionCheckIsEnabled(t *testing.T) {

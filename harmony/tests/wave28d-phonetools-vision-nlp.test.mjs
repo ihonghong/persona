@@ -779,7 +779,7 @@ test('4-locale parity & zero collisions for phonetools_vision_nlp.json and ArkUI
   const convWork = readEts('components/ConversationWork.ets');
   assert.match(convWork, /MapsRouteCard/);
 
-  const conv = readEts('components/Conversation.ets');
+  const conv = readEts('components/Conversation.ets') + '\n' + readEts('components/ConversationControllers.ets');
   assert.match(conv, /NativeNlpEntities\.extractTodoPrefill/);
 
   const todoPage = readEts('components/TodoWorkspacePage.ets');

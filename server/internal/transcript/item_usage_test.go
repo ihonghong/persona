@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/tokenuse/usageparse"
 )
 
 // claudeReplyLine is one content block of a reply as Claude Code writes it: a line of its own, repeating the request's
@@ -642,7 +643,7 @@ func TestFoldSumsUsage(t *testing.T) {
 	}
 }
 
-// tokenuse.ClaudeReply reads a line as the node reads a subagent's transcript: sidechain lines like any other, Claude Code's own
+// usageparse.ClaudeParser reads a line as the node reads a subagent's transcript: sidechain lines like any other, Claude Code's own
 // error lines and zeros not at all.
 func TestReplyUsage(t *testing.T) {
 	for _, c := range []struct {
@@ -657,9 +658,10 @@ func TestReplyUsage(t *testing.T) {
 		{claudeReplyLine("a5", "msg_5", "claude-opus-5-5", textBlock, ""), "", false},
 		{claudeToolResultLine("r1", "toolu_1"), "", false},
 	} {
-		_, id, model, u, fast, ok := tokenuse.ClaudeReply([]byte(c.line))
-		if ok != c.ok || ok && (id != c.id || u.Input != 2 || u.Output != 9 || !fast || model != "claude-opus-5-5") {
-			t.Errorf("%s: %q %+v %v", c.line, id, u, ok)
+		r, ok := usageparse.ClaudeParser().Line([]byte(c.line))
+		id := strings.TrimPrefix(r.Key, "claude:")
+		if ok != c.ok || ok && (id != c.id || r.Input != 2 || r.Output != 9 || !r.Fast || r.Model != "claude-opus-5-5") {
+			t.Errorf("%s: %q %+v %v", c.line, id, r, ok)
 		}
 	}
 }

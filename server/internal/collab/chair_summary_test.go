@@ -2,8 +2,10 @@ package collab
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -75,14 +77,13 @@ func TestSummarizeClosesARoundtableWaitingForItsChair(t *testing.T) {
 	}
 	msgs, _ := eng.listAllMessages(ctx, group)
 	last := msgs[len(msgs)-1]
-	if last.Kind != collabwire.GroupMessageKindChairSummary || last.SenderID != "host" || last.Text != tr.answers["host"] {
+	if last.Kind != collabwire.GroupMessageKindChairSummary || last.SenderID != "host" || last.TurnID == "" || last.Text != tr.answers["host"] {
 		t.Fatalf("last message %+v", last)
 	}
 }
 
-// After the owner took over (a hand-off of their own since), the summary is a chair_summary message of its own: it
-// covers what was said since the roundtable began, and changes no run.
-func TestSummarizeAfterATakeoverPostsTheSummaryWithoutTouchingRuns(t *testing.T) {
+// A later handoff cannot renew a revoked chair permit.
+func TestSummarizeAfterATakeoverCannotReopenTheRoundtable(t *testing.T) {
 	eng := NewEngine(NewMemoryStore())
 	tr := newFakeTransport()
 	tr.answers["ann"], tr.answers["bob"], tr.answers["host"] = "two weeks", "monthly", "sum"
@@ -107,20 +108,12 @@ func TestSummarizeAfterATakeoverPostsTheSummaryWithoutTouchingRuns(t *testing.T)
 		t.Fatalf("SummaryRun = %s, want the roundtable %s", r.ID, run.ID)
 	}
 	before, _ := eng.GetRun(ctx, run.ID)
-	if err := summaryRun(t, x, group, run.ID); err != nil {
-		t.Fatal(err)
+	if err := summaryRun(t, x, group, run.ID); err != ErrInvalidTransition {
+		t.Fatalf("expected a revoked roundtable, got %v", err)
 	}
 	after, _ := eng.GetRun(ctx, run.ID)
-	if after.Status != before.Status || after.Status != collabwire.GroupRunStatusPaused {
-		t.Fatalf("run %s → %s, want it left paused", before.Status, after.Status)
-	}
-	if p := tr.prompts["host"]; !strings.Contains(p, "Owner: @ann and the QA week?") || strings.Count(p, "Ann: two weeks") != 2 {
-		t.Fatalf("the chair's prompt lacks the hand-off since the roundtable:\n%s", p)
-	}
-	msgs, _ := eng.listAllMessages(ctx, group)
-	last := msgs[len(msgs)-1]
-	if last.Kind != collabwire.GroupMessageKindChairSummary || last.RunID != run.ID || last.Text != "sum" {
-		t.Fatalf("last message %+v", last)
+	if after.Status != before.Status || after.Status != collabwire.GroupRunStatusPaused || tr.prompts["host"] != "" {
+		t.Fatalf("revoked summary dispatched: %+v", after)
 	}
 }
 
@@ -142,5 +135,51 @@ func TestSummarizeNeedsAChair(t *testing.T) {
 	}
 	if _, err := eng.PostChairSummary(ctx, group, res.Run.ID, "codex", " "); err == nil {
 		t.Fatal("an empty summary was posted")
+	}
+}
+
+func TestSummarizeRevokesPendingChairTurn(t *testing.T) {
+	ctx := context.Background()
+	eng := NewEngine(NewMemoryStore())
+	tr := newFakeTransport()
+	tr.answers["bob"], tr.answers["host"], tr.block["host"] = "first turn", "late summary", true
+	x := startExecutor(t, eng, tr)
+	group := newRoundtableGroup(t, eng)
+	run, err := eng.StartRoundtable(ctx, collabwire.StartRoundtableRequest{GroupID: group, Topic: "Review", AutoConfirm: true,
+		InitiatedByID: "owner", Policy: collabwire.RunPolicy{Mode: collabwire.RunPolicyModeRoundtable, ChairID: "host", ParticipantOrder: []collabwire.ParticipantID{"bob"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStarted(t, tr, "bob")
+	x.Wait()
+	done := make(chan error, 1)
+	x.Summarize(group, run.ID, "English", func(err error) { done <- err })
+	waitStarted(t, tr, "host")
+	current, err := eng.GetRun(ctx, run.ID)
+	if err != nil || current.ActiveTurn == nil || current.ActiveTurn.SpeakerID != "host" {
+		t.Fatalf("missing chair permit: %+v, %v", current, err)
+	}
+	if err := summaryRun(t, x, group, run.ID); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("duplicate chair request: %v", err)
+	}
+	if _, _, err := eng.Takeover(ctx, group, "owner", "interrupt"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("revoked summary: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("chair approval was not canceled")
+	}
+	msgs, err := eng.listAllMessages(ctx, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if m.Kind == collabwire.GroupMessageKindChairSummary {
+			t.Fatal("published a revoked chair answer")
+		}
 	}
 }

@@ -109,7 +109,8 @@ test('the native fake answers port discovery and keeps serving the conversation'
 })
 
 test('native rewind preserves the prefix, resets watched history and persists through replacement exports', async (t) => {
-  const { node, transcript, rewind, calls, db } = await fixture(t)
+  const logs = []
+  const { node, transcript, rewind, calls, db } = await fixture(t, { runtimeOptions: { log: (line) => logs.push(String(line)) } })
   assert.equal(node.hello.caps.rewind, true)
   const initial = await node.peer.call('session.items', { session_id: SESSION })
   await node.peer.call('session.watch', { session_id: SESSION, since_seq: initial.to_seq })
@@ -119,6 +120,7 @@ test('native rewind preserves the prefix, resets watched history and persists th
   const page = await node.peer.call('session.items', { session_id: SESSION })
   assert.deepEqual(texts(page), ['Repeat', 'First answer'])
   assert.notEqual(page.history, initial.history)
+  assert.ok(logs.some((line) => line.startsWith('agy history rotate ') && /reason=structural-change/.test(line) && /field=cut/.test(line)), 'rewind rotation must log its cut trigger')
   await until('history reset pushed', () => node.all('session.items').some((batch) => batch.history === page.history))
   const result = await rewind({ occurrence: 1, prompts_after: 0 })
   assert.equal(result.prompt, 'Repeat')
@@ -1154,10 +1156,11 @@ test('rewind by target_item_id aligns steps after an auto-refusal notice and cle
   writeFileSync(nativeFile, JSON.stringify(snap0))
   db.exec('UPDATE conversation_summaries SET step_count = 2')
 
+  const beforeNotice = await node.peer.call('session.items', { session_id: SESSION })
   await node.peer.call('session.modes', { session_id: SESSION, permission_mode: 'auto' })
   const withNotice = await node.peer.call('session.items', { session_id: SESSION })
   assert.ok(withNotice.items.some((item) => item.kind === 'notice'), 'auto-refusal notice must be present')
-  assert.ok(withNotice.history.includes(':auto-refusal:2'))
+  assert.equal(withNotice.history, beforeNotice.history, 'a transient auto-refusal notice must not rotate history')
 
   // Append two consecutive user turns after the notice (step 2 = Second, step 3 = Steered, step 4 = Third answer,
   // step 5 = Fourth, step 6 = Fourth answer) so an unshifted hit.seq match would hit step 3 instead of step 2!

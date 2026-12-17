@@ -56,8 +56,11 @@ func HasTailcat(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &e) == nil && e.TailcatAddr != ""
 }
 
-// Same: a and b are the same entry (as JSON values). An empty a is no entry, and never the same.
-func Same(a, b json.RawMessage) bool { return len(a) > 0 && Canonical(a) == Canonical(b) }
+// Same: a and b are the same entry (as JSON values). An empty or unreadable entry is never the same.
+func Same(a, b json.RawMessage) bool {
+	ca := Canonical(a)
+	return ca != "" && ca == Canonical(b)
+}
 
 // Canonical is raw as one JSON text whatever its key order and spacing ("" when it does not read).
 func Canonical(raw json.RawMessage) string {

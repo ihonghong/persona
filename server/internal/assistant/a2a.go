@@ -10,14 +10,20 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
+	"github.com/nwverse/persona/server/internal/assistant/spacework"
+	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -63,29 +69,14 @@ type a2aStore interface {
 	A2ALaunchesForTargets(context.Context, string, []string) ([]db.A2ARow, error)
 }
 
-type a2aRef struct {
-	Machine string `json:"machine_id"`
-	Session string `json:"session_id"`
-}
+type a2aRef = assistantwire.A2AEndpoint
 
 type a2aCaller struct {
 	Ref   a2aRef
 	Owner string
 }
 
-type a2aEvent struct {
-	// Seq is the position in the task's append-only conversation.
-	Seq            int       `json:"seq"`
-	ID             string    `json:"message_id"`
-	Kind           string    `json:"kind"`
-	Text           string    `json:"text,omitempty"`
-	State          string    `json:"state,omitempty"`
-	At             time.Time `json:"at"`
-	Delivery       string    `json:"delivery,omitempty"`
-	Attempted      time.Time `json:"attempted,omitzero"`
-	WaitingSince   time.Time `json:"waiting_since,omitzero"`
-	DeliveryReason string    `json:"delivery_reason,omitempty"`
-}
+type a2aEvent = assistantwire.A2AEvent
 
 type a2aSendMeta struct {
 	Priority        string `json:"personaPriority,omitempty"`
@@ -128,6 +119,7 @@ type a2aBody struct {
 }
 
 type a2aLaunch struct {
+	ReadRequest    json.RawMessage                   `json:"read_scopes,omitempty"`
 	CWD            string                            `json:"cwd"`
 	Worktree       string                            `json:"worktree,omitempty"`
 	Launcher       string                            `json:"launcher,omitempty"`
@@ -165,18 +157,7 @@ func (t a2aTask) participant(c a2aCaller) bool {
 }
 
 func (t *a2aTask) append(e a2aEvent) {
-	e.Seq, e.At = len(t.Events)+1, time.Now().UTC()
-	// A question replaces the waiting/resumed notices from the same exchange.
-	// Otherwise a busy sender can answer it while those notices block the answer in the FIFO.
-	if relaypriority.A2ATerminal(e.State) || e.State == a2aInput || e.Kind == "message" {
-		for i := range t.Events {
-			old := &t.Events[i]
-			if old.Delivery == a2aQueued && old.supersededBy(e) {
-				old.Delivery = a2aDiscarded
-			}
-		}
-	}
-	t.Events = append(t.Events, e)
+	t.Events = relaypriority.WithEvent(t.Events, e, time.Now().UTC())
 	if e.State != "" {
 		t.State = e.State
 	}
@@ -408,12 +389,7 @@ func a2aActiveDelivery(e a2aEvent) bool {
 
 // a2aEarlierDeliveryPending is the A2A receipt seq gate (C): a later event waits while an earlier same-task event is queued/sending.
 func a2aEarlierDeliveryPending(t *a2aTask, i int) bool {
-	for j := 0; j < i && j < len(t.Events); j++ {
-		if d := t.Events[j].Delivery; d == a2aQueued || d == a2aSending {
-			return true
-		}
-	}
-	return false
+	return relaypriority.EarlierPending(t.Events, i)
 }
 
 func (s *Service) a2aValidateSendOpts(ctx context.Context, c a2aCaller, opts a2aSendOpts) (a2aSendOpts, error) {
@@ -432,15 +408,58 @@ func validateA2ALaunchTarget(s *Service, ctx context.Context, cfg assistantwire.
 		return Device{}, errA2AInvalid
 	}
 	dev, ok := s.machineByName(ctx, to.Machine)
+	callerSpace := s.a2aSpaceOf(ctx, caller)
+	autoSpaceWorkdir := false
+	if launch.CWD == "" && ok && callerSpace != "" && callerSpace != SpaceHealth && !s.trackPolicy(ctx, callerSpace).DenyMainRead {
+		if track, tracked := s.spaceTrack(ctx, callerSpace); tracked {
+			track.Config = spaceprofileadapt.WithDefaultWorkdirRoot(track.Config)
+			launch.CWD = spacework.SpaceWorkdir(spacework.SpaceDir(dev.DataDir, dev.Home, track.DirName), track.Config.WorkDirRoot, "")
+			autoSpaceWorkdir = launch.CWD != ""
+		}
+	}
 	cwd, perm, err := relaypriority.ValidateA2ALaunchParams(caller.Session, to.Machine, to.Session, contextID, launch.CWD, launch.PermissionMode, dev.ID, dev.Home, ok && s.a2aMachineAllowed(ctx, cfg, to.Machine), errA2AInvalid, errA2AUnavailable)
 	if err != nil {
 		return Device{}, err
 	}
-	launch.CWD, launch.PermissionMode, launch.Subagent = cwd, perm, true
+	launch.CWD, launch.PermissionMode, launch.Subagent = spacework.NormalizeCwd(cwd, dev.Home), perm, true
+	if callerSpace != "" {
+		cat := workdirCatalog(dev, s.tracks(ctx))
+		_, verdict := cat.JudgeWorkdirForCaller(launch.CWD, callerSpace)
+		if verdict.Rejected() {
+			return Device{}, errA2ATrackDir
+		}
+	}
 	if s.agentWorkdirBlocked(ctx, dev, launch.CWD) {
 		return Device{}, errA2ATrackDir
 	}
+	if autoSpaceWorkdir {
+		if err := s.ensureSpaceWorkdir(ctx, dev, callerSpace, launch.CWD); err != nil {
+			return Device{}, err
+		}
+	}
 	return dev, nil
+}
+
+// ensureSpaceWorkdir creates an omitted A2A target below the Space through the node's managed Space-workspace
+// operation, which makes it 0700 and rejects symbolic links. The isolated sibling cwd allocated by that operation is
+// not used by A2A; the launch continues in the returned Space target directory.
+func (s *Service) ensureSpaceWorkdir(ctx context.Context, dev Device, space, cwd string) error {
+	track, _ := s.spaceTrack(ctx, space)
+	if _, err := s.prepareSpace(ctx, dev.ID, space); err != nil {
+		return fmt.Errorf("%w: %v", errA2AUnavailable, err)
+	}
+	spaceDir := spacework.SpaceDir(dev.DataDir, dev.Home, track.DirName)
+	rel := strings.TrimPrefix(cwd, spaceDir+"/")
+	if spaceDir == "" || rel == cwd || rel == "" || strings.HasPrefix(rel, "../") {
+		return errA2ATrackDir
+	}
+	err := s.call(ctx, dev.ID, nodeproto.MethodWorkspaceSpacePrepare, nodeproto.SpaceWorkspaceRequest{
+		TodoID: nodeproto.ScratchID("a2a_" + randomHex(12)), Slug: space, SpaceDir: spaceDir, TargetSubpath: rel,
+	}, new(nodeproto.SpaceWorkspaceResult))
+	if err != nil {
+		return fmt.Errorf("%w: %v", errA2AUnavailable, err)
+	}
+	return nil
 }
 
 func (s *Service) a2aStart(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, c a2aCaller, to a2aRef, id, contextID, text string, wake bool, launch *a2aLaunch, sendOpts ...a2aSendOpts) (*a2aTask, error) {
@@ -596,7 +615,7 @@ func a2aCheckRetry(t *a2aTask, err error, to a2aRef, contextID, text string, wak
 			t.Launch.Runtime == launch.Runtime && t.Launch.Channel == launch.Channel && t.Launch.Model == launch.Model &&
 			t.Launch.Effort == launch.Effort && t.Launch.Speed == launch.Speed && t.Launch.Capability == launch.Capability &&
 			t.Launch.PermissionMode == launch.PermissionMode && t.Launch.Dispatch == launch.Dispatch && t.Launch.Branch == launch.Branch
-		targetMatches = targetMatches && t.Launch.Tier == launch.Tier // the tier as named, not what it resolved to
+		targetMatches = targetMatches && toolscope.SameRequest(t.Launch.ReadRequest, launch.ReadRequest) && t.Launch.Tier == launch.Tier // the tier as named, not what it resolved to
 		if t.Launch.Dispatch {
 			textMatches = t.Launch.PromptHash == launch.PromptHash
 		}
@@ -620,7 +639,7 @@ func (s *Service) a2aGet(ctx context.Context, st a2aStore, cfg assistantwire.A2A
 }
 
 func (s *Service) a2aTaskVisible(ctx context.Context, cfg assistantwire.A2AConfig, c a2aCaller, t *a2aTask) bool {
-	if t.SourceSession != "" && !s.a2aTaskEndpointAllowed(ctx, cfg, t.source(), t) {
+	if !a2ahop.GroupVisible(t.Owner, c.Owner, t.Events) || t.SourceSession != "" && !s.a2aTaskEndpointAllowed(ctx, cfg, t.source(), t) {
 		return false
 	}
 	return s.a2aTaskEndpointAllowed(ctx, cfg, t.target(), t) ||
@@ -731,14 +750,7 @@ func a2aCancel(t *a2aTask) (bool, error) {
 	if t.State != a2aSubmitted && t.State != a2aQueued {
 		return false, errA2ACancel
 	}
-	for i := len(t.Events) - 1; i >= 0; i-- {
-		e := &t.Events[i]
-		if e.Kind != "message" {
-			continue
-		}
-		if e.Delivery != a2aQueued {
-			break
-		}
+	if e := relaypriority.LastRequest(t.Events); e != nil && e.Delivery == a2aQueued {
 		e.Delivery = a2aDiscarded
 		t.append(a2aEvent{ID: randomHex(16), Kind: "status", State: a2aCanceled})
 		return true, nil
@@ -762,4 +774,50 @@ func a2aCancelReleased(t *a2aTask) (bool, error) {
 	}
 	t.append(a2aEvent{ID: randomHex(16), Kind: "status", State: a2aCanceled})
 	return true, nil
+}
+
+// DispatchCollabTurn is reachable only through the manager host. Both kinds
+// of recipient use A2A's idle-only delivery and correlated answer observer.
+func (s *Service) DispatchCollabTurn(ctx context.Context, req collabwire.TurnDispatchRequest, live func(context.Context) error) (collabwire.TurnDispatchOutput, error) {
+	st, err := s.a2aStore()
+	if err != nil {
+		return collabwire.TurnDispatchOutput{}, err
+	}
+	allow := func(ctx context.Context, to a2aRef, persona bool) bool {
+		cfg := s.a2aConfig(ctx)
+		row, err := s.a2aSession(ctx, cfg, to)
+		return err == nil && row.Assistant == persona && (row.Manager == "" || row.Manager == s.id) &&
+			!s.isAside(ctx, to.Session) && !s.justMeNow(to.Machine, to.Session) && !s.outwardReader(ctx, to.Machine, to.Session) &&
+			!s.a2aTargetHiddenByPrivacy(ctx, a2aRef{}, to) && !s.sessionSpacePolicyBlocked(ctx, to.Machine, to.Session) &&
+			s.a2aCanSendMessage(ctx, a2aRef{}, to, req.Prompt) == nil
+	}
+	start := func(owner, request string, to a2aRef) (string, error) {
+		// A recovered row may already have crossed the network. Its old
+		// approval cannot be attached to a new worker.
+		if old, err := st.A2ARequest(ctx, owner, request); err != nil || old != nil {
+			return "", errA2ADuplicate
+		}
+		t, err := s.a2aStart(ctx, st, s.a2aConfig(ctx), a2aCaller{Owner: owner}, to, request, "", req.Prompt, false, nil)
+		if err != nil {
+			return "", err
+		}
+		if t.Owner != owner || t.Request != request || t.target() != to || t.source() != (a2aRef{}) {
+			return "", errA2ANotFound
+		}
+		s.a2aSignal()
+		return t.ID, nil
+	}
+	read := func(owner, id string) (a2aTaskView, error) {
+		t, err := s.a2aGet(ctx, st, s.a2aConfig(ctx), a2aCaller{Owner: owner}, id)
+		if err != nil || t.Owner != owner {
+			return a2aTaskView{}, errA2ANotFound
+		}
+		return t.view(), nil
+	}
+	discard := func(owner, id string) {
+		keep, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_, _ = s.a2aMutate(keep, st, s.a2aConfig(keep), a2aCaller{Owner: owner}, id, a2aCancel)
+	}
+	return s.a2aWakes.groups.Dispatch(ctx, req, live, s.assistantConversation, allow, start, read, discard)
 }

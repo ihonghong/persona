@@ -9,7 +9,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -124,6 +127,41 @@ func TestLeaderContinuationUsesNewPlanRole(t *testing.T) {
 				return false
 			})
 		})
+	}
+}
+
+func TestPageRoutineSnapshotInvalidatedOnOriginAndRunRecord(t *testing.T) {
+	ft := newFleetTest(t)
+	s := ft.s
+	ctx := context.Background()
+	sc, err := s.schedule().LockedSchedule(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.Tasks = append(sc.Tasks, schedule.Task{
+		ID: "rt_invalidate", PageID: "pg_0000000000000009", Enabled: true,
+		Repeat: schedule.RepeatDaily, Time: "09:00", LastRun: time.Now().UTC(),
+	})
+	sc.Mu.Unlock()
+
+	before := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate))
+	s.originSet(ctx, "mac", "fresh-routine", OriginTask, "rt_invalidate", "")
+	afterOrigin := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate))
+	if afterOrigin != before+1 {
+		t.Fatalf("origin recording emitted %d invalidations, want 1", afterOrigin-before)
+	}
+	s.pageRoutineRunRecorded(ctx, "rt_invalidate", "run_test", "mac", "fresh-routine")
+	afterRun := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate))
+	if afterRun != afterOrigin+1 {
+		t.Fatalf("RecordRun forwarding emitted %d invalidations, want 1", afterRun-afterOrigin)
+	}
+
+	s.beginPageRoutineStart(ctx, "mac", StartParams{Origin: OriginTask, OriginRef: "rt_invalidate", MachineID: "mac", NewSessionID: "pending-routine", TaskExecution: true}, false)
+	pendingStart := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate))
+	s.originSet(ctx, "mac", "pending-routine", OriginTask, "rt_invalidate", "")
+	s.pageRoutineRunRecorded(ctx, "rt_invalidate", "run_test", "mac", "pending-routine")
+	if got := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate)); got != pendingStart {
+		t.Fatalf("unchanged pending-to-durable access emitted %d extra invalidations", got-pendingStart)
 	}
 }
 

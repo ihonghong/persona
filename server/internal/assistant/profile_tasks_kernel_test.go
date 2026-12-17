@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strconv"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -21,10 +19,11 @@ func TestTasksGASettingsLifecycle(t *testing.T) {
 	check := func(s *Service, method, body, zone string) {
 		t.Helper()
 		response, state := permissionSettingsRequest(t, s, method, "/api/v1/assistant", s.id, "full", body)
-		if response.Code != http.StatusOK || !state.TodosV2 || !state.TasksKernel || state.Timezone != zone {
-			t.Fatalf("%s %s: HTTP %d, flags %t/%t, timezone %q, want 200, both flags on and timezone %q",
-				method, body, response.Code, state.TodosV2, state.TasksKernel, state.Timezone, zone)
+		if response.Code != http.StatusOK || !state.TasksKernel || state.Timezone != zone {
+			t.Fatalf("%s %s: HTTP %d, task-kernel=%t, timezone %q, want 200, task-kernel on and timezone %q",
+				method, body, response.Code, state.TasksKernel, state.Timezone, zone)
 		}
+		assertProfileWireAbsent(t, response, "todos_v2", "settings_v2", "integrations_v2")
 		if method == http.MethodPut {
 			snapshot := hub.lastSnapshot()
 			if snapshot.Seq == 0 || !snapshot.TasksKernel {
@@ -79,7 +78,7 @@ func TestTasksKernelSettingsValidation(t *testing.T) {
 	}
 }
 
-func TestSettingsV2ProfileLifecycle(t *testing.T) {
+func TestSettingsV2ShellRetired(t *testing.T) {
 	check := func(t *testing.T, newStore func(*testing.T) Store) {
 		for _, tc := range []struct{ name, initial, stored string }{
 			{"off", `{"timezone":"Europe/Paris","settings_v2":false}`, "false"},
@@ -100,61 +99,39 @@ func TestSettingsV2ProfileLifecycle(t *testing.T) {
 
 				hub := newFakeHub().withMachine()
 				s := newServiceOn(t, hub, store)
-				receipt := func(method, url, body string) assistantView {
-					t.Helper()
-					w, view := permissionSettingsRequest(t, s, method, url, s.managerIdentity(), "full", body)
-					if w.Code != http.StatusOK || !view.SettingsV2 {
-						t.Fatalf("%s %s %s: want 200 and settings_v2: true, got %d %s", method, url, body, w.Code, w.Body)
-					}
-					return view
+				getW, view := permissionSettingsRequest(t, s, http.MethodGet, path, s.managerIdentity(), "full", "")
+				if getW.Code != http.StatusOK {
+					t.Fatalf("GET: %d %s", getW.Code, getW.Body)
 				}
-				receipt(http.MethodGet, path, "")
-				receipt(http.MethodGet, path+"?archived=true", "")
+				assertProfileWireAbsent(t, getW, "settings_v2")
+				if view.SettingsV2.isSet() {
+					t.Fatalf("promoted settings_v2 must be scrubbed from the view, got %+v", view.SettingsV2)
+				}
 				if rawSetting(t, s, settingsKey) != string(initial) {
 					t.Fatal("reading the profile changed the stored preference")
 				}
 
-				s.originSet(ctx, "server", "extension-chat", OriginExtension, "", "example-ext")
-				keys := []string{settingsKey, models.ModelRecordKey("assistant"), originsKey}
-				for _, write := range []struct{ method, zone string }{
-					{http.MethodPut, "UTC"}, {http.MethodPatch, "Asia/Tokyo"},
-				} {
-					before := make(map[string]string, len(keys))
-					for _, key := range keys {
-						before[key] = rawSetting(t, s, key)
-					}
-					seq := hub.lastSnapshot().Seq
-					for _, body := range []string{`{}`, `{"settings_v2":null}`, `{"settings_v2":true}`, `{"settings_v2":true}`} {
-						receipt(write.method, path, body)
-					}
-					res, err := serveHTTP(ctx, s, assistantwire.HTTPRequest{
-						Method: write.method, Path: path,
-						Header: map[string][]string{
-							assistantwire.ManagerHeader: {s.managerIdentity()}, "Accept-Language": {"en"}, RoleHeader: {"full"},
-						},
-						Body: []byte(`{"settings_v2":false,"timezone":"America/New_York","labs_seen":["terminal"],"launcher":"claude","main":"extension-chat"}`),
-					}, nil)
-					var conflict map[string]string
-					if err != nil || json.Unmarshal(res.Body, &conflict) != nil || res.Status != http.StatusConflict ||
-						len(conflict) != 2 || conflict["code"] != "settings_v2_graduated" || conflict["error"] != "Settings v2 is now always enabled." {
-						t.Fatalf("%s explicit false: %d %s, err=%v", write.method, res.Status, res.Body, err)
-					}
-					for _, key := range keys {
-						if got := rawSetting(t, s, key); got != before[key] {
-							t.Fatalf("%s compatibility-only or rejected write changed %s from %s to %s", write.method, key, before[key], got)
-						}
-					}
-					if hub.lastSnapshot().Seq != seq {
-						t.Fatalf("%s compatibility-only or rejected write published a profile change", write.method)
-					}
-
-					view := receipt(write.method, path, `{"settings_v2":true,"timezone":`+strconv.Quote(write.zone)+`}`)
-					var saved map[string]json.RawMessage
-					if ok, err := store.Setting(ctx, settingsKey, &saved); err != nil || !ok ||
-						string(saved["settings_v2"]) != tc.stored || string(saved["timezone"]) != strconv.Quote(write.zone) || view.Timezone != write.zone {
-						t.Fatalf("%s mixed write: stored %s, view timezone %q, found %t, error %v",
-							write.method, rawSetting(t, s, settingsKey), view.Timezone, ok, err)
-					}
+				// The retired explicit-off shell no longer produces the graduated 409.
+				res, err := serveHTTP(ctx, s, assistantwire.HTTPRequest{
+					Method: http.MethodPut, Path: path,
+					Header: map[string][]string{
+						assistantwire.ManagerHeader: {s.managerIdentity()}, "Accept-Language": {"en"}, RoleHeader: {"full"},
+					},
+					Body: []byte(`{"settings_v2":false,"timezone":"America/New_York","labs_seen":["terminal"]}`),
+				}, nil)
+				if err != nil || res.Status != http.StatusOK {
+					t.Fatalf("explicit settings_v2=false: %d %s, err=%v", res.Status, res.Body, err)
+				}
+				var saved map[string]json.RawMessage
+				if ok, err := store.Setting(ctx, settingsKey, &saved); err != nil || !ok {
+					t.Fatalf("read saved settings: found %t, error %v", ok, err)
+				}
+				// The L3 rollback value is preserved untouched; the write only changed timezone.
+				if string(saved["settings_v2"]) != tc.stored {
+					t.Fatalf("stored settings_v2 = %s, want %s", saved["settings_v2"], tc.stored)
+				}
+				if string(saved["timezone"]) != `"America/New_York"` {
+					t.Fatalf("timezone = %s, want New York", saved["timezone"])
 				}
 			})
 		}

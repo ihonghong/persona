@@ -318,13 +318,20 @@ func (h *Manager) finishFeishuRegistration(ctx context.Context, reg botRegistrat
 		return "", err
 	}
 	b.mu.Lock()
+	previousOwner, previousPairing := b.set.Owner, b.set.Pairing
 	ownerChanged := b.set.Owner == nil || b.set.Owner.OpenID != reg.OpenID
 	b.set.Owner = &BotOwner{OpenID: reg.OpenID, ChatID: chatID, At: b.clock().UTC()}
 	b.set.Pairing = nil
-	h.saveBotSettingsLocked()
+	if err := h.saveBotSettingsLocked(); err != nil {
+		// Not kept: the owner (and the joining generation with it) stays as it was; finishing again pairs them.
+		b.set.Owner, b.set.Pairing = previousOwner, previousPairing
+		b.mu.Unlock()
+		return "", errBotSettingsSave
+	}
 	b.mu.Unlock()
 	if ownerChanged {
 		h.larkMeeting().ForgetOwner(ctx) // another owner: nothing kept of the last one's joins
+		h.revokeMeetings(ctx)            // nor of their bookings
 	}
 	h.rememberMessageChat(msgID, chatID)
 	h.auditBot(ctx, botRecord{auditBotPaired, map[string]any{"open_id": reg.OpenID, "registered": true}})

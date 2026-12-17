@@ -1,8 +1,12 @@
 import type { ClientModel } from './ClientModel';
 import type { ExtensionConversation } from '../core/ExtensionConversation';
+import { parseExtensionUploadSpec } from '../core/ExtensionPageUploads';
+import type { ExtensionUploadSpec } from '../core/ExtensionPageUploads';
+import { parseSidePanelPlaces } from '../core/ExtensionSidePanel';
+import type { ExtensionSidePanelPlace } from '../core/ExtensionSidePanel';
 import type { ResourceRow } from './Wire';
 import { Wire } from './Wire';
-import { extensionCatalogueEvent, extensionIdentity, extensionSlotsPath, hasExtensionSlots, extensionUIEvent } from './Compatibility';
+import { extensionCatalogueEvent, extensionIdentity, extensionSidePanelSlotsPath, extensionSlotsPath, hasExtensionSlots, extensionUIEvent } from './Compatibility';
 
 export async function boundConversationRow(client: ClientModel, visit: ExtensionConversation,
   machine: string, session: string): Promise<ResourceRow | undefined> {
@@ -23,6 +27,7 @@ export class ExtensionNavigationEntry {
   @Trace title: string = '';
   @Trace badge: string = '';
   @Trace icon: string = '';
+  upload?: ExtensionUploadSpec = undefined;
   constructor(key: string, extensionId: string, uiId: string) { this.key = key; this.extensionId = extensionId; this.uiId = uiId; }
 }
 
@@ -30,6 +35,7 @@ export class ExtensionNavigationEntry {
 @ObservedV2
 export class ExtensionNavigation {
   @Trace entries: ExtensionNavigationEntry[] = [];
+  @Trace sidePanels: ExtensionSidePanelPlace[] = [];
   @Trace ready: boolean = false;
   @Trace loading: boolean = false;
   @Trace error: string = '';
@@ -128,7 +134,9 @@ export class ExtensionNavigation {
         const entry = previous.get(key) || new ExtensionNavigationEntry(key, extensionId, uiId);
         entry.title = Wire.text(data, 'title') || uiId;
         entry.badge = Wire.text(Wire.object(data, 'badge'), 'text').slice(0, 8);
-        entry.icon = Wire.text(data, 'icon'); next.push(entry);
+        entry.icon = Wire.text(data, 'icon');
+        entry.upload = parseExtensionUploadSpec(data['upload']);
+        next.push(entry);
       }
       const membershipChanged = previous.size !== next.length || next.some((entry: ExtensionNavigationEntry): boolean => !previous.has(entry.key));
       this.entries = next; this.generation = generation; this.visible = next.length > 0; this.ready = true;
@@ -137,9 +145,26 @@ export class ExtensionNavigation {
       if (request === this.sequence && client === this.client && owner === this.owner && client.owns(generation, scope)) { this.ready = false; this.error = 'failed'; this.visible = true; }
     } finally { if (request === this.sequence && client === this.client && owner === this.owner) { this.loading = false; this.schedulePoll(); } }
   }
+  async refreshSidePanels(): Promise<void> {
+    const client = this.client;
+    if (!client || !client.connected) { this.sidePanels = []; return; }
+    const generation = client.connectionGeneration(), scope = client.scope(), owner = this.owner;
+    const features = client.features.length ? client.features : this.negotiatedFeatures;
+    if (!hasExtensionSlots(features)) { this.sidePanels = []; return; }
+    try {
+      const result = await client.repo().call(extensionSidePanelSlotsPath(features));
+      if (client !== this.client || owner !== this.owner || !client.owns(generation, scope)) return;
+      this.sidePanels = parseSidePanelPlaces(Wire.rows(result, 'ui'), owner);
+    } catch (_) {
+      if (client === this.client && owner === this.owner && client.owns(generation, scope)) {
+        this.sidePanels = [];
+      }
+    }
+  }
   dispose(): void {
     this.invalidate(); this.eventsOff?.(); this.eventsOff = undefined;
     if (this.timer !== -1) clearTimeout(this.timer); this.timer = -1; this.client = undefined; this.owner = '';
+    this.sidePanels = [];
     this.stopPoll(); this.featureGeneration = -1; this.negotiatedFeatures = [];
   }
 }

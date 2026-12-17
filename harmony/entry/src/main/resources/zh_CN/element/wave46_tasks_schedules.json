@@ -1,0 +1,15 @@
+{
+  "string": [
+    { "name": "scheduled_run_phase_accepted", "value": "已受理" },
+    { "name": "scheduled_run_phase_running", "value": "运行中" },
+    { "name": "scheduled_run_phase_unconfirmed", "value": "结果待确认" },
+    { "name": "scheduled_run_phase_succeeded", "value": "已完成" },
+    { "name": "scheduled_run_phase_failed", "value": "失败" },
+    { "name": "scheduled_run_phase_skipped", "value": "已跳过" },
+    { "name": "scheduled_run_phase_legacy_ran", "value": "已触发" },
+    { "name": "scheduled_run_phase_unknown", "value": "状态未知" },
+    { "name": "scheduled_run_open_chat", "value": "打开对话" },
+    { "name": "scheduled_run_open_source_chat", "value": "原对话" },
+    { "name": "schedule_execution_continue_chat", "value": "继续原对话" }
+  ]
+}

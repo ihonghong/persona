@@ -78,16 +78,23 @@ func (s *Service) Run(ctx context.Context) {
 	go s.machineHandoffsLoop(ctx)
 	go s.interactiveTurnsLoop(ctx) // accepted app starts and Inbox handoffs
 	go s.keptMessages().Loop(ctx)  // the owner's messages that could not go in (assistant/undelivered)
-	go s.captureLoop(ctx)          // sorting and filing quick captures (capture_sort.go)
 	go s.healthTell().Loop(ctx)
 	go s.schedule().FailureNoticeLoop(ctx) // retrying scheduled failure/recovery notices (schedule_failure_notices.go)
 	go s.schedule().WakeOnLoop(ctx)        // follow-ups that wait for a reply in a chat (schedule_wake_on.go)
 	go s.commandGate.Run(ctx)
-	s.kernel.StartLoops(ctx) // the loops the modules registered through the kernel (kernel/seam: the knowledge base's)
+	s.kernel.StartLoops(ctx) // the loops the modules registered through the kernel (kernel/seam: knowledge, capture sort)
 	s.schedule().ScheduleLoop(ctx)
 	s.todoViewsStop() // the To-dos view's timers (todo_view_push.go)
 	s.stopIdleArchiveAuditRetry()
 	s.drainInflight(s.shutdownDrainBudget())
+}
+
+// Close stops background timers and drains in-flight work for callers/tests that did not drive Run.
+func (s *Service) Close() {
+	s.stopReceiptRechecks()
+	s.todoViewsStop()
+	s.stopIdleArchiveAuditRetry()
+	s.drainInflight(2 * time.Second)
 }
 
 // runSuperviseLoop executes one catch-up sweep immediately on startup so a newly promoted slot does not wait a full

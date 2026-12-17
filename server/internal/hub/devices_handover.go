@@ -101,7 +101,7 @@ func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 		out.LinkPingMS, out.LinkPingTimeoutMS = int(every.Milliseconds()), int(timeout.Milliseconds())
 	}
 	msg := h.linkEndpoints()
-	out.MeshHubs = msg.MeshHubs
+	out.MeshHubs, out.LinkVia = msg.MeshHubs, msg.Via
 	for _, e := range msg.Endpoints {
 		out.Endpoints = append(out.Endpoints, devicewire.LinkEndpoint{URL: e.URL, Kind: e.Kind})
 	}

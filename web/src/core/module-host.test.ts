@@ -7,7 +7,9 @@ import { href, parse } from "../lib/router";
 import { getState, reset, subscribe } from "../lib/store";
 
 const setState = (patch: Partial<ReturnType<typeof getState>>) => Object.assign(getState(), patch);
-import { cardRendererOf, CHAT_SLOTS, chatSlotFillers, SHELL_SLOTS, shellSlotFillers, connectModuleHub, CORE_CARD_KINDS, enabledSettingsContributions, enabledSettingsTabs, hubServes, loadedModule, MODULE_API, MODULES_FEATURE, moduleFeature, enabledNavItems, moduleExtensionAt, moduleKBKindAt, loadModule, moduleNavKey, moduleRouteAt, moduleState, moduleTitle, registeredModules, registerModule, resetModulesForTest, settingsRowFillers, standaloneAt, standaloneOn, subscribeModules, takeAnsweredCall, TASKS_SLOTS, tasksSlotFillers, type ModuleDescriptor } from "./module-host";
+import { settingsRowFillers, tasksSlotFillers, takeAnsweredCall } from "./module-page-slots";
+import { enabledSettingsContributions, enabledSettingsTabs } from "./module-settings";
+import { cardRendererOf, CHAT_SLOTS, chatSlotFillers, SHELL_SLOTS, shellSlotFillers, connectModuleHub, CORE_CARD_KINDS, hubServes, loadedModule, MODULE_API, MODULES_FEATURE, moduleFeature, enabledNavItems, moduleExtensionAt, moduleKBKindAt, loadModule, moduleNavKey, moduleRouteAt, moduleState, moduleTitle, registeredModules, registerModule, resetModulesForTest, standaloneAt, standaloneOn, subscribeModules, TASKS_SLOTS, type ModuleDescriptor } from "./module-host";
 import { forgetModuleSwitches, moduleSwitchedOff, setModuleSwitchedOff } from "./module-switch";
 
 const code = vi.fn(async () => ({ Page: () => null }));

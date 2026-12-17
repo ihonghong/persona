@@ -701,7 +701,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 	if wait != nil {
 		s.parkCloseout(ctx, current, primary, now)
 		current, _ = s.todoNow(t.ID)
-	} else {
+	} else if !taskHasActiveBoundWake(current, now) {
 		s.signal(superviseSignal{Todo: t.ID, Kind: sigReport, Report: upReportBlocked, Key: "closeout-wait@" + primary.UpdatedAt.UTC().Format(time.RFC3339Nano), Machine: primary.MachineID, Session: primary.SessionID,
 			Detail: prompts.RenderAgentWaitUnscheduled(prompts.AgentWaitUnscheduled{Lang: string(s.botLang(ctx)), Text: co.Waiting})})
 	}

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/taskworkspace/local/managedworkspace"
 )
 

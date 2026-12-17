@@ -202,13 +202,15 @@ type pipelineChatRequest struct {
 // OpenAI-compatible STT requests, maintains Chat Completions message history, streams SSE deltas and
 // function tool calls back as pipelineWire frames, and cancels in-flight turns on barge-in.
 type pipelineLink struct {
-	chatURL    string
-	chatKey    string
-	chatClient *http.Client
-	sttURL     string
-	sttModel   string
-	sttKey     string
-	sttClient  *http.Client
+	chatURL     string
+	chatKey     string
+	chatClient  *http.Client
+	chatHeaders map[string]string
+	chatExtra   map[string]json.RawMessage
+	sttURL      string
+	sttModel    string
+	sttKey      string
+	sttClient   *http.Client
 
 	sessionCtx    context.Context
 	sessionCancel context.CancelFunc
@@ -243,7 +245,7 @@ func newPipelineLink(ctx context.Context, p *Provider, model string) (upLink, er
 	if !ok {
 		return nil, errors.New("pipeline: invalid chat URL")
 	}
-	sttURL, ok := DeriveSTTURL(p.STTURL)
+	sttURL, ok := deriveSTTURL(p.STTURL, p.STTFormat)
 	if !ok {
 		return nil, errors.New("pipeline: stt_url is required")
 	}
@@ -252,11 +254,30 @@ func newPipelineLink(ctx context.Context, p *Provider, model string) (upLink, er
 		return nil, err
 	}
 	sttModel := firstNonEmpty(strings.TrimSpace(p.STTModel), DefaultSTTModel)
+	var chatHeaders map[string]string
+	if len(p.ChatHeaders) > 0 {
+		chatHeaders = make(map[string]string, len(p.ChatHeaders))
+		for k, v := range p.ChatHeaders {
+			if reservedChatHeader(k) || !validHeaderName(k) || !validHeaderValue(v) {
+				continue
+			}
+			chatHeaders[k] = v
+		}
+	}
+	var chatExtra map[string]json.RawMessage
+	if raw := bytes.TrimSpace(p.ChatExtra); len(raw) > 0 && string(raw) != "null" {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) == nil && obj != nil {
+			chatExtra = obj
+		}
+	}
 	sctx, scancel := context.WithCancel(context.Background())
 	pl := &pipelineLink{
 		chatURL:       chatURL,
 		chatKey:       key,
 		chatClient:    p.httpClient(),
+		chatHeaders:   chatHeaders,
+		chatExtra:     chatExtra,
 		sttURL:        sttURL,
 		sttModel:      sttModel,
 		sttKey:        strings.TrimSpace(p.STTKey),
@@ -833,16 +854,26 @@ func (p *pipelineLink) runChatTurn(turnCtx context.Context, replyID, model strin
 }
 
 func (p *pipelineLink) doChatRequest(ctx context.Context, model string, msgs []pipelineChatMessage, tools []pipelineChatTool) (*http.Response, error) {
-	body, err := json.Marshal(pipelineChatRequest{
-		Model:    model,
-		Messages: msgs,
-		Tools:    tools,
-		Stream:   true,
-	})
+	body := map[string]any{
+		"model":    model,
+		"messages": msgs,
+		"stream":   true,
+	}
+	if len(tools) > 0 {
+		body["tools"] = tools
+	}
+	for k, v := range p.chatExtra {
+		switch k {
+		case "model", "messages", "stream", "tools":
+			continue // chat_extra never overrides the fields the pipeline sets
+		}
+		body[k] = v
+	}
+	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.chatURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.chatURL, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -850,6 +881,12 @@ func (p *pipelineLink) doChatRequest(ctx context.Context, model string, msgs []p
 	req.Header.Set("Accept", "text/event-stream")
 	if p.chatKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.chatKey)
+	}
+	for k, v := range p.chatHeaders {
+		if reservedChatHeader(k) || !validHeaderName(k) || !validHeaderValue(v) {
+			continue // never override the headers the pipeline sets
+		}
+		req.Header.Set(k, v)
 	}
 	return p.chatClient.Do(req)
 }

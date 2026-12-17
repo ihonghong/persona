@@ -112,3 +112,27 @@ test("turning menus off while removal is pending supersedes the earlier opt-in",
   for (const callback of callbacks) callback();
   assert.equal(w.menus.size, 0);
 });
+
+test("only catalog menus and commands dispatch, even when every tool is enabled", async t => {
+  const data = { "persona.inPageHotkeys": true, "persona.contextMenusEnabled": true, "persona.annotateEnabled": true };
+  const w = await worker(t, data);
+  const { contextMenu, shortcuts } = globalThis.PersonaActions;
+  await w.runtime.onInstalled.fire();
+  const expected = Object.values(contextMenu).map(({ id, contexts }) => [id, contexts]);
+  const check = menus => assert.deepEqual([...menus], expected, "registered menus");
+  check(w.menus);
+  assert.throws(() => check([...w.menus, ["extra", ["page"]]]), /registered menus/);
+  await w.contextMenus.onClicked.fire({ menuItemId: "extra", selectionText: "quote" }, { id: 1 });
+  await w.commands.onCommand.fire("extra");
+  assert.deepEqual(w.sent, []);
+  assert.equal(data["persona.showSelectionButton"], undefined);
+
+  await w.contextMenus.onClicked.fire({ menuItemId: contextMenu.disableSite.id, pageUrl: "https://article.example.com/" });
+  assert.equal(data["persona.urlRulesList"], "article.example.com");
+  await w.contextMenus.onClicked.fire({ menuItemId: contextMenu.comment.id, selectionText: "quote" }, { id: 2 });
+  await w.commands.onCommand.fire(shortcuts.annotate.command);
+  assert.deepEqual(w.sent.map(m => m.type), [contextMenu.comment.message, shortcuts.annotate.message]);
+  await w.commands.onCommand.fire(shortcuts.toggle.command);
+  await w.message(shortcuts.toggle.message);
+  assert.equal(data["persona.showSelectionButton"], true, "one gesture toggles only once");
+});

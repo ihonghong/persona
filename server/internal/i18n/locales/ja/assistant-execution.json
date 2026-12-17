@@ -81,6 +81,7 @@
   "notice_pair_switched_readonly": "読み取り専用を強制できない {skipped} をスキップし、{runtime} / {channel} に切り替えました。",
   "notice_pair_switched_signed_out": "{skipped} にサインインしていないため、{runtime} / {channel} に切り替えました。",
   "notice_pair_switched_unhealthy": "不健全な {skipped} をスキップし、{runtime} / {channel} に切り替えました。",
+  "notice_pair_used_unhealthy": "最近のヘルス警告がありますが、{runtime} / {channel} で開始します。",
   "notice_default_model_replaced": "既定モデル {original} はここでは利用できないため、{replacement} を使用します。",
   "notice_default_effort_dropped": "「{runtime}」で未対応の既定思考レベル {effort} を省略しました。",
   "notice_default_speed_downgraded": "「{runtime}」の既定速度を標準に下げました。",

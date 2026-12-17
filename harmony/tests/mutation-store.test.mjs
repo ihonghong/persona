@@ -10,7 +10,7 @@ registerHooks({
   resolve(specifier, context, next) {
     if (specifier==='@kit.ArkData' || specifier==='@kit.AbilityKit') return {url:'persona-test:'+specifier,shortCircuit:true};
     if (specifier.endsWith('/core/StorageOwnership') || specifier === '../core/ChatDiagnostics' || specifier === '../core/OutboundSenders' || specifier === '../core/SurfaceStream' || specifier === '../core/ViewExpr' || specifier === '../core/FeedTailProtocol') return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
-    if (specifier.endsWith('/core/ScheduleTemplates') || specifier.endsWith('/core/ScheduleTags')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
+    if (specifier.endsWith('/core/ScheduleTemplates') || specifier.endsWith('/core/ScheduleTags') || specifier.endsWith('/core/ScheduledRunOutcomes')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     if (specifier.endsWith('/core/PhoneSettingsPermissions')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     if (specifier.endsWith('/core/ModelSpeed')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
     if (specifier.endsWith('/core/IntegrationsV2') || specifier.endsWith('/core/ClientLocale')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};

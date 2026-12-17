@@ -89,6 +89,50 @@ const PurposeOwnerWordsProgress = "owner_words.progress"
 // Information processing (kb), a mid-tier model, following it until it is given its own.
 const PurposeOwnerWordsProgressRead = "owner_words.progress_read"
 
+// PurposeOutboundCompose rewrites outbound engineering drafts into clear human-facing messages using a stateless,
+// tool-free API call: an API purpose under Processing (kb), following it until it is given its own.
+const PurposeOutboundCompose = "outbound.compose"
+
+// Sorting's operations (docs/assistant/model-config.md "Sorting's operations"): background calls that ran and were
+// counted as Sorting (inbox.triage) itself. Each is an API purpose under Sorting with its own record, so its model can
+// be set apart and its calls are counted on their own; with nothing saved it follows Sorting's model, fallbacks and
+// effort. Those PurposeCanDisable names can also be switched off on their own.
+const (
+	// PurposeInboxTriageItem sorts one Inbox item: its tier, summary and reason.
+	PurposeInboxTriageItem = "inbox.triage.item"
+	// PurposeInboxTriageGroup relates a conversation's new messages to its events (up to a few calls a batch).
+	PurposeInboxTriageGroup = "inbox.triage.group"
+	// PurposeInboxTriageRecheck rechecks an open "Needs you" event against what came after it (handled elsewhere).
+	PurposeInboxTriageRecheck = "inbox.triage.recheck"
+	// PurposeInboxTriagePromise judges whether the owner's own reply promised a follow-up.
+	PurposeInboxTriagePromise = "inbox.triage.promise"
+	// PurposeInboxTriageTitle names an Inbox row merged from several.
+	PurposeInboxTriageTitle = "inbox.triage.title"
+	// PurposeInboxTriageRoute routes external updates to the Inbox and to the Agents watching them.
+	PurposeInboxTriageRoute = "inbox.triage.route"
+	// PurposeAgentNaming names an Agent session from its dialogue.
+	PurposeAgentNaming = "agent.naming"
+)
+
+// TriageOperations are Sorting's operations, in the order the catalog lists them.
+var TriageOperations = []string{PurposeInboxTriageItem, PurposeInboxTriageGroup, PurposeInboxTriageRecheck,
+	PurposeInboxTriagePromise, PurposeInboxTriageTitle, PurposeInboxTriageRoute, PurposeAgentNaming}
+
+// PurposeCanDisable says whether the owner may switch purpose off on its own. Only operations whose callers already
+// have a path without a model qualify: grouping falls back to the connector's own grouping (or one event a batch), a
+// recheck leaves the event open, a follow-up the model would have confirmed is not raised, a merged row keeps its
+// title and an Agent session keeps its name. Sorting one item and routing external updates cannot: the first is what
+// the Inbox is for (a connector's item with no rule fallback would wait for a model on every round), and without the
+// second external updates wait to be routed and never reach the Inbox or the Agents watching them.
+func PurposeCanDisable(purpose string) bool {
+	switch purpose {
+	case PurposeInboxTriageGroup, PurposeInboxTriageRecheck, PurposeInboxTriagePromise, PurposeInboxTriageTitle,
+		PurposeAgentNaming:
+		return true
+	}
+	return false
+}
+
 // PurposeComplete is a model call the manager makes itself, on a built-in purpose.
 type PurposeComplete struct {
 	Purpose string              `json:"purpose"`

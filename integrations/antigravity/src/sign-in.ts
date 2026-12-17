@@ -14,7 +14,7 @@ const UNIFIED_SESSION_FILE = "antigravity-oauth-token-unified-session";
 
 // agy 1.5.31+ switches file-backed storage to antigravity-oauth-token-unified when its
 // antigravity-oauth-token-unified-session marker exists, and reads antigravity-oauth-token otherwise.
-function activeTokenFile(agyDir: string): string {
+export function activeTokenFile(agyDir: string): string {
   return existsSync(join(agyDir, UNIFIED_SESSION_FILE))
     ? join(agyDir, UNIFIED_TOKEN_FILE)
     : join(agyDir, LEGACY_TOKEN_FILE);
@@ -31,6 +31,8 @@ export interface CredentialStampReaderOptions {
   platform?: string;
   security?: KeychainCommandOptions;
   env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
+  retryDelayMs?: number;
+  now?: () => number;
 }
 
 // A sign-in stamp has to change when the account changes, and only then. agy rewrites its stored token at every
@@ -147,6 +149,14 @@ export function keychainIdentity({
   });
 }
 
+const hasResolvedIdentity = (stamp: string | undefined): stamp is string =>
+  Boolean(stamp && (stamp.startsWith("keychain:account:") || stamp.startsWith("keychain:content:")));
+
+function keychainCdat(stamp: string | undefined): string {
+  const parts = stamp?.split(":");
+  return parts && parts.length >= 2 && parts[1] ? parts[1] : "";
+}
+
 function canonicalKeychainStamp(item: string): string {
   if (item === "keychain:none") return "none";
   if (item.startsWith("keychain:account:") || item.startsWith("keychain:content:")) {
@@ -161,24 +171,41 @@ export function credentialStampReader({
   platform = process.platform,
   security,
   env = {},
+  retryDelayMs = 60_000,
+  now = () => Date.now(),
 }: CredentialStampReaderOptions = {}): () => Promise<string | null> {
   const useKeychain = keychain && platform === "darwin";
   let seenDates: string | undefined;
   let seenIdentity: string | undefined;
+  let failedDates: string | undefined;
+  let failedAt = 0;
 
   const keychainItem = async (): Promise<string | null> => {
     const dates = await keychainStamp(security);
     if (dates === null || dates === "keychain:none") {
       seenDates = undefined;
       seenIdentity = undefined;
+      failedDates = undefined;
+      failedAt = 0;
       return dates;
     }
     if (dates === seenDates && seenIdentity) return seenIdentity;
+    const ts = now();
+    if (dates === failedDates && hasResolvedIdentity(seenIdentity) && ts - failedAt < retryDelayMs) {
+      return seenIdentity;
+    }
     const identity = await keychainIdentity(security);
-    // Unreadable secret (e.g. non-interactive launchd): use cdat only when available so hourly mdat access-token refreshes
-    // do not trigger spurious agy acp restarts; retry -w only when dates change again.
+    // Unreadable secret (e.g. non-interactive launchd or locked Keychain): preserve an already-resolved identity
+    // while cdat is unchanged without advancing seenDates, retrying after retryDelayMs so a concurrent switch is not hidden.
     if (identity === null) {
-      const cdat = dates.split(":")[1];
+      const cdat = keychainCdat(dates);
+      if (cdat && cdat === keychainCdat(seenDates) && hasResolvedIdentity(seenIdentity)) {
+        failedDates = dates;
+        failedAt = ts;
+        return seenIdentity;
+      }
+      failedDates = undefined;
+      failedAt = 0;
       const fallback = cdat ? `keychain:cdat:${cdat}` : dates;
       seenDates = dates;
       seenIdentity = fallback;
@@ -187,8 +214,12 @@ export function credentialStampReader({
     if (identity === "keychain:none") {
       seenDates = undefined;
       seenIdentity = undefined;
+      failedDates = undefined;
+      failedAt = 0;
       return identity;
     }
+    failedDates = undefined;
+    failedAt = 0;
     seenDates = dates;
     seenIdentity = identity;
     return identity;
@@ -205,6 +236,8 @@ export function credentialStampReader({
     if (mode === "force" || (mode === "auto" && file.valid)) {
       seenDates = undefined;
       seenIdentity = undefined;
+      failedDates = undefined;
+      failedAt = 0;
       return file.identity ?? "none";
     }
     if (!useKeychain) {

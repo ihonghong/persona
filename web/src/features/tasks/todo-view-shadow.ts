@@ -4,12 +4,13 @@
 // compares the two (todo-view-legacy.ts classify). It draws nothing: a summary line at most once a minute, and one line per
 // mismatch nothing explains, go to the recorder with ids and enum words only, never a title or any text.
 //
-// The triage comes through App's module (App.tsx re-exports it), never a value import of lib/todo-triage.ts: the
-// recorder can load before App, so such an import would move the triage out of the first screen's chunk into its own
-// (todo-view-shadow.test.ts checks that it is imported only for its types).
+// The triage comes through the registered first-screen loader (lib/todo-triage-loader.ts, which App binds to its
+// re-export), never a value import of lib/todo-triage.ts: the recorder can load before App, so such an import would
+// move the triage out of the first screen's chunk into its own (todo-view-shadow.test.ts checks it is type-only here).
 
 import { devWord } from "../../lib/dev-scrub";
 import { getState, refreshTodos, subscribe, taskSessionLookup } from "../../lib/store";
+import { loadTodoTriage } from "../../lib/todo-triage-loader";
 import type * as TodoTriage from "../../lib/todo-triage";
 import type { SessionLookup, Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
@@ -56,7 +57,7 @@ export interface ShadowDeps {
   restores?: () => ReadonlyMap<string, number>;
   /** Resolves when the page is idle: the rows are compared in slices between. */
   idle?: () => Promise<void>;
-  /** Today's triage (lib/todo-triage.ts), as App's module re-exports it. */
+  /** Today's triage (lib/todo-triage.ts), from the registered first-screen loader. */
   triage?: () => Promise<TodayTriage>;
   /** Reads the list again (lib/store.ts refreshTodos). */
   refresh?: () => Promise<void>;
@@ -80,7 +81,7 @@ export function startViewShadow(deps: ShadowDeps): () => void {
   const now = deps.now ?? Date.now;
   const restores = deps.restores ?? localRestores;
   const idle = deps.idle ?? whenIdle;
-  const today = deps.triage ?? (() => import("../../App"));
+  const today = deps.triage ?? loadTodoTriage;
   const refresh = deps.refresh ?? refreshTodos;
   let stopped = false;
   let running = false;

@@ -33,6 +33,37 @@ const (
 	FailureRefused
 )
 
+// CodedCarrier is the root package's bus-wrapped coded error; the root
+// implements RelayCode so code extraction can live in this leaf package.
+type CodedCarrier interface{ RelayCode() string }
+
+// ErrorCode returns err's node/hub code: a bus-wrapped coded error, else an
+// rpc.Error; coded is false for a manager-local error with neither.
+func ErrorCode(err error) (string, bool) {
+	var ce CodedCarrier
+	if errors.As(err, &ce) {
+		return ce.RelayCode(), true
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) {
+		return re.Code, true
+	}
+	return "", false
+}
+
+// IsConversationBusy reports whether err is the conversation-busy refusal that
+// holds the whole conversation's queue rather than rotating around the gap.
+func IsConversationBusy(err error) bool {
+	code, _ := ErrorCode(err)
+	return code == assistantwire.CodeConversationBusy
+}
+
+// IsSteerTimeout reports whether err is the unsettled-interrupt refusal.
+func IsSteerTimeout(err error) bool {
+	code, _ := ErrorCode(err)
+	return code == CodeSteerTimeout
+}
+
 // Relay queue ranks returned by RelayRankIn / RelayRankInWith (lower goes first).
 const (
 	RankAnswer = iota

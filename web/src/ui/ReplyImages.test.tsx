@@ -120,6 +120,26 @@ describe("with the hub's remote image route", () => {
     expect(document.body.textContent).toContain("3 / 4");
   });
 
+  it("groups adjacent virtual pictures and pages from a mounted gallery to an offscreen picture", async () => {
+    host.setAttribute("data-chat-scroll", "");
+    Object.defineProperty(host, "clientHeight", { value: 600 });
+    Object.defineProperty(host, "clientWidth", { value: 800 });
+    const photo = (i: number) => `![photo ${i}](https://img.example.com/${i}.jpg)`;
+    const text = [photo(1), photo(2), ...Array(48).fill("Long paragraph. ".repeat(90)), photo(3)].join("\n\n");
+    await act(async () => root.render(<Markdown text={text} virtualSessionKey="chat" virtualSegmentKey="reply" />));
+    await until(() => host.querySelectorAll("[data-reply-picture]").length >= 2);
+    expect(host.querySelectorAll("[data-virtual-blocks] [data-reply-images]")).toHaveLength(1);
+    expect(host.querySelectorAll("[data-reply-picture]")).toHaveLength(2);
+    expect(host.querySelector('[data-reply-picture-src$="/3.jpg"]')).toBeNull();
+    await act(async () => host.querySelectorAll<HTMLElement>("[data-reply-picture]")[1].click());
+    await act(async () => { await import("../views/chat/ImageViewer"); });
+    await until(() => Boolean(document.querySelector('[role="dialog"]')));
+    expect(document.body.textContent).toContain("2 / 3");
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+    expect(document.body.textContent).toContain("3 / 3");
+    expect(thirdParty()).toEqual([]);
+  });
+
   it("offers comments only on readable pictures of a reply in a writable chat", async () => {
     const chat = { draftKey: "computer/gallery", title: "Gallery", canCompose: true, speaker: "Agent", images: () => [] };
     const renderChat = async (canCompose: boolean, replyItem?: string) => {

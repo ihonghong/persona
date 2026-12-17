@@ -36,8 +36,8 @@ func BenchmarkReadClaudeDesktopIndex(b *testing.B) {
 	}
 
 	// Measure repeat index reads as in the list poll, after the existing entry cache is warm.
-	if index := readClaudeDesktopIndex(home); index.entries != 200 || len(index.deleted) != 170 {
-		b.Fatalf("index has %d entries and %d deleted IDs, want 200 and 170", index.entries, len(index.deleted))
+	if index := readClaudeDesktopIndex(home); index.Entries != 200 || len(index.Deleted) != 170 {
+		b.Fatalf("index has %d entries and %d deleted IDs, want 200 and 170", index.Entries, len(index.Deleted))
 	}
 	b.ReportAllocs()
 	for b.Loop() {

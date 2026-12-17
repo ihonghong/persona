@@ -2,13 +2,10 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // manager.json's supervision_batch_minutes is read with supervise_batch.go's bound, which managerjson_wire.go hands
@@ -59,85 +56,12 @@ func TestOwnConfigKeepsTheLastThatRead(t *testing.T) {
 	}
 }
 
-// A built-in manager elsewhere (assistant.external) takes the hub's hello-era sections over from the handshake's
-// answer into its manager.json, and goes by them; what it keeps of the hello has no copy of them left.
-func TestSetHelloTakesTheHubsSectionsOver(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "manager.json")
-	b := NewBusHub(BusOptions{ConfigFile: file, Logf: t.Logf})
-	h := b.setHello(Hello{LegacyConfig: []byte(`{"assistant":{"owner":"Example"},"kb":{"enabled":false}}`)})
-	if h.Owner != "Example" || h.KB == nil || !h.KB.Off || h.LegacyConfig != nil {
-		t.Fatalf("hello %+v", h)
-	}
-	if c, err := readOwnConfig(file); err != nil || c.Assistant == nil || c.Assistant.Owner == nil || *c.Assistant.Owner != "Example" {
-		t.Fatalf("manager.json %+v %v", c, err)
-	}
-}
-
-// The hub's sections that could not be taken over (manager.json's directory a link to nothing) are still gone by, as
-// the hello used to carry them: not the bare defaults (the knowledge base on).
-func TestSetHelloUsesTheHubsSectionsItCouldNotTake(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Symlink(filepath.Join(dir, "not-mounted"), filepath.Join(dir, "gone")); err != nil {
-		t.Fatal(err)
-	}
-	b := NewBusHub(BusOptions{ConfigFile: filepath.Join(dir, "gone", "manager.json"), Logf: t.Logf})
-	h := b.setHello(Hello{LegacyConfig: []byte(`{"assistant":{"owner":"Example"},"kb":{"enabled":false}}`)})
-	if h.Owner != "Example" || h.KB == nil || !h.KB.Off {
-		t.Fatalf("hello %+v", h)
-	}
-	// manager.updated does not carry them again: they are still gone by until they are taken over.
-	if h := b.setHello(Hello{}); h.Owner != "Example" || h.KB == nil || !h.KB.Off {
-		t.Fatalf("after manager.updated %+v", h)
-	}
-	// Once the directory is there, the next hello takes them over, and they are manager.json's from then on.
-	if err := os.Remove(filepath.Join(dir, "gone")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "gone"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if h := b.setHello(Hello{}); h.Owner != "Example" || !h.KB.Off || b.legacy != nil {
-		t.Fatalf("taken over %+v (pending %s)", h, b.legacy)
-	}
-	if c, err := readOwnConfig(filepath.Join(dir, "gone", "manager.json")); err != nil || c.KB == nil {
-		t.Fatalf("manager.json %+v %v", c, err)
-	}
-}
-
-func TestOwnConfigIgnoresLegacyWorkMachines(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "manager.json")
-	write := func(machine string) {
-		t.Helper()
-		if err := os.WriteFile(file, []byte(`{"assistant":{"machine":"`+machine+`"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h := Hello{Assistant: assistantwire.Placement{MachineID: "personal", Machines: []string{"personal", "work"}, WorkMachines: []string{"work"}}}
-	write("personal")
-	b := NewBusHub(BusOptions{ConfigFile: file, Logf: t.Logf})
-	if got := b.setHello(h); got.Assistant.MachineID != "personal" || len(got.Assistant.WorkMachines) != 0 {
-		t.Fatalf("personal placement: %+v", got.Assistant)
-	}
-	write("work")
-	c, err := readOwnConfig(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := c.Over(h); got.Assistant.MachineID != "work" || len(got.Assistant.WorkMachines) != 0 {
-		t.Fatalf("legacy work override: %+v", got.Assistant)
-	}
-	if got := b.setHello(h); got.Assistant.MachineID != "work" {
-		t.Fatalf("live edit placement: %+v", got.Assistant)
-	}
-	// Even when an older hub sends WorkMachines in hello, the manager ignores it and accepts placement.
-	fresh := NewBusHub(BusOptions{ConfigFile: file, Logf: t.Logf})
-	raw, _ := json.Marshal(h)
-	if err := fresh.onHello(raw); err != nil {
-		t.Fatalf("handshake rejected legacy work assistant.machine: %v", err)
-	}
-	if got, err := fresh.Hello(context.Background()); err != nil || got.Assistant.MachineID != "work" || len(got.Assistant.WorkMachines) != 0 {
-		t.Fatalf("fresh hello placement: %+v, %v", got.Assistant, err)
-	}
+func (b *BusHub) setHello(h Hello) Hello {
+	b.sourceMu.Lock()
+	defer b.sourceMu.Unlock()
+	h, _ = b.mergeHello(context.Background(), nil, h, false)
+	b.markHelloed()
+	return h
 }
 
 // kb.speaker_turns_import defaults to false, is read once when the manager starts, and does not change if

@@ -664,6 +664,65 @@ func (p EffortPolicy) Accept(v EffortPolicyVisitor) {
 	}
 }
 
+// UnhealthyPolicy controls how non-login channel health records affect resolution.
+// The zero UnhealthyPolicy is unset; NewLaunchFactsBuilder defaults to UnhealthyPolicyRefuse.
+type UnhealthyPolicy struct{ unhealthyPolicy uint8 }
+
+// UnhealthyPolicyRefuse skips unhealthy pairs for unpinned requests and refuses pinned unhealthy pairs.
+func UnhealthyPolicyRefuse() UnhealthyPolicy { return UnhealthyPolicy{unhealthyPolicy: 1} }
+
+// UnhealthyPolicyPrefer still prefers healthy alternatives for unpinned requests (emitting
+// pair_switched_unhealthy), and allows only explicitly deferrable non-login unhealthy pairs when
+// pinned or when no healthy alternative exists on the machine (emitting pair_used_unhealthy).
+// Native sign-in failures and non-deferrable failures still refuse.
+func UnhealthyPolicyPrefer() UnhealthyPolicy { return UnhealthyPolicy{unhealthyPolicy: 2} }
+
+// UnhealthyPolicyVisitor is told which unhealthy-pair policy p holds.
+type UnhealthyPolicyVisitor interface {
+	VisitUnhealthyPolicyRefuse()
+	VisitUnhealthyPolicyPrefer()
+}
+
+// Accept tells v which UnhealthyPolicy p holds; the zero UnhealthyPolicy is a defect.
+func (p UnhealthyPolicy) Accept(v UnhealthyPolicyVisitor) {
+	switch p.unhealthyPolicy {
+	case 1:
+		v.VisitUnhealthyPolicyRefuse()
+	case 2:
+		v.VisitUnhealthyPolicyPrefer()
+	default:
+		defect.Raise("launch.UnhealthyPolicy.Accept", "the zero UnhealthyPolicy")
+	}
+}
+
+// UnhealthyDeferral classifies whether an unhealthy pair may pass through under UnhealthyPolicyPrefer.
+// The zero UnhealthyDeferral is unset.
+type UnhealthyDeferral struct{ unhealthyDeferral uint8 }
+
+// UnhealthyDeferralHard refuses the pair even under UnhealthyPolicyPrefer.
+func UnhealthyDeferralHard() UnhealthyDeferral { return UnhealthyDeferral{unhealthyDeferral: 1} }
+
+// UnhealthyDeferralAllowed permits fallback to the pair under UnhealthyPolicyPrefer when pinned or sole.
+func UnhealthyDeferralAllowed() UnhealthyDeferral { return UnhealthyDeferral{unhealthyDeferral: 2} }
+
+// UnhealthyDeferralVisitor is told which deferral policy d holds.
+type UnhealthyDeferralVisitor interface {
+	VisitUnhealthyDeferralHard()
+	VisitUnhealthyDeferralAllowed()
+}
+
+// Accept tells v which UnhealthyDeferral d holds; the zero UnhealthyDeferral is a defect.
+func (d UnhealthyDeferral) Accept(v UnhealthyDeferralVisitor) {
+	switch d.unhealthyDeferral {
+	case 1:
+		v.VisitUnhealthyDeferralHard()
+	case 2:
+		v.VisitUnhealthyDeferralAllowed()
+	default:
+		defect.Raise("launch.UnhealthyDeferral.Accept", "the zero UnhealthyDeferral")
+	}
+}
+
 // ChannelKind is how a channel reaches its upstream. The zero ChannelKind is unset.
 type ChannelKind struct{ channelKind uint8 }
 

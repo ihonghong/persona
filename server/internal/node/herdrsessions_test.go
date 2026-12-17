@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func testHerdrNode(dir string) *Node {
@@ -53,8 +53,8 @@ func TestHerdrSessionsBlockedInHostDiscoveryAndLookup(t *testing.T) {
 
 	c := &herdr.Client{Bin: "/nonexistent/herdr", Socket: own.sock}
 	named := &herdrSessions{
-		own: c,
-		list: func(context.Context) ([]herdr.SessionInfo, error) {
+		Own: c,
+		List: func(context.Context) ([]herdr.SessionInfo, error) {
 			return []herdr.SessionInfo{
 				{Name: "default", Default: true, Running: true, Socket: own.sock},
 				{Name: "agent", Running: true, Socket: agentSrv.sock},
@@ -62,7 +62,7 @@ func TestHerdrSessionsBlockedInHostDiscoveryAndLookup(t *testing.T) {
 			}, nil
 		},
 	}
-	h := &herdrHost{c: c, named: named}
+	h := newTestHerdrHostNamed(c, named)
 
 	// Default: both named sessions appear.
 	snap, err := h.Snapshot(context.Background())
@@ -82,7 +82,7 @@ func TestHerdrSessionsBlockedInHostDiscoveryAndLookup(t *testing.T) {
 	}
 
 	// Blocking "agent" immediately drops it from snapshots and lookups.
-	named.setBlocked([]string{"agent"})
+	named.SetBlocked([]string{"agent"})
 	snap, err = h.Snapshot(context.Background())
 	if err != nil {
 		t.Fatalf("Snapshot after block: %v", err)
@@ -90,12 +90,12 @@ func TestHerdrSessionsBlockedInHostDiscoveryAndLookup(t *testing.T) {
 	if got := paneIDs(snap); !slices.Equal(got, []string{"@build:w1:p1", "w1:p1"}) {
 		t.Fatalf("after block panes = %v, want [@build:w1:p1 w1:p1]", got)
 	}
-	if ns := named.lookup(context.Background(), "agent"); ns != nil {
+	if ns := named.Lookup(context.Background(), "agent"); ns != nil {
 		t.Fatalf("blocked session lookup returned %+v, want nil", ns)
 	}
 
 	// Unblocking "agent" brings it back immediately on the next snapshot.
-	named.setBlocked(nil)
+	named.SetBlocked(nil)
 	snap, err = h.Snapshot(context.Background())
 	if err != nil {
 		t.Fatalf("Snapshot after unblock: %v", err)
@@ -163,7 +163,7 @@ func TestBlockedHerdrSessionSkipsHooksAndOutsideClaudes(t *testing.T) {
 	sid := "0e000000-0000-4000-8000-0000000000dd"
 	in, _ := json.Marshal(hookInput{
 		HookEventName: "PermissionRequest",
-		SessionID:     hookwire.SessionID(sid),
+		SessionID:     wireids.SessionID(sid),
 		Cwd:           "/work/repo",
 		ToolName:      "Bash",
 	})

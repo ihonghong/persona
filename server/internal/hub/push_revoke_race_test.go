@@ -151,7 +151,7 @@ func TestPushRegisterInFlightDuringRevocationDoesNotResurrectDevice(t *testing.T
 	go func() {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/devices", strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+rawTok)
+		req.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		reqDone <- w.Code
@@ -231,7 +231,7 @@ func TestPushPrefsUpdateInFlightDuringRevocationDoesNotResurrectDevice(t *testin
 	go func() {
 		req := httptest.NewRequest(http.MethodPut, "/api/v1/devices/browser-prefs/prefs", strings.NewReader(`{"input":true}`))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+rawTok)
+		req.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		reqDone <- w.Code
@@ -307,7 +307,7 @@ func TestPushConflictForRevokedCredentialReturnsUnauthorized(t *testing.T) {
 	mux := h.routes()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices", strings.NewReader(`{"device_id":"phone-c","name":"Phone","kind":"phone"}`))
 	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("Authorization", "Bearer "+rawTok)
+	req.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	select {
@@ -344,7 +344,7 @@ func TestPushConflictForRevokedCredentialReturnsUnauthorized(t *testing.T) {
 
 	req2 := httptest.NewRequest(http.MethodPut, "/api/v1/devices/phone-c/prefs", strings.NewReader(`{"input":true}`))
 	req2.RemoteAddr = "127.0.0.1:12345"
-	req2.Header.Set("Authorization", "Bearer "+rawTok2)
+	req2.Header = http.Header{"Authorization": {"Bearer " + rawTok2}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w2 := httptest.NewRecorder()
 	mux.ServeHTTP(w2, req2)
 	select {

@@ -56,7 +56,7 @@ type modelExecution struct {
 	EnforceReadonly bool   `json:"-"` // hub-resolved readonly capability; enforced in PreToolUse regardless of mode
 	// Runtime preserves an external request's raw value for admission only. Ordinary conversations always use the CLI.
 	Runtime string `json:"-"`
-	// StartupContext belongs to the current external send only and is cleared before recording a process model.
+	// StartupContext belongs to the current send's startup only and is cleared before recording a process model.
 	StartupContext context.Context               `json:"-"`
 	CacheKeepalive *assistantwire.CacheKeepalive `json:",omitempty"`
 	IsMain         bool                          `json:",omitempty"`

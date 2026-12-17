@@ -36,7 +36,7 @@ import { Button, cx, Dialog, IconButton, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { setReplyMotionEnabled, useReplyMotionSetting } from "../../ui/stream/motion";
 import { LarkAvatar } from "../inbox/InboxParts";
-import { useNavPages } from "../Sidebar";
+import { useNavPages } from "../SidebarParts";
 import { AccountLanguageRow } from "../settings/AccountLanguageRow";
 import { DevModeRows } from "../settings/DevModeSettings";
 import { ReplyMotionPreview, TranslationDisplayPreview } from "../settings/GeneralSettingPreviews";

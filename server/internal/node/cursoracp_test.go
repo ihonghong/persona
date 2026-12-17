@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -759,9 +760,7 @@ func readCursorACPTrace(t *testing.T, path string) []map[string]any {
 
 func useFakeCursorACP(t *testing.T, cursorHome, scenario, uuid, traceFile string) {
 	t.Helper()
-	orig := cursorACPCommand
-	t.Cleanup(func() { cursorACPCommand = orig })
-	cursorACPCommand = func(ctx context.Context, model string) (*exec.Cmd, error) {
+	restore := setCursorACPCommandForTest(func(ctx context.Context, model string) (*exec.Cmd, error) {
 		args := []string{"-test.run=^TestCursorACPHelperProcess$", "--"}
 		if model != "" {
 			args = append(args, "--model", model)
@@ -779,7 +778,8 @@ func useFakeCursorACP(t *testing.T, cursorHome, scenario, uuid, traceFile string
 			"TMUX_PANE=%77",
 		)
 		return cmd, nil
-	}
+	})
+	t.Cleanup(restore)
 }
 
 // setupCursorACPTestNode wires a Node + RuntimeHost + in-process cursorACPBridge
@@ -1223,9 +1223,7 @@ func TestCursorACPIdleReclaimRecoveryHistoryAndLockGuard(t *testing.T) {
 	useFakeCursorACP(t, cursorHome, "normal", uuid, traceFile)
 
 	// Shorten idle timeout to test automatic reclamation and on-demand session/load recovery.
-	origIdle := cursorACPIdleTimeout
-	cursorACPIdleTimeout = 150 * time.Millisecond
-	t.Cleanup(func() { cursorACPIdleTimeout = origIdle })
+	t.Cleanup(setCursorACPIdleTimeoutForTest(150 * time.Millisecond))
 
 	n, _, _, _ := setupCursorACPTestNode(t, home, nil)
 
@@ -2185,10 +2183,10 @@ func TestCursorACPRealLiveReadonlyPlanMode(t *testing.T) {
 	rh.cursorACP.mu.Lock()
 	bridge := rh.cursorACP.active
 	rh.cursorACP.mu.Unlock()
-	if s, err := bridge.getOrDiscoverSession(sid); err == nil {
-		s.mu.Lock()
-		acpMode := s.acpMode
-		s.mu.Unlock()
+	if s, err := bridge.GetOrDiscoverSessionForTest(sid); err == nil {
+		s.MuLockForTest()
+		acpMode := s.ACPModeForTest()
+		s.MuUnlockForTest()
 		if acpMode != "plan" {
 			t.Fatalf("live ACP modeId = %q, want plan", acpMode)
 		}
@@ -2222,4 +2220,47 @@ func TestCursorACPRealLiveReadonlyPlanMode(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != "target.txt" {
 		t.Fatalf("workspace modified during readonly plan run: entries=%v err=%v", entries, err)
 	}
+}
+
+// Test seam wrappers for the extracted Cursor package. The node-side aliases are
+// value copies of the cursor package globals, so tests override the live globals
+// through the cursor setters; these thin wrappers keep the node harness call sites
+// unchanged.
+
+func newCursorSessionForTest(id, uuid, status string, stopping bool, proc *cursorACPProc) *cursorACPSession {
+	return cursor.NewSessionForTest(id, uuid, status, stopping, proc)
+}
+
+func setCursorACPCommandForTest(fn func(context.Context, string) (*exec.Cmd, error)) func() {
+	return cursor.SetACPCommandForTest(fn)
+}
+
+func setCursorHookBuildForTest(fn func(context.Context, string) (string, error)) func() {
+	return cursor.SetHookBuildForTest(fn)
+}
+
+func setCursorACPIdleTimeoutForTest(d time.Duration) func() {
+	return cursor.SetACPIdleTimeoutForTest(d)
+}
+
+func setCursorApprovalWaitForTest(d time.Duration) func() {
+	return cursor.SetApprovalWaitForTest(d)
+}
+
+func setCursorWatchEveryForTest(d time.Duration) func() {
+	return cursor.SetWatchEveryForTest(d)
+}
+
+func newCursorProcForTest(closed bool, closeErr error, done chan struct{}) *cursorACPProc {
+	return cursor.NewProcForTest2(closed, closeErr, done)
+}
+
+func newCursorQueuedPromptForTest(text string) cursorACPQueuedPrompt {
+	return cursor.NewQueuedPromptForTest(text)
+}
+
+func cursorSessionSetLoaded(s *cursorACPSession, v bool) { s.SetLoadedForTest(v) }
+
+func newCursorBridgeForTest(home string, peer *rpc.Peer) *cursorACPBridge {
+	return cursor.NewBridgeForTest2(home, peer)
 }

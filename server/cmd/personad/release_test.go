@@ -263,7 +263,7 @@ func TestReleaseManifestAndVerifyRefuseAnotherBuild(t *testing.T) {
 }
 
 func TestReleaseWithPlan(t *testing.T) {
-	dir, commit := releaseFixture(t, "0.10.0")
+	dir, commit := releaseFixture(t, "0.21.0")
 	planDir := t.TempDir()
 	plan := filepath.Join(planDir, "release-plan.json")
 	previous, err := os.ReadFile("../../internal/upgrade/testdata/release-policy.json")
@@ -279,9 +279,9 @@ func TestReleaseWithPlan(t *testing.T) {
 	baseline := filepath.Join(planDir, "previous.json")
 	write(baseline, previous)
 	raw := fmt.Sprintf(`{
-		"schema":1, "version":"0.10.0", "channel":"release", "tag":"v0.10.0",
-		"commit":"%s","build":202611170910,"bridge":"self",
-		"previous_stable":{"tag":"v0.9.0","commit":"%s","policy":"previous.json","sha256":"%x"}
+		"schema":1, "version":"0.21.0", "channel":"release", "tag":"v0.21.0",
+		"commit":"%s","build":202611170910,"bridge":"required",
+		"previous_stable":{"tag":"v0.20.0","commit":"%s","policy":"previous.json","sha256":"%x"}
 	}`, commit, strings.Repeat("a", 40), sha256.Sum256(previous))
 	write(plan, []byte(raw))
 	out := filepath.Join(dir, "latest.json")
@@ -310,7 +310,7 @@ func TestReleaseWithPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	notes, _ := fields["notes"].(string)
-	if fields["version"] != "0.10.0" || fields["channel"] != "release" || !strings.HasPrefix(notes, "Using a version older than v0.10.0?") || !strings.HasSuffix(notes, "\n\nSaved trips.") {
+	if fields["version"] != "0.21.0" || fields["channel"] != "release" || !strings.HasPrefix(notes, "Using a version older than v0.20.0?") || !strings.HasSuffix(notes, "\n\nSaved trips.") {
 		t.Fatalf("unexpected planned release %s", body)
 	}
 	for key, bad := range map[string]any{"version": "0.9.0", "channel": "beta", "notes": "Saved trips.", "build": 202611170911, "commit": strings.Repeat("b", 40)} {
@@ -328,8 +328,8 @@ func TestReleaseWithPlan(t *testing.T) {
 	}
 	write(out, body)
 	for _, tc := range []struct{ old, replacement string }{
-		{"previous_stable", "absent"}, {"v0.9.0", "v0.9.0-beta.1"}, {"v0.9.0", "v0.10.0"}, {strings.Repeat("a", 40), "short"},
-		{"previous.json", "missing.json"}, {"self", "required"}, {"v0.10.0", "v0.11.0"},
+		{"previous_stable", "absent"}, {"v0.20.0", "v0.20.0-beta.1"}, {"v0.20.0", "v0.21.0"}, {strings.Repeat("a", 40), "short"},
+		{"previous.json", "missing.json"}, {"required", "self"}, {"v0.21.0", "v0.22.0"},
 	} {
 		write(plan, []byte(strings.Replace(raw, tc.old, tc.replacement, 1)))
 		if err := runRelease(verify); err == nil {
@@ -349,9 +349,9 @@ func TestReleaseWithPlan(t *testing.T) {
 }
 
 func TestReleaseBetaPlanSuppliesChannel(t *testing.T) {
-	dir, commit := releaseFixture(t, "0.10.0-beta.1")
+	dir, commit := releaseFixture(t, "0.21.0-beta.1")
 	plan := filepath.Join(dir, "release-plan.json")
-	if err := os.WriteFile(plan, []byte(`{"schema":1,"version":"0.10.0-beta.1","channel":"beta","bridge":"none"}`), 0600); err != nil {
+	if err := os.WriteFile(plan, []byte(`{"schema":1,"version":"0.21.0-beta.1","channel":"beta","bridge":"required"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "latest.json")
@@ -362,7 +362,7 @@ func TestReleaseBetaPlanSuppliesChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
-	if err != nil || !bytes.Contains(body, []byte(`"notes": "New search."`)) {
+	if err != nil || !bytes.Contains(body, []byte("New search.")) || !bytes.Contains(body, []byte("older than v0.20.0")) {
 		t.Fatalf("beta notes %s: %v", body, err)
 	}
 }

@@ -2,10 +2,9 @@
 // run (computers), one use's own model (uses), plus any sub-pages registered by enabled feature modules
 // (core/module-host.ts `modelsPages`). This file is the tab's URL grammar: which page an address asks for, and which
 // pages are available. No words here, so a link builder can use it off the first screen.
+import { enabledModelsPageAnchors, enabledModelsPages } from "../../core/module-settings";
 import {
   CORE_MODELS_PAGES,
-  enabledModelsPageAnchors,
-  enabledModelsPages,
   type CoreModelsPage,
   type ModuleModelsPage,
 } from "../../core/module-host";

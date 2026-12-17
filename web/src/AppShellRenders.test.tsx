@@ -38,7 +38,9 @@ import { setRoster, type ManagerList } from "./lib/managers";
 import type { Machine, Session } from "./lib/types";
 import { App } from "./App";
 import { preloadModulePage } from "./core/ModulePage";
-import { enabledNavItems, enabledSettingsTabs, hubServes, MODULES_FEATURE, moduleById, tasksSlotFillers } from "./core/module-host";
+import { tasksSlotFillers } from "./core/module-page-slots";
+import { enabledSettingsTabs } from "./core/module-settings";
+import { enabledNavItems, hubServes, MODULES_FEATURE, moduleById } from "./core/module-host";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

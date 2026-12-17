@@ -34,6 +34,23 @@ class TrafficReportTests(unittest.TestCase):
         self.assertEqual(data["unknown_platform_requests"], 0)
         self.assertEqual(list(report.rows(events, end, report.timestamp("2026-01-03T00:00:00Z"))), [])
 
+    def test_harmony_requests_stay_separate_from_unknown_platforms(self):
+        start, end = report.timestamp("2026-01-01T00:00:00Z"), report.timestamp("2026-01-02T00:00:00Z")
+        identity, other = "0123456789abcdef", "fedcba9876543210"
+        events = [
+            json.dumps({"MESSAGE": f"traffic minute=2026-01-01T01:00:00Z identity={device} platform={platform} "
+                        "source=app platform_basis=client-header source_basis=source-header route=unmatched "
+                        f"event=http action=started count={count} body_bytes=0 max_body_bytes=0 elapsed_ms=0"})
+            for device, platform, count in ((identity, "harmony", 7), (other, "android", 3), (other, "private", 2))
+        ]
+        totals, target = report.aggregate(report.rows(events, start, end), identity)
+        for scope, expected in ((totals, {"android": 3, "harmony": 7, "unknown": 2}), (target, {"harmony": 7})):
+            data = scope.report()
+            self.assertEqual({row["platform"]: row["count"] for row in data["hourly"]}, expected)
+            self.assertEqual(data["unknown_platform_requests"], expected.get("unknown", 0))
+            for value in (identity, other, "private"):
+                self.assertNotIn(value, json.dumps(data))
+
     def test_journal_skips_valid_json_that_is_not_a_record(self):
         start = report.timestamp("2026-01-01T00:00:00Z")
         end = report.timestamp("2026-01-02T00:00:00Z")

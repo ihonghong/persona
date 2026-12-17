@@ -21,6 +21,7 @@ import {
 } from "./wire";
 import { ownedSub } from "../../lib/manager-choice";
 import type { Session } from "../../lib/types";
+import type { OutboundCallContextPacket } from "../../lib/voice-request";
 import type { VoiceCue } from "./cues";
 
 export type VoiceLiveState = "listening" | "hearing" | "speaking";
@@ -249,6 +250,8 @@ export class VoiceConversation {
   private listeners = new Set<() => void>();
   private readonly deps: VoiceDeps;
   private readonly recent: VoiceLine[];
+  private readonly callID?: string;
+  private readonly contextPacket?: OutboundCallContextPacket;
   private uplink = new Uplink();
   private audio: VoiceAudio | null = null;
   private socket: VoiceSocket | null = null;
@@ -285,8 +288,10 @@ export class VoiceConversation {
   private epoch = 0;
   private timers = new Map<string, unknown>();
 
-  constructor(o: { mid: string; sid: string; extensionID: string; manager?: string; recent?: VoiceLine[]; deps: VoiceDeps }) {
+  constructor(o: { mid: string; sid: string; extensionID: string; manager?: string; recent?: VoiceLine[]; callID?: string; contextPacket?: OutboundCallContextPacket; deps: VoiceDeps }) {
     this.mid = o.mid;
+    this.callID = o.callID;
+    this.contextPacket = o.contextPacket;
     this.sid = o.sid;
     this.extensionID = o.extensionID;
     this.manager = o.manager;
@@ -548,6 +553,7 @@ export class VoiceConversation {
       history: historyOf(this.snap.captions), resume: this.snap.runs.filter((r) => runOpen(r.state)), echoCancellation: this.audio?.cancelsEcho,
       speechGate: true,
       ...(this.avatarOffered ? { avatar: AVATAR_OFFER } : {}),
+      ...(this.callID ? { mode: "call" as const, callID: this.callID, ...(this.contextPacket ? { contextPacket: this.contextPacket } : {}) } : {}),
     };
   }
 

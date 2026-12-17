@@ -110,6 +110,9 @@ func (a *Archive) UIDValidity(account MailAccountID, box string) uint32 {
 // summaries from two known generations, including across a reconnect.
 func (a *Archive) ReadFolder(ctx context.Context, account MailAccountID, box string) (mailwire.ArchivePage, error) {
 	var result mailwire.ArchivePage
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if account == "" {
 		return result, errors.New("mail: archive requires a single account")
 	}
@@ -127,6 +130,9 @@ func (a *Archive) ReadFolder(ctx context.Context, account MailAccountID, box str
 		return page, err
 	}
 	res, err := list(0)
+	if canceled := ctx.Err(); canceled != nil {
+		return result, canceled
+	}
 	if err != nil {
 		result.FirstErr = err
 		return result, nil
@@ -180,6 +186,9 @@ func (a *Archive) ReadFolder(ctx context.Context, account MailAccountID, box str
 
 	fill := func() {
 		for ; st.holeTop != 0 && pages < ArchivePageLimit; pages++ {
+			if ctx.Err() != nil {
+				return
+			}
 			page, err := list(st.holeTop)
 			if err != nil || page.UIDValidity != 0 && page.UIDValidity != st.validity {
 				result.GapErr = err
@@ -217,6 +226,9 @@ func (a *Archive) ReadFolder(ctx context.Context, account MailAccountID, box str
 		st.top = top
 	}
 	fill() // the hole the newest page left, with the pages still left
+	if err := ctx.Err(); err != nil {
+		return mailwire.ArchivePage{}, err
+	}
 	slices.SortFunc(result.Messages, func(a, b mailwire.ArchiveMessage) int { return cmp.Compare(a.Summary.UID, b.Summary.UID) })
 	result.More = st.holeTop != 0
 	if _, exists := a.cursors[key]; invalid || !exists || st != before {

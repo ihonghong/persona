@@ -50,7 +50,7 @@ func TestConversationPinsForwarding(t *testing.T) {
 			}
 			req := httptest.NewRequest(method, path, nil)
 			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			req.Header.Set(assistantwire.ConversationPinsHeader, "forged")
 			req.Header["x-persona-conversation-pins"] = []string{"forged", "1"}
 			recorder := httptest.NewRecorder()
@@ -88,8 +88,7 @@ func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/model-profiles/economy/apply", strings.NewReader(`{}`))
 			r.RemoteAddr = "127.0.0.1:12345"
-			r.Header.Set("Authorization", "Bearer "+token)
-			r.Header.Set("Cookie", "test-cookie=private")
+			r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Cookie": {"test-cookie=private"}}
 			r.Header.Set(assistantwire.RoleHeader, roleAnswer)
 			r.Header.Set(assistantwire.ExtensionHeader, "forged-extension")
 			r.Header.Set(assistantwire.AdminHeader, "1")
@@ -131,8 +130,7 @@ func TestBusForwardsTrustedDeviceActor(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/test-card/resolve",
 				strings.NewReader(`{"allow":false,"owner_answer":true,"owner_input":true}`))
 			r.RemoteAddr = "127.0.0.1:12345"
-			r.Header.Set("Authorization", "Bearer "+tt.token)
-			r.Header.Set("Owner-Answer", "true")
+			r.Header = http.Header{"Authorization": {"Bearer " + tt.token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Owner-Answer": {"true"}}
 			w := httptest.NewRecorder()
 			routes.ServeHTTP(w, r)
 			if w.Code != http.StatusOK {
@@ -166,7 +164,7 @@ func TestBusForwardsTheAssistantRoutes(t *testing.T) {
 	})
 	do := func(method, path, body string) (*http.Response, string) {
 		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		req.Header.Set(assistantwire.RoleHeader, "forged")
 		req.Header.Set(assistantwire.ExtensionHeader, "forged")
 		req.Header.Set(assistantwire.DeviceNameHeader, "forged")
@@ -249,20 +247,19 @@ func TestBusForwardWorkspaceTimeouts(t *testing.T) {
 	mux := http.NewServeMux()
 	(&Hub{}).assistantRoutesRelayed(mux)
 	perRepo := repositorywire.MirrorEnsureTimeout + taskworkspace.GitTimeout + taskworkspace.ColdFetchTimeout
-	for _, tc := range []struct {
-		path string
-		want time.Duration
-	}{
-		{"/api/v1/task-plans/p1/start", 5 * time.Minute},
-		{"/api/v1/assistant/repositories/repo_web/mirrors/node1/sync", repositorywire.MirrorEnsureTimeout + time.Minute},
-		{"/api/v1/todos/t1/backend-workspace/prepare", repositorywire.MaxTaskRepositories*perRepo + taskworkspace.RPCTimeout + time.Minute},
+	prepare := repositorywire.MaxTaskRepositories*perRepo + taskworkspace.RPCTimeout + time.Minute
+	for path, want := range map[string]time.Duration{
+		"/api/v1/task-plans/p1/start":                                5 * time.Minute,
+		"/api/v1/assistant/repositories/repo_web/mirrors/node1/sync": repositorywire.MirrorEnsureTimeout + time.Minute,
+		"/api/v1/todos/t1/backend-workspace/prepare":                 prepare,
+		"/api/v1/tasks/t1/backend-workspace/prepare":                 prepare,
 	} {
-		req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		req := httptest.NewRequest(http.MethodPost, path, nil)
 		_, pattern := mux.Handler(req)
 		if pattern == "" {
-			t.Fatalf("no route registered for %s", tc.path)
+			t.Fatalf("no route registered for %s", path)
 		}
-		checkEqual(t, relayHTTPTimeout(pattern), tc.want, "response")
+		checkEqual(t, relayHTTPTimeout(pattern), want, "response")
 	}
 }
 
@@ -294,7 +291,7 @@ func TestBusForwardRefusesAnImpossibleStatus(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // a regression must not hang the run
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+path+"?s="+strconv.Itoa(status), nil)
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := client.Do(req)
 		requireThat(t, err == nil, "status %d: %v", status, err)
 		defer resp.Body.Close()

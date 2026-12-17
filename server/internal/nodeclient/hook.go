@@ -113,6 +113,17 @@ func RunHook(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 	if len(out) == 0 {
 		return
 	}
+	// PreCompact consumes plain stdout. Unwrap only this event's JSON
+	// transport string, leaving every structured hook response unchanged.
+	if out[0] == '"' {
+		var event struct {
+			Name string `json:"hook_event_name"`
+		}
+		var evidence string
+		if json.Unmarshal(input, &event) == nil && event.Name == "PreCompact" && json.Unmarshal(out, &evidence) == nil {
+			out = []byte(evidence)
+		}
+	}
 	_, _ = stdout.Write(append(out, '\n'))
 }
 
@@ -265,7 +276,7 @@ func runHookRequest(ctx context.Context, input json.RawMessage, pane string, res
 // Result hooks have no waiter to resume after a restart. Bound the one
 // attempt while allowing the node's one-second event notification to finish.
 func dialHook(ctx context.Context, event string, req Request, dial Dialer) ([]byte, error) {
-	if event == "PreCompact" || event == "PostToolUse" || event == "PostToolUseFailure" {
+	if event == "SubagentStop" || event == "PreCompact" || event == "PostToolUse" || event == "PostToolUseFailure" {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		return dial(ctx, req)

@@ -154,7 +154,7 @@ func TestOnlyAPhoneOfferingTheScreenLinkGetsIt(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+path+"?"+q.Encode(),
-				&websocket.DialOptions{Subprotocols: tc.offer})
+				&websocket.DialOptions{Subprotocols: tc.offer, HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +199,7 @@ func TestRejoiningAGoneSessionIs410(t *testing.T) {
 			u := fmt.Sprintf("ws%s/api/v1/machines/m1/%s?token=%s&pair=K&attach=1", strings.TrimPrefix(srv.URL, "http"), path, url.QueryEscape(tok))
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_, res, err := websocket.Dial(ctx, u, &websocket.DialOptions{Subprotocols: []string{screenLinkSubprotocol}})
+			_, res, err := websocket.Dial(ctx, u, &websocket.DialOptions{Subprotocols: []string{screenLinkSubprotocol}, HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 			if err == nil || res == nil || res.StatusCode != http.StatusGone {
 				t.Fatalf("rejoining a gone session: %v %v", res, err)
 			}
@@ -227,12 +227,12 @@ func TestARefusedVideoDialClosesWithItsReasonWhenAsked(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 
-			_, res, err := websocket.Dial(ctx, u, nil)
+			_, res, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 			if err == nil || res == nil || res.StatusCode != tc.status {
 				t.Fatalf("without refusals=close: want %d, got %v %v", tc.status, res, err)
 			}
 
-			c, _, err := websocket.Dial(ctx, u+"&refusals=close", nil)
+			c, _, err := websocket.Dial(ctx, u+"&refusals=close", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 			if err != nil {
 				t.Fatalf("with refusals=close the socket opens: %v", err)
 			}

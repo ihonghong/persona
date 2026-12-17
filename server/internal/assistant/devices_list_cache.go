@@ -52,7 +52,10 @@ func withoutRequestDeviceMemo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, models.SettingsMemoKey{}, nil)
 }
 
-func (s *Service) invalidateDevicesList() { s.devicesList.Invalidate() }
+func (s *Service) invalidateDevicesList() {
+	s.devicesList.Invalidate()
+	s.todoListResponses.sessions.Invalidate("")
+}
 
 func (s *Service) fetchDevicesList(ctx context.Context) (devicesListReply, error) {
 	var reply devicesListReply

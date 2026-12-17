@@ -1,0 +1,318 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "upcoming",
+      "description": "The owner's meetings for the next 14 days: a repeating one booked as a series and a one-off that overlaps it.",
+      "expected": {
+        "definition": "MeetingsUpcoming",
+        "value": {
+          "providers": [
+            {
+              "provider": "feishu",
+              "calendar": "ready"
+            }
+          ],
+          "events": [
+            {
+              "provider": "feishu",
+              "event_id": "a1b2c3d4-0000-4000-8000-000000000001_1765785600",
+              "title": "Weekly sync",
+              "start": "2026-12-16T02:00:00Z",
+              "end": "2026-12-16T03:00:00Z",
+              "meeting_display": "123 456 789",
+              "is_organizer": true,
+              "repeating": true,
+              "booking_id": "0b7e3c52-9d1a-4f60-8e2b-6c5d4a3b2f10"
+            },
+            {
+              "provider": "feishu",
+              "event_id": "a1b2c3d4-0000-4000-8000-000000000002_0",
+              "title": "Design review",
+              "start": "2026-12-16T02:30:00Z",
+              "end": "2026-12-16T03:30:00Z",
+              "meeting_display": "987 654 321",
+              "organizer_name": "Alex Doe",
+              "overlaps": [
+                "0b7e3c52-9d1a-4f60-8e2b-6c5d4a3b2f10"
+              ]
+            }
+          ],
+          "until": "2026-12-29T08:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "upcoming_needs_grant",
+      "description": "The calendar is not allowed yet; an authorization the owner was asked for is open.",
+      "expected": {
+        "definition": "MeetingsUpcoming",
+        "value": {
+          "providers": [
+            {
+              "provider": "feishu",
+              "calendar": "needs_grant",
+              "grant_pending": true,
+              "grant_link": "https://accounts.example.com/device?code=ABCD"
+            }
+          ],
+          "events": [],
+          "until": "2026-12-29T08:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "book_series",
+      "description": "Book every occurrence of a repeating meeting.",
+      "expected": {
+        "definition": "MeetingBookingRequest",
+        "value": {
+          "provider": "feishu",
+          "event_id": "a1b2c3d4-0000-4000-8000-000000000001_1765785600",
+          "repeat": "series"
+        }
+      }
+    },
+    {
+      "name": "book_typed",
+      "description": "Book a pasted link for a time.",
+      "expected": {
+        "definition": "MeetingBookingRequest",
+        "value": {
+          "input": "https://vc.feishu.cn/j/123456789",
+          "start": "2026-12-18T09:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "booking_series",
+      "description": "A series booking with its next meeting.",
+      "expected": {
+        "definition": "MeetingBooking",
+        "value": {
+          "id": "0b7e3c52-9d1a-4f60-8e2b-6c5d4a3b2f10",
+          "provider": "feishu",
+          "repeat": "series",
+          "source": "owner",
+          "title": "Weekly sync",
+          "meeting_display": "123 456 789",
+          "created_at": "2026-12-15T08:00:00Z",
+          "next": {
+            "event_id": "a1b2c3d4-0000-4000-8000-000000000001_1765785600",
+            "start": "2026-12-16T02:00:00Z",
+            "end": "2026-12-16T03:00:00Z"
+          },
+          "overlaps": [
+            "5f0c6d3e-7a91-5b2e-8c44-1f2e3d4c5b6a"
+          ]
+        }
+      }
+    },
+    {
+      "name": "booking_handed_over",
+      "description": "A booking whose meeting starts soon: handed to the join.",
+      "expected": {
+        "definition": "MeetingBooking",
+        "value": {
+          "id": "5f0c6d3e-7a91-5b2e-8c44-1f2e3d4c5b6a",
+          "provider": "feishu",
+          "repeat": "once",
+          "source": "chat",
+          "meeting_display": "987 654 321",
+          "created_at": "2026-12-15T08:05:00Z",
+          "next": {
+            "start": "2026-12-16T02:30:00Z",
+            "join_id": "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
+          }
+        }
+      }
+    },
+    {
+      "name": "bookings",
+      "description": "Every booking.",
+      "expected": {
+        "definition": "MeetingBookings",
+        "value": {
+          "bookings": []
+        }
+      }
+    },
+    {
+      "name": "skip_next",
+      "description": "Skip the next occurrence.",
+      "expected": {
+        "definition": "MeetingBookingSkip",
+        "value": {}
+      }
+    },
+    {
+      "name": "booking_by_rule",
+      "description": "A meeting the owner's organizer rule booked: one meeting, skipped whole with skip.",
+      "expected": {
+        "definition": "MeetingBooking",
+        "value": {
+          "id": "b-rule-1",
+          "provider": "feishu",
+          "repeat": "once",
+          "source": "rule",
+          "rule": "organizer",
+          "title": "Planning",
+          "meeting_display": "123 456 789",
+          "created_at": "2026-12-15T08:01:00Z",
+          "next": {
+            "event_id": "ev-plan_0",
+            "start": "2026-12-16T09:00:00Z",
+            "end": "2026-12-16T10:00:00Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "rules",
+      "description": "The auto-join rules of each provider that can join now: organizer on, the title rule with its words off, private and unanswered meetings skipped.",
+      "expected": {
+        "definition": "MeetingRuleSets",
+        "value": {
+          "sets": [
+            {
+              "provider": "feishu",
+              "rules": [
+                {
+                  "kind": "organizer",
+                  "on": true
+                },
+                {
+                  "kind": "title",
+                  "keywords": [
+                    "review",
+                    "weekly sync"
+                  ]
+                },
+                {
+                  "kind": "accepted"
+                }
+              ],
+              "exclude_keywords": [
+                "1:1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "rules_set",
+      "description": "PUT /api/v1/meetings/rules: the whole set at one provider, private events let in.",
+      "expected": {
+        "definition": "MeetingRuleSet",
+        "value": {
+          "provider": "feishu",
+          "rules": [
+            {
+              "kind": "organizer",
+              "on": true
+            },
+            {
+              "kind": "title",
+              "on": true,
+              "keywords": [
+                "review"
+              ]
+            },
+            {
+              "kind": "accepted"
+            }
+          ],
+          "exclude_keywords": [
+            "1:1"
+          ],
+          "include_private": true
+        }
+      }
+    },
+    {
+      "name": "join_pasted",
+      "description": "Join a pasted link now.",
+      "expected": {
+        "definition": "MeetingJoinRequest",
+        "value": {
+          "input": "https://vc.feishu.cn/j/123456789"
+        }
+      }
+    },
+    {
+      "name": "join_waiting",
+      "description": "The meeting has not started.",
+      "expected": {
+        "definition": "MeetingJoin",
+        "value": {
+          "provider": "feishu",
+          "join_id": "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5",
+          "state": "waiting",
+          "reason": "not_started",
+          "message": "The meeting hasn't started. Persona will join when it does.",
+          "give_up_at": "2026-12-16T03:30:00Z"
+        }
+      }
+    },
+    {
+      "name": "join_joined",
+      "description": "In the meeting: its recording.",
+      "expected": {
+        "definition": "MeetingJoin",
+        "value": {
+          "provider": "feishu",
+          "join_id": "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5",
+          "state": "joined",
+          "recording_id": "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
+        }
+      }
+    },
+    {
+      "name": "join_failed_passcode",
+      "description": "The meeting needs a passcode.",
+      "expected": {
+        "definition": "MeetingJoin",
+        "value": {
+          "provider": "feishu",
+          "state": "failed",
+          "reason": "password_required",
+          "message": "This meeting needs a password.",
+          "retryable": true,
+          "action": "passcode"
+        }
+      }
+    },
+    {
+      "name": "grant",
+      "description": "Allow the calendar.",
+      "expected": {
+        "definition": "MeetingCalendarGrantRequest",
+        "value": {
+          "provider": "feishu"
+        }
+      }
+    },
+    {
+      "name": "grant_link",
+      "description": "The authorization's page.",
+      "expected": {
+        "definition": "MeetingCalendarGrant",
+        "value": {
+          "link": "https://accounts.example.com/device?code=ABCD"
+        }
+      }
+    },
+    {
+      "name": "refused_off",
+      "description": "No provider can join meetings here.",
+      "expected": {
+        "definition": "MeetingsError",
+        "value": {
+          "error": "Persona can't join online meetings on this server now.",
+          "code": "meetings_off"
+        }
+      }
+    }
+  ]
+}

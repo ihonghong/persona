@@ -504,3 +504,42 @@ func TestDispatchStartEnforcesCallerCapabilityCeiling(t *testing.T) {
 		t.Fatalf("workspace caller omitted capability escalated: %q starts=%v", resultText(r), f.starts)
 	}
 }
+
+func TestDispatchStartMachineAutoFilters(t *testing.T) {
+	for _, kind := range []string{"ok", "hub", "dedicated", "launcher"} {
+		t.Run(kind, func(t *testing.T) {
+			s, f, _ := newDispatchService(t, true)
+			d := &resourceDevs{fleetDevs: newFleetDevs(), machines: map[string]*proto.Machine{},
+				samples: map[string]*proto.MetricSample{}, versions: map[string]*bool{}}
+			d.add("box", "Box")
+			d.add("mac", "Mac")
+			d.machines["box"] = admissionMachine(8)
+			d.samples["box"] = admissionSample(0.5, 16*gib, 6*gib, 1)
+			d.machines["mac"] = admissionMachine(8)
+			d.samples["mac"] = admissionSample(0.5, 16*gib, 6*gib, 1)
+			s.devs = d
+			cfg := AdmissionSettings{Enabled: ptrBool(true)}
+			if kind == "dedicated" {
+				cfg.Machines = map[string]MachineAdmission{"box": {DedicatedCapabilities: []string{"gpu"}}}
+			}
+			useAdmissionSettings(s, cfg)
+			if kind == "hub" {
+				f.hello.Assistant.MachineID = "box"
+			}
+			args := `{"machine":"auto","cwd":"/code/app","prompt":"choose a computer"}`
+			if kind == "launcher" {
+				args = `{"machine":"auto","cwd":"/code/app","prompt":"choose a computer","launcher":"missing-launcher"}`
+			}
+			r := dispatchCall(s, "mac", "caller-0001", "dispatch_start", args)
+			if kind == "ok" {
+				if r.IsError || len(f.starts) != 1 {
+					t.Fatalf("auto dispatch failed: %q starts=%v", resultText(r), f.starts)
+				}
+				return
+			}
+			if !r.IsError || len(f.starts) != 0 {
+				t.Fatalf("%s auto target was accepted: %q starts=%v", kind, resultText(r), f.starts)
+			}
+		})
+	}
+}

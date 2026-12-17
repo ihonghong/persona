@@ -234,6 +234,9 @@ func checkModelTiers(tiers map[string]ModelTier, tierCount int, stored []StoredL
 		if _, ok := assistantwire.CanonicalCandidatePolicy(t.CandidatePolicy); !ok {
 			return i18n.Err("assistant-model_profiles.err_tier_candidate_policy", i18n.Args{"tier": name, "policy": t.CandidatePolicy})
 		}
+		if _, ok := assistantwire.CanonicalQuotaClass(t.QuotaClass); !ok {
+			return i18n.Err("assistant-model_profiles.err_tier_quota_class", i18n.Args{"tier": name, "class": t.QuotaClass})
+		}
 		if _, ok := assistantwire.CanonicalDelegationMode(t.DelegationMode); !ok {
 			return i18n.Err("assistant-model_profiles.err_role_delegation_mode", i18n.Args{"tier": name, "mode": t.DelegationMode})
 		}

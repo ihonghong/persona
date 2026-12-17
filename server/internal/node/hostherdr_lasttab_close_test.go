@@ -15,7 +15,7 @@ import (
 // tab_close_failed error and this test is red.
 func TestHerdrCloseLastTabReapsWorkspace(t *testing.T) {
 	f := newFakeHerdr(t)
-	h := &herdrHost{c: &herdr.Client{Socket: f.sock}}
+	h := newTestHerdrHost(&herdr.Client{Socket: f.sock}, nil)
 
 	// Exactly one pane in w1:t1 -> Close takes the TabClose branch.
 	f.reply("pane.list", map[string]any{"panes": []any{
@@ -43,7 +43,7 @@ func TestHerdrCloseLastTabReapsWorkspace(t *testing.T) {
 // A split tab's pane.close that hits the same last-tab refusal also reaps the workspace.
 func TestHerdrClosePaneLastTabErrorReapsWorkspace(t *testing.T) {
 	f := newFakeHerdr(t)
-	h := &herdrHost{c: &herdr.Client{Socket: f.sock}}
+	h := newTestHerdrHost(&herdr.Client{Socket: f.sock}, nil)
 
 	// TabPanes errors -> historical behaviour is PaneClose; make that refuse as the last tab.
 	f.reply("pane.list", herdrFail{Code: "internal", Message: "count unavailable"})
@@ -61,7 +61,7 @@ func TestHerdrClosePaneLastTabErrorReapsWorkspace(t *testing.T) {
 // A different tab_close_failed cause must not be silently converted into closing the whole workspace.
 func TestHerdrCloseOtherTabCloseFailureDoesNotReapWorkspace(t *testing.T) {
 	f := newFakeHerdr(t)
-	h := &herdrHost{c: &herdr.Client{Socket: f.sock}}
+	h := newTestHerdrHost(&herdr.Client{Socket: f.sock}, nil)
 	f.reply("pane.list", map[string]any{"panes": []any{
 		map[string]any{"pane_id": "w3:p1", "tab_id": "w3:t1"},
 	}})

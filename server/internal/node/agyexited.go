@@ -114,7 +114,7 @@ func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool, 
 			// an unreadable export each leave the companion's status in place.
 			meta, ok := n.agyTranscriptMetaIn(root, conversation, now, agyFullTranscriptPath)
 			if !ok || !meta.completeRead || s.Status == proto.StatusWorking &&
-				(meta.turn.finalSeq == 0 || !reportedTasks && len(meta.background.running) == 0) {
+				(meta.Turn().FinalSeq() == 0 || !reportedTasks && len(meta.background.running) == 0) {
 				continue
 			}
 		} else if state != agyLockFree &&

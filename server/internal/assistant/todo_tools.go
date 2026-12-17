@@ -677,8 +677,9 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 		{"direction_id", a.DirectionID, func(v string) error {
 			dir := strings.TrimSpace(v)
 			e.DirectionID = &dir
-			if seat, _ := s.activeSupervisor(ctx, dir); a.TransferSupervision && (seat.IsSpace() || s.isMain(ctx, dir)) {
-				return nil
+			seat, _ := s.activeSupervisor(ctx, dir)
+			if a.TransferSupervision && (seat.IsSpace() || s.isMain(ctx, dir) || s.restoreOriginAllowed(ctx, self, t, dir)) {
+				return nil // #33509 live origin-side return
 			}
 			return s.checkTodoDirectionLabel(ctx, dir)
 		}},
@@ -791,11 +792,16 @@ func (s *Service) checkTodoDirectionLabel(ctx context.Context, dir string) error
 
 func (s *Service) planTodoSupervisionMove(ctx context.Context, self string, t Todo, label *string) (tododir.MovePlan, error) {
 	cfg := s.settings(ctx)
+	check := func(target string) error {
+		if err := s.transferTarget(ctx, cfg, target); err == nil || s.restoreOriginAllowed(ctx, self, t, target) {
+			return nil
+		}
+		return s.transferTarget(ctx, cfg, target)
+	}
 	return tododir.PlanSupervisionMove(self, cfg.Main, todoDirRef(t).WithinScope(s.governsSpaceTask(ctx, self, t)), label,
 		func(id string) bool { return s.isMain(ctx, id) },
 		func(id string) bool { return s.supervisionRoleOf(ctx, id).IsLeader() },
-		func(id string) string { return s.conversationPhrase(ctx, id) },
-		func(target string) error { return s.transferTarget(ctx, cfg, target) })
+		func(id string) string { return s.conversationPhrase(ctx, id) }, check)
 }
 
 func (s *Service) moveTodoSupervision(ctx context.Context, t Todo, move tododir.MovePlan) (out Todo, notMoved string) {

@@ -37,6 +37,7 @@ func TestLeaderConversationTaskIsSupervisedByItsLead(t *testing.T) {
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "补了测试", 0)
 	waitFor(t, "second review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	reportCleanFindings(t, s, todo)
 	out, err = runJSON(t, s, "lead1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "PR merged", "checks": completeReviewChecks(todoNow(s, todo.ID))})
 	failSupervisionIf(t, err != nil || !strings.Contains(out, "accepted and closed"), "lead acceptance: %s %v", out, err)
 	done := todoNow(s, todo.ID)

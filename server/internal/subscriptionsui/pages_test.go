@@ -50,7 +50,7 @@ func (f *fake) PreviewThings(sub subscriptions.Subscription, items []subscriptio
 }
 
 func (f *fake) ModelOf(_ context.Context, purpose string) subscriptions.ModelInfo {
-	if purpose == "inbox.triage" {
+	if purpose == sortingItems {
 		return subscriptions.ModelInfo{OK: true, Provider: "Example Cloud", Model: "small"}
 	}
 	return f.model

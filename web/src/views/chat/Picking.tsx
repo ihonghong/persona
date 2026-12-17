@@ -19,6 +19,7 @@ import { copyRichClipboard } from "../../ui/richClipboard";
 import { CheckMark } from "../../ui/CheckMark";
 import { Icon, type IconName } from "../../ui/icons";
 import { NARROW, useMedia } from "../../ui/media-query";
+import { pickActionVisible, useMessageFooter, type PickActionKey } from "./message-action-model";
 import { pickParts } from "./picking-parts";
 import { openShareImage } from "./share-image";
 
@@ -104,6 +105,7 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
   const offered = useSyncExternalStore(pick.subscribe, pick.offered, pick.offered);
   const include = useSyncExternalStore(pick.subscribe, pick.include, pick.include);
   const narrow = useMedia(NARROW);
+  const placements = useMessageFooter();
   const [copying, setCopying] = useState(false);
   const told = useRef(refusals);
   // Include questions: each picked reply's questions, read from the chat's transcript as it is at each pick
@@ -151,11 +153,12 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
       onPickInChat: () => {},
     }).catch((e: unknown) => toast(errorText(e), "error"));
   };
-  const actions: { key: string; label: string; icon: IconName; run: () => void; busy?: boolean; primary?: boolean }[] = [
+  const actions: { key: PickActionKey; label: string; icon: IconName; run: () => void; busy?: boolean; primary?: boolean }[] = [
     { key: "forward", label: t("chat-forward.forward"), icon: "forward", run: () => forward(chat(), pick, onEnd) },
     { key: "copy", label: t("chat-messageactions.copy"), icon: "copy", run: () => void copy(), busy: copying },
     { key: "export", label: t("chat-forwardto.export_image"), icon: "image", run: exportImage, primary: true },
   ];
+  const visibleActions = actions.filter(({ key }) => pickActionVisible(placements, key));
   const questions = offered && (
     <button
       type="button"
@@ -182,7 +185,7 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
           {questions}
         </div>
         <div className="flex rounded-[14px] bg-surface shadow-card">
-          {actions.map((a) => (
+          {visibleActions.map((a) => (
             <button key={a.key} type="button" disabled={!count || a.busy} onClick={a.run} data-testid={`pick-${a.key}`}
               className="flex min-w-0 flex-1 flex-col items-center gap-0.5 py-2 text-submeta text-accent disabled:text-ink-3">
               <Icon name={a.icon} size={18} />
@@ -202,7 +205,7 @@ export function PickBar({ pick, chat, onEnd }: PickBarProps) {
         {t("chat-forwardto.selected", { count })}
       </span>
       {questions}
-      {actions.map((a) => (
+      {visibleActions.map((a) => (
         <Button key={a.key} tone={a.primary ? "primary" : "secondary"} icon={a.icon} disabled={!count} busy={a.busy} onClick={a.run} testId={`pick-${a.key}`}>
           {a.label}
         </Button>

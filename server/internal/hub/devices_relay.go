@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/link"
 )
 
@@ -615,27 +617,20 @@ func (h *Hub) stopLinks() []*relayLink {
 }
 
 // linkEndpoints is where the hub can be found, and what it is called and how many hubs its mesh has (the Mac menu
-// bar shows both, docs/operations/link.md); the manager tells Persona Link.
+// bar shows both, docs/operations/link.md); the manager tells Persona Link. Via always says the entry hubs to the
+// hub's tunnel address now, as a computer's pairing code names them: empty when there are none.
 func (h *Hub) linkEndpoints() link.Message {
-	msg := link.Message{Type: "endpoints", HubName: h.hubName(), MeshHubs: h.meshHubCount()}
+	msg := link.Message{Type: "endpoints", HubName: h.hubName(), MeshHubs: h.meshHubCount(), Via: new([]link.Entry{})}
 	for _, e := range h.linkEndpointList() {
 		if e.Scheme == "https" {
 			msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: e.URL, Kind: e.Kind})
 		}
 	}
-	if h.hasMeshMembers() {
-		if tunnelURL := h.linkTunnelURL(); tunnelURL != "" {
-			has := false
-			for _, e := range msg.Endpoints {
-				if e.URL == tunnelURL {
-					has = true
-					break
-				}
-			}
-			if !has {
-				msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: tunnelURL, Kind: "name"})
-			}
+	if tunnelURL := h.linkTunnelURL(); tunnelURL != "" && h.hasMeshMembers() {
+		if !slices.ContainsFunc(msg.Endpoints, func(e link.Endpoint) bool { return e.URL == tunnelURL }) {
+			msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: tunnelURL, Kind: "name"})
 		}
+		*msg.Via = httpauth.LinkEntries(h.pairViaCandidates())
 	}
 	return msg
 }

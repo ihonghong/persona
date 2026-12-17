@@ -3,10 +3,13 @@
 // is enabled and the slot is active; while off, zero chunks and zero locale catalogs are requested
 // and Core `/tasks` stays completely untouched. A module that fails to load or throws falls back to
 // Core rather than breaking the page.
-import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import { moduleSlots } from "../lib/ui-placements-module-slots";
+import { SlotBoundary } from "./SlotBoundary";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useModuleSlot } from "./module-contributions";
+import { tasksSlotFillers } from "./module-page-slots";
 import {
   loadModule,
-  tasksSlotFillers,
   useModuleStates,
   type TaskDetailSlotProps,
   type TasksPageSlotProps,
@@ -14,27 +17,9 @@ import {
   type TasksSlotComponents,
 } from "./module-host";
 
-class TasksSlotBoundary extends Component<
-  { id: string; fallback: ReactNode; children: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch(error: unknown) {
-    console.error(`module "${this.props.id}" failed in a Tasks slot`, error);
-  }
-  render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
-
 /** Whether any currently enabled module declares a filler for `slot` (triggers zero loads). */
 export function useHasTasksSlot(slot: TasksSlot): boolean {
-  const states = useModuleStates();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => tasksSlotFillers(slot).length > 0, [slot, states]);
+  return useModuleSlot(slot, moduleSlots[slot], tasksSlotFillers).length > 0;
 }
 
 /** Enabled module components for a Tasks slot; loads missing modules lazily only while `active` is true. */
@@ -48,8 +33,7 @@ export function useTasksSlot<S extends TasksSlot>(
 } {
   const states = useModuleStates();
   const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(() => new Set());
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const all = useMemo(() => (active ? tasksSlotFillers(slot) : []), [slot, active, states]);
+  const all = useModuleSlot(slot, moduleSlots[slot], tasksSlotFillers<S>, active);
   const missing = all
     .filter((f) => !f.Component && !failedIds.has(f.id))
     .map((f) => f.id)
@@ -83,7 +67,7 @@ export function useTasksSlot<S extends TasksSlot>(
   const fillers = useMemo(
     () =>
       all.filter(
-        (f): f is { id: string; Component: NonNullable<TasksSlotComponents[S]> } => Boolean(f.Component),
+        (f): f is typeof f & { Component: NonNullable<TasksSlotComponents[S]> } => Boolean(f.Component),
       ),
     [all],
   );
@@ -108,9 +92,9 @@ export function TasksPageSlot({
   if (first) {
     const Part = first.Component;
     return (
-      <TasksSlotBoundary id={first.id} fallback={fallback}>
+      <SlotBoundary id={first.id} fallback={fallback}>
         <Part {...props} />
-      </TasksSlotBoundary>
+      </SlotBoundary>
     );
   }
   if (pending && loadingFallback !== undefined) return <>{loadingFallback}</>;
@@ -124,9 +108,9 @@ export function TaskDetailSlot(props: TaskDetailSlotProps) {
   return (
     <>
       {fillers.map(({ id, Component: Part }) => (
-        <TasksSlotBoundary key={id} id={id} fallback={null}>
+        <SlotBoundary key={id} id={id} fallback={null}>
           <Part {...props} />
-        </TasksSlotBoundary>
+        </SlotBoundary>
       ))}
     </>
   );

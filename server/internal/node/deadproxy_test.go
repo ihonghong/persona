@@ -27,14 +27,8 @@ func proxyPorts(t *testing.T) (alive, dead string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	gone, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dead = gone.Addr().String()
-	_ = gone.Close()
 	forgetProxyChecks(t)
-	return "http://" + ln.Addr().String(), "http://" + dead
+	return "http://" + ln.Addr().String(), "http://127.0.0.1:1"
 }
 
 func forgetProxyChecks(t *testing.T) {

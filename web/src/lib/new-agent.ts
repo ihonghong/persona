@@ -7,7 +7,7 @@ import type { LocalAttachment } from "./attachments";
 import { uuid } from "./format";
 import { currentPlatform, modName, type Platform } from "./shortcuts";
 import { navigate } from "./router";
-import { getState, putLaunch } from "./store";
+import { getState, putLaunch, dropLaunch } from "./store";
 import type { DraftImage } from "./drafts";
 import type { OrchestratorConfig } from "./launcher-models";
 import type { ContextRef } from "./links";
@@ -155,6 +155,13 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
   } finally {
     delivering.delete(id);
   }
+}
+
+/** Discard a definitively failed launch: the person chose to let this attempt go, so nothing is sent, retried or acknowledged. */
+export function discardLaunch(id: string) {
+  const launch = getState().launches[id];
+  if (!launch || launch.phase !== "failed") return;
+  dropLaunch(id);
 }
 
 // ── opening "New agent" from another page ──────────────

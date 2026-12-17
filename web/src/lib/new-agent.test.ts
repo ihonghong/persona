@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 vi.mock("./store", () => {
   const state = { launches: {} as Record<string, import("./new-agent").AgentLaunch> };
-  return { getState: () => state, putLaunch: (launch: import("./new-agent").AgentLaunch) => { state.launches[launch.id] = launch; }, upsertSession: vi.fn(), isOpen: () => true, onHubEvent: () => () => {} };
+  return { getState: () => state, putLaunch: (launch: import("./new-agent").AgentLaunch) => { state.launches[launch.id] = launch; }, dropLaunch: (id: string) => { delete state.launches[id]; }, upsertSession: vi.fn(), isOpen: () => true, onHubEvent: () => () => {} };
 });
 vi.mock("./router", () => ({ href: (r: { mid: string; sid: string }) => `/s/${r.mid}/${r.sid}`, navigate: vi.fn() }));
 // no decoder here: a small picture within the limits goes as it is, as lib/image-scale.ts sends one (#12973)
@@ -11,7 +11,7 @@ vi.mock("./image-scale", async () => {
   return { fitPicture: (b: Blob) => imagePayload(b) };
 });
 
-import { acknowledgeLaunch, deliverLaunch, launchAgent, onOpenNewAgent, openNewAgent, presetPrompt, startKeys } from "./new-agent";
+import { acknowledgeLaunch, deliverLaunch, discardLaunch, launchAgent, onOpenNewAgent, openNewAgent, presetPrompt, startKeys, type AgentLaunch } from "./new-agent";
 import { getState, upsertSession } from "./store";
 import { navigate } from "./router";
 import { pickAttachment } from "./attachments";
@@ -542,5 +542,23 @@ describe("execution pool delivery", () => {
     expect(startBody.machine_id).toBeUndefined();
     expect(startBody.cwd).toBeUndefined();
     if (target.cwd) expect(startBody.machine_dirs).toEqual({ "machine-a": target.cwd });
+  });
+});
+
+describe("丢弃失败的启动", () => {
+  it("removes a definitively failed launch only, without sending or retrying it", () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const failed: AgentLaunch = { ...input, id: "local-failed", phase: "failed", error: "busy", uploaded: {}, startOpId: "o1", startPromptOpId: "o2", messageId: "m1" };
+    const creating: AgentLaunch = { ...failed, id: "local-creating", phase: "creating", error: undefined };
+    getState().launches[failed.id] = failed;
+    getState().launches[creating.id] = creating;
+    discardLaunch(failed.id);
+    expect(getState().launches[failed.id]).toBeUndefined();
+    discardLaunch(creating.id);
+    expect(getState().launches[creating.id]).toBe(creating);
+    discardLaunch("local-missing");
+    expect(Object.keys(getState().launches)).toEqual([creating.id]);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

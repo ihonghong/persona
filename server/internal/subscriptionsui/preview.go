@@ -258,7 +258,7 @@ func (p *pages) triagePress(dry *subscriptions.DryRun) (wire.Component, bool) {
 	}
 	r := row("x.triage", p.t("preview.model"))
 	r.Icon, r.IconColor = p.icon("robot"), "purple"
-	m := p.modelOf("inbox.triage")
+	m := p.modelOf(sortingItems)
 	if !m.OK {
 		r.Subtitle = p.t("preview.model_unconfigured")
 		return r, true

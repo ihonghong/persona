@@ -78,8 +78,7 @@ func TestLookRoutesRejectReadFailure(t *testing.T) {
 				request := func() (int, map[string]any) {
 					r := httptest.NewRequest(method, path, strings.NewReader(body))
 					r.RemoteAddr = "127.0.0.1:12345"
-					r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-					r.Header.Set("Accept-Language", string(lang))
+					r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {string(lang)}}
 					w := httptest.NewRecorder()
 					mux.ServeHTTP(w, r)
 					var out map[string]any

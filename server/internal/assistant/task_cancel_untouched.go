@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -56,36 +57,10 @@ func (s *Service) untouchedDispatch(ctx context.Context, t Todo) SessionRef {
 		transcript.Items == nil || transcript.HasMore {
 		return SessionRef{}
 	}
-	dispatchSeen := false
-	readCalls := map[string]bool{}
-	for _, item := range transcript.Items {
-		switch {
-		case item.SupervisionUser || item.Kind == proto.KindVisualization ||
-			item.Role == "assistant" && (item.Kind == proto.KindImage || item.Kind == proto.KindText &&
-				(!item.Narration || len(taskFilePaths(item.Text)) != 0)):
-			return SessionRef{}
-		case item.Kind == proto.KindToolUse:
-			// These native tools only read. Unknown calls can already have changed files
-			// or reported a result, even when no final answer has been written.
-			switch item.ToolName {
-			case "Read", "Glob", "Grep":
-				readCalls[item.ToolUseID] = true
-			default:
-				return SessionRef{}
-			}
-		case item.Kind == proto.KindToolResult:
-			if item.ToolUseID == "" || !readCalls[item.ToolUseID] {
-				return SessionRef{}
-			}
-		case item.Role == "user" && (item.Kind == proto.KindText || item.Kind == proto.KindImage):
-			text := strings.TrimSpace(item.Text)
-			if dispatchSeen || item.Kind != proto.KindText || item.From != "" || item.Queued ||
-				item.ClientMsgID != "" && item.ClientMsgID != inputID ||
-				text != prompt && !strings.HasPrefix(text, prompt+"\n\n") {
-				return SessionRef{}
-			}
-			dispatchSeen = true
-		}
+	if !gates.UntouchedDispatchItems(transcript.Items, prompt, inputID, func(text string) bool {
+		return len(taskFilePaths(text)) != 0
+	}) {
+		return SessionRef{}
 	}
 	return ref
 }

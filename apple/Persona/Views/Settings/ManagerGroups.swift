@@ -123,6 +123,26 @@ extension ManagerRoster {
     /// The manager a request about something stamped `manager` names: none while that is the default, and the one it came
     /// from after another became the default.
     func naming(_ manager: String?) -> String? { manager == defaultID ? nil : manager }
+
+    /// Each Manager's task/module route capabilities from its roster entry (#34278): `tasks_write_routes_v1` gates
+    /// writes and `module_features` gates the optional modules. An older roster entry without `module_features` keeps
+    /// the hello aggregate for the default Manager only; another Manager without them stays on the legacy route.
+    nonisolated func taskRouteFeatures(hello: TaskRouteFeatures) -> (managers: [String: TaskRouteFeatures], defaultManager: String) {
+        var out: [String: TaskRouteFeatures] = [:]
+        for manager in managers {
+            var features = TaskRouteFeatures()
+            features.writeRoutes = manager.tasksWriteRoutes == true
+            if let modules = manager.moduleFeatures {
+                features.personalTodos = modules.contains(TaskRouteCapabilities.personalTodosFeature)
+                features.taskWorkspace = modules.contains(TaskRouteCapabilities.taskWorkspaceFeature)
+            } else if manager.id == defaultID {
+                features.personalTodos = hello.personalTodos
+                features.taskWorkspace = hello.taskWorkspace
+            }
+            out[manager.id] = features
+        }
+        return (out, defaultID)
+    }
 }
 
 /// A group's heading on a page grouped by manager: its dot, its name and how many (none for a list it couldn't read), and

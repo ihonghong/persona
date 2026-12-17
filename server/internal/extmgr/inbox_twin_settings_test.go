@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -20,7 +21,8 @@ const inboxTwinPath = "/api/v1/settings/inbox-twin"
 func TestInboxTwinSettingsHTTP(t *testing.T) {
 	ctx := t.Context()
 	h := newTestManager(t)
-	h.store = newMemStore()
+	store := &batchInboxStore{memStore: newMemStore()}
+	h.store = store
 	h.cfg.Inbox.Agent.Enabled = true
 	h.cfg.Inbox.Agent.Concurrency = 3
 	var notifications []bool
@@ -32,7 +34,7 @@ func TestInboxTwinSettingsHTTP(t *testing.T) {
 		if err := json.Unmarshal(raw, &change); err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := h.inboxConfigView(ctx)
+		cfg, err := h.readInboxConfig(ctx, true)
 		if err != nil || cfg.Agent.Enabled != change.Enabled {
 			t.Fatalf("notification before commit: config %v, change %v, error %v", cfg.Agent.Enabled, change.Enabled, err)
 		}
@@ -47,7 +49,7 @@ func TestInboxTwinSettingsHTTP(t *testing.T) {
 			out["writable"] != writable || out["restart_required"] != false {
 			t.Fatalf("%s %s: %d %v", method, body, code, out)
 		}
-		cfg, err := h.inboxConfigView(ctx)
+		cfg, err := h.readInboxConfig(ctx, true)
 		if err != nil || cfg.Agent.Enabled != enabled || cfg.Agent.Concurrency != 3 || !h.cfg.Inbox.Agent.Enabled {
 			t.Fatalf("live config: %+v, file config: %+v, error: %v", cfg.Agent, h.cfg.Inbox.Agent, err)
 		}
@@ -59,6 +61,20 @@ func TestInboxTwinSettingsHTTP(t *testing.T) {
 		}
 	}
 	check(http.MethodGet, "", true, "config", true)
+	before := store.calls.Load()
+	if _, err := h.readInboxConfig(ctx, true); err != nil || store.calls.Load() != before || before == 0 {
+		t.Fatal("expected cached batch")
+	}
+	change, err := h.textSetting(ctx, json.RawMessage(`"Updated"`), "Rules", h.inboxRules, "inbox.rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := change.apply(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := h.readInboxConfig(ctx, true); err != nil || cfg.Rules != "Updated" {
+		t.Fatalf("stale rules: %q %v", cfg.Rules, err)
+	}
 	check(http.MethodPut, `{"enabled":false}`, false, "database", true)
 	check(http.MethodGet, "", false, "database", true)
 	check(http.MethodPut, `{"enabled":true}`, true, "database", true)
@@ -179,13 +195,8 @@ func TestInboxTwinToolRequiresApproval(t *testing.T) {
 	}
 }
 
-func TestInboxTwinAutoStartAgentSettingsHTTPAndConfig(t *testing.T) {
-	ctx := t.Context()
-	h := newTestManager(t)
-	h.store = newMemStore()
-	h.cfg.Inbox.Agent.Enabled = true
-	var notifications []assistantwire.InboxTwinChanged
-	h.opts.Assistant = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
+func captureTwinChanges(t *testing.T, h *Manager, changes *[]assistantwire.InboxTwinChanged) {
+	h.opts.Assistant = func(_ context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
 		if method != assistantwire.MethodInboxTwinChanged {
 			t.Fatalf("unexpected method %q", method)
 		}
@@ -193,18 +204,43 @@ func TestInboxTwinAutoStartAgentSettingsHTTPAndConfig(t *testing.T) {
 		if err := json.Unmarshal(raw, &change); err != nil {
 			t.Fatal(err)
 		}
-		notifications = append(notifications, change)
+		*changes = append(*changes, change)
 		return json.RawMessage(`{}`), nil
 	}
+}
+
+type batchInboxStore struct {
+	*memStore
+	calls atomic.Int64
+}
+
+func (s *batchInboxStore) Settings(_ context.Context, keys []string) (map[string]json.RawMessage, error) {
+	s.calls.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]json.RawMessage)
+	for _, k := range keys {
+		if v, ok := s.settings[k]; ok {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+func TestInboxTwinAutoStartAgentSettingsHTTPAndConfig(t *testing.T) {
+	ctx := t.Context()
+	h := newTestManager(t)
+	h.store = newMemStore()
+	h.cfg.Inbox.Agent.Enabled = true
+	var notifications []assistantwire.InboxTwinChanged
+	captureTwinChanges(t, h, &notifications)
 	mux := h.routes()
 
-	// Defaults: auto_start_agent=false, auto_start_delay_minutes=5.
 	code, out := call(t, mux, http.MethodGet, inboxTwinPath, h.cfg.Token, "")
 	if code != http.StatusOK || out["enabled"] != true || out["auto_start_agent"] != false || out["auto_start_delay_minutes"] != float64(5) || out["source"] != "config" {
 		t.Fatalf("GET defaults: %d %v", code, out)
 	}
 
-	// Partial PUT updates auto_start_agent and delay=0 (immediate) without altering enabled.
 	code, out = call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token, `{"auto_start_agent":true,"auto_start_delay_minutes":0}`)
 	if code != http.StatusOK || out["enabled"] != true || out["auto_start_agent"] != true || out["auto_start_delay_minutes"] != float64(0) || out["source"] != "database" {
 		t.Fatalf("PUT auto_start + delay 0: %d %v", code, out)
@@ -244,12 +280,9 @@ func TestInboxTwinAutoStartAgentSettingsHTTPAndConfig(t *testing.T) {
 
 	// Reject out-of-range, null, fractional, or wrong-typed auto-start fields.
 	for _, body := range []string{
-		`{"auto_start_agent":null}`,
-		`{"auto_start_agent":"true"}`,
-		`{"auto_start_delay_minutes":null}`,
-		`{"auto_start_delay_minutes":-1}`,
-		`{"auto_start_delay_minutes":61}`,
-		`{"auto_start_delay_minutes":5.5}`,
+		`{"auto_start_agent":null}`, `{"auto_start_agent":"true"}`,
+		`{"auto_start_delay_minutes":null}`, `{"auto_start_delay_minutes":-1}`,
+		`{"auto_start_delay_minutes":61}`, `{"auto_start_delay_minutes":5.5}`,
 		`{"auto_start_delay_minutes":"5"}`,
 		`{"enabled":true,"auto_start_delay_minutes":99}`,
 	} {
@@ -289,11 +322,7 @@ func TestInboxTwinAutoStartSelfSettingsRequireApproval(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newMemStore()
 	var cards []proto.Interaction
-	hubOf(h).answer = func(ix proto.Interaction) proto.Resolution {
-		cards = append(cards, ix)
-		allow := true
-		return proto.Resolution{Allow: &allow}
-	}
+	captureApprovals(h, &cards)
 	if _, err := h.personaSettings(t.Context(), "example", "example", json.RawMessage(`{"action":"set","key":"inbox.agent.auto_start_agent","value":true}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -330,21 +359,10 @@ func TestInboxTwinOffHoursConcurrencyDebounceHTTP(t *testing.T) {
 	h.cfg.Inbox.Agent.Concurrency = 3
 	h.cfg.Inbox.Agent.AutoStartOffHoursDelayMinutes = &cfgOffDelay
 	var notifications []assistantwire.InboxTwinChanged
-	h.opts.Assistant = func(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-		if method != assistantwire.MethodInboxTwinChanged {
-			t.Fatalf("unexpected assistant call %s", method)
-		}
-		var change assistantwire.InboxTwinChanged
-		if err := json.Unmarshal(params, &change); err != nil {
-			t.Fatal(err)
-		}
-		notifications = append(notifications, change)
-		return json.RawMessage(`{}`), nil
-	}
+	captureTwinChanges(t, h, &notifications)
 	mux := h.routes()
 	ctx := t.Context()
 
-	// Initial GET exposes config defaults including concurrency=3 and off-hours delay=2.
 	code, out := call(t, mux, http.MethodGet, inboxTwinPath, h.cfg.Token, "")
 	if code != http.StatusOK || out["auto_start_off_hours_only"] != false ||
 		out["auto_start_off_hours_delay_minutes"] != float64(2) ||
@@ -352,7 +370,6 @@ func TestInboxTwinOffHoursConcurrencyDebounceHTTP(t *testing.T) {
 		t.Fatalf("initial GET = %d %v", code, out)
 	}
 
-	// Partial PUT updates off-hours, concurrency, and group debounce.
 	code, out = call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token,
 		`{"auto_start_agent":true,"auto_start_off_hours_only":true,"auto_start_off_hours_delay_minutes":1,"concurrency":5,"group_debounce_seconds":30}`)
 	if code != http.StatusOK || out["auto_start_off_hours_only"] != true ||
@@ -401,19 +418,13 @@ func TestInboxTwinOffHoursConcurrencyDebounceHTTP(t *testing.T) {
 
 	// Reject invalid values for all new fields.
 	for _, body := range []string{
-		`{"auto_start_off_hours_only":null}`,
-		`{"auto_start_off_hours_only":"true"}`,
-		`{"auto_start_off_hours_delay_minutes":-1}`,
-		`{"auto_start_off_hours_delay_minutes":61}`,
+		`{"auto_start_off_hours_only":null}`, `{"auto_start_off_hours_only":"true"}`,
+		`{"auto_start_off_hours_delay_minutes":-1}`, `{"auto_start_off_hours_delay_minutes":61}`,
 		`{"auto_start_off_hours_delay_minutes":"1"}`,
-		`{"concurrency":null}`,
-		`{"concurrency":0}`,
-		`{"concurrency":6}`,
-		`{"concurrency":"2"}`,
-		`{"group_debounce_seconds":null}`,
-		`{"group_debounce_seconds":-1}`,
-		`{"group_debounce_seconds":121}`,
-		`{"group_debounce_seconds":"30"}`,
+		`{"concurrency":null}`, `{"concurrency":0}`,
+		`{"concurrency":6}`, `{"concurrency":"2"}`,
+		`{"group_debounce_seconds":null}`, `{"group_debounce_seconds":-1}`,
+		`{"group_debounce_seconds":121}`, `{"group_debounce_seconds":"30"}`,
 	} {
 		code, out = call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token, body)
 		if code != http.StatusBadRequest {
@@ -446,11 +457,7 @@ func TestInboxTwinPolicyConcurrencySelfSettingsRequireApproval(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newMemStore()
 	var cards []proto.Interaction
-	hubOf(h).answer = func(ix proto.Interaction) proto.Resolution {
-		cards = append(cards, ix)
-		allow := true
-		return proto.Resolution{Allow: &allow}
-	}
+	captureApprovals(h, &cards)
 	for _, payload := range []string{
 		`{"action":"set","key":"inbox.agent.auto_start_off_hours_only","value":true}`,
 		`{"action":"set","key":"inbox.agent.auto_start_off_hours_delay_minutes","value":1}`,
@@ -482,17 +489,7 @@ func TestInboxTwinSecondLevelDelayDMDebounceAndActiveCooldown(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newMemStore()
 	var notifications []assistantwire.InboxTwinChanged
-	h.opts.Assistant = func(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-		if method == assistantwire.MethodInboxTwinChanged {
-			var ch assistantwire.InboxTwinChanged
-			if err := json.Unmarshal(params, &ch); err != nil {
-				t.Errorf("unmarshal InboxTwinChanged: %v", err)
-			}
-			notifications = append(notifications, ch)
-			return json.RawMessage(`{}`), nil
-		}
-		return json.RawMessage(`{}`), nil
-	}
+	captureTwinChanges(t, h, &notifications)
 	mux := h.routes()
 
 	// Defaults: 300s / 5m delay, 0s DM debounce, 180s active chat cooldown.
@@ -539,15 +536,11 @@ func TestInboxTwinSecondLevelDelayDMDebounceAndActiveCooldown(t *testing.T) {
 
 	// Reject out-of-range and bad types for all three new fields.
 	for _, body := range []string{
-		`{"auto_start_delay_seconds":null}`,
-		`{"auto_start_delay_seconds":-1}`,
-		`{"auto_start_delay_seconds":3601}`,
-		`{"auto_start_delay_seconds":"30"}`,
-		`{"dm_debounce_seconds":null}`,
-		`{"dm_debounce_seconds":-1}`,
+		`{"auto_start_delay_seconds":null}`, `{"auto_start_delay_seconds":-1}`,
+		`{"auto_start_delay_seconds":3601}`, `{"auto_start_delay_seconds":"30"}`,
+		`{"dm_debounce_seconds":null}`, `{"dm_debounce_seconds":-1}`,
 		`{"dm_debounce_seconds":121}`,
-		`{"active_chat_cooldown_seconds":null}`,
-		`{"active_chat_cooldown_seconds":-1}`,
+		`{"active_chat_cooldown_seconds":null}`, `{"active_chat_cooldown_seconds":-1}`,
 		`{"active_chat_cooldown_seconds":1801}`,
 	} {
 		code, out = call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token, body)
@@ -575,11 +568,7 @@ func TestInboxTwinSecondLevelDelayDMDebounceAndActiveCooldown(t *testing.T) {
 
 	// persona_settings requires owner approval for all three new keys and handles 30s -> 0m transition cleanly.
 	var cards []proto.Interaction
-	hubOf(h).answer = func(ix proto.Interaction) proto.Resolution {
-		cards = append(cards, ix)
-		allow := true
-		return proto.Resolution{Allow: &allow}
-	}
+	captureApprovals(h, &cards)
 	for _, payload := range []string{
 		`{"action":"set","key":"inbox.agent.auto_start_delay_seconds","value":30}`,
 		`{"action":"set","key":"inbox.agent.dm_debounce_seconds","value":20}`,
@@ -616,10 +605,8 @@ func TestInboxTwinSecondLevelDelayDMDebounceAndActiveCooldown(t *testing.T) {
 		t.Fatalf("PUT session_reuse_window_minutes=0 -> %d %v", code, out)
 	}
 	for _, body := range []string{
-		`{"session_reuse_window_minutes":null}`,
-		`{"session_reuse_window_minutes":-1}`,
-		`{"session_reuse_window_minutes":61}`,
-		`{"session_reuse_window_minutes":"20"}`,
+		`{"session_reuse_window_minutes":null}`, `{"session_reuse_window_minutes":-1}`,
+		`{"session_reuse_window_minutes":61}`, `{"session_reuse_window_minutes":"20"}`,
 	} {
 		code, out = call(t, mux, http.MethodPut, inboxTwinPath, h.cfg.Token, body)
 		if code != http.StatusBadRequest {
@@ -643,5 +630,13 @@ func TestInboxTwinSecondLevelDelayDMDebounceAndActiveCooldown(t *testing.T) {
 	state, err = h.inboxTwin(ctx)
 	if err != nil || state.SessionReuseWindowMinutes != 25 {
 		t.Fatalf("final SessionReuseWindowMinutes = %d, err=%v", state.SessionReuseWindowMinutes, err)
+	}
+}
+
+func captureApprovals(h *Manager, cards *[]proto.Interaction) {
+	hubOf(h).answer = func(ix proto.Interaction) proto.Resolution {
+		*cards = append(*cards, ix)
+		allow := true
+		return proto.Resolution{Allow: &allow}
 	}
 }

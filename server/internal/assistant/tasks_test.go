@@ -439,6 +439,7 @@ func TestClosedTaskReopensWhenItsAgentWorksAgain(t *testing.T) {
 	ctx := context.Background()
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "设计稿写好了", 0)
+	reportCleanFindings(t, s, todo)
 	raw, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "做完了"})
 	if _, err := s.runTool(ctx, "server", "conv1", "task_review", raw); err != nil {
 		t.Fatalf("accept before more work: %v", err)

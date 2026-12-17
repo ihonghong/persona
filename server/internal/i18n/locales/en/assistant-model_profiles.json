@@ -21,6 +21,7 @@
   "err_effort": "Invalid effort {effort} in {where}. Levels: {levels}.",
   "err_tier_speed": "Invalid speed {speed} in tier {tier}. Speeds: standard, fast, ultrafast.",
   "err_tier_candidate_policy": "Invalid candidate policy {policy} in tier {tier}. Use pace or ordered.",
+  "err_tier_quota_class": "Invalid quota class {class} in tier {tier}. Use execution or judgment.",
   "err_tier_balanced": "Tier {tier} is a balanced pool, which paces two or more candidates: use the pace candidate policy with at least two candidates, or turn balanced off.",
   "err_cannot_run": "Cannot run {purpose}: {error}",
   "err_profiles": "At most {max} model profiles are allowed.",

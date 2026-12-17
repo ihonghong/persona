@@ -258,7 +258,7 @@ func get(t *testing.T, c *http.Client, url, token string) (probe, error) {
 	t.Helper()
 	req, _ := http.NewRequest("GET", url, nil)
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	}
 	resp, err := c.Do(req)
 	if err != nil {

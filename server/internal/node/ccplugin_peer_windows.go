@@ -17,8 +17,7 @@ import (
 // AF_UNIX socket, on Windows 10 1803 and later.
 const sioAFUnixGetPeerPID = 0x58000100
 
-// ccPluginPeerPID is the process at the other end of a node socket connection. Only the plugin's requests ask for it
-// here: peerPID stays unknown on Windows for its other callers (peer_other.go), whose fallbacks expect that.
+// ccPluginPeerPID identifies local plugin and hook callers. Keep peerPID unknown for callers relying on its fallback.
 func ccPluginPeerPID(c net.Conn) (int, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
@@ -70,9 +69,17 @@ func peerRestrictedSIDs(pid int) ([]string, error) {
 	return sids, nil
 }
 
-// procinfo.Parent is unknown on Windows. Take a fresh kernel process snapshot
-// for this authorization check instead of accepting environment ancestry.
 func readonlyProcessLineage(pid int) []int {
+	parent := hookParentPID()
+	if parent == nil {
+		return nil
+	}
+	return lineage(pid, parent)
+}
+
+// Use one fresh snapshot for both the peer walk and worker checks. On
+// Windows procinfo.Parent is unavailable and a parent PID may be reused.
+func hookParentPID() func(int) (int, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil
@@ -83,7 +90,7 @@ func readonlyProcessLineage(pid int) []int {
 	for err := windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
 		parents[int(entry.ProcessID)] = int(entry.ParentProcessID)
 	}
-	return lineage(pid, func(child int) (int, error) {
+	return func(child int) (int, error) {
 		parent, ok := parents[child]
 		if !ok || parent <= 1 {
 			return 0, errNoPeer
@@ -95,5 +102,5 @@ func readonlyProcessLineage(pid int) []int {
 			return 0, errNoPeer
 		}
 		return parent, nil
-	})
+	}
 }

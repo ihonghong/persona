@@ -110,8 +110,17 @@ func (s *Component) PageCallerOf(ctx context.Context, machine, session string, l
 //   - any other conversation gets page only if it may write dashboards, and web_publish only if it is not an excluded conversation
 //     (meeting/group guest, outward reader such as Inbox AI twin / Lark /agent / extension, or non-built-in manager).
 func (c *Component) PageToolListed(ctx context.Context, machine, session string, tools []proto.Tool) []proto.Tool {
-	if routine, routinePage, ok, err := c.host.PageRoutineOf(ctx, machine, session); err == nil && ok {
-		_, _, _, allowedErr := c.host.PageRoutineGrant(ctx, machine, session, routine, routinePage, "", "", true)
+	out, _ := c.PageToolListedChecked(ctx, machine, session, tools)
+	return out
+}
+
+// PageToolListedChecked also returns identity-read failures. Discovery must not turn those into a cacheable ordinary
+// assistant list; ToolsFor's legacy no-error wrapper fails closed instead.
+func (c *Component) PageToolListedChecked(ctx context.Context, machine, session string, tools []proto.Tool) ([]proto.Tool, error) {
+	if routine, routinePage, ok, err := c.host.PageRoutineOf(ctx, machine, session); err != nil {
+		return nil, err
+	} else if ok {
+		_, _, _, _, allowedErr := c.host.PageRoutineGrant(ctx, machine, session, routine, routinePage, "", "", true)
 		out := make([]proto.Tool, 0, len(tools))
 		for _, t := range tools {
 			switch t.Name {
@@ -125,7 +134,7 @@ func (c *Component) PageToolListed(ctx context.Context, machine, session string,
 				out = append(out, t)
 			}
 		}
-		return out
+		return out, nil
 	}
 	dropPage := slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == PageToolName })
 	if dropPage {
@@ -135,11 +144,11 @@ func (c *Component) PageToolListed(ctx context.Context, machine, session string,
 	dropPublish := slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == assistantwire.ArtifactToolName }) &&
 		!c.WebPublishListed(ctx, machine, session)
 	if !dropPage && !dropPublish {
-		return tools
+		return tools, nil
 	}
 	return slices.DeleteFunc(slices.Clone(tools), func(t proto.Tool) bool {
 		return (dropPage && t.Name == PageToolName) || (dropPublish && t.Name == assistantwire.ArtifactToolName)
-	})
+	}), nil
 }
 
 // WebPublishListed reports whether conversation session on machine may see the web_publish drafting tool.
@@ -252,11 +261,11 @@ func (s *Component) ToolPage(ctx context.Context, machine, self string, args jso
 	if routine, routinePage, ok, err := s.host.PageRoutineOf(ctx, machine, self); err != nil {
 		return "", err
 	} else if ok {
-		_, runMachine, runSession, err := s.host.PageRoutineGrant(ctx, machine, self, routine, routinePage, in.Action, in.ID, false)
+		_, runMachine, runSession, runID, err := s.host.PageRoutineGrant(ctx, machine, self, routine, routinePage, in.Action, in.ID, false)
 		if err != nil {
 			return "", err
 		}
-		writer := db.AssistantPageWriter{Kind: db.AssistantPageByRoutine, Machine: runMachine, Session: runSession}
+		writer := db.AssistantPageWriter{Kind: db.AssistantPageByRoutine, Machine: runMachine, Session: runSession, RunID: runID}
 		return s.usePageSlots(ctx, routine, writer, in, args)
 	}
 	c, err := s.PageCallerOf(ctx, machine, self, false)
@@ -387,6 +396,7 @@ func (s *Component) pageCreate(ctx context.Context, st PageStore, callMachine st
 	if err != nil {
 		return "", err
 	}
+	stored, _ = keyNewPageView(stored, nil)
 	l := s.host.Lang(ctx)
 	preview := PagePreviewWatch(v, watch, s.host.PageRoutineRule(ctx, "", l), title, why, l)
 	card := "view_" + randomHex(8)
@@ -420,6 +430,12 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 	if err != nil {
 		return "", err
 	}
+	// The write expects the version it started from: the page read again after its keys are filled may already carry
+	// a routine's patch, which this update must not overwrite unseen.
+	read := p.Version
+	if p, err = s.keyedRoutinePage(ctx, st, p); err != nil {
+		return "", err
+	}
 	note, err := pageLine("note", in.Note, pageNoteMost)
 	if err != nil {
 		return "", err
@@ -447,6 +463,11 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 		if err != nil {
 			return "", err
 		}
+		var fresh map[string]string
+		storedView, fresh = keyNewPageView(storedView, p.View)
+		if err := s.routineKeysKept(ctx, st, p, storedView, fresh); err != nil {
+			return "", err
+		}
 	case clearWatch:
 		if p.Status == db.AssistantPageDraft && (!HasNonNullJSON(p.View) || bytes.Equal(bytes.TrimSpace(p.View), []byte("{}"))) {
 			return "", errors.New("view is required when clearing watch")
@@ -454,7 +475,7 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 	case !hasWatch:
 		return "", errors.New("view is required: the whole page as a View (or watch)")
 	}
-	u := db.AssistantPageUpdate{ID: p.ID, Expected: cmp.Or(in.Version, p.Version), View: storedView, Watch: storedWatch, ClearWatch: clearWatch,
+	u := db.AssistantPageUpdate{ID: p.ID, Expected: cmp.Or(in.Version, read), View: storedView, Watch: storedWatch, ClearWatch: clearWatch,
 		By: db.AssistantPageWriter{Kind: db.AssistantPageByAgent, Machine: c.machine, Session: c.session, Note: note}, At: time.Now()}
 	if in.Title != "" || in.Icon != "" {
 		if p.Status != db.AssistantPageDraft {
@@ -485,6 +506,58 @@ func (s *Component) pageUpdate(ctx context.Context, st PageStore, c PageCaller, 
 		s.pageWritten(row)
 	}
 	return assistantwire.ToolJSON(map[string]any{"version": row.Version})
+}
+
+// keyedRoutinePage is kept page p with a bound routine read again after its display fields got their keys
+// (FillKeys), so the conversation that writes it reads, and replaces, the keys its routine's grant names; any other
+// page is p.
+func (s *Component) keyedRoutinePage(ctx context.Context, st PageStore, p *db.AssistantPageRow) (*db.AssistantPageRow, error) {
+	if p.Status != db.AssistantPageActive || p.RoutineID == "" {
+		return p, nil
+	}
+	if err := s.FillKeys(ctx, st, p.ID); err != nil {
+		return nil, err
+	}
+	return st.AssistantPage(ctx, p.ID)
+}
+
+// routineKeysKept refuses an update of kept page p to view when a key its routine's grant names, on a component p has
+// now, is gone while a component of that key's type came without a key (fresh: the keys view was given anew): most
+// likely the same component, sent back without its key, which would end the owner's grant. Removing a component is
+// not refused, and a granted key whose component an earlier update removed is not this update's to keep.
+func (s *Component) routineKeysKept(ctx context.Context, st PageStore, p *db.AssistantPageRow, view json.RawMessage, fresh map[string]string) error {
+	if p.Status != db.AssistantPageActive || p.RoutineID == "" || len(fresh) == 0 {
+		return nil
+	}
+	grants, err := st.AssistantPageGrants(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	var granted pageSlots
+	for _, g := range grants {
+		if g.GranteeKind == db.AssistantPageGrantRoutine && g.GranteeRef == p.RoutineID && len(g.Slots) > 0 {
+			_ = json.Unmarshal(g.Slots, &granted)
+		}
+	}
+	present, stored := map[string]bool{}, map[string]bool{}
+	_, items := pageViewItems(view)
+	for _, item := range items {
+		present[item.key()] = true
+	}
+	_, items = pageViewItems(p.View)
+	for _, item := range items {
+		stored[item.key()] = true
+	}
+	freshKinds := map[string]bool{}
+	for _, kind := range fresh {
+		freshKinds[kind] = true
+	}
+	for key, kind := range granted.Items {
+		if stored[key] && !present[key] && freshKinds[kind] {
+			return fmt.Errorf("keys_lost: the page's scheduled task may refresh the %s with key %q, which this update drops while sending a %s without a key; read the page with page get and send each component back with its key (leave out only components you mean to remove)", kind, key, kind)
+		}
+	}
+	return nil
 }
 
 // WritablePage is page id when the caller may write it.
@@ -534,6 +607,11 @@ func (s *Component) pageGet(ctx context.Context, st PageStore, c PageCaller, in 
 	// the main conversation reads every kept page outside DenyMainRead spaces; a draft is its conversation's
 	if !writes && !(c.main && p.Status == db.AssistantPageActive && !s.pageOwnerSpaceHidden(ctx, c.space, p)) {
 		return "", errors.New("forbidden: another conversation keeps this page")
+	}
+	if writes {
+		if p, err = s.keyedRoutinePage(ctx, st, p); err != nil {
+			return "", err
+		}
 	}
 	return s.pageGetResponse(ctx, st, p, !writes)
 }
@@ -951,6 +1029,7 @@ func (c *Component) applyPageOffer(w http.ResponseWriter, r *http.Request, st Vi
 		RoutineSlots: func(page *db.AssistantPageRow) json.RawMessage {
 			return PageJSON(declaredPageSlots(page))
 		},
+		FillKeys:   FillPageKeys,
 		OfferView:  a.Key,
 		Device:     device,
 		Pin:        a.Action == PageOfferKeepPin,

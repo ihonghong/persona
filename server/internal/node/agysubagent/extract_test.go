@@ -818,3 +818,139 @@ func TestExtractReceiptAndListEdgeCases(t *testing.T) {
 		t.Fatalf("CRLF truncated list preview missed sub2: %+v", res.Children())
 	}
 }
+
+func TestExtractFailedPlannerAndCortexStepStatuses(t *testing.T) {
+	parentID := "11111111-1111-4111-8111-111111111111"
+	sub1 := "22222222-2222-4222-8222-222222222222"
+	ghost1 := "33333333-3333-4333-8333-333333333333"
+	ghost2 := "44444444-4444-4444-8444-444444444444"
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	idx := func(n int) *int { return &n }
+
+	// 1. Failed PLANNER_RESPONSE (by errText, CORTEX_STEP_STATUS_ERROR, or CORTEX_STEP_STATUS_CANCELLED)
+	// must not authorize child UUIDs, set HasInvoke, or flip an idle subagent back to Running=true.
+	for _, tc := range []struct {
+		name    string
+		status  string
+		errText string
+	}{
+		{"error text on DONE", "DONE", "upstream timeout"},
+		{"CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_STATUS_ERROR", ""},
+		{"CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELLED", ""},
+	} {
+		t.Run("failed planner "+tc.name, func(t *testing.T) {
+			onlyFailed := []Step{
+				{
+					seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", status: tc.status, errText: tc.errText,
+					createdAt: "2026-12-16T09:50:00Z", key: "1",
+					toolCalls: []*ToolCall{
+						NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"Ghost"}`)),
+						NewToolCall("send_message", json.RawMessage(`{"Recipient":"`+ghost1+`","Message":"hi"}`)),
+						NewToolCall("manage_subagents", json.RawMessage(`{"Action":"kill","ConversationIds":["`+ghost2+`"]}`)),
+					},
+				},
+			}
+			res := Extract(parentID, onlyFailed, nil, now)
+			if res.HasInvoke() {
+				t.Fatalf("failed planner set HasInvoke=true")
+			}
+			if len(res.Children()) != 0 {
+				t.Fatalf("failed planner authorized children: %+v", res.Children())
+			}
+			if len(res.Subagents()) != 0 {
+				t.Fatalf("failed planner created subagents: %+v", res.Subagents())
+			}
+
+			// With an existing idle subagent, a failed planner's send_message must not mark it Running=true.
+			withIdle := []Step{
+				{
+					seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", status: "DONE",
+					createdAt: "2026-12-16T09:50:00Z", key: "1",
+					toolCalls: []*ToolCall{NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"Worker"}`))},
+				},
+				{seq: 2, index: idx(1), typ: "GENERIC", status: "DONE", createdAt: "2026-12-16T09:50:01Z", content: `{"conversationId":"` + sub1 + `"}`},
+				{seq: 3, index: idx(2), typ: "SYSTEM_MESSAGE", createdAt: "2026-12-16T09:51:00Z", content: "<SYSTEM_MESSAGE>\nSubagent " + sub1 + " has gone idle.\n</SYSTEM_MESSAGE>"},
+				{
+					seq: 4, index: idx(3), typ: "PLANNER_RESPONSE", status: tc.status, errText: tc.errText,
+					createdAt: "2026-12-16T09:52:00Z", key: "4",
+					toolCalls: []*ToolCall{
+						NewToolCall("send_message", json.RawMessage(`{"Recipient":"`+sub1+`","Message":"wake"}`)),
+						NewToolCall("send_message", json.RawMessage(`{"Recipient":"`+ghost1+`","Message":"ghost"}`)),
+					},
+				},
+			}
+			idleRes := Extract(parentID, withIdle, nil, now)
+			if idleRes.Children()[ghost1] {
+				t.Fatalf("failed planner authorized ghost1: %+v", idleRes.Children())
+			}
+			if len(idleRes.Subagents()) != 1 || idleRes.Subagents()[0].ID != sub1 || idleRes.Subagents()[0].Running {
+				t.Fatalf("failed planner flipped idle sub1 to running: %+v", idleRes.Subagents())
+			}
+		})
+	}
+
+	// 2. CORTEX_STEP_STATUS_* failed statuses on GENERIC steps must be classified as failed.
+	for _, failedStatus := range []string{"CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"} {
+		t.Run("generic failed "+failedStatus, func(t *testing.T) {
+			// invoke_subagent with failed GENERIC must not stay Running=true.
+			invokeFailed := []Step{
+				{seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:50:00Z", key: "1", toolCalls: []*ToolCall{NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"W"}`))}},
+				{seq: 2, index: idx(1), typ: "GENERIC", status: failedStatus, createdAt: "2026-12-16T09:50:01Z", content: `{"conversationId":"` + sub1 + `"}`},
+			}
+			if res := Extract(parentID, invokeFailed, nil, now); len(res.Subagents()) != 1 || res.Subagents()[0].Running {
+				t.Fatalf("%s invoke_subagent should not be running: %+v", failedStatus, res.Subagents())
+			}
+
+			// send_message with failed GENERIC and empty body must roll back optimistic Running=true.
+			sendFailed := []Step{
+				{seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:50:00Z", key: "1", toolCalls: []*ToolCall{NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"W"}`))}},
+				{seq: 2, index: idx(1), typ: "GENERIC", status: "DONE", createdAt: "2026-12-16T09:50:01Z", content: `{"conversationId":"` + sub1 + `"}`},
+				{seq: 3, index: idx(2), typ: "SYSTEM_MESSAGE", createdAt: "2026-12-16T09:51:00Z", content: "<SYSTEM_MESSAGE>\nSubagent " + sub1 + " has gone idle.\n</SYSTEM_MESSAGE>"},
+				{seq: 4, index: idx(3), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:52:00Z", key: "4", toolCalls: []*ToolCall{NewToolCall("send_message", json.RawMessage(`{"Recipient":"`+sub1+`","Message":"ping"}`))}},
+				{seq: 5, index: idx(4), typ: "GENERIC", status: failedStatus, createdAt: "2026-12-16T09:52:01Z", content: ""},
+			}
+			if res := Extract(parentID, sendFailed, nil, now); len(res.Subagents()) != 1 || res.Subagents()[0].Running {
+				t.Fatalf("%s send_message did not roll back Running=true: %+v", failedStatus, res.Subagents())
+			}
+
+			// manage_subagents(kill_all) with failed GENERIC must not clear a running subagent.
+			killFailed := []Step{
+				{seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:50:00Z", key: "1", toolCalls: []*ToolCall{NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"W"}`))}},
+				{seq: 2, index: idx(1), typ: "GENERIC", status: "DONE", createdAt: "2026-12-16T09:50:01Z", content: `{"conversationId":"` + sub1 + `"}`},
+				{seq: 3, index: idx(2), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:52:00Z", key: "3", toolCalls: []*ToolCall{NewToolCall("manage_subagents", json.RawMessage(`{"Action":"kill_all"}`))}},
+				{seq: 4, index: idx(3), typ: "GENERIC", status: failedStatus, createdAt: "2026-12-16T09:52:01Z", content: ""},
+			}
+			if res := Extract(parentID, killFailed, nil, now); len(res.Subagents()) != 1 || !res.Subagents()[0].Running {
+				t.Fatalf("%s kill_all falsely cleared running sub1: %+v", failedStatus, res.Subagents())
+			}
+		})
+	}
+
+	// 3. CORTEX_STEP_STATUS_* live statuses on GENERIC steps must be classified as live.
+	for _, liveStatus := range []string{"CORTEX_STEP_STATUS_RUNNING", "CORTEX_STEP_STATUS_PENDING"} {
+		t.Run("generic live "+liveStatus, func(t *testing.T) {
+			// In-flight send_message with partial content keeps Running=true.
+			sendLive := []Step{
+				{seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:50:00Z", key: "1", toolCalls: []*ToolCall{NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"W"}`))}},
+				{seq: 2, index: idx(1), typ: "GENERIC", status: "DONE", createdAt: "2026-12-16T09:50:01Z", content: `{"conversationId":"` + sub1 + `"}`},
+				{seq: 3, index: idx(2), typ: "SYSTEM_MESSAGE", createdAt: "2026-12-16T09:51:00Z", content: "<SYSTEM_MESSAGE>\nSubagent " + sub1 + " has gone idle.\n</SYSTEM_MESSAGE>"},
+				{seq: 4, index: idx(3), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:52:00Z", key: "4", toolCalls: []*ToolCall{NewToolCall("send_message", json.RawMessage(`{"Recipient":"`+sub1+`","Message":"ping"}`))}},
+				{seq: 5, index: idx(4), typ: "GENERIC", status: liveStatus, createdAt: "2026-12-16T09:52:01Z", content: "Delivering..."},
+			}
+			if res := Extract(parentID, sendLive, nil, now); len(res.Subagents()) != 1 || !res.Subagents()[0].Running {
+				t.Fatalf("%s live send_message rolled back Running=true: %+v", liveStatus, res.Subagents())
+			}
+
+			// In-flight manage_subagents(kill_all) must not prematurely mark subagents stopped.
+			killLive := []Step{
+				{seq: 1, index: idx(0), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:50:00Z", key: "1", toolCalls: []*ToolCall{NewToolCall("invoke_subagent", json.RawMessage(`{"Role":"W"}`))}},
+				{seq: 2, index: idx(1), typ: "GENERIC", status: "DONE", createdAt: "2026-12-16T09:50:01Z", content: `{"conversationId":"` + sub1 + `"}`},
+				{seq: 3, index: idx(2), typ: "PLANNER_RESPONSE", status: "DONE", createdAt: "2026-12-16T09:52:00Z", key: "3", toolCalls: []*ToolCall{NewToolCall("manage_subagents", json.RawMessage(`{"Action":"kill_all"}`))}},
+				{seq: 4, index: idx(3), typ: "GENERIC", status: liveStatus, createdAt: "2026-12-16T09:52:01Z", content: ""},
+			}
+			if res := Extract(parentID, killLive, nil, now); len(res.Subagents()) != 1 || !res.Subagents()[0].Running {
+				t.Fatalf("%s live kill_all prematurely cleared running sub1: %+v", liveStatus, res.Subagents())
+			}
+		})
+	}
+}

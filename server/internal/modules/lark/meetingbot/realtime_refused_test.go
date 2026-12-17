@@ -277,15 +277,15 @@ func TestLiveCardDataCarriesListenOnlyReason(t *testing.T) {
 	sess := newSession(svc, nil, nil, "123123123", "m_listen", "Weekly Sync")
 	sess.setSpeakUnavailable(recordingwire.SpeakRealtimeRefused)
 
-	data, _, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording)
+	data, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording)
 	if data.CanSpeak || data.SpeakUnavailable != recordingwire.SpeakRealtimeRefused {
 		t.Fatalf("recording card data = can_speak %v, reason %q", data.CanSpeak, data.SpeakUnavailable)
 	}
-	if data, _, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardEnded); data.SpeakUnavailable != "" {
+	if data, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardEnded); data.SpeakUnavailable != "" {
 		t.Fatalf("ended card data still carries %q", data.SpeakUnavailable)
 	}
 	sess.setAudioUplink(newAudioUplink(nil, &sync.Mutex{}, nil, extwire.MeetingAudioFrame{Protocol: extwire.MeetingAudioProtocolV2}))
-	if data, _, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording); !data.CanSpeak || data.SpeakUnavailable != "" {
+	if data, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording); !data.CanSpeak || data.SpeakUnavailable != "" {
 		t.Fatalf("card data once it can speak = can_speak %v, reason %q", data.CanSpeak, data.SpeakUnavailable)
 	}
 }

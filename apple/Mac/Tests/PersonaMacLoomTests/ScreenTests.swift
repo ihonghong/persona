@@ -88,5 +88,31 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(runtime.value(of: "link"), .string("app_too_old"))
         runtime.set("link", .string("hub_too_old"))
         XCTAssertEqual(runtime.value(of: "link"), .string("hub_too_old"))
+        // Direction badge starts hidden by default and follows the shell placement projection.
+        XCTAssertEqual(runtime.value(of: "directionMarkVisible"), .bool(false))
+        runtime.set("directionMarkVisible", .bool(true))
+        XCTAssertEqual(runtime.value(of: "directionMarkVisible"), .bool(true))
+    }
+
+    @MainActor
+    func testSessionAndPersonaKeepEssentialControlsWhenOptionalPlacementsAreHidden() throws {
+        let profile = try loadBundledProfile()
+        let libs = profile.libraries()
+
+        let sessionDoc = try Document(data: profile.compile("session", libraries: libs).encoded())
+        let sessionRuntime = LoomRuntime(document: sessionDoc, libraries: libs, trust: .app)
+        sessionRuntime.set("terminalPlacement", .string("hidden"))
+        sessionRuntime.set("savedPromptChoices", .list([]))
+        sessionRuntime.set("draft", .string("continue"))
+        sessionRuntime.set("cards", .list([.record(["id": .string("card-1"), "kind": .string("permission"), "summary": .string("Allow command")])]))
+        XCTAssertEqual(sessionRuntime.value(of: "terminalPlacement"), .string("hidden"))
+        XCTAssertEqual(sessionRuntime.value(of: "draft"), .string("continue"))
+        XCTAssertEqual(sessionRuntime.value(of: "cards")?.asList?.count, 1)
+
+        let personaDoc = try Document(data: profile.compile("persona", libraries: libs).encoded())
+        let personaRuntime = LoomRuntime(document: personaDoc, libraries: libs, trust: .app)
+        personaRuntime.set("savedPromptChoices", .list([]))
+        personaRuntime.set("draft", .string("hello"))
+        XCTAssertEqual(personaRuntime.value(of: "draft"), .string("hello"))
     }
 }

@@ -1,0 +1,68 @@
+{
+  "string": [
+    {
+      "name": "extension_turn_off_warning_title",
+      "value": "Turning off or removing this extension affects connected bots"
+    },
+    {
+      "name": "lark_token_source_title",
+      "value": "Token source"
+    },
+    {
+      "name": "lark_token_source_secret",
+      "value": "App Secret"
+    },
+    {
+      "name": "lark_token_source_extension",
+      "value": "Installed extension"
+    },
+    {
+      "name": "lark_token_source_test_switch",
+      "value": "Test and switch"
+    },
+    {
+      "name": "lark_token_source_use_another_app",
+      "value": "Use another app"
+    },
+    {
+      "name": "lark_token_source_invalid_config",
+      "value": "The server's token_source configuration is invalid. Fix the config file before tokens can work."
+    },
+    {
+      "name": "lark_token_source_managed_profile_kept",
+      "value": "lark-cli still keeps a managed profile holding the previous App Secret."
+    },
+    {
+      "name": "lark_meeting_join_title",
+      "value": "Feishu meeting"
+    },
+    {
+      "name": "lark_meeting_join_action",
+      "value": "Let Persona join"
+    },
+    {
+      "name": "lark_meeting_join_number_placeholder",
+      "value": "9-digit meeting number or pasted link"
+    },
+    {
+      "name": "lark_meeting_join_password_placeholder",
+      "value": "Meeting password (optional)"
+    },
+    {
+      "name": "lark_meeting_join_waiting",
+      "value": "Waiting for the meeting to start"
+    },
+    {
+      "name": "lark_meeting_join_joined",
+      "value": "Feishu meeting bot is in the meeting"
+    },
+    {
+      "name": "lark_meeting_join_fallback_device",
+      "value": "Record on this device instead"
+    },
+    {
+      "name": "lark_meeting_join_enable_permissions",
+      "value": "Enable meeting permissions"
+    }
+  ]
+}

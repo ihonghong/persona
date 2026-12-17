@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { policyInput, referenceDraft, referenceInput, refKey, emptyPolicyDraft } from "./draft";
+import { policyDraft, policyInput, referenceDraft, referenceInput, refKey, emptyPolicyDraft } from "./draft";
 
 describe("external source drafts", () => {
   it("uses the exact Inbox reference at each selected level", () => {
@@ -28,11 +28,16 @@ describe("external source drafts", () => {
     expect(policyInput({ ...emptyPolicyDraft, filter: "replace" })).toEqual({ pre_filter: {} });
     expect(policyInput({
       ...emptyPolicyDraft, mode: "digest", interval: "30", role: "owner", newItem: "auto_todo",
-      filter: "replace", keywords: " release\n \nrelease\nreview ", mentions: "team", senders: "sender",
+      filter: "replace", kinds: " review_requested \ncomment\nreview_requested ", keywords: " release\n \nrelease\nreview ", mentions: "team", senders: "sender",
     })).toEqual({
       mode: "digest", digest_interval_minutes: 30, action_role: "owner", new_item_policy: "auto_todo",
-      pre_filter: { keywords: ["release", "review"], mentions: ["team"], senders: ["sender"] },
+      pre_filter: { kinds: ["review_requested", "comment"], keywords: ["release", "review"], mentions: ["team"], senders: ["sender"] },
     });
+  });
+
+  it("loads saved kinds back into the draft", () => {
+    const draft = policyDraft({ pre_filter: { kinds: ["review_requested", "comment"] } });
+    expect(draft.kinds).toBe("review_requested\ncomment");
   });
 
   it("supports an interval override on inherited mode and excludes it from explicitly incompatible modes", () => {

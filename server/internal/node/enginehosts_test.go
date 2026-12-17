@@ -189,14 +189,14 @@ func TestDefaultHostsReachNoServerOfTheUsers(t *testing.T) {
 		switch h := h.(type) {
 		case *herdrHost:
 			seen++
-			if h.c.Socket != noHerdrSocket || h.c.Session != "" || h.named != nil {
-				t.Errorf("herdr host: socket %q, session %q, named sessions %v", h.c.Socket, h.c.Session, h.named != nil)
+			if h.Client().Socket != noHerdrSocket || h.Client().Session != "" || h.NamedSessions() != nil {
+				t.Errorf("herdr host: socket %q, session %q, named sessions %v", h.Client().Socket, h.Client().Session, h.NamedSessions() != nil)
 			}
 		case *herdrCoreHost:
 			seen++
 			// On Windows herdr-core is a named pipe: HC_SOCKET counts only as one (socket_windows.go).
-			if runtime.GOOS != "windows" && h.c.Socket != noHerdrCoreSocket {
-				t.Errorf("herdr-core host: socket %q", h.c.Socket)
+			if runtime.GOOS != "windows" && h.Socket() != noHerdrCoreSocket {
+				t.Errorf("herdr-core host: socket %q", h.Socket())
 			}
 		}
 	}

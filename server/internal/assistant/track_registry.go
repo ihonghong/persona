@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/spacestore"
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -171,10 +172,12 @@ const trackRegistryTTL = 30 * time.Second
 
 // trackRegistry caches the registry: read at most once a TTL, and dropped when the registry changes.
 type trackRegistry struct {
-	mu    sync.Mutex
-	at    time.Time
-	list  []trackEntry
-	kinds []kindEntry
+	docs         *spacestore.Store
+	documentOnce sync.Once
+	mu           sync.Mutex
+	at           time.Time
+	list         []trackEntry
+	kinds        []kindEntry
 }
 
 // tracks are the registered tracks, archived ones included: the built-in ones as the manager has them, then those its

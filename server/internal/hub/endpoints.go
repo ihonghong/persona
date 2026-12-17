@@ -257,6 +257,20 @@ func (h *Hub) linkEndpointList() []Endpoint {
 			endpoints = append(endpoints, e)
 		}
 	}
+	// Preserve directly discovered LAN HTTPS endpoints on host installs so same-LAN computers
+	// can still reach the Hub directly when WAN/proxy paths in link_advertise degrade.
+	if len(endpoints) == 0 || h.adminContainer() {
+		return endpoints
+	}
+	h.public.mu.RLock()
+	pairLAN := h.public.pairLAN
+	h.public.mu.RUnlock()
+	for _, e := range pairLAN {
+		if e.Kind == "lan" && e.Scheme == "https" && !seen[e.URL] {
+			seen[e.URL] = true
+			endpoints = append(endpoints, e)
+		}
+	}
 	return endpoints
 }
 

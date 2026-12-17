@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { setPairedToken } from "../../lib/api";
 import { UI_PLACEMENTS_FEATURE } from "../../lib/early-contract";
+import { messagePick } from "../../lib/message-pick";
 import { resetMessagePinsForTests } from "../../lib/message-pins";
 import { setStarredEnabled, setStarredSummary } from "../../lib/starred-summary";
 import { setStarredRows } from "../../lib/starred-rows";
@@ -316,6 +317,75 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
     t("review-sharing.action"), t("chat-messageactions.pick"),
   ];
   const menuLabels = () => [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim());
+
+  it.each([false, true])("shares live forward and image choices with the pick bar (compact %s)", async compact => {
+    const { PickBar } = await import("./Picking");
+    setViewport({ phone: compact, touch: compact });
+    let current = makePublicSnapshot({ adopted: false });
+    installPlacementsFetch(() => current);
+    await connectHub();
+    const pick = messagePick();
+    pick.start({ itemId: "a1#0", text: "Summary", isUser: false });
+    const from = () => ({ mid: "m", sid: "s", title: "Chat", assistant: true, items: [] });
+    const onEnd = vi.fn();
+    await act(async () => root.render(<PickBar pick={pick} chat={from} onEnd={onEnd} />));
+    const buttons = () => [...host.querySelectorAll("button")].map(el => el.dataset.testid);
+    const bundled = ["pick-cancel", "pick-forward", "pick-copy", "pick-export"];
+    expect(buttons()).toEqual(bundled);
+    const update = async (visible: boolean) => {
+      current = makePublicSnapshot({ revision: visible ? "show" : "hide", overrides: [{
+        scope: uIPlacementScope(compact ? "web:compact" : "web:regular"), region_id: MESSAGE_FOOTER_REGION,
+        entries: ["copy", "forward", "share-image"].map(key => ({
+          id: uIPlacementID("core/message." + key), visibility: visible ? "more" : "hidden",
+        })),
+      }] });
+      await act(async () => FakeSocket.last.push({ type: "ui_placements_changed", owner: PUBLIC_OWNER }));
+      await flush();
+    };
+    await update(false);
+    expect(buttons()).toEqual(["pick-cancel", "pick-copy"]);
+    await update(true);
+    expect(buttons()).toEqual(bundled);
+    await update(false);
+    expect(buttons()).toEqual(["pick-cancel", "pick-copy"]);
+    expect(pick.count()).toBe(1);
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="pick-cancel"]')!.click());
+    expect(onEnd).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Select messages governed in the forward picker and the image preview", async () => {
+    const { ForwardDialog } = await import("./ForwardDialog");
+    const { ExportImage } = await import("./ExportImage");
+    const first = { itemId: "a1#0", text: "Summary", isUser: false };
+    const from = { mid: "m", sid: "s", title: "Chat", assistant: true, items: [] };
+    const start = vi.fn();
+    const batch = { from: { chat: from, picks: [first] }, select: { first, start } };
+    const source = { kind: "messages" as const, chat: from, without: [first], with: [first], onPickInChat: vi.fn() };
+    let current = makePublicSnapshot({ adopted: false });
+    installPlacementsFetch(() => current);
+    await connectHub();
+    await act(async () => root.render(<>
+      <ForwardDialog open batch={batch} onClose={vi.fn()} />
+      <ExportImage source={source} onClose={vi.fn()} />
+    </>));
+    const entries = () => document.querySelectorAll('[data-forward-select], [data-testid="export-pick-in-chat"]');
+    expect(entries()).toHaveLength(2);
+    for (const visibility of ["hidden", "more", "hidden"] as const) {
+      current = makePublicSnapshot({ adopted: false, revision: visibility });
+      const bucket: UIPlacementBucket = {
+        scope: uIPlacementScope("web:regular"), region_id: uIPlacementRegionID("core/message.more"),
+        entries: [{ id: uIPlacementID("core/message.pick-for-forward"), visibility, binding: { hosts: ["web"] } }],
+      };
+      current.layout.baseline.push(bucket);
+      current.recommendation.baseline.push(bucket);
+      await act(async () => FakeSocket.last.push({ type: "ui_placements_changed", owner: PUBLIC_OWNER }));
+      await flush();
+      expect(entries()).toHaveLength(visibility === "hidden" ? 0 : 2);
+      expect(document.querySelector('[data-testid="export-download"]')).toBeTruthy();
+    }
+    act(() => root.render(<ForwardDialog open batch={{ ...batch, now: true }} onClose={vi.fn()} />));
+    expect(start).not.toHaveBeenCalled();
+  });
 
   it("keeps released inline and context shortcuts on a legacy hub", async () => {
     installPlacementsFetch(() => makePublicSnapshot());

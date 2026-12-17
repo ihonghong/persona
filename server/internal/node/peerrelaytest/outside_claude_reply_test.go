@@ -14,9 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -24,6 +26,40 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
+
+func TestMain(m *testing.M) {
+	_, legacyHome := compat.EnvNames("PERSONA_HOME")
+	strip := map[string]bool{
+		"PERSONA_HOME": true, legacyHome: true, "PERSONA_AGENT": true, "PERSONA_ASSISTANT": true,
+		"PERSONA_CURSOR_HOME": true, "PERSONA_SKILLS_DIR": true, "PERSONA_PLUGIN_SKILLS_DIR": true,
+		"HERDR_SOCKET_PATH": true, "HERDR_SESSION": true, "HERDR_PANE_ID": true, "HERDR_TAB_ID": true,
+		"HERDR_WORKSPACE_ID": true, "HERDR_AGENT": true, "HERDR_ENV": true, "HERDR_BIN_PATH": true,
+		"CLAUDE_CONFIG_DIR": true, "CODEX_HOME": true, "ANTHROPIC_BASE_URL": true,
+		"PERSONA_MANAGED_LAUNCHER_SETTINGS": true, "PERSONA_MANAGED_LAUNCHER_CONFIG": true,
+		"XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true, "XDG_CACHE_HOME": true, "ZDOTDIR": true,
+	}
+	var clean []string
+	dirty := false
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if strip[k] {
+			dirty = true
+			continue
+		}
+		clean = append(clean, kv)
+	}
+	if dirty {
+		// Re-exec with a clean environment so /proc/<pid>/environ (read by the node for the
+		// test's own PID acting as an outside Claude process) never carries host herdr vars.
+		if exe, err := os.Executable(); err == nil {
+			_ = syscall.Exec(exe, os.Args, clean)
+		}
+		for k := range strip {
+			_ = os.Unsetenv(k)
+		}
+	}
+	os.Exit(m.Run())
+}
 
 type fakePeerInbox struct {
 	sock       string

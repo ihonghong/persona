@@ -48,7 +48,8 @@ func sotaCatalog(ctx context.Context, snapshot toolSnapshot, scene toolfold.Scen
 		catalog.candidates = append(catalog.candidates, toolfold.NewSOTACandidate(name, definitionSize(tool), string(hint.Requested), hint.Locked))
 	}
 	snapshot.SOTA = catalog
-	return snapshot.withPromotion(sotaState(ctx).budget(), nil)
+	startup, discovery := sotaState(ctx).limits()
+	return snapshot.withPromotion(sotaState(ctx).budget(), nil, startup, discovery)
 }
 
 type sotaCatalogState struct {
@@ -59,11 +60,11 @@ type sotaCatalogState struct {
 	reserved   int
 }
 
-func (s toolSnapshot) withPromotion(clientBytes int, requested []string) toolSnapshot {
+func (s toolSnapshot) withPromotion(clientBytes int, requested []string, startupBytes, discoveryBytes int) toolSnapshot {
 	if s.SOTA == nil {
 		return s
 	}
-	plan := toolfold.SelectSurface(s.SOTA.scene, s.SOTA.candidates, clientBytes, s.SOTA.reserved, requested)
+	plan := toolfold.SelectSurfaceLimits(s.SOTA.scene, s.SOTA.candidates, clientBytes, s.SOTA.reserved, requested, startupBytes, discoveryBytes)
 	s.Promoted = plan.PromotedNames()
 	s.Tools = []map[string]any{}
 	var folded []toolfold.Entry

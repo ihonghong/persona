@@ -42,7 +42,7 @@ func TestReplyVisibilitySearchMessagesFailClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := testConnector(t, "success")
 			setReplyVisibility(t, c, tc.config)
-			out, err := c.filterReplySearch("messages", json.RawMessage(tc.raw))
+			out, err := c.filterReplySearch(t.Context(), "messages", json.RawMessage(tc.raw))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +77,7 @@ func TestReplyVisibilitySearchChatsFailClosed(t *testing.T) {
 
 	c := testConnector(t, "success")
 	setReplyVisibility(t, c, `{"inbox_exclude_chats":["oc_excluded"],"inbox_exclude_direct_chats":true}`)
-	out, err := c.filterReplySearch("chats", json.RawMessage(raw))
+	out, err := c.filterReplySearch(t.Context(), "chats", json.RawMessage(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,13 +98,13 @@ func TestReplyVisibilitySearchChatsFailClosed(t *testing.T) {
 func TestReplyVisibilitySearchCompatibilityAndMalformedResults(t *testing.T) {
 	raw := json.RawMessage("{\n  \"messages\": [{\"chat_id\":\"oc_direct\",\"chat_type\":\"p2p\",\"content\":{\"text\":\"UNCHANGED\"}}], \"total\": 7\n}")
 	c := testConnector(t, "success")
-	out, err := c.filterReplySearch("messages", raw)
+	out, err := c.filterReplySearch(t.Context(), "messages", raw)
 	if err != nil || out != string(raw) {
 		t.Fatalf("no-controls search changed provider bytes: %q, %v", out, err)
 	}
 
 	setReplyVisibility(t, c, `{"inbox_exclude_direct_chats":true}`)
-	out, err = c.filterReplySearch("docs", raw)
+	out, err = c.filterReplySearch(t.Context(), "docs", raw)
 	if err != nil || out != string(raw) {
 		t.Fatalf("non-chat search changed provider bytes: %q, %v", out, err)
 	}
@@ -114,18 +114,18 @@ func TestReplyVisibilitySearchCompatibilityAndMalformedResults(t *testing.T) {
 		`{"messages":[{"chat_id":"oc_bad_flag_num","chat_type":"group","is_group":1,"content":{"text":"MALFORMED-SECRET"}}],"total":1}`,
 		`[{"chat_id":"oc_direct","content":{"text":"MALFORMED-SECRET"}}]`,
 	} {
-		out, err = c.filterReplySearch("messages", json.RawMessage(malformed))
+		out, err = c.filterReplySearch(t.Context(), "messages", json.RawMessage(malformed))
 		if err == nil || out != "" || strings.Contains(out+err.Error(), "MALFORMED-SECRET") {
 			t.Fatalf("malformed result did not fail closed: %q, %v", out, err)
 		}
 	}
 
-	out, err = c.filterReplySearch("messages", json.RawMessage(`{"messages":[],"total":50,"excluded_chat":{"name":"TOP-LEVEL-SECRET"}}`))
+	out, err = c.filterReplySearch(t.Context(), "messages", json.RawMessage(`{"messages":[],"total":50,"excluded_chat":{"name":"TOP-LEVEL-SECRET"}}`))
 	if err != nil || strings.Contains(out, "TOP-LEVEL-SECRET") || strings.Contains(out, `"total":50`) {
 		t.Fatalf("unknown result metadata survived filtering: %s, %v", out, err)
 	}
 
-	out, err = c.filterReplySearch("messages", json.RawMessage(`{"messages":[`+
+	out, err = c.filterReplySearch(t.Context(), "messages", json.RawMessage(`{"messages":[`+
 		`{"message_id":"om_null","chat_id":"oc_null","chat_type":"group","is_group":null,"content":{"text":"NULL-OK"}},`+
 		`{"message_id":"om_true","chat_id":"oc_true","is_group":true,"content":{"text":"TRUE-OK"}},`+
 		`{"message_id":"om_false","chat_id":"oc_false","is_group":false,"content":{"text":"FALSE-DIRECT"}}`+
@@ -157,7 +157,7 @@ func TestReplyVisibilityAtMeProjectionKeepsGroupMode(t *testing.T) {
 	}
 	c := testConnector(t, "success")
 	setReplyVisibility(t, c, `{"inbox_exclude_direct_chats":true}`)
-	filtered := c.filterReplyChats(page)
+	filtered := c.filterReplyChats(t.Context(), page)
 	if len(filtered.Chats) != 2 || filtered.Total != 2 || filtered.Chats[0].ChatID != "oc_private_group" || filtered.Chats[1].ChatID != "oc_null_group" {
 		t.Fatalf("at_me filtering did not reject conflicting or invalid metadata: %+v", filtered)
 	}

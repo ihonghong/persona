@@ -41,7 +41,8 @@ func TestRelayedExtensionSocketKeepsItsQuery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	const path = "/api/v1/extensions/callee/avatar/ws"
-	bearer := http.Header{"Authorization": {"Bearer " + phone}}
+	bearer := http.Header{"Authorization": {"Bearer " + phone}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
+	protoOnly := http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	relayed := func(t *testing.T) url.Values {
 		t.Helper()
 		select {
@@ -68,14 +69,14 @@ func TestRelayedExtensionSocketKeepsItsQuery(t *testing.T) {
 		}
 	}
 	t.Run("a header credential", func(t *testing.T) { open(t, path+"?call="+callID, bearer) })
-	t.Run("the legacy query credential", func(t *testing.T) { open(t, path+"?call="+callID+"&token="+url.QueryEscape(phone), nil) })
+	t.Run("the legacy query credential", func(t *testing.T) { open(t, path+"?call="+callID+"&token="+url.QueryEscape(phone), protoOnly) })
 	t.Run("a signed URL", func(t *testing.T) {
 		code, out := call(t, srv.Config.Handler, "POST", "/api/v1/auth/url-sign", phone, `{"urls":["`+path+`?call=`+callID+`"]}`)
 		urls, _ := out["urls"].([]any)
 		if code != http.StatusOK || len(urls) != 1 {
 			t.Fatalf("url-sign: %d %v", code, out)
 		}
-		open(t, urls[0].(string), nil)
+		open(t, urls[0].(string), protoOnly)
 	})
 	t.Run("a signed URL cannot name it token", func(t *testing.T) {
 		if code, out := call(t, srv.Config.Handler, "POST", "/api/v1/auth/url-sign", phone, `{"urls":["`+path+`?token=`+callID+`"]}`); code != http.StatusBadRequest {

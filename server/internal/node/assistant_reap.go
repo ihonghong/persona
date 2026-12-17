@@ -391,7 +391,7 @@ func (n *Node) compactIdle(p *assistantProc) {
 	command := n.assistantCompactCommand(p.id)
 	fresh, _ := n.state.get(p.id)
 	if fresh.CompactProfile == compaction.Discussion() {
-		if fresh.CompactInstructions == "" || !compaction.Capture(context.Background(), n.dir, p.id, n.claudeTranscript(p.id, true), fresh.CompactProfile) {
+		if fresh.CompactInstructions == "" || !n.captureCompactEvidence(context.Background(), p.id, fresh) {
 			n.reapIdleHeld(p.id, p, true)
 			return
 		}

@@ -50,6 +50,10 @@ type UsageWindow struct {
 	// only, 0 to 100; nil when the source did not say. A client draws a marker on the window's bar at that percentage
 	// and ignores the field when it is absent or unknown to it.
 	ProtectPercent *float64 `json:"protect_percent,omitempty"`
+	// Exclusive: the source said that, for Model, this window replaces the account's own window of the same length
+	// instead of counting next to it. Only a window that names a Model carries it, and only when the source declared
+	// it: without the word, use counts against both windows (docs/assistant/model-profiles.md "Quota routing").
+	Exclusive bool `json:"exclusive,omitempty"`
 }
 
 // UsageBalance is a prepaid account's remaining amount as its provider reports it (#11825), for a provider that has

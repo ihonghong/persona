@@ -77,6 +77,9 @@ func sectionKey(line string) string {
 	if strings.HasPrefix(line, englishLeaderDecisionsSection+" (") {
 		return englishLeaderDecisionsSection
 	}
+	if strings.HasPrefix(line, quotaSection+" (") { // its header note may change wording; the subject does not
+		return quotaSection
+	}
 	k, _, _ := strings.Cut(line, "：")
 	k, _, _ = strings.Cut(k, "（")
 	k, _, _ = strings.Cut(k, "今天")
@@ -92,6 +95,7 @@ const (
 	chineseLeaderDecisionsSection  = "- 本方向与全局的用户决定"
 	englishLeaderDecisionsSection  = "- Active user decisions for this direction and global scope"
 	japaneseLeaderDecisionsSection = "- この方向および共通のユーザー決定"
+	quotaSection                   = "- Model allowances" // prompts/assistant/snapshot.md, #34143
 	// listMark starts the snapshot's own sections; the lines before them say what the conversation is.
 	listMark = "- "
 )
@@ -622,7 +626,7 @@ func (n *Node) assistantContextForCwd(id, cwd, query string) contextAnswer {
 	res := contextAnswer{requested: true, requestedRecoveryID: st.RecoveryPending}
 	params := map[string]any{"session_id": id, "recovery_id": st.RecoveryPending, "prepare_recovery": true}
 	if st.RecoveryPending != "" {
-		params["checkpoint"] = compaction.Load(n.dir, id)
+		params["checkpoint"] = compaction.Recovery(n.dir, id, st.CompactProfile, st.DiscussionLedger)
 	}
 	if dir := cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(st.Cwd)); dir != "" {
 		params["cwd"] = dir

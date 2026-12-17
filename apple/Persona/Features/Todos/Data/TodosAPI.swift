@@ -104,10 +104,18 @@ nonisolated extension APIClient {
         return ViewedTodo(todo: answer.todo, view: answer.view)
     }
 
-    /// `GET /api/v1/todos/places`: All To-dos, Today, Upcoming and each project with open to-dos, and the list's
-    /// counts. Asked only while the hub lists `todo_places`; `TodoNotThere` from a hub without it.
-    func todoPlaces() async throws -> TodoPlaces {
-        try await getDecodedOffMain("/api/v1/todos/places", as: TodoPlaces.self)
+    /// All To-dos, Today, Upcoming and each project with open to-dos, and the list's counts. Asked only while the hub
+    /// lists `todo_places`; `TodoNotThere` from a hub without it.
+    ///
+    /// The task-workspace module's `/places` (#34278) serves one Manager's answer, while `/api/v1/todos/places` is the
+    /// hub's merged read that stamps each project place with its manager. A single-manager hub uses the module route,
+    /// with the legacy route as its N-1 fallback; a multi-manager hub keeps the merged read.
+    func todoPlaces(viaTaskWorkspaceModule: Bool = true) async throws -> TodoPlaces {
+        try await TaskRouteFallback.read(canonical: viaTaskWorkspaceModule && taskWorkspaceModule) {
+            try await getDecodedOffMain("/api/v1/modules/task-workspace/places", as: TodoPlaces.self)
+        } legacy: {
+            try await getDecodedOffMain("/api/v1/todos/places", as: TodoPlaces.self)
+        }
     }
 
     /// Someday (`PUT …/someday`): back on `until`, or with none on no set day. The hub answers the to-do; its `view`
@@ -145,9 +153,14 @@ nonisolated extension APIClient {
         return TodoWriteReply(todo: answer.todo, stillRunning: answer.stillRunning)
     }
 
-    /// `DELETE …/todos/{id}`.
+    /// `DELETE …/tasks/{id}` (legacy `/todos/{id}` on an older hub).
     func deleteTodo(id: String, opID: UUID) async throws {
-        _ = try await request("DELETE", "/api/v1/todos/\(Self.todoPath(id))", opID: opID)
+        let path = Self.todoPath(id)
+        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("DELETE", "/api/v1/tasks/\(path)", opID: opID)
+        } legacy: {
+            try await request("DELETE", "/api/v1/todos/\(path)", opID: opID)
+        }
     }
 
     /// `POST /api/v1/todos`: a new to-do with its title and notes, named by the hub. Made in a To-dos place, its due day
@@ -168,13 +181,17 @@ nonisolated extension APIClient {
         return try JSON.decoder.decode(TodoAnswer.self, from: data).todo
     }
 
-    /// An answer to one of a to-do's own asks (`POST …/todos/{id}/asks/{ask}/answer`, while the hub lists `todo_asks`),
-    /// by the id its view lists, escaped as one path segment (a step's ask carries a `/`). `opID` rides as
-    /// `X-Persona-Op-Id`: a repeat after an unknown outcome gets the first one's answer. The answer carries the row as it
-    /// reads after it, which says whether the ask still waits.
+    /// An answer to one of a to-do's own asks (`POST …/tasks/{id}/asks/{ask}/answer`, legacy `/todos/…` on an older
+    /// hub, while the hub lists `todo_asks`), by the id its view lists, escaped as one path segment (a step's ask carries
+    /// a `/`). `opID` rides as `X-Persona-Op-Id`: a repeat after an unknown outcome gets the first one's answer. The
+    /// answer carries the row as it reads after it, which says whether the ask still waits.
     func answerAsk(todo id: String, ask: String, _ answer: TodoAskAnswer, opID: UUID) async throws -> TodoAskAnswered {
-        let data = try await request("POST", "/api/v1/todos/\(Self.todoPath(id))/asks/\(Self.todoPath(ask))/answer", body: answer,
-                                     timeout: Self.todoRelayWait, opID: opID)
+        let suffix = "\(Self.todoPath(id))/asks/\(Self.todoPath(ask))/answer"
+        let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("POST", "/api/v1/tasks/\(suffix)", body: answer, timeout: Self.todoRelayWait, opID: opID)
+        } legacy: {
+            try await request("POST", "/api/v1/todos/\(suffix)", body: answer, timeout: Self.todoRelayWait, opID: opID)
+        }
         return try JSON.decoder.decode(TodoAskAnswered.self, from: data)
     }
 

@@ -381,10 +381,11 @@ fun HubParityWebPane(
             }
         }
 
+        val reduceMotion = LocalSpatialReduceMotion.current
         AnimatedVisibility(
             visible = loadProgress in 1..99,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = SpatialMotion.fadeEnter(reduceMotion),
+            exit = SpatialMotion.fadeExit(reduceMotion),
         ) {
             LinearProgressIndicator(
                 progress = { loadProgress / 100f },

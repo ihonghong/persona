@@ -1315,7 +1315,8 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		return "", err
 	}
 	t, ok := s.taskOf(ctx, machine, session)
-	if !ok || t.Supervision == nil || t.Supervision.Supervisor == "" {
+	supervised := ok && t.Supervision != nil && t.Supervision.Supervisor != ""
+	if !supervised {
 		// Any open todo's agent has a receiver while agent tasks are on (#3617, agent_tasks.go).
 		t, ok = s.superviseOpenTodoOf(ctx, machine, session)
 	}
@@ -1357,7 +1358,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		if err != nil {
 			return "", err
 		}
-		if err := gate.RequireReport(readonly, t.Supervision != nil && t.Supervision.Investigation != nil, a.Findings != nil); err != nil {
+		if err := gate.RequireReport(readonly && supervised, t.Supervision != nil && t.Supervision.Investigation != nil, a.Findings != nil); err != nil {
 			return "", err
 		}
 	}
@@ -1444,7 +1445,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 			signalText = a.Wait.Reason + "\n" + a.Wait.Target.Ref + "\n\n" + fullReport
 			phase, a.Wait = assistantwire.TaskPhaseDone, nil
 		}
-	} else if a.Wait == nil && !supervisorWait && (a.Kind == upReportBlocked || a.Kind == upReportDone && reportedWaitIntent(text)) {
+	} else if a.Wait == nil && !supervisorWait && (a.Kind == upReportBlocked || a.Kind == upReportDone && reportedWaitIntent(text)) && !taskHasActiveBoundWake(t, now) {
 		signalText = prompts.RenderAgentWaitUnscheduled(prompts.AgentWaitUnscheduled{Lang: string(s.botLang(ctx)), Text: fullReport})
 	}
 	blocked := a.Kind == upReportBlocked && !supervisorWait && (phase == assistantwire.TaskPhaseWaiting || phase == "")

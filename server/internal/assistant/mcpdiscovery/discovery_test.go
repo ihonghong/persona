@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
+	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -35,6 +37,7 @@ type fakeHost struct {
 	decisions []assistantwire.ToolVisibilityDecision
 	tools     [][]proto.Tool
 	toolsErr  error
+	cursorErr error
 	cursors   []string
 	changed   chan struct{}
 	heartbeat time.Duration
@@ -123,9 +126,12 @@ func (h *fakeHost) VisibleTools(ctx context.Context, machine, session string, as
 	return next(h.tools, i), nil
 }
 
-func (h *fakeHost) GuardDiscoveryCursor(ctx context.Context, machine, session string, assistant bool, base string) string {
+func (h *fakeHost) GuardDiscoveryCursor(ctx context.Context, machine, session string, assistant bool, base string) (string, error) {
 	h.record(fmt.Sprintf("GuardDiscoveryCursor %s/%s %v %s%s", machine, session, assistant, base, where(ctx)))
-	return base + ":guard"
+	if h.cursorErr != nil {
+		return "", h.cursorErr
+	}
+	return base + ":guard", nil
 }
 
 func (h *fakeHost) Heartbeat() time.Duration {
@@ -272,6 +278,21 @@ func TestDiscoverNamesTheVisibilityOfASessionOrAPolicy(t *testing.T) {
 	}
 }
 
+func TestDiscoverRevisionFollowsASchemaOnlyChange(t *testing.T) {
+	before := []proto.Tool{{Name: "a", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	after := slices.Clone(before)
+	after[0].InputSchema = json.RawMessage(`{"type":"integer"}`)
+	h := newFakeHost([]string{"c1"}, []assistantwire.ToolVisibilityDecision{open}, before, after)
+	first := New(h).Discover(t.Context(), "mac", "s1", false, false, "")
+	second := New(h).Discover(t.Context(), "mac", "s1", false, false, first["revision"].(string))
+	if first["catalog_digest"] == second["catalog_digest"] || first["revision"] == second["revision"] {
+		t.Fatalf("schema-only change did not rotate discovery: first=%+v second=%+v", first, second)
+	}
+	if second["unchanged"] == true || second["catalog_digest"] != digestOf(t, after) || !strings.Contains(second["revision"].(string), ":catalog_digest="+second["catalog_digest"].(string)) {
+		t.Fatalf("schema-only refresh has the wrong response: %+v", second)
+	}
+}
+
 func TestDiscoverForTheAssistantSamplesTheGuardAtAdmission(t *testing.T) {
 	h := newFakeHost([]string{"c1"}, []assistantwire.ToolVisibilityDecision{open}, twoTools[:1])
 	out := New(h).Discover(t.Context(), "mac", "s1", true, false, "")
@@ -356,6 +377,43 @@ func TestDiscoverAnswersAFailedListingWithItsError(t *testing.T) {
 	h.toolsErr = errors.New("state unavailable")
 	same(t, "answer", New(h).Discover(t.Context(), "mac", "s1", false, false, ""), map[string]any{"error": "state unavailable"})
 	same(t, "calls", h.recorded(), join(admissionCalls("s1", ""), listingCalls(2, "s1", "c1", open, "")[:6]))
+}
+
+func TestDiscoverPageRoutineIdentityFailureIsNotCacheable(t *testing.T) {
+	identityErr := sessionauth.PageRoutineUnavailable("identity_read", errors.New("identity unavailable"))
+	tools := []proto.Tool{
+		{Name: "a", Description: "first", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		{Name: views.PageToolName, Description: "dashboard", InputSchema: json.RawMessage(`{"type":"object"}`)},
+	}
+	for _, stage := range []string{"listing", "cursor"} {
+		for _, attested := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/attested=%v", stage, attested), func(t *testing.T) {
+				h := newFakeHost([]string{"c1"}, []assistantwire.ToolVisibilityDecision{open}, tools)
+				if stage == "listing" {
+					h.toolsErr = identityErr
+				} else {
+					h.cursorErr = identityErr
+				}
+				ctx := t.Context()
+				if attested {
+					ctx = sessionauth.WithPageRoutineAttestation(ctx, true, "routine")
+				}
+				out := New(h).Discover(ctx, "mac", "s1", true, false, "")
+				if attested {
+					same(t, "answer", out, map[string]any{"error": "identity unavailable"})
+					return
+				}
+				wantTools := []proto.Tool{}
+				if stage == "cursor" {
+					wantTools = tools[:1]
+				}
+				same(t, "answer", out, map[string]any{"tools": wantTools, "tool_language": "en"})
+				if out["revision"] != nil || out["catalog_digest"] != nil || out["error"] != nil {
+					t.Fatalf("identity failure produced cacheable discovery metadata: %+v", out)
+				}
+			})
+		}
+	}
 }
 
 func TestDiscoverAnswersNoToolsAsAnEmptyList(t *testing.T) {

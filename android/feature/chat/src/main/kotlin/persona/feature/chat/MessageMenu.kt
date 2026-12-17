@@ -47,6 +47,7 @@ import persona.core.designsystem.rememberCopy
 import persona.core.designsystem.stableAlpha
 import persona.core.moduleapi.PlacementAction
 import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.ConversationMenuSlots
 import persona.core.moduleapi.asMenuActions
 
 /**
@@ -342,8 +343,7 @@ internal fun MessageMenuSheet(
     val resolvedActions = target?.let { at ->
         val native = actionRows(at).filter { (action, _) -> layout.inMessageMenu(action, menu.fromFooter) }
         // Modules keep their own availability and ordering at the end of the native menu.
-        val moduleActions = if (at.text.isBlank()) emptyList() else persona.core.moduleapi.LocalModuleActions.current.actions(
-            persona.core.moduleapi.MenuSlot.MessageActions, persona.core.moduleapi.ModuleActionTarget(messageId = at.canonicalId, text = at.text))
+        val moduleActions = ConversationMenuSlots.messageActions(at.canonicalId, at.text)
         layout.order(native) { it.first.placement.id }.map { it.second } + moduleActions.asMenuActions(menu::close)
     }.orEmpty()
     if (target != null) {

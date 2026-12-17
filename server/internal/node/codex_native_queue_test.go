@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestCodexNativeQueueProjection(t *testing.T) {
@@ -41,8 +43,6 @@ func TestCodexNativeQueueProjection(t *testing.T) {
 			if !reflect.DeepEqual(row.Queued, want) {
 				t.Fatalf("queue = %v, want %v", row.Queued, want)
 			}
-			// Edit and Delete go through the connected app-server owner (#25130); the projection adds no control of its
-			// own, and Send now stays off.
 			if caps := row.Capabilities; caps.QueueEdit == nil || !*caps.QueueEdit || (caps.QueueSendNow != nil && *caps.QueueSendNow) {
 				t.Fatal("queue controls are not the app-server owner's")
 			}
@@ -56,7 +56,6 @@ func TestCodexNativeQueueProjection(t *testing.T) {
 	sql("ALTER TABLE queued_items RENAME TO unavailable_items")
 	check([]string{"same follow-up"}) // Failed inventory must preserve the last confirmed queue.
 	sql("ALTER TABLE unavailable_items RENAME TO queued_items")
-	// A fresh reader reconstructs the pending queue, independently of a send receipt.
 	queued, err := codexNativeQueue(home)
 	if err != nil || !reflect.DeepEqual(queued[remoteRaw], []string{"same follow-up"}) {
 		t.Fatalf("reload = %v, %v", queued, err)
@@ -65,8 +64,6 @@ func TestCodexNativeQueueProjection(t *testing.T) {
 	check(nil)
 }
 
-// Reload reads a complete session row rather than the sender's optimistic queue.
-// A history scan gap is not evidence that Codex consumed the queued input.
 func TestCodexNativeQueueSurvivesUnavailableHomeAndRefresh(t *testing.T) {
 	sqlite := sqlite3WithJSON(t)
 	n := remoteTestNode(t)
@@ -95,7 +92,6 @@ func TestCodexNativeQueueSurvivesUnavailableHomeAndRefresh(t *testing.T) {
 			if unavailable && !pass.unavailable[row.SessionID] {
 				t.Fatal("test did not exercise unavailable-home recovery")
 			}
-			// Cross the same JSON boundary as a new client restoring the complete row.
 			raw, err := json.Marshal(row)
 			if err != nil {
 				t.Fatal(err)
@@ -107,7 +103,6 @@ func TestCodexNativeQueueSurvivesUnavailableHomeAndRefresh(t *testing.T) {
 			if !reflect.DeepEqual(restored.Queued, want) {
 				t.Fatalf("refresh queue = %v, want %v", restored.Queued, want)
 			}
-			// The owner's Edit / Delete (#25130) survive the refresh; Send now stays unsupported.
 			if caps := restored.Capabilities; caps == nil || caps.QueueEdit == nil || !*caps.QueueEdit || caps.QueueSendNow == nil || *caps.QueueSendNow {
 				t.Fatal("refresh changed the native queue controls")
 			}
@@ -118,8 +113,6 @@ func TestCodexNativeQueueSurvivesUnavailableHomeAndRefresh(t *testing.T) {
 	queued := []string{"Keep queued across reload"}
 	read(queued)
 
-	// An overdue history probe makes the home unavailable without depending on
-	// timing or consuming the shared scanner slots used by other test workers.
 	n.codices.index.mu.Lock()
 	if n.codices.index.probes == nil {
 		n.codices.index.probes = map[string]*codexHomeRun{}
@@ -133,16 +126,125 @@ func TestCodexNativeQueueSurvivesUnavailableHomeAndRefresh(t *testing.T) {
 	})
 	unavailable = true
 	read(queued)
-	read(queued) // Repeated refreshes preserve confirmed pending input.
+	read(queued)
 
 	write("DELETE FROM queued_items WHERE id='pending'")
-	read(queued) // An unreadable home is still not proof of consumption.
+	read(queued)
 	n.codices.index.mu.Lock()
 	delete(n.codices.index.probes, home)
 	n.codices.index.homes[home].fresh = time.Time{}
 	n.codices.index.mu.Unlock()
 	unavailable = false
-	read(nil) // A recovered inventory replays the authoritative empty native queue.
+	read(nil)
+}
+
+func TestCodexQueueExternalDeleteMarksWithdrawnAndFreesEcho(t *testing.T) {
+	sqlite := sqlite3WithJSON(t)
+	origLooks := codexQueueWithdrawLooks
+	codexQueueWithdrawLooks = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+	t.Cleanup(func() { codexQueueWithdrawLooks = origLooks })
+
+	n := remoteTestNode(t)
+	home := realPath(t.TempDir())
+	rollout := realPath(writeAppRollout(t, home, remoteRaw, t.TempDir(), time.Now()))
+	sid := n.registerCodex(home, remoteRaw, rollout)
+	connectRemoteFixture(t, n, home, "withdraw-owner", remoteRaw)
+
+	db := filepath.Join(home, "queue_1.sqlite")
+	sql := func(q string) {
+		t.Helper()
+		if out, err := exec.Command(sqlite, db, q).CombinedOutput(); err != nil {
+			t.Fatalf("sqlite: %v: %s", err, out)
+		}
+	}
+	const cidDeleted, cidConsumed = "cid-del-1", "cid-run-1"
+	sql(`CREATE TABLE queued_items(id TEXT PRIMARY KEY, thread_id TEXT, payload_json TEXT, queue_order INTEGER, created_at_ms INTEGER);
+ INSERT INTO queued_items VALUES ('q1','` + remoteRaw + `','{"UserInput":{"client_id":"` + cidDeleted + `","content":[{"type":"text","text":"delete me"}]}}',1,1);
+ INSERT INTO queued_items VALUES ('q2','` + remoteRaw + `','{"UserInput":{"client_id":"` + cidConsumed + `","content":[{"type":"text","text":"run me"}]}}',2,2);`)
+	sentAt := time.Now()
+	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: cidDeleted, Text: "delete me", SentAt: sentAt, Accepted: true, In: echoInTranscript})
+	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: cidConsumed, Text: "run me", SentAt: sentAt, Accepted: true, In: echoInTranscript})
+	n.noteCodexQueued(sid, home, remoteRaw, cidDeleted, codexqueue.SourceSQLite)
+	n.noteCodexQueued(sid, home, remoteRaw, cidConsumed, codexqueue.SourceSQLite)
+	_ = n.codexSessions(map[string]bool{})
+
+	// Delete q1 in Codex App without ever writing it to the rollout, while q2 runs into the rollout.
+	f, err := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"timestamp":"` + sentAt.Add(time.Second).UTC().Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"user-msg-1","content":[{"type":"text","text":"run me"}]}}}` + "\n")
+	_ = f.Close()
+	sql("DELETE FROM queued_items")
+	_ = n.codexSessions(map[string]bool{})
+
+	waitNodeCond(t, "deleted queued ID withdrawn", func() bool {
+		return reflect.DeepEqual(n.withdrawnQueuedIDs(sid), []wireids.ClientMsgID{cidDeleted})
+	})
+
+	// Verify session projection carries withdrawn_queued_ids and skips withdrawn echo on a later same-text send.
+	var found bool
+	for _, row := range n.codexSessions(map[string]bool{}) {
+		if row.SessionID == sid {
+			found = true
+			if !reflect.DeepEqual(row.WithdrawnQueuedIDs(), []wireids.ClientMsgID{cidDeleted}) {
+				t.Fatalf("row.WithdrawnQueuedIDs() = %v", row.WithdrawnQueuedIDs())
+			}
+		}
+	}
+	if !found {
+		t.Fatal("session missing")
+	}
+	sentAt2 := time.Now()
+	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: "cid-new", Text: "delete me", SentAt: sentAt2, Accepted: true, In: echoInTranscript})
+	f, err = os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"timestamp":"` + sentAt2.Add(time.Second).UTC().Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"user-msg-2","content":[{"type":"text","text":"delete me"}]}}}` + "\n")
+	_ = f.Close()
+	tf, err := n.file(sid)
+	if err != nil || n.refresh(sid, tf) != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	n.echoed(sid, tf, nil)
+	if rec, ok := n.echoes.record(sid, cidDeleted); !ok || rec.Line != "" || rec.Withdrawn.IsZero() {
+		t.Fatalf("withdrawn record must stay unmatched: %+v", rec)
+	}
+	if rec, ok := n.echoes.record(sid, "cid-new"); !ok || rec.Line == "" {
+		t.Fatalf("new send must match transcript line: %+v", rec)
+	}
+
+	// Matched transcript lines are never marked withdrawn, and restored withdrawn echoes survive restart.
+	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: "cid-matched", Text: "already ran", SentAt: time.Now(), Accepted: true, Line: "line-1"})
+	if n.markCodexQueuedWithdrawn(sid, "cid-matched") {
+		t.Fatal("matched line must never be marked withdrawn")
+	}
+	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: "cid-restored", Text: "restored", SentAt: time.Now(), Withdrawn: time.Now()})
+	if ids := n.withdrawnQueuedIDs(sid); len(ids) != 2 || ids[1] != "cid-restored" {
+		t.Fatalf("restored withdrawn ids = %v, want [%s cid-restored]", ids, cidDeleted)
+	}
+	// A late Codex rollout flush repairs a premature withdrawal through readEcho / echoed and drops it from withdrawn_queued_ids.
+	lateAt := time.Now()
+	n.echoes.expect(echoRecord{SessionID: sid, ClientMsgID: "cid-late", Text: "slow flush", SentAt: lateAt, Accepted: true, In: echoInTranscript})
+	if !n.markCodexQueuedWithdrawn(sid, "cid-late") {
+		t.Fatal("expected cid-late to be marked withdrawn")
+	}
+	f, err = os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"timestamp":"` + lateAt.Add(time.Second).UTC().Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"user-msg-3","content":[{"type":"text","text":"slow flush"}]}}}` + "\n")
+	_ = f.Close()
+	if got := n.readEcho(t.Context(), sid, "cid-late").state; got != proto.EchoSeen {
+		t.Fatalf("late rollout readEcho = %q, want %q", got, proto.EchoSeen)
+	}
+	if rec, ok := n.echoes.record(sid, "cid-late"); !ok || rec.Line == "" || !rec.Withdrawn.IsZero() {
+		t.Fatalf("late rollout did not self-repair echo: %+v", rec)
+	}
+	if ids := n.withdrawnQueuedIDs(sid); len(ids) != 2 || ids[0] != cidDeleted || ids[1] != "cid-restored" {
+		t.Fatalf("repaired id remained in withdrawnQueuedIDs: %v", ids)
+	}
 }
 
 func TestCodexNativeQueueCachesByFileStamp(t *testing.T) {

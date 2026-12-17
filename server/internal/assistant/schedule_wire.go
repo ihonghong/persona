@@ -157,6 +157,17 @@ func (h scheduleHost) LastTurnItems(ctx context.Context, machine string, sid str
 	return h.s.lastTurnItems(ctx, machine, sid)
 }
 
+func (h scheduleHost) PageRoutineRunEvidence(ctx context.Context, task schedule.Task, run schedule.ScheduleRun) (string, db.AssistantPageWriter, time.Time, int64) {
+	run.MachineID = h.s.canonical(run.MachineID)
+	task.RunMachineID = h.s.canonical(task.RunMachineID)
+	return h.s.schedule().PageRoutineRunEvidence(ctx, task, run)
+}
+
+func (h scheduleHost) PageRoutineRunStore() schedule.PageRoutineRunStore {
+	store, _ := h.s.viewsComp().PageStore()
+	return store
+}
+
 func (h scheduleHost) LoadWork(ctx context.Context) bool { return h.s.loadWork(ctx) }
 
 func (h scheduleHost) MachineFallbackScheduleMachine(ctx context.Context, defMachine string, now time.Time) string {
@@ -300,12 +311,17 @@ func (h scheduleHost) SpaceCwd(ctx context.Context, d Device, space string) stri
 	return h.s.spaceCwd(ctx, d, space)
 }
 
-func (h scheduleHost) SpaceTracked(ctx context.Context, space string) bool {
-	return h.s.spaceTracked(ctx, space)
+func (h scheduleHost) CheckSpaceTaskCwd(ctx context.Context, machine, space, cwd string) error {
+	return h.s.checkSpaceTaskCwd(ctx, machine, space, cwd)
 }
 
 func (h scheduleHost) StartTaskConversation(ctx context.Context, t schedule.Task, text string, ex schedule.TaskExecution, newSessionID string) (proto.Session, error) {
 	return h.s.startTaskConversation(ctx, t, text, ex, newSessionID)
+}
+
+// PageRoutineRunRecorded finalizes a pending startup grant after the initial durable run record exists.
+func (h scheduleHost) PageRoutineRunRecorded(ctx context.Context, routine, runID, machine, session string) {
+	h.s.pageRoutineRunRecorded(ctx, routine, runID, machine, session)
 }
 
 func (h scheduleHost) StoreInstalled() bool { return h.s.storeInstalled() }
@@ -505,6 +521,10 @@ func (s *Service) startTaskConversation(ctx context.Context, t schedule.Task, te
 	if err != nil {
 		return sess, err
 	}
+	// A briefing can create its native thread before sending any input.
+	if sess.Agent == "codex" {
+		s.agentNaming().NameCodexTask(sess, t.Label(), t.Title != "", s.cachedSpaceBlocked(runSpace(sess)))
+	}
 	return s.seedTaskConversationPick(ctx, sess, t, ex), nil
 }
 
@@ -590,12 +610,6 @@ func (s *Service) defaultPermissionMode(ctx context.Context) string {
 // transientTriageOn: the triage retries a turn that failed for a transient reason.
 func (s *Service) transientTriageOn(ctx context.Context) bool {
 	return s.triageSwitches(ctx).transientOn()
-}
-
-// spaceTracked: space is a space the tracks know.
-func (s *Service) spaceTracked(ctx context.Context, space string) bool {
-	_, ok := s.spaceTrack(ctx, space)
-	return ok
 }
 
 // exitRedact: text, leaving the assistant from conversation sid in space, must not show on the lock screen.

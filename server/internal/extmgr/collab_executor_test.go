@@ -9,72 +9,50 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func approveCollab(t *testing.T, h *Manager) {
+	t.Helper()
+	h.opts.Ask = func(_ context.Context, ix proto.Interaction) (proto.Resolution, error) {
+		var input struct {
+			Permit collabwire.TurnPermit `json:"permit"`
+			Text   string                `json:"text"`
+		}
+		if ix.MachineID != "" || ix.SessionID != "" || !ix.Private || ix.ToolName != "collab_send" ||
+			ix.DecisionClass != proto.DecisionInPerson || !ix.OutwardWrite || ix.Kind != proto.IxPermission ||
+			json.Unmarshal(ix.ToolInput, &input) != nil || input.Permit.SpeakerID == "" || input.Permit.TurnID == "" ||
+			ix.MessagePreview == nil || ix.MessagePreview.Body != input.Text || !strings.Contains(ix.Summary, string(ix.MessagePreview.TargetID)) {
+			t.Errorf("bad group approval: %+v", ix)
+		}
+		yes := true
+		return proto.Resolution{Allow: &yes}, nil
+	}
+}
 
 // @codex is reached over A2A; the owner pauses while it works; its answer still arrives and lands in the collapsed
 // returned-after-takeover area, and the next member it names (@verifier) is never woken.
 func TestCollabA2APauseQuarantinesLateReply(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newMemStore()
-	h.collab.pollInterval = 10 * time.Millisecond
 	t.Cleanup(h.stopCollab)
 	tok := deviceToken("phone-collab-e2e", roleFull)
 
+	approveCollab(t, h)
 	sent := make(chan struct{})
-	sendReturn := make(chan struct{})
-	var once sync.Once
-	var releaseOnce sync.Once
-	releaseSend := func() { releaseOnce.Do(func() { close(sendReturn) }) }
-	t.Cleanup(releaseSend)
-	var mu sync.Mutex
-	var calls []string
 	cancelled := false
-	h.opts.Assistant = func(ctx context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
-		if method != assistantwire.MethodTool {
-			return json.RawMessage(`{}`), nil
+	h.opts.DispatchCollabTurn = func(ctx context.Context, req collabwire.TurnDispatchRequest, live func(context.Context) error) (collabwire.TurnDispatchOutput, error) {
+		to := req.Member.Binding.AgentRef
+		if to == nil || to.Machine != "mac-1" || to.Session != "sess-codex" || !strings.Contains(req.Prompt, "implement") || live(ctx) != nil {
+			t.Errorf("bad request or a second member was reached: %+v", req.Member)
+			return collabwire.TurnDispatchOutput{}, context.Canceled
 		}
-		var tc assistantwire.ToolCall
-		if err := json.Unmarshal(raw, &tc); err != nil {
-			return nil, err
-		}
-		var args map[string]any
-		_ = json.Unmarshal(tc.Arguments, &args)
-		mu.Lock()
-		calls = append(calls, tc.Name)
-		wasCancelled := cancelled
-		mu.Unlock()
-		answer := func(text string) (json.RawMessage, error) { return json.Marshal(proto.TextResult(text, false)) }
-		switch tc.Name {
-		case "a2a_send":
-			if args["machine_id"] != "mac-1" || args["session_id"] != "sess-codex" || !strings.Contains(args["text"].(string), "implement") {
-				t.Errorf("a2a_send args = %v", args)
-			}
-			once.Do(func() { close(sent) })
-			// Keep a2a_send in flight until the owner has paused: cancellation then arrives before the task ID is
-			// known, the race this test must cover deterministically.
-			select {
-			case <-sendReturn:
-			case <-ctx.Done():
-			}
-			return answer(`{"task_id":"task-1","state":"working","events":[{"kind":"message","text":"prompt"}]}`)
-		case "a2a_cancel":
-			mu.Lock()
-			cancelled = true
-			mu.Unlock()
-			return answer(`{"task_id":"task-1","state":"canceled","events":[]}`)
-		case "a2a_get":
-			if wasCancelled {
-				return answer(`{"task_id":"task-1","state":"completed","events":[{"kind":"message","text":"prompt"},{"kind":"status","state":"completed","text":"@verifier late Codex patch ready"}]}`)
-			}
-			return answer(`{"task_id":"task-1","state":"working","events":[{"kind":"message","text":"prompt"}]}`)
-		case "conversation_send", "conversation_read":
-			t.Errorf("the verifier was reached after the pause: %s %v", tc.Name, args)
-		}
-		return answer("{}")
+		close(sent)
+		<-ctx.Done()
+		cancelled = live(context.WithoutCancel(ctx)) != nil
+		return collabwire.TurnDispatchOutput{Text: "@verifier late Codex patch ready"}, nil
 	}
-
 	mux := h.routes()
 	if code, out := call(t, mux, http.MethodPut, "/api/v1/settings/collab", tok, `{"enabled":true}`); code != http.StatusOK {
 		t.Fatalf("turn on: %d %v", code, out)
@@ -106,13 +84,9 @@ func TestCollabA2APauseQuarantinesLateReply(t *testing.T) {
 	if code, out := call(t, mux, http.MethodPost, "/api/v1/collab/groups/"+groupID+"/runs/"+run["id"].(string)+"/pause", tok, `{"reason":"hold on"}`); code != http.StatusOK {
 		t.Fatalf("pause: %d %v", code, out)
 	}
-	releaseSend()
 	h.collab.executor.Wait()
 
-	mu.Lock()
-	gotCancel := cancelled
-	mu.Unlock()
-	if !gotCancel {
+	if !cancelled {
 		t.Fatal("pausing did not cancel codex's A2A task")
 	}
 	_, after := call(t, mux, http.MethodGet, "/api/v1/collab/groups/"+groupID, tok, "")
@@ -137,22 +111,41 @@ func TestCollabA2APauseQuarantinesLateReply(t *testing.T) {
 	}
 }
 
-func TestA2ATurnAnswerAndTranscriptReply(t *testing.T) {
-	var task a2aTaskView
-	_ = json.Unmarshal([]byte(`{"task_id":"t","state":"working","events":[{"kind":"message","text":"hi"}]}`), &task)
-	if r, done, err := a2aTurnAnswer(task); r != "" || done || err != nil {
-		t.Fatalf("working = %q %v %v", r, done, err)
-	}
-	_ = json.Unmarshal([]byte(`{"task_id":"t","state":"failed","events":[{"kind":"message","text":"hi"},{"kind":"status","text":"disk full"}]}`), &task)
-	if _, _, err := a2aTurnAnswer(task); err == nil || err.Error() != "disk full" {
-		t.Fatalf("failed = %v", err)
-	}
-	tr := "Conversation\n\nUser: earlier\n\nMessage from Persona: you hold turn turn_000004 in group\n\nAgent: first part\n\n→ Bash ls\nAgent: ignored tool line\n\nAgent: second part\n\n"
-	if got := agentReplyAfter(tr, "turn_000004"); got != "first part\n\nsecond part" {
-		t.Fatalf("reply = %q", got)
-	}
-	if got := agentReplyAfter(tr, "turn_000009"); got != "" {
-		t.Fatalf("reply for an unknown turn = %q", got)
+func TestCollabRequiresFreshOwnerApproval(t *testing.T) {
+	yes, no := true, false
+	for name, answer := range map[string]proto.Resolution{
+		"denied": {Allow: &no}, "agent": {Allow: &yes, AnsweredBy: proto.AnsweredByAssistant},
+		"expired": {Allow: &yes, Late: true}, "recalled": {Allow: &yes, Remembered: true},
+		"grant": {Allow: &yes, Reason: "exact owner-action grant"}, "always": {Allow: &yes, Always: true},
+		"edited": {Allow: &yes, EditedText: "replacement"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestManager(t)
+			h.store = newMemStore()
+			t.Cleanup(h.stopCollab)
+			tok := deviceToken("phone", roleFull)
+			cards := 0
+			h.opts.Ask = func(context.Context, proto.Interaction) (proto.Resolution, error) {
+				cards++
+				return answer, nil
+			}
+			h.opts.DispatchCollabTurn = func(context.Context, collabwire.TurnDispatchRequest, func(context.Context) error) (collabwire.TurnDispatchOutput, error) {
+				t.Error("dispatched without a fresh owner decision")
+				return collabwire.TurnDispatchOutput{}, nil
+			}
+			mux := h.routes()
+			call(t, mux, http.MethodPut, "/api/v1/settings/collab", tok, `{"enabled":true}`)
+			_, created := call(t, mux, http.MethodPost, "/api/v1/collab/groups", tok, `{"name":"Review","members":[{"participant_id":"lead","display_name":"Lead","kind":"persona_agent","role":"member","binding":{"endpoint_kind":"persona_conversation","conversation_id":"c-lead"}}]}`)
+			groupID := created["group"].(map[string]any)["id"].(string)
+			code, out := call(t, mux, http.MethodPost, "/api/v1/messaging/collab/conversations/"+groupID+"/messages", tok, `{"client_id":"start","text":"@lead review this"}`)
+			if code != http.StatusOK {
+				t.Fatalf("send: %d %v", code, out)
+			}
+			h.collab.executor.Wait()
+			if cards != 1 {
+				t.Fatalf("asked %d times", cards)
+			}
+		})
 	}
 }
 
@@ -160,22 +153,17 @@ func TestA2ATurnAnswerAndTranscriptReply(t *testing.T) {
 func TestCollabRoundtableRoute(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newMemStore()
-	h.collab.pollInterval = 10 * time.Millisecond
 	t.Cleanup(h.stopCollab)
 	tok := deviceToken("phone-collab-rt", roleFull)
 	var mu sync.Mutex
 	var sentTo []string
-	h.opts.Assistant = func(_ context.Context, method string, raw json.RawMessage) (json.RawMessage, error) {
-		var tc assistantwire.ToolCall
-		_ = json.Unmarshal(raw, &tc)
-		var args map[string]any
-		_ = json.Unmarshal(tc.Arguments, &args)
-		if tc.Name == "conversation_send" {
-			mu.Lock()
-			sentTo = append(sentTo, args["id"].(string))
-			mu.Unlock()
-		}
-		return json.Marshal(proto.TextResult("{}", false))
+	approveCollab(t, h)
+	h.opts.DispatchCollabTurn = func(ctx context.Context, req collabwire.TurnDispatchRequest, live func(context.Context) error) (collabwire.TurnDispatchOutput, error) {
+		mu.Lock()
+		sentTo = append(sentTo, string(req.Member.Binding.ConversationID))
+		mu.Unlock()
+		<-ctx.Done()
+		return collabwire.TurnDispatchOutput{}, ctx.Err()
 	}
 	mux := h.routes()
 	call(t, mux, http.MethodPut, "/api/v1/settings/collab", tok, `{"enabled":true}`)
@@ -212,31 +200,17 @@ func TestCollabRoundtableRoute(t *testing.T) {
 func TestCollabAnnotateAndSendBackToAuthor(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newMemStore()
-	h.collab.pollInterval = 10 * time.Millisecond
 	t.Cleanup(h.stopCollab)
 	tok := deviceToken("phone-collab-rev", roleFull)
 	var mu sync.Mutex
 	sends := map[string][]string{}
-	h.opts.Assistant = func(_ context.Context, _ string, raw json.RawMessage) (json.RawMessage, error) {
-		var tc assistantwire.ToolCall
-		_ = json.Unmarshal(raw, &tc)
-		var args map[string]any
-		_ = json.Unmarshal(tc.Arguments, &args)
+	approveCollab(t, h)
+	h.opts.DispatchCollabTurn = func(ctx context.Context, req collabwire.TurnDispatchRequest, live func(context.Context) error) (collabwire.TurnDispatchOutput, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		switch tc.Name {
-		case "conversation_send":
-			id := args["id"].(string)
-			sends[id] = append(sends[id], args["text"].(string))
-			return json.Marshal(proto.TextResult("sent", false))
-		case "conversation_read":
-			id := args["id"].(string)
-			if n := len(sends[id]); n > 0 {
-				prompt := sends[id][n-1]
-				return json.Marshal(proto.TextResult("Conversation\n\nMessage from Persona: "+prompt+"\n\nAgent: draft number "+string(rune('0'+n))+"\n\n", false))
-			}
-		}
-		return json.Marshal(proto.TextResult("{}", false))
+		id := string(req.Member.Binding.ConversationID)
+		sends[id] = append(sends[id], req.Prompt)
+		return collabwire.TurnDispatchOutput{Text: "draft number " + string(rune('0'+len(sends[id])))}, nil
 	}
 	mux := h.routes()
 	call(t, mux, http.MethodPut, "/api/v1/settings/collab", tok, `{"enabled":true}`)

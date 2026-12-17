@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	termherdr "github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -271,6 +272,11 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 			if text, err = n.closeNotices(ctx, pane, text, false); err != nil {
 				return err
 			}
+			if kind == "claude" && effortPickerShown(text) {
+				if text, err = n.closeStrayEffortPicker(ctx, pane, false); err != nil {
+					return err
+				}
+			}
 		}
 		if err == nil && screen.Choosing(text) {
 			return dialogRefusal(text)
@@ -316,6 +322,15 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 	if opts.DismissNotice && !partial {
 		if shown, err = n.closeNotices(ctx, pane, shown, true); err != nil {
 			return err
+		}
+		// A /effort picker left open is a settings picker, not a question: Esc closes it with nothing changed.
+		if effortPickerShown(screen.Plain(shown)) {
+			if _, err = n.closeStrayEffortPicker(ctx, pane, true); err != nil {
+				return err
+			}
+			if shown, err = read(); err != nil {
+				return err
+			}
 		}
 	}
 	code, in := screen.CheckClaude(shown)
@@ -431,7 +446,8 @@ func (n *Node) plainBoxRefusal(ctx context.Context, pane, shown, clearDraft stri
 }
 
 // errTerminalFinished marks a terminal that has ended or disappeared. ErrNotDelivered separately marks that no input was typed.
-var errTerminalFinished = errors.New("terminal finished")
+// It is the same sentinel the moved herdr-core host marks, so errors.Is survives the package boundary.
+var errTerminalFinished = termherdr.ErrTerminalFinished
 
 // Refusals of a host that takes input on its own terms (herdr-core): it refused the text with nothing typed, or it
 // cannot type text without submitting it.
@@ -527,16 +543,23 @@ func dialogRefusal(plain string) error { return dialogRefusalOf(plain, true) }
 // notice, since the dialog's head and other options may be above them.
 func dialogRefusalOf(plain string, whole bool) error {
 	head, notice := screen.DialogHead(plain), whole && screen.NoticeOnly(plain)
+	picker := whole && !notice && effortPickerShown(plain) // Esc closes it, nothing changed: dismiss_notice may (effort_picker.go)
 	msg := dialogMessage
 	if head != "" {
 		msg = "电脑上的终端正开着一个对话框（「" + clipDialog(head, 120) + "」），这条消息没有发出去："
-		if notice {
+		switch {
+		case notice:
 			msg += "它只是一条通知，按回车就关掉，可以让发送先关掉它再发。"
-		} else {
+		case picker:
+			msg += effortPickerNotice
+		default:
 			msg += "先回答或关掉它再发。"
 		}
 	}
-	data := map[string]any{"notice": notice}
+	data := map[string]any{"notice": notice || picker}
+	if picker {
+		data["picker"] = "effort"
+	}
 	if head != "" {
 		data["dialog"] = head
 	}

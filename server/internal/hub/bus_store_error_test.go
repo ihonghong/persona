@@ -45,7 +45,7 @@ func TestBusStoreErrorIsNotARevokedToken(t *testing.T) {
 
 	idents.down.Store(true)
 	req, _ := http.NewRequest("GET", srv.URL+bus.Path, nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	resp, err := http.DefaultClient.Do(req)
 	requireNoError(t, err)
 	var body struct{ Code string }

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "test"))
 import core_paths as cp  # noqa: E402
 
-OWNERS = ("@chyroc", "@szupzj18")
+OWNERS = ("@chyroc", "@szupzj18", "@zhangqian-silk")
 FILE = ROOT / ".github" / "CODEOWNERS"
 BEGIN = "# BEGIN persona-core (generated from schema/core-paths.txt by scripts/hooks/codeowners.py; do not edit)"
 END = "# END persona-core"

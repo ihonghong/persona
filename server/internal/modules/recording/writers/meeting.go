@@ -218,6 +218,9 @@ func (e *engine) putMeetingFields(id string, u *RecordingUpload, now time.Time) 
 			if u.Capture.CardChatID != "" {
 				c.CardChatID = u.Capture.CardChatID
 			}
+			if c.Owner == "" {
+				c.Owner = u.Capture.Owner // whom the meeting was recorded for: kept once, never another (#33037)
+			}
 			if !u.Capture.OwnerAskedAt.IsZero() {
 				c.OwnerAskedAt = u.Capture.OwnerAskedAt.UTC()
 			}

@@ -2,6 +2,7 @@ package conversationhistory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -9,18 +10,26 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-type classifiedRefusal struct{ code string }
+type classifiedRefusal struct {
+	code string
+	err  error
+}
 
 func (e *classifiedRefusal) Error() string { return e.code }
 func (e *classifiedRefusal) Unwrap() error {
+	if e.err != nil {
+		return e.err
+	}
 	return &rpc.Error{Code: "bad_request", Message: "conversation is not active"}
 }
 func (e *classifiedRefusal) RefusalCode() string { return e.code }
 
 func TestClassifyReadFailure(t *testing.T) {
+	otherData := json.RawMessage(`{"reason":"` + devicewire.RefusalOtherManager + `"}`)
 	tests := []struct {
 		name  string
 		err   error
@@ -29,11 +38,14 @@ func TestClassifyReadFailure(t *testing.T) {
 	}{
 		{"private segment", &classifiedRefusal{code: "private_segment"}, ReadFailurePermanent, "private_segment"},
 		{"retired segment", fmt.Errorf("history call: %w", &classifiedRefusal{code: "retired"}), ReadFailurePermanent, "retired"},
-		{"another manager's machine", fmt.Errorf("history call: %w", &classifiedRefusal{code: "another_managers_machine"}), ReadFailurePermanent, "another_managers_machine"},
+		{"another manager's machine", fmt.Errorf("history call: %w", &classifiedRefusal{code: devicewire.RefusalOtherManager}), ReadFailurePermanent, devicewire.RefusalOtherManager},
+		{"another manager's machine wrapping ErrNoDevice", fmt.Errorf("read: %w", &classifiedRefusal{code: devicewire.RefusalOtherManager, err: assistantwire.ErrNoDevice}), ReadFailurePermanent, devicewire.RefusalOtherManager},
+		{"rpc another manager's machine", &rpc.Error{Code: assistantwire.CodeNoDevice, Message: "another manager's", Data: otherData}, ReadFailurePermanent, devicewire.RefusalOtherManager},
 		{"rpc private segment", &rpc.Error{Code: "private_segment", Message: "private"}, ReadFailurePermanent, "private_segment"},
 		{"rpc retired", &rpc.Error{Code: "retired", Message: "retired"}, ReadFailurePermanent, "retired"},
-		{"no such machine sentinel", fmt.Errorf("%w %q", assistantwire.ErrNoDevice, "n37-049-029"), ReadFailurePermanent, assistantwire.CodeNoDevice},
-		{"rpc no device", &rpc.Error{Code: assistantwire.CodeNoDevice, Message: "no such machine"}, ReadFailurePermanent, assistantwire.CodeNoDevice},
+		{"bare no such machine sentinel", fmt.Errorf("%w %q", assistantwire.ErrNoDevice, "n37-049-029"), ReadFailureTransient, ""},
+		{"bare rpc no device", &rpc.Error{Code: assistantwire.CodeNoDevice, Message: "no such machine"}, ReadFailureTransient, ""},
+		{"offline with other manager data", &rpc.Error{Code: assistantwire.CodeMachineOffline, Message: "offline", Data: otherData}, ReadFailureTransient, ""},
 		{"missing transcript", &rpc.Error{Code: "not_found", Message: "missing"}, ReadFailureMissing, "missing"},
 		{"offline node", errors.New("computer offline"), ReadFailureTransient, ""},
 		{"timeout", context.DeadlineExceeded, ReadFailureTransient, ""},

@@ -42,6 +42,10 @@ func Clone(res assistantwire.MCPToolsReply) assistantwire.MCPToolsReply {
 		}
 		out.Tools = tools
 	}
+	if res.SOTABudgets != nil {
+		b := *res.SOTABudgets
+		out.SOTABudgets = &b
+	}
 	if res.ToolVisibility != nil {
 		v := *res.ToolVisibility
 		v.Allowlist = slices.Clone(v.Allowlist)

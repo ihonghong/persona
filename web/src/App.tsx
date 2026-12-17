@@ -10,6 +10,7 @@ import { PersonalTodosGate, TodosSplitGate } from "./views/TodosSplitGate";
 import { PageBoundary } from "./views/PageBoundary";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
+import type { RootOverlay } from "./views/shell/root-overlays";
 import { SidePanel } from "./views/side-panel-chunks";
 import { navigationCrumb } from "./lib/error-hook";
 import { isMainFirstScreenPending, openFirstScreenGate, openFirstScreenGateForRoute, openRestCatalogGate } from "./lib/first-screen-gate";
@@ -75,6 +76,8 @@ import { NodePrompt } from "./views/NodePrompt";
 import { SidebarResize } from "./views/SidebarResize";
 import { SidebarRowHoverHost } from "./views/SidebarRowHover";
 import { closePanel, registerSidePanelPreloader, usePanel, useSidePanelHost } from "./lib/panel";
+import { registerTodoTriageLoader } from "./lib/todo-triage-loader";
+import { registerPhoneTabBarView, type PhoneTabBarPreviewProps } from "./ui/phone-preview";
 import { ExtensionNavPage } from "./views/extensions/ExtensionSlots";
 import { useExtensionPlace } from "./lib/extension-slots";
 import { AttentionSignals } from "./lib/attention-signals";
@@ -108,11 +111,11 @@ connectModuleHub(getState, subscribe, {
 const Login = lazyPage(() => import("./views/Login").then((m) => m.Login));
 // the folded sidebar unfolding over the page while the pointer rests on the rail (views/SidebarPeek.tsx)
 // (fetched when a pointer first comes onto the rail, which a peek has to rest on anyway; the idle tier has no room)
-const SidebarPeek = lazyPage(() => import("./views/SidebarPeek").then((m) => m.default));
+const SidebarPeek: RootOverlay<"SidebarPeek"> = lazyPage(() => import("./views/SidebarPeek").then((m) => m.default));
 const AgentsView = lazyPage(() => import("./views/agents/AgentsView").then((m) => m.AgentsView), { routes: ["agents"] });
 const AgentArchives = lazyPage(() => import("./views/agents/AgentArchives").then((m) => m.AgentArchives), { routes: ["agent-archives"] });
 const CompareRuns = lazyPage(() => import("./views/CompareRuns").then((m) => m.CompareRuns), { routes: ["compare"] });
-const SplitStage = lazyPage(() => import("./views/SplitStage").then((m) => m.SplitStage), { routes: ["split"] });
+const SplitStage: RootOverlay<"core/shell.split-stage"> = lazyPage(() => import("./views/SplitStage").then((m) => m.SplitStage), { routes: ["split"] });
 const RequestPage = lazyPage(() => import("./views/RequestPage").then((m) => m.RequestPage), { routes: ["request"] });
 const WorkspaceBoard = lazyPage(() => import("./views/WorkspaceBoard").then((m) => m.WorkspaceBoard), { routes: ["workspace-board"] });
 const Machines = lazyPage(() => import("./views/Machines").then((m) => m.Machines), { routes: ["machines", "machine"] });
@@ -145,7 +148,7 @@ const TasksBasicPage = lazyPage(() => import("./views/tasks/TasksBasicPage").the
 const ScopedTasksPage = lazyPage(() => import("./views/TodosLinkPages").then((m) => m.ScopedTasksPage), { listed: false });
 // an address that is no page (lib/router.ts "not-found"): loaded only by one
 const NotFound = lazyPage(() => import("./views/NotFound").then((m) => m.NotFound));
-// Keep the shortcut palette warm. The new-agent dialog loads only when opened.
+
 // A closed side panel is not part of startup. Keep it mounted after first use so its hooks preserve focus and layout.
 function SidePanelHost() {
   useSidePanelHost();
@@ -160,13 +163,21 @@ function SidePanelHost() {
     </OverlayBoundary>
   );
 }
-const Palette = lazyPage(() => import("./views/Palette").then((m) => m.Palette), { idle: true });
+// Keep the shortcut palette warm. The new-agent dialog loads only when opened.
+const Palette: RootOverlay<"core/shell.search-and-command-palette"> = lazyPage(() => import("./views/Palette").then((m) => m.Palette), { idle: true });
 // Where the toasts sit on a narrow screen (ui/toast-lift.tsx): off the first screen and out of the idle tier, which a
 // wide screen loads too; Shell loads it once the screen is narrow. A load that fails leaves the toasts at the bottom of
 // the page until the next toast tries again.
-const ToastLift = lazyPage(() => import("./ui/toast-lift").then((m) => m.ToastLift));
+const ToastLift: RootOverlay<"ToastLift"> = lazyPage(() => import("./ui/toast-lift").then((m) => m.ToastLift));
 // the phone tab bar (lib/phone-nav.ts) loads only where it is drawn: a narrow screen that chose it
 const PhoneTabBar = lazyPage(() => import("./views/PhoneTabBar").then((m) => m.PhoneTabBar));
+// The settings Interface Layout preview renders the pure view through the public contract; keep the host module lazy.
+const PhoneTabBarPreview = lazyPage(() => import("./views/PhoneTabBar").then((m) => m.PhoneTabBarView));
+function PhoneTabBarPreviewBridge(props: PhoneTabBarPreviewProps) {
+  const { onNavigate, ...rest } = props;
+  return <PhoneTabBarPreview {...rest} onNavigate={onNavigate ? (event, to) => onNavigate(event, to) : undefined} />;
+}
+registerPhoneTabBarView(PhoneTabBarPreviewBridge);
 function PhoneToasts(props: ToastLiftProps) {
   return (
     <OverlayBoundary open onClose={() => {}}>
@@ -174,9 +185,9 @@ function PhoneToasts(props: ToastLiftProps) {
     </OverlayBoundary>
   );
 }
-const NewAgent = lazyPage(() => import("./views/NewAgent").then((m) => m.NewAgent));
+const NewAgent: RootOverlay<"NewAgent"> = lazyPage(() => import("./views/NewAgent").then((m) => m.NewAgent));
 const StartingAgent = lazyPage(() => import("./views/StartingAgent").then((m) => m.StartingAgent));
-const ShortcutHelpDialog = lazyDialog(() => import("./views/ShortcutHelp").then((m) => m.ShortcutHelp));
+const ShortcutHelpDialog: RootOverlay<"ShortcutHelpDialog"> = lazyDialog(() => import("./views/ShortcutHelp").then((m) => m.ShortcutHelp));
 // The keyboard opener stays in the eager shell even before this dialog's first load.
 function ShortcutHelp() {
   return <ShortcutHelpDialog open={useHelpOpen()} onClose={closeHelp} />;
@@ -219,9 +230,14 @@ function openWorkspaceInTree(target: WorkspaceTarget) {
   navigate({ name: "agent-list" });
 }
 
-// The recorder in features/tasks/todo-view-shadow.ts can load before App. It reads triage here to keep
-// lib/todo-triage.ts in the first screen's chunk (docs/lessons/web.md #10226).
+// The recorder in features/tasks/todo-view-shadow.ts can load before App. Bind its triage loader to this same
+// first-screen module so lib/todo-triage.ts stays in the first screen's chunk (docs/lessons/web.md #10226) and the
+// shadow never imports App.
 export { openMergePRs, supersededFailedStarts, triage } from "./lib/todo-triage";
+registerTodoTriageLoader(async () => {
+  const m = await import("./lib/todo-triage");
+  return { triage: m.triage, supersededFailedStarts: m.supersededFailedStarts, openMergePRs: m.openMergePRs };
+});
 
 // What the desktop app's tray can start (#21379): its own chunk, loaded only in an app that has the bridge's setLive.
 if (typeof window !== "undefined" && window.personaDesktop?.setLive) void import("./lib/desktop-live-offers").then((m) => m.startDesktopOffers());
@@ -1034,6 +1050,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
         {narrow && phoneNav === "tabs" && <Suspense fallback={null}><PhoneTabBar route={route} /></Suspense>}
       </main>
       {macBay && <MacBayTools bay={macBay} onSearch={() => openPalette("jump")} />}
+      {/* Shell owns the global mounts in DOM order. Anchored overlays stay with their triggers. */}
       <SidebarRowHoverHost />
       <SidePanelHost />
       {/* an urgent call ringing this page (#20818): nothing until one does */}

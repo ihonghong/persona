@@ -27,7 +27,7 @@ func (n *Node) freshPaneShells(ctx context.Context, launch host.Launcher, create
 	}
 	if created.Pane.Kind == host.Herdr {
 		if h, ok := launch.(*herdrHost); ok {
-			if shell := h.paneShell(ctx, created.Pane); shellProgram(shell) {
+			if shell := herdrHostPaneShell(h, ctx, created.Pane); shellProgram(shell) {
 				return []string{shell}
 			}
 		}
@@ -38,12 +38,15 @@ func (n *Node) freshPaneShells(ctx context.Context, launch host.Launcher, create
 	return []string{herdrPaneShell()}
 }
 
-func (h *herdrHost) paneShell(ctx context.Context, pane host.PaneRef) string {
-	t, err := h.target(ctx, pane.ID)
+// herdrHostPaneShell reports the shell program herdr names for the pane
+// (argv0/name); "" when it cannot be read. It is a node-side extension of the
+// moved classic host.
+func herdrHostPaneShell(h *herdrHost, ctx context.Context, pane host.PaneRef) string {
+	t, err := h.Target(ctx, pane.ID)
 	if err != nil {
 		return ""
 	}
-	p, err := t.c.PaneShell(ctx, t.id)
+	p, err := t.Client().PaneShell(ctx, t.PaneID())
 	if err != nil {
 		return ""
 	}

@@ -721,6 +721,7 @@ func (w *noticeKindWord) VisitNoticeBridgedExperimental()    { w.s = "bridged_ex
 func (w *noticeKindWord) VisitNoticePairSwitchedReadonly()   { w.s = "pair_switched_readonly" }
 func (w *noticeKindWord) VisitNoticePairSwitchedSignedOut()  { w.s = "pair_switched_signed_out" }
 func (w *noticeKindWord) VisitNoticePairSwitchedUnhealthy()  { w.s = "pair_switched_unhealthy" }
+func (w *noticeKindWord) VisitNoticePairUsedUnhealthy()      { w.s = "pair_used_unhealthy" }
 
 func readNoticeKind(k launch.NoticeKind) string {
 	var w noticeKindWord

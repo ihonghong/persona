@@ -234,6 +234,7 @@
   "start_cause_timed_out": "起動に時間がかかりすぎました",
   "start_cause_not_allowed": "このコンピューターで許可されませんでした",
   "start_cause_needs_update": "このコンピューターの Persona を更新する必要があります",
+  "start_cause_incompatible": "選択したモデルとランチャーは組み合わせて使えません",
   "start_failed_short": "開始できませんでした。",
   "start_failed_details": "起動できませんでした。開いて詳細を確認してください。",
   "dispatch_reason_first": "プリセット {tier} の候補 {candidate} を使用",

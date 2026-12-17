@@ -13,6 +13,8 @@ export const ENTER_MS = 240;
 /** A fill, a highlight or a color going to its new place or value (a workflow's progress bar, its current phase, a
  *  status chip turning green). */
 export const MOVE_MS = 300;
+/** The quicker settle/entrance duration the starting card and the shell's drag reorder use. */
+export const SETTLE_MS = 220;
 /** A chart's hover read-out (its card, crosshair and dots) gliding to the label under the pointer: short, so it keeps up. */
 export const GLIDE_MS = 140;
 /** The running bar's token count easing up to the new one (cindy's useAnimatedNumber). */

@@ -53,8 +53,8 @@ func TestUpgradeClientInventory(t *testing.T) {
 	apps := map[string]assistantwire.ClientApp{
 		"online":    {Platform: "ios", Version: "0.8", ClientProtocol: 2, SeenAt: past},
 		"refreshed": {Platform: "android", Version: "0.8", ClientProtocol: 1, MinHubProtocol: 1, SeenAt: old},
-		"offline":   {Platform: "macos", Version: "1.1", Build: "7", ClientProtocol: 1, MinHubProtocol: 1, SeenAt: past},
-		"old":       {Platform: "android", Version: "0.9", ClientProtocol: 1, MinHubProtocol: 1, SeenAt: old},
+		"offline":   {Platform: "macos", Version: "1.1", Build: "7", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: 1, SeenAt: past},
+		"old":       {Platform: "android", Version: "0.9", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: 1, SeenAt: old},
 		"history":   {Platform: "ios", Version: "1.0", MinHubProtocol: proto.Protocol + 1, SeenAt: old.Add(-time.Hour)},
 		"stale":     {Platform: "android", SeenAt: now.Add(-clientAppsMaxAge - time.Hour)},
 		"revoked":   {Platform: "ios", SeenAt: now},
@@ -77,15 +77,15 @@ func TestUpgradeClientInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, meta := range map[string]clientMeta{
-		"online":    {Platform: "ios-app", Version: "1.2+12", ClientProtocol: 1, MinHubProtocol: 1},
-		"refreshed": {Platform: "android", Version: "2.0", ClientProtocol: 2, MinHubProtocol: 1},
+		"online":    {Platform: "ios-app", Version: "1.2+12", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: 1},
+		"refreshed": {Platform: "android", Version: "2.0", ClientProtocol: proto.MinClientProtocol + 1, MinHubProtocol: 1},
 		"revoked":   {Platform: "ios", Version: "1.0"},
 		"web":       {Platform: "web", Version: "1.0"},
 	} {
 		addTestClient(server, &client{device: id, role: roleFull, meta: meta})
 	}
-	addTestClient(server, &client{device: "online", role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "1.2+12", ClientProtocol: 1, MinHubProtocol: 1}})
-	manifest := &update.Manifest{Protocol: proto.Protocol, MinClientProtocol: 2}
+	addTestClient(server, &client{device: "online", role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "1.2+12", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: 1}})
+	manifest := &update.Manifest{Protocol: proto.Protocol, MinClientProtocol: proto.MinClientProtocol + 1}
 	candidate := &update.Published{Manifest: manifest}
 	result := server.upd.candidatePreflight(t.Context(), candidate, "")
 	server.upd.setPreflightLocked(candidate, result)
@@ -124,18 +124,18 @@ func TestUpgradeClientCandidateInputIsAnonymous(t *testing.T) {
 	if err := store.CreateDeviceToken(t.Context(), device, "fixture"); err != nil {
 		t.Fatal(err)
 	}
-	addTestClient(server, &client{device: device.ID, role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "version-sentinel+4", ClientProtocol: 1}})
+	addTestClient(server, &client{device: device.ID, role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "version-sentinel+4", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: proto.Protocol}})
 	program := filepath.Join(t.TempDir(), "candidate")
 	const script = `#!/bin/sh
 read -r request || :
 case "$request" in *sentinel*) exit 1 ;; esac
-case "$request" in *'"clients":[{"build":4,"protocol":1,"active":true}]'*) ;; *) exit 1 ;; esac
+case "$request" in *'"clients":[{"build":4,"protocol":2,"min_hub_protocol":1,"active":true}]'*) ;; *) exit 1 ;; esac
 printf '%s\n' '{"format":1,"checks":[{"category":"client","code":"client_incompatible","severity":"blocking","next_step":"update_client"}]}'
 `
 	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	candidate := &update.Published{Manifest: &update.Manifest{Protocol: proto.Protocol, HubPreflight: json.RawMessage(`{"format":1,"client":{"min_client_protocol":2}}`)}}
+	candidate := &update.Published{Manifest: &update.Manifest{Protocol: proto.Protocol, HubPreflight: json.RawMessage(`{"format":1,"client":{"min_client_protocol":3}}`)}}
 	result := server.upd.candidatePreflight(t.Context(), candidate, program)
 	if result.problem != "" || len(result.clients) != 1 || result.clients[0].Name != device.Name || len(result.checks) != 1 || result.checks[0].Severity != proto.HubUpgradeSeverityBlocking {
 		t.Fatalf("anonymous candidate check: %+v", result)

@@ -30,6 +30,11 @@ import type {
 } from '../core/OverviewCore';
 import { ClientModel } from '../models/ClientModel';
 import { OverviewModel } from '../models/OverviewModel';
+import {
+  scheduledRunPhaseLabelKey,
+  scheduledRunPhaseTone
+} from '../core/ScheduledRunOutcomes';
+import type { ScheduledRunPhase } from '../core/ScheduledRunOutcomes';
 import { Haptics } from '../platform/Haptics';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 
@@ -933,7 +938,15 @@ export struct OverviewPage {
                       .fontColor(Colors.ink)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    if (item.detail) {
+                    if (item.source === 'routine' && item.routineOutcomePhase) {
+                      Text(tr(scheduledRunPhaseLabelKey(item.routineOutcomePhase)))
+                        .fontSize(Tokens.typeSize('label', this.isCompact))
+                        .minFontScale(Tokens.typeMinScale('label'))
+                        .maxFontScale(Tokens.typeMaxScale('label'))
+                        .fontColor(this.routinePhaseColor(item.routineOutcomePhase))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    } else if (item.detail) {
                       Text(item.detail)
                         .fontSize(Tokens.typeSize('label', this.isCompact))
                         .minFontScale(Tokens.typeMinScale('label'))
@@ -968,7 +981,7 @@ export struct OverviewPage {
               })
               .id('overview.today.item.' + item.id)
             }.width('100%')
-          }, (item: OverviewScheduleItem) => item.id + ':' + String(item.ongoing))
+          }, (item: OverviewScheduleItem) => item.id + ':' + String(item.ongoing) + ':' + (item.routineOutcomePhase || ''))
 
           if (this.overview.calendar.nowDividerIndex >= this.overview.calendar.timelineItems.length) {
             this.nowDividerRow()
@@ -979,6 +992,15 @@ export struct OverviewPage {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .id('overview.today.section')
+  }
+
+  private routinePhaseColor(phase: ScheduledRunPhase): ResourceColor {
+    const tone = scheduledRunPhaseTone(phase);
+    if (tone === 'positive') return Colors.positive;
+    if (tone === 'danger') return Colors.danger;
+    if (tone === 'warning') return Colors.needs;
+    if (tone === 'progress') return Colors.link;
+    return Colors.secondary;
   }
 
   build() {

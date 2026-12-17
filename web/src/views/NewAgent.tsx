@@ -88,7 +88,7 @@ import { launcherTitle, namedLauncher, namesFromProviders, providerIdNote, provi
 import { WorkSessionForm } from "./WorkSessionForm";
 import { NewAgentModel, useModelList } from "./NewAgentModel";
 import { ExecutionCheck } from "./execution/ExecutionCheck";
-import { useNewAgentSlots } from "../core/NewAgentSlots";
+import { useNewAgentSlotSurface } from "../core/new-agent-slot-surface";
 import { ProjectDocumentContext, ProjectDocumentSource, projectDocumentText, type ProjectDocumentSnapshot } from "./NewAgentProjectDocument";
 
 /** The folder list's two views, picked in a radio group (#24539: not a tab bar). */
@@ -343,6 +343,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     setProviderMode(next);
   };
   const [host, setHost] = useState(""); // the engine host to open in (#2576); "": the machine's default
+  const { useNewAgentSlots } = useNewAgentSlotSurface();
   const newAgentSlots = useNewAgentSlots(open, mid);
   const [dirs, setDirs] = useState<Dirs | null>(null);
   // the listed folder's subfolders kept: those starting with this ("": all), for a typed path naming no folder yet

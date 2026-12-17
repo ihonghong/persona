@@ -40,6 +40,7 @@
   "flow_tab_overview": "フロー概要",
   "flow_tab_rules": "転送ルールと関連作業",
   "flow_tab_sources": "すべての購読ソース",
+  "flow_tab_inbox_automation": "受信箱スクリプト自動化",
   "graph_paused": "一時停止・異常",
   "graph_filter_issues": "一時停止・異常 {count}",
   "graph_hint_v2": "薄い線は一時停止・異常のあるソースです。選ぶと理由と直し方がわかります。",

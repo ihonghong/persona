@@ -54,7 +54,7 @@ func labGroup(key string) string {
 	case "work_guide", "agents_highlights", "timeline_highlights", "readable_work_rows", "collaboration_roles",
 		"covered_by_task", "worktree_build_cache", "health_strength_atlas", "sidebar_derived_nav", "workspace_checkpoint_rewind":
 		return "Assistant"
-	case "tasks_kernel", "settings_v2", "todos_v2", "integrations_v2":
+	case "tasks_kernel":
 		return "Graduated"
 	}
 	return ""

@@ -126,9 +126,10 @@ import { WindowedRows } from "./WindowedRows";
 import { scoped, useScope, useScoped, useScopedInteractions, useScopedMachines, useScopedTodos } from "../lib/current-assistant";
 import { useTodoRead } from "../lib/todo-owner-needs";
 import { AssistantSwitcher } from "./AssistantSwitcher";
+import { useSidebarTerminalGrace } from "./sidebar-terminal-grace";
 import { sidebarPending } from "./sidebar-pending";
 import { usePendingWorkSessions } from "./sidebar-pending-sessions";
-import { mainDirectionCounts, useMainWaiting } from "./assistant/use-main-waiting";
+import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "./assistant/use-main-waiting";
 import { ShellLive } from "../core/ShellSlots";
 import { conversationPinIds, conversationPinsOrthogonal, isConversationPinned, matchesDisplayedPinnedConversation } from "../lib/assistant-conversation-pins";
 import { personaChatOrder, sidebarLeaders } from "./sidebar-persona-order";
@@ -298,7 +299,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const extensionPages = useMemo(() => gridPages.filter((p) => p.k.startsWith("p:")), [gridPages]);
   // a wide screen lists the pages in groups, as Lark does (SidebarPageList); a phone's drawer keeps the icons
   const pageList = useMemo(() => arrangePageList(sections, gridMore, order), [sections, gridMore, order]);
-  const { waiting: mainWaitingItems, ownAsks: mainOwnAsks, count: mainWaitingCount } = useMainWaiting(active ? mainConversation : undefined);
+  const mainWaiting = useMainWaiting(active ? mainConversation : undefined);
   const directionTree = useDirectionTree();
   const conversationTreeEnabled = useSidebarConversationTreeEnabled();
   const unifiedTree = conversationTreeEnabled && hasConversationHomes(directionTree) ? directionTree : undefined;
@@ -319,10 +320,6 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     return { treeRunningIds: running, treeNeedsYouIds: needsYou };
   }, [conversationNodes, orthogonal, directionTree]);
   const hasConversationChildren = (c: Session) => hasDirectionChildren(conversationTrees.get(c.session_id));
-  const mainBackground = useMemo(
-    () => conversationTreeEnabled ? mainDirectionCounts(secretary, { waiting: mainWaitingItems, ownAsks: mainOwnAsks, count: mainWaitingCount }, conversationNodes) : undefined,
-    [conversationTreeEnabled, secretary, mainWaitingItems, mainOwnAsks, mainWaitingCount, conversationNodes],
-  );
   // a phone's drawer has the pages as two rows of icons, so its first screen reaches the Agents (#1996)
   const narrow = useMedia(NARROW);
   const activeKey = useActiveKey(route);
@@ -542,7 +539,10 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     ...(showWaitingSection ? waitingChats.map((c) => c.session_id) : []),
     ...(showRecentSection && !(hasRecentGroup && recentFolded) ? recent.map((c) => c.session_id) : []),
   ];
-  const leaderTotal = visibleSectionCounts(counts, showDirectionsSubsection ? directions.map((d) => d.id) : externalDirections.map((d) => d.id), visibleChatIds);
+  const visibleDirectionIds = (showDirectionsSubsection ? directions : showPinnedChatsSubsection ? externalDirections : []).map((d) => d.id);
+  const leaderTotal = visibleSectionCounts(counts, visibleDirectionIds, visibleChatIds);
+  const homes = sidebarHomes(directionTree, conversationNodes, new Set([...visibleDirectionIds, ...visibleChatIds]), assistant?.background_supervisor);
+  const mainCounts = mainDirectionCounts(secretary, mainWaiting, homes);
   if (allChats && (personaFolded || (hasRecentGroup && recentFolded) || !convPlacement.showViewAll)) setAllChats(null);
   const { nav, track, reg, hover, hoverOver, highlight } = useSidebarGlide(activeKey, { request: locate.request, onSettled: locate.markRevealed, opening });
   const historyRef = useMemo(() => reg("history"), [reg]);
@@ -660,7 +660,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   // a held row moves within and between the groups and Recent: one list for the drag (hold-arrange.ts)
   const arrange = { onPointerDown: arrangeDown, onPointerEnter: preloadHoldArrange };
 
-  const mainChat = { active: activeKey === "persona", go, main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation, chord: bindings.persona, waiting: mainWaitingCount, background: mainBackground, onMenu: onMainMenu, reg };
+  const mainChat = { active: activeKey === "persona", go, main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation, chord: bindings.persona, waiting: mainWaiting.count, badge: mainCounts.needs_you, background: conversationTreeEnabled ? mainCounts : undefined, onMenu: onMainMenu, reg };
   // If an explicit locate targets a BotMux-hidden Agent while showPending is active, report filter-hidden without leaving Pending.
   useEffect(() => {
     const req = locate.request;
@@ -2036,13 +2036,13 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   // the ids of the current assistant's computers (null with one assistant): strings, so a push of a computer's load or
   // memory leaves them equal and doesn't draw the block again
   const ownIds = useStore((s) => (scope.several ? scoped(s.machines, scope).map((m) => m.id) : null));
-  const machines = useMemo(() => {
+  const currentMachines = useMemo(() => {
     if (snapshot) return snapshot.machines;
     if (!ownIds) return sidebarMachines;
     const own = new Set(ownIds);
     return sidebarMachines.filter((m) => own.has(m.id));
   }, [ownIds, sidebarMachines, snapshot]);
-  const structuralOrder = useMemo(() => machineSessionOrder(machines), [machines]);
+  const structuralOrder = useMemo(() => machineSessionOrder(currentMachines), [currentMachines]);
   const pagedTransport = useStore((s) => s.features.includes(SESSIONS_LIST_FEATURE));
   const locateCtx = useSidebarLocateContext();
   const locateReq = locateCtx.request;
@@ -2089,7 +2089,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   const all = useScoped(agents);
   const previewAll = useScoped(previewAgents);
   // the list as the hub has it now, kept for the next reload (lib/agents-snapshot.ts)
-  useEffect(() => { if (!snapshot && loaded && !hubUnreachable) keepAgentsSnapshot(machines, agents); }, [snapshot, loaded, hubUnreachable, machines, agents]);
+  useEffect(() => { if (!snapshot && loaded && !hubUnreachable) keepAgentsSnapshot(currentMachines, agents); }, [snapshot, loaded, hubUnreachable, currentMachines, agents]);
   const mutes = useStore((s) => s.mutes);
   const pins = useStore((s) => s.pins);
   const interactions = useStore((s) => s.interactions);
@@ -2188,19 +2188,20 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   // first paint; a filter applies once its rules are in
   const facetsWanted = dimActive || filterOpen;
   const parts = chatListParts.useModule(chatList || facetsWanted);
-  const facets = useMemo(() => (parts && facetsWanted && (loaded || !pagedTransport || snapshot) ? parts.buildAgentFacets(listed, machines, pins) : undefined), [parts, facetsWanted, loaded, pagedTransport, snapshot, listed, machines, pins]);
+  const facets = useMemo(() => (parts && facetsWanted && (loaded || !pagedTransport || snapshot) ? parts.buildAgentFacets(listed, currentMachines, pins) : undefined), [parts, facetsWanted, loaded, pagedTransport, snapshot, listed, currentMachines, pins]);
   const clock = useNow(60_000, dimActive);
-  const evalCtx = useMemo(() => ({ machines, pins, interactions, now: Date.now() }), [listed, dimFilters, machines, pins, interactions, clock]);
+  const evalCtx = useMemo(() => ({ machines: currentMachines, pins, interactions, now: Date.now() }), [listed, dimFilters, currentMachines, pins, interactions, clock]);
   const { sessions: dimFiltered, plan: searchPlan } = useMemo(
     () => (parts && dimActive ? parts.applyDimensionFilters(listed, dimFilters, evalCtx, facets) : { sessions: [...listed], plan: undefined }),
     [parts, dimActive, listed, dimFilters, evalCtx, facets],
   );
   // the chat-list view chosen before its rows are in: the list says it is loading, as By repo does for its module
   const chatRowsPending = chatList && !parts;
-  // A host pin keeps its saved conversations in the repository tree, including ones older than Recent's 40 rows.
-  const { live, recent: offline } = useMemo(() => splitAgentSessions(dimFiltered, machines,
-    shownGrouping === "repo" && !chatList && agentRepos.mod ? (s) => agentRepos.mod!.hasWorkspacePin(s, catalog.workspaces, catalog.manager) : undefined),
-  [dimFiltered, machines, shownGrouping, chatList, catalog, agentRepos.mod]);
+  const { sessions, groupMachines: machines, held } = useSidebarTerminalGrace(dimFiltered, currentMachines, Boolean(snapshot));
+  // Keep only observed terminals live on a disconnected machine. Host pins also keep older repository rows.
+  const { live, recent: offline } = useMemo(() => splitAgentSessions(sessions, currentMachines,
+    (s) => held.has(s) || (shownGrouping === "repo" && !chatList && !!agentRepos.mod?.hasWorkspacePin(s, catalog.workspaces, catalog.manager))),
+  [sessions, currentMachines, held, shownGrouping, chatList, catalog, agentRepos.mod]);
   const filter = savedFilter === "feishu" && !live.some((s) => matchesFilter(s, "feishu", mutes)) ? "all" : savedFilter;
   const visit = useSeenVisit();
   const heldOrder = useMemo(() => heldOrderFor(visit), [visit]);
@@ -2229,7 +2230,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   // sidebar is on (#14893 drew them whenever the hub had terminal panes, so a workspace of idle prompts filled the
   // list). The quick filters describe Agents only.
   const wantsShells = sidebarTerminals && !chatList && filter === "all" && (shownGrouping === "machine" || shownGrouping === "space");
-  const { listing: panes, refresh: refreshPanes } = usePanes(machines, wantsShells);
+  const { listing: panes, refresh: refreshPanes } = usePanes(currentMachines, wantsShells);
   const listedShellTrees = useMemo(() => {
     if (!wantsShells) return undefined;
     const machineFilter = dimFilters.machines.length > 0 ? new Set(dimFilters.machines) : null;

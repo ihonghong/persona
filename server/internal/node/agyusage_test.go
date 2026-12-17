@@ -170,23 +170,23 @@ func TestAgyTranscriptTokenExtractionAndUsage(t *testing.T) {
 	// Checkpoint's output_tokens is system summarization, not assistant reply output.
 	wantOutput := 862 + 226 + 310
 	wantContext := 12000 + 3000 + 500
-	if history.usage.outputTokens != wantOutput || extracted.outputTokens != wantOutput {
-		t.Fatalf("outputTokens = %d / %d, want %d", history.usage.outputTokens, extracted.outputTokens, wantOutput)
+	if history.Usage().OutputTokens() != wantOutput || extracted.OutputTokens() != wantOutput {
+		t.Fatalf("outputTokens = %d / %d, want %d", history.Usage().OutputTokens(), extracted.OutputTokens(), wantOutput)
 	}
-	if history.usage.contextTokens != wantContext || extracted.contextTokens != wantContext {
-		t.Fatalf("contextTokens = %d / %d, want %d", history.usage.contextTokens, extracted.contextTokens, wantContext)
+	if history.Usage().ContextTokens() != wantContext || extracted.ContextTokens() != wantContext {
+		t.Fatalf("contextTokens = %d / %d, want %d", history.Usage().ContextTokens(), extracted.ContextTokens(), wantContext)
 	}
-	if history.usage.contextWindow != 1_048_576 || extracted.contextWindow != 1_048_576 {
-		t.Fatalf("contextWindow = %d / %d, want 1048576", history.usage.contextWindow, extracted.contextWindow)
+	if history.Usage().ContextWindow() != 1_048_576 || extracted.ContextWindow() != 1_048_576 {
+		t.Fatalf("contextWindow = %d / %d, want 1048576", history.Usage().ContextWindow(), extracted.ContextWindow())
 	}
-	if history.usage.compactions != 1 || history.usage.turns != 2 || history.usage.compacted {
-		t.Fatalf("compactions=%d turns=%d compacted=%v", history.usage.compactions, history.usage.turns, history.usage.compacted)
+	if history.Usage().Compactions() != 1 || history.Usage().Turns() != 2 || history.Usage().Compacted() {
+		t.Fatalf("compactions=%d turns=%d compacted=%v", history.Usage().Compactions(), history.Usage().Turns(), history.Usage().Compacted())
 	}
 
 	// Step 1 produced 3 items (thinking, text, tool_use): Usage must appear ONLY on the first item, Model on all 3.
 	var step1Items []proto.Item
 	var step3Item, step6Item proto.Item
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		switch it.Seq {
 		case 2:
 			step1Items = append(step1Items, it)
@@ -242,7 +242,7 @@ func TestAgyTranscriptTokenExtractionAndUsage(t *testing.T) {
 		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-21T10:00:02Z","content":"package main"}` + "\n" +
 		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-21T10:00:03Z","model":"gemini-4-neon-high","content":"Done."}` + "\n"
 	workSteps, _ := parseAgySteps([]byte(workOnly), agyTestID)
-	folded := transcript.FoldWork(mapAgySteps(workSteps, time.Time{}, nil).items)
+	folded := transcript.FoldWork(mapAgySteps(workSteps, time.Time{}, nil).Items())
 	var foldUsage []proto.TokenUsage
 	for _, it := range folded {
 		if it.Kind == proto.KindFold && it.Fold != nil {
@@ -256,13 +256,13 @@ func TestAgyTranscriptTokenExtractionAndUsage(t *testing.T) {
 
 func TestAgyTranscriptWindowFollowsTheModel(t *testing.T) {
 	var u agyTranscriptUsage
-	u.observePlanner(agyStep{Model: "custom", ContextWindow: 200_000, InputTokens: 8000})
-	u.observePlanner(agyStep{InputTokens: 8500})
-	if u.contextWindow != 200_000 {
+	u.ObservePlanner(*newAgyStep().SetModel("custom").SetContextWindow(200_000).SetInputTokens(8000))
+	u.ObservePlanner(*newAgyStep().SetInputTokens(8500))
+	if u.ContextWindow() != 200_000 {
 		t.Fatalf("same model lost its recorded window: %+v", u)
 	}
-	u.observePlanner(agyStep{Model: "gemini-4-argon-low", InputTokens: 9000})
-	if got := agyContextWindow(nil, u.model, u.contextWindow, u.contextTokens, nil); got != 1_048_576 {
+	u.ObservePlanner(*newAgyStep().SetModel("gemini-4-argon-low").SetInputTokens(9000))
+	if got := agyContextWindow(nil, u.Model(), u.ContextWindow(), u.ContextTokens(), nil); got != 1_048_576 {
 		t.Fatalf("window after switching to Gemini = %d", got)
 	}
 }
@@ -275,7 +275,7 @@ func TestAgyTranscriptCheckpointResetsContextAndRewindExcludesAbandoned(t *testi
 		`{"step_index":2,"type":"CHECKPOINT","created_at":"2026-11-21T10:00:02Z","input_tokens":3000,"cache_read_tokens":500000,"output_tokens":4000}` + "\n"
 	steps, _ := parseAgySteps([]byte(compacted), agyTestID)
 	u := extractAgyUsage(steps)
-	if u.contextTokens != 0 || !u.compacted || u.outputTokens != 300 || u.compactions != 1 {
+	if u.ContextTokens() != 0 || !u.Compacted() || u.OutputTokens() != 300 || u.Compactions() != 1 {
 		t.Fatalf("after checkpoint: %+v", u)
 	}
 
@@ -287,8 +287,8 @@ func TestAgyTranscriptCheckpointResetsContextAndRewindExcludesAbandoned(t *testi
 		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-11-21T10:01:01Z","model":"gemini-4-neon-high","content":"replacement","input_tokens":15000,"cache_read_tokens":2000,"output_tokens":120}` + "\n"
 	steps, _ = parseAgySteps([]byte(rewound), agyTestID)
 	u = extractAgyUsage(steps)
-	if u.contextTokens != 17000 || u.outputTokens != 120 {
-		t.Fatalf("after rewind: context=%d output=%d, want 17000 / 120", u.contextTokens, u.outputTokens)
+	if u.ContextTokens() != 17000 || u.OutputTokens() != 120 {
+		t.Fatalf("after rewind: context=%d output=%d, want 17000 / 120", u.ContextTokens(), u.OutputTokens())
 	}
 
 	// Missing, zero, negative, and synthetic-model fields degrade honestly.
@@ -298,10 +298,10 @@ func TestAgyTranscriptCheckpointResetsContextAndRewindExcludesAbandoned(t *testi
 		`{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-11-21T10:00:02Z","content":"neg","input_tokens":-10,"output_tokens":-5,"cache_read_tokens":-1}` + "\n"
 	steps, _ = parseAgySteps([]byte(missing), agyTestID)
 	h := mapAgySteps(steps, time.Time{}, nil)
-	if h.usage.hasUsage || h.usage.contextTokens != 0 || h.usage.outputTokens != 0 || h.usage.model != "" {
-		t.Fatalf("missing/negative usage should stay zero: %+v", h.usage)
+	if h.Usage().HasUsage() || h.Usage().ContextTokens() != 0 || h.Usage().OutputTokens() != 0 || h.Usage().Model() != "" {
+		t.Fatalf("missing/negative usage should stay zero: %+v", h.Usage())
 	}
-	for _, it := range h.items {
+	for _, it := range h.Items() {
 		if it.Usage != nil || it.Model != "" {
 			t.Fatalf("unexpected usage or model on degraded item: %+v", it)
 		}
@@ -343,7 +343,7 @@ func TestAgyContextBreakdown(t *testing.T) {
 	}
 
 	steps, _ := parseAgySteps([]byte(firstTurn+checkpoint+secondTurn), agyTestID)
-	stats := extractAgyUsage(steps).contextStats
+	stats := extractAgyUsage(steps).ContextStats()
 	if want := (transcript.ContextStats{ConversationBytes: 26, CompactedInWindow: true}); stats != want {
 		t.Fatalf("post-checkpoint stats = %+v, want %+v", stats, want)
 	}
@@ -374,13 +374,7 @@ func TestAgyContextBreakdown(t *testing.T) {
 
 func TestAgyContextStatsBoundTextAndIgnoreMedia(t *testing.T) {
 	blob := strings.Repeat("A+/a", 128<<10)
-	stats := extractAgyUsage([]agyStep{
-		{Type: "USER_INPUT", Content: "Input", Media: json.RawMessage(`[{"uri":"data:image/png;base64,` + blob + `"}]`)},
-		{Type: "PLANNER_RESPONSE", Thinking: "考え", ToolCalls: []*agyToolCall{
-			{Name: "upload", Args: json.RawMessage(`{"data":"` + blob + `"}`)},
-		}},
-		{Type: "GENERIC", Content: strings.Repeat("actual tool output ", 8192)},
-	}).contextStats
+	stats := extractAgyUsage([]agyStep{*newAgyStep().SetType("USER_INPUT").SetContent("Input").SetMedia(json.RawMessage(`[{"uri":"data:image/png;base64,` + blob + `"}]`)), *newAgyStep().SetType("PLANNER_RESPONSE").SetThinking("考え").SetToolCalls([]*agyToolCall{newAgyToolCall().SetName("upload").SetArgs(json.RawMessage(`{"data":"` + blob + `"}`))}), *newAgyStep().SetType("GENERIC").SetContent(strings.Repeat("actual tool output ", 8192))}).ContextStats()
 	if stats.ConversationBytes != 13 || stats.SystemBytes != 0 || stats.ToolsBytes < 6 || stats.ToolsBytes > 100 ||
 		stats.ToolOutputBytes < 100 || stats.ToolOutputBytes > 4096 {
 		t.Fatalf("bounded context stats = %+v", stats)

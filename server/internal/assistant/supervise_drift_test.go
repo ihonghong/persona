@@ -113,6 +113,11 @@ func newDriftTestLeaderServiceOn(t *testing.T, st Store, now time.Time) (*Servic
 	todo.Notes = "Evaluate latency, memory footprint, and operational cost across two candidate backends without modifying production configs."
 	todo.CreatedAt = now.Add(-50 * time.Minute)
 	todo.StageKind = "general"
+	s.tbriefs.mu.Lock()
+	if tb := s.tbriefs.briefs[s.tbriefs.links[todo.ID].Brief]; tb != nil {
+		tb.rec.WorkMode = assistantwire.WorkModeResearch
+	}
+	s.tbriefs.mu.Unlock()
 	todo.Supervision.Supervisor = "lead1"
 	todo.Supervision.SupervisorSource = "plan"
 	todo.Supervision.DoneWhen = []string{"Benchmark table covering p95 latency and RAM", "Clear recommendation with trade-offs"}

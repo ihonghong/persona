@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -788,16 +789,7 @@ func cleanNameForOS(name string, windows bool) string {
 
 // isWindowsReservedName reports whether name (ignoring any extension or trailing dots/spaces) is a Win32 DOS device name.
 func isWindowsReservedName(name string) bool {
-	base, _, _ := strings.Cut(name, ".")
-	base = strings.ToUpper(strings.TrimRight(base, ". "))
-	switch base {
-	case "CON", "PRN", "AUX", "NUL":
-		return true
-	}
-	if len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) {
-		return base[3] >= '1' && base[3] <= '9'
-	}
-	return false
+	return machinefile.IsWindowsReservedName(name)
 }
 
 var plainExt = lazyre.New(`^\.[\p{L}\p{N}]{1,12}$`)

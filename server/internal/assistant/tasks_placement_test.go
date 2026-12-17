@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -61,11 +62,8 @@ func TestFixedTaskPreviewKeepsTheRequestedMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task := p.Tasks[0]; task.Machine != "l4" || task.Cwd != "/home/me/code/app" || strings.Contains(task.Why, "instead") {
-		t.Fatalf("fixed task moved during preview: %+v", task)
-	}
-	if p.Tasks[0].MachinePolicy != machineFixed {
-		t.Fatalf("policy was not saved: %+v", p.Tasks[0])
+	if task := p.Tasks[0]; task.Machine != "l4" || task.Cwd != "/home/me/code/app" || strings.Contains(task.Why, "instead") || !placementrank.IsFixed(task.MachinePolicy) {
+		t.Fatalf("fixed task moved during preview or lost fixed policy: %+v", task)
 	}
 	// The persisted JSON uses the same codec when a manager reads the plan again.
 	raw, err := json.Marshal(p.Tasks)
@@ -73,7 +71,7 @@ func TestFixedTaskPreviewKeepsTheRequestedMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := planFromRow(db.TaskPlanRow{ID: p.ID, Tasks: raw, State: p.State})
-	if restored.Tasks[0].MachinePolicy != machineFixed || restored.Tasks[0].Machine != "l4" {
+	if restored.Tasks[0].Machine != "l4" || !placementrank.IsFixed(restored.Tasks[0].MachinePolicy) {
 		t.Fatalf("stored routing changed: %+v", restored)
 	}
 }
@@ -103,7 +101,7 @@ func TestFixedTaskHealthChangesBetweenPreviewDispatchAndRetry(t *testing.T) {
 		stored, err = s.loadPlan(ctx, id)
 		return err == nil && len(stored.Tasks) == 1 && stored.Tasks[0].Error != ""
 	})
-	if task := stored.Tasks[0]; task.Machine != "l4" || task.MachinePolicy != machineFixed || task.Error == "" || task.Cwd != "/home/me/code/app" {
+	if task := stored.Tasks[0]; task.Machine != "l4" || !placementrank.IsFixed(task.MachinePolicy) || task.Error == "" || task.Cwd != "/home/me/code/app" {
 		t.Fatalf("fixed refusal was not retained: %+v", task)
 	}
 	// A retry while still unhealthy fails there too, without a cross-machine call.
@@ -188,7 +186,7 @@ func TestFixedTaskRejectsUnknownPoliciesAndPreservesEdits(t *testing.T) {
 		t.Fatal("explicit machine edit did not pin its new target")
 	}
 	legacy := PlanTask{Machine: "l4"}
-	if err := legacy.normalizeMachinePolicy(); err != nil || legacy.MachinePolicy != machineFixed {
+	if err := legacy.normalizeMachinePolicy(); err != nil || !placementrank.IsFixed(legacy.MachinePolicy) {
 		t.Fatalf("legacy plan was allowed to move: %+v %v", legacy, err)
 	}
 }
@@ -477,5 +475,38 @@ func TestFixedTaskRechecksAStaleRecordBeforeRefusing(t *testing.T) {
 	}
 	if r := healthState(s, "l4", "work"); r.State != models.HealthOK || r.Source != models.HealthSourceCheck {
 		t.Fatalf("the passing probe did not clear the record: %+v", r)
+	}
+}
+
+func TestRetryOfFlexibleDefaultTaskOnUsageLimitedLauncher(t *testing.T) {
+	for _, mode := range []string{"retry", "auto_retry"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFakeHub()
+			f.sessions["box"] = nil
+			f.settings = &Settings{Timezone: "Asia/Shanghai"}
+			f.hello.Agents.LauncherHealth.Enabled = new(true)
+			s := newServiceOnOpts(t, f, nil, Options{})
+			ctx := t.Context()
+			reset := time.Now().Add(3 * time.Hour)
+			s.models().RecordHealth(ctx, "box", "claude", models.HealthResult{
+				Err: "You've hit your usage limit", Source: models.HealthSourceCheck,
+				Kind: models.ErrKindUsageLimit, ResetsAt: &reset,
+			})
+			if r := healthState(s, "box", "claude"); r.Kind != models.ErrKindUsageLimit || !r.Unusable() {
+				t.Fatalf("usage limit not recorded: %+v", r)
+			}
+			first := &PlanTask{Machine: "box", Cwd: "/work", MachinePolicy: machineFlexible}
+			if _, _, err := s.startTaskAgent(ctx, first, false); err == nil {
+				t.Fatalf("first try started on a usage-limited launcher; starts %v", taskStartMachines(f))
+			}
+			again := &PlanTask{Machine: "box", Cwd: "/work", MachinePolicy: machineFlexible}
+			retry := mode == "retry"
+			again.autoRetrying = !retry
+			_, _, err := s.startTaskAgent(ctx, again, retry)
+			starts := taskStartMachines(f)
+			if err == nil || len(starts) != 0 {
+				t.Errorf("%s dispatched to %v (err=%v, why=%q) on a usage-limited launcher", mode, starts, err, again.Why)
+			}
+		})
 	}
 }

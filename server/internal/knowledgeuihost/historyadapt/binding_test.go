@@ -94,6 +94,7 @@ func (h statusHost) HistoryAssets(context.Context) (assistantwire.KBHistoryAsset
 }
 func (h statusHost) Lang(context.Context) i18n.Lang        { return h.lang }
 func (statusHost) Location(context.Context) *time.Location { return time.UTC }
+func (statusHost) JobWake(string)                          {}
 func (statusHost) HistorySettings(context.Context) *assistantwire.KBHistory {
 	return &assistantwire.KBHistory{Enabled: true, Sources: []assistantwire.KBHistorySource{{Name: "chat"}}}
 }

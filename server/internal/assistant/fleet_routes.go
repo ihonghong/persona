@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/actionbatchhost"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -83,7 +84,11 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 				}
 			}
 		}
-		if err := s.resolveApprovedAt(db.WithEndedBy(r.Context(), by), id, res, approver, expected); err != nil {
+		ctx := r.Context()
+		if !cardanswer.NotOwner(r.Header) {
+			ctx = actionbatchhost.FromApp(ctx)
+		}
+		if err := s.resolveApprovedAt(db.WithEndedBy(ctx, by), id, res, approver, expected); err != nil {
 			switch {
 			case errors.Is(err, errCodexAnswerQueued):
 				cardanswer.Record(s.store(), id, occurrence, answerer, s.logf) // taken: its delivery to Codex is on its way

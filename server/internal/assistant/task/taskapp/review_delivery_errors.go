@@ -1,6 +1,7 @@
 package taskapp
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -56,20 +57,46 @@ func IssueOpenError(taskID, issueURL, state string) error {
 		"(rework / agent_send), or ask its maintainer to verify closure and retry task_review", taskID, issueURL, st)
 }
 
-// NotLiveError refuses acceptance while pr is held at a deploy state.
-func NotLiveError(taskID, pr, state string, cause error) error {
+// notLiveRejection is the typed form of the delivery gate's "not live" refusal,
+// carrying the machine-readable deploy state for gate policy (owner
+// attestation may only lift the unverified-target state).
+type notLiveRejection struct {
+	taskID string
+	pr     string
+	state  string
+	cause  error
+}
+
+func (e *notLiveRejection) Error() string {
 	why := map[string]string{
 		"unmerged":   "the PR is not merged",
 		"out":        "the PR is merged but the running hub does not contain it yet",
 		"not_in":     "the running hub's deployed commits do not name the PR",
 		"unknown":    "whether the PR is merged and live could not be checked",
 		"unverified": "no applicable deployment target proves it contains this delivery",
-	}[state]
-	if cause != nil {
-		why += " (" + cause.Error() + ")"
+	}[e.state]
+	if e.cause != nil {
+		why += " (" + e.cause.Error() + ")"
 	}
-	return fmt.Errorf("task %s is not accepted: %s is not live: %s. This task's delivery gate requires a live result. "+
+	return fmt.Sprintf("task %s is not accepted: %s is not live: %s. This task's delivery gate requires a live result. "+
 		"Keep it open: send what is missing to its agent (rework, or agent_send to merge and "+
 		"deploy), park it with waiting_on external_event until the merge or deploy, or cancel it if the work is dropped. "+
-		"If nothing could be delivered at all, accept it with outcome cannot", taskID, pr, why)
+		"If nothing could be delivered at all, accept it with outcome cannot", e.taskID, e.pr, why)
+}
+
+func (e *notLiveRejection) Unwrap() error { return e.cause }
+
+// NotLiveState reports the gate state of a not-live rejection ("unverified",
+// "unmerged", ...), or "" when err is not such a rejection.
+func NotLiveState(err error) string {
+	var nl *notLiveRejection
+	if errors.As(err, &nl) {
+		return nl.state
+	}
+	return ""
+}
+
+// NotLiveError refuses acceptance while pr is held at a deploy state.
+func NotLiveError(taskID, pr, state string, cause error) error {
+	return &notLiveRejection{taskID: taskID, pr: pr, state: state, cause: cause}
 }

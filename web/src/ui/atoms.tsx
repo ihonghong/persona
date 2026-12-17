@@ -136,6 +136,7 @@ export function IconButton({
   disabled,
   iconSize = 15,
   pressed,
+  "aria-haspopup": hasPopup,
   buttonRef,
   testId,
 }: {
@@ -151,6 +152,7 @@ export function IconButton({
   iconSize?: number;
   /** A button that turns a mode on and off (Overview's Arrange cards): whether it is on (aria-pressed, drawn as `active`). */
   pressed?: boolean;
+  "aria-haspopup"?: React.AriaAttributes["aria-haspopup"];
   /** The button itself (not forwarded through `ref`: these buttons are plain, and a named prop keeps the call sites explicit). */
   buttonRef?: React.Ref<HTMLButtonElement>;
   testId?: string;
@@ -162,6 +164,7 @@ export function IconButton({
       data-testid={testId}
       aria-label={label}
       aria-pressed={pressed}
+      aria-haspopup={hasPopup}
       title={title ?? undefined}
       disabled={disabled}
       onClick={onClick}
@@ -215,6 +218,7 @@ export function Button({
   "aria-pressed"?: boolean;
   /** The id of what it shows or hides. */
   "aria-controls"?: string;
+  "aria-haspopup"?: React.AriaAttributes["aria-haspopup"];
   /** The id of text that describes this button to screen readers. */
   "aria-describedby"?: string;
   /** A fuller name for screen readers, starting with the visible words, as "Show 2 more in Export". */

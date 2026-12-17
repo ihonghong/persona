@@ -272,3 +272,58 @@ func TestObservationRefreshDue(t *testing.T) {
 		})
 	}
 }
+
+type projectionVersion string
+
+func (v *projectionVersion) TodoListSourceVersion(context.Context) (string, error) {
+	return string(*v), nil
+}
+
+func TestWorkspaceProjectionInvalidation(t *testing.T) {
+	var cache todolist.Projection[int]
+	now := time.Unix(1000, 0)
+	version := projectionVersion("first")
+	var writes, view uint64
+	source := todolist.NewSource(&version, false, func() time.Time { return now }, func() todolist.Version {
+		return todolist.NewVersion(writes, 0, view, "")
+	})
+	builds := 0
+	label := "First"
+	query := "board"
+	degraded := false
+	read := func(want int) {
+		t.Helper()
+		got, err := cache.Read(t.Context(), source, query, func(ctx context.Context) (int, error) {
+			builds++
+			inputs, _ := todolist.InputsFromContext(ctx)
+			inputs.MarkRead(now)
+			inputs.Deadline(now.Add(time.Minute))
+			todolist.ObserveInput(ctx, label, func(context.Context) string { return label })
+			if degraded {
+				todolist.RejectInput(ctx)
+			}
+			return builds, nil
+		})
+		if err != nil || got != want {
+			t.Fatalf("projection = %d, %v, want build %d", got, err, want)
+		}
+	}
+	read(1)
+	read(1)
+	view++
+	read(2)
+	writes++
+	read(3)
+	version = "second"
+	read(4)
+	label = "Updated"
+	read(5)
+	query = "filtered"
+	read(6)
+	now = now.Add(time.Minute)
+	degraded = true
+	read(7)
+	degraded = false
+	read(8)
+	read(8)
+}

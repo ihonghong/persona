@@ -13,7 +13,7 @@ const seen = vi.hoisted(() => ({
   help: undefined as boolean | undefined, helpMounts: 0,
   palette: undefined as boolean | undefined, newAgent: undefined as boolean | undefined, mounts: 0,
   fail: false, failNewAgent: false, failed: 0,
-  sidebarFull: 0, sidebarRail: 0,
+  sidebarFull: 0, sidebarRail: 0, panelLoads: 0, splitLoads: 0, trayLoads: 0, usageLoads: 0,
 }));
 vi.mock("./views/Palette", async () => {
   const { useEffect } = await import("react");
@@ -39,7 +39,22 @@ vi.mock("./views/Sidebar", () => ({
 }));
 vi.mock("./views/Home", () => ({ Home: () => null }));
 vi.mock("./views/NewWorktreeHost", () => ({ NewWorktreeHost: () => null }));
-vi.mock("./views/SidePanel", () => ({ SidePanel: () => null }));
+vi.mock("./views/SidePanel", () => {
+  seen.panelLoads++;
+  return { SidePanel: () => <aside data-panel-loaded /> };
+});
+vi.mock("./views/assistant/AssistantTrayContents", () => {
+  seen.trayLoads++;
+  return { AssistantTrayContents: () => <section data-tray-loaded /> };
+});
+vi.mock("./views/UsagePopover", () => {
+  seen.usageLoads++;
+  return { UsagePopover: ({ open }: { open: boolean }) => <div data-usage-loaded={open} /> };
+});
+vi.mock("./views/SplitStage", () => {
+  seen.splitLoads++;
+  return { SplitStage: () => <section data-stage-loaded /> };
+});
 vi.mock("./views/ShortcutHelp", async load => {
   const real = await load<typeof import("./views/ShortcutHelp")>();
   const { useEffect } = await import("react");
@@ -59,11 +74,15 @@ vi.mock("./lib/store", async (load) => ({ ...(await load<typeof import("./lib/st
 import { refresh, reset } from "./lib/store";
 import { setToken } from "./lib/api";
 import { closePalette, openPalette } from "./lib/palette";
+import { openPanel, closePanel } from "./lib/panel";
+import { navigate } from "./lib/router";
 import { openNewAgent } from "./lib/new-agent";
 import { closeHelp } from "./lib/shortcut-help";
 import { setSidebarCollapsed } from "./lib/layout";
 import { askChoice, askConfirm, answerAsk } from "./lib/node-ask";
 import { App } from "./App";
+import { AssistantActionBar } from "./views/assistant/Tasks";
+import { UsageBars } from "./views/UsageBars";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,6 +129,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  closePanel();
   closePalette();
   closeHelp();
   answerAsk();
@@ -121,11 +141,47 @@ afterEach(() => {
 const dialogButton = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent?.trim() === label);
 
-describe("the palette and the new-agent dialog", () => {
+describe("root overlays", () => {
+  it("loads the panel and split stage independently and retains the panel across close", async () => {
+    await act(() => refresh());
+    await act(async () => root.render(<App />));
+    expect([seen.panelLoads, seen.splitLoads]).toEqual([0, 0]);
+    await act(async () => openPanel({ kind: "usage" }));
+    await until(() => expect(host.querySelector("[data-panel-loaded]")).not.toBeNull());
+    const panel = host.querySelector("[data-panel-loaded]");
+    act(() => closePanel());
+    expect(host.querySelector("[data-panel-loaded]")).toBe(panel);
+    expect([seen.panelLoads, seen.splitLoads]).toEqual([1, 0]);
+    await act(async () => navigate({ name: "split" }));
+    await until(() => expect(host.querySelector("[data-stage-loaded]")).not.toBeNull());
+    expect([seen.panelLoads, seen.splitLoads]).toEqual([1, 1]);
+  });
+
+  it("keeps the anchored tray and usage chunks cold until their respective triggers are used", async () => {
+    const account = {
+      id: "example", name: "Example", provider: "codex", sampled_at: new Date().toISOString(),
+      windows: [{ label: "5h", window_minutes: 300, used_percent: 95 }],
+    };
+    await act(async () => root.render(<>
+      <AssistantActionBar conversation="example" />
+      <UsageBars accounts={[account]} />
+    </>));
+    expect([seen.trayLoads, seen.usageLoads]).toEqual([0, 0]);
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-tray-entry=running]")!.click());
+    await until(() => expect(host.querySelector("[data-tray-loaded]")).not.toBeNull());
+    expect([seen.trayLoads, seen.usageLoads]).toEqual([1, 0]);
+    const trigger = host.querySelector<HTMLButtonElement>("[data-usage-bars] button")!;
+    await act(async () => trigger.click());
+    await until(() => expect(host.querySelector('[data-usage-loaded="true"]')).not.toBeNull());
+    await act(async () => trigger.click());
+    expect(host.querySelector('[data-usage-loaded="false"]')).not.toBeNull();
+    expect([seen.trayLoads, seen.usageLoads]).toEqual([1, 1]);
+  });
+
   it("keeps safety questions mounted when the wide sidebar is only a rail", async () => {
     await act(() => refresh());
     setSidebarCollapsed(true);
-    act(() => root.render(<App />));
+    await act(async () => root.render(<App />));
     await flush();
     await until(() => expect(seen.sidebarRail).toBeGreaterThan(0));
     expect(seen.sidebarFull).toBe(0);
@@ -164,7 +220,7 @@ describe("the palette and the new-agent dialog", () => {
 
   it("mount on their first open and stay mounted when closed", async () => {
     await act(() => refresh());
-    act(() => root.render(<App />));
+    await act(async () => root.render(<App />));
     await flush();
     expect(seen.palette).toBeUndefined();
     expect(seen.newAgent).toBeUndefined();
@@ -190,7 +246,7 @@ describe("the palette and the new-agent dialog", () => {
   it("keep a failed palette from taking the shell down, and try again on the next open", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await act(() => refresh());
-    act(() => root.render(<App />));
+    await act(async () => root.render(<App />));
     await flush();
     seen.fail = true;
     await act(async () => openPalette("jump"));
@@ -213,7 +269,7 @@ describe("the palette and the new-agent dialog", () => {
   it("keep a failed new-agent dialog from taking the shell down, and try again on the next open", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await act(() => refresh());
-    act(() => root.render(<App />));
+    await act(async () => root.render(<App />));
     await flush();
     seen.failNewAgent = true;
     await act(async () => openNewAgent({}));

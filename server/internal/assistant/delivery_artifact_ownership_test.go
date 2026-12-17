@@ -60,7 +60,9 @@ func TestAcceptedResearchDropsUnownedPRReferences(t *testing.T) {
 	for _, current := range []string{"4", "9", "10"} {
 		t.Run("recorded_"+current, func(t *testing.T) {
 			s, f, todo, criterion := researchDeliveryTask(t)
+			stopSupervisionTimers(s)
 			ctx := context.Background()
+			reportCleanFindings(t, s, todo, "Research complete; no PR opened.")
 			for _, n := range []string{"9", "10", "4", current} {
 				s.setTaskStage(ctx, todo.ID, "review", "https://github.com/o/r/pull/"+n)
 			}

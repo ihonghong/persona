@@ -50,8 +50,7 @@ func TestStarredImportUsesOnlyItsRouteBodyLimit(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body[:size]))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		res := httptest.NewRecorder()
 		api.ServeHTTP(res, req)
 		if res.Code != want {
@@ -132,7 +131,7 @@ func TestStarredImportPreservesLegacyManagerResponses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		res, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)

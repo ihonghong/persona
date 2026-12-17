@@ -278,3 +278,99 @@ func TestNextHopAndFormatWait(t *testing.T) {
 		t.Fatalf("FormatWait(500ms) = %q", got)
 	}
 }
+
+func TestFreshOwnerTurnToolResultImagesAndMultipartInput(t *testing.T) {
+	toolUse := proto.Item{ID: "tu-1", Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "toolu_1", ToolName: "Read"}
+	toolRes := proto.Item{ID: "tr-1", Seq: 4, Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_1", Text: "image loaded"}
+	toolImg := proto.Item{ID: "tr-1#img", Seq: 4, Role: "user", Kind: proto.KindImage, ToolUseID: "toolu_1"}
+
+	tests := []struct {
+		name   string
+		items  []proto.Item
+		wantID string
+		wantOK bool
+	}{
+		{
+			name:   "human turn followed by tool-result image clears hop",
+			items:  []proto.Item{deliveryItem(), humanItem("human-1#0", "check the screenshot and report"), toolUse, toolRes, toolImg},
+			wantID: "human-1#0",
+			wantOK: true,
+		},
+		{
+			name:   "tool-result image after delivery without human turn stays refused",
+			items:  []proto.Item{deliveryItem(), toolUse, toolRes, toolImg},
+			wantOK: false,
+		},
+		{
+			name:   "tool-result image after newer delivery still refuses older human turn",
+			items:  []proto.Item{humanItem("human-old#0", "old instruction"), deliveryItem(), toolUse, toolRes, toolImg},
+			wantOK: false,
+		},
+		{
+			name: "multipart text and images in one human turn clears hop",
+			items: []proto.Item{
+				deliveryItem(),
+				humanItem("human-2#0", "look at these screenshots"),
+				{ID: "human-2#1", Seq: 2, Role: "user", Kind: proto.KindImage, TS: testCutoff.Add(time.Second)},
+				{ID: "human-2#2", Seq: 2, Role: "user", Kind: proto.KindImage, TS: testCutoff.Add(time.Second)},
+			},
+			wantID: "human-2#0",
+			wantOK: true,
+		},
+		{
+			name: "multipart human turn followed by tool-result image clears hop",
+			items: []proto.Item{
+				deliveryItem(),
+				humanItem("human-3#0", "compare with browser screenshot"),
+				{ID: "human-3#1", Seq: 2, Role: "user", Kind: proto.KindImage, TS: testCutoff.Add(time.Second)},
+				toolUse, toolRes, toolImg,
+			},
+			wantID: "human-3#0",
+			wantOK: true,
+		},
+		{
+			name: "image-only turn after delivery stays refused",
+			items: []proto.Item{
+				deliveryItem(),
+				{ID: "img-only#0", Seq: 2, Role: "user", Kind: proto.KindImage, TS: testCutoff.Add(time.Second)},
+			},
+			wantOK: false,
+		},
+		{
+			name: "later separate image-only turn supersedes earlier text and stays refused",
+			items: []proto.Item{
+				deliveryItem(),
+				humanItem("human-4#0", "first prompt"),
+				{ID: "img-next#0", Seq: 3, Role: "user", Kind: proto.KindImage, TS: testCutoff.Add(2 * time.Second)},
+			},
+			wantOK: false,
+		},
+		{
+			name: "queued trailing image after human turn stays refused",
+			items: []proto.Item{
+				deliveryItem(),
+				humanItem("human-5#0", "first prompt"),
+				{ID: "img-queued#0", Seq: 3, Role: "user", Kind: proto.KindImage, Queued: true, TS: testCutoff.Add(2 * time.Second)},
+			},
+			wantOK: false,
+		},
+		{
+			name: "routed multipart text and image stays refused",
+			items: []proto.Item{
+				deliveryItem(),
+				{ID: "app#0", Seq: 2, Role: "user", Kind: proto.KindText, Text: "app message", ClientMsgID: "app-1", TS: testCutoff.Add(time.Second)},
+				{ID: "app#1", Seq: 2, Role: "user", Kind: proto.KindImage, ClientMsgID: "app-1", TS: testCutoff.Add(time.Second)},
+			},
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id, _, _, ok := fresh(tc.items, "")
+			if ok != tc.wantOK || id != tc.wantID {
+				t.Fatalf("FreshOwnerTurn = (%q, %v), want (%q, %v)", id, ok, tc.wantID, tc.wantOK)
+			}
+		})
+	}
+}

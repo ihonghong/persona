@@ -1410,6 +1410,25 @@ func (m *Machine) onRequest(ctx context.Context, method string, params json.RawM
 	case "state.load":
 		m.awaitQueuedEvents(ctx) // flush prior queued events (including state.put) before awaiting stateWriter (#18578)
 		m.awaitQueuedStates(ctx) // read what the node put before it (machine_state_writer.go, #17974)
+		// Older managers ignore this selector and return the same sessions envelope.
+		var q struct {
+			ID string `json:"stop_session_id"`
+		}
+		if json.Unmarshal(params, &q) == nil && q.ID != "" {
+			if store, ok := m.d.opts.Store.(interface {
+				NodeSessionStop(context.Context, string, string) (db.NodeSession, bool, error)
+			}); ok {
+				row, found, err := store.NodeSessionStop(ctx, m.cfg.ID, q.ID)
+				if err != nil {
+					return nil, err
+				}
+				rows := map[string]db.NodeSession{}
+				if found {
+					rows[q.ID] = row
+				}
+				return map[string]any{"sessions": rows}, nil
+			}
+		}
 		out := map[string]db.NodeSession{}
 		if s, ok := m.d.opts.Store.(nodeStateStore); ok {
 			var err error

@@ -901,12 +901,13 @@ type inboxHub struct {
 	st      *inboxMemStore
 }
 
-func (h *inboxHub) putItems(items ...*InboxItem) {
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	for _, it := range items {
-		h.Service.inbox.items[it.ID] = it
-	}
+func (h *inboxHub) putItems(items ...*InboxItem) { putItems(h.Service, items...) }
+
+func (h *inboxHub) cacheConfig(cfg assistantwire.InboxConfig) {
+	b := &h.Service.inbox
+	b.cfgMu.Lock()
+	b.cfg, b.cfgAt = cfg, time.Now()
+	b.cfgMu.Unlock()
 }
 
 // newInboxHub is an assistant with an inbox on a fake hub (the machine "server", no connectors yet), its state in a

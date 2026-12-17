@@ -21,6 +21,8 @@
 # server/internal/archguard/testdata/domainrules/planted (assistant/fleetcount and its adapter), or start with
 # python3 scripts/gen/new_domain_slice.py.
 cmd/persona-link app-named-primitive 1
+internal/agentexec/claude/desktop app-exported-record 10
+internal/agentexec/termhost/herdr/classic app-exported-record 3
 internal/agents app-exported-record 23
 internal/agentsend app-named-primitive 1
 internal/ai app-exported-record 6
@@ -154,6 +156,7 @@ internal/kb app-exported-record TreeError #13784 #13891 #13914 #14029 #14104 #14
 internal/kb app-exported-record TreeMove #13784 #13891 #13914 #14029 #14104 #14362 #14934
 internal/kb app-named-primitive 1
 internal/lark app-exported-record 2
+internal/larkgate app-exported-record 7
 internal/lcuconfirm app-named-primitive 1
 internal/link app-exported-record 18
 internal/link app-named-primitive 1
@@ -188,7 +191,7 @@ internal/netproxy app-exported-record 1
 internal/netshape app-exported-record 1
 internal/netshape app-named-primitive 1
 internal/node app-exported-record 25
-internal/node app-named-primitive 14
+internal/node app-named-primitive 9
 internal/node/diskmap app-exported-record 1
 internal/nodeclient app-exported-record 13
 internal/nodecmd app-exported-record 1
@@ -235,18 +238,16 @@ internal/teamdocs app-exported-record 2
 internal/terminalmaintenance app-exported-record 7
 internal/textfmt app-exported-record 1
 internal/tmux app-exported-record 2
-internal/tokenuse core-accessor 10
-internal/tokenuse core-collection 5
-internal/tokenuse core-constructor 6
+internal/tokenuse core-accessor 7
+internal/tokenuse core-collection 1
+internal/tokenuse core-constructor 2
 internal/tokenuse core-exported-const 6
-internal/tokenuse core-exported-field 49
+internal/tokenuse core-exported-field 41
 internal/tokenuse core-field-name 1
-internal/tokenuse core-outcome-return 1
-internal/tokenuse core-package-var 6
-internal/tokenuse core-pointer-receiver 8
-internal/tokenuse core-primitive-field 49
-internal/tokenuse core-primitive-signature 18
-internal/tokenuse core-tag 5
+internal/tokenuse core-pointer-receiver 4
+internal/tokenuse core-primitive-field 38
+internal/tokenuse core-primitive-signature 10
+internal/tokenuse core-tag 4
 internal/tokenuse core-test-package 1
 internal/tokenuse core-zero-doc 8
 internal/tokenuse out-literal 8

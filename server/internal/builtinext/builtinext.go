@@ -115,8 +115,9 @@ type VoiceSources struct {
 	// AvatarKey, AvatarRoomAPIKey and AvatarRoomAPISecret are the avatar stage's secrets (#29340), "set" likewise.
 	AvatarKey, AvatarRoomAPIKey, AvatarRoomAPISecret string
 	// HubJSON is the config of the hub.json entry the extension took over; Gateway the upstream a quota gateway gives;
-	// Volc the upstream the Volcengine Speech extension's key gives.
-	HubJSON, Gateway, Volc json.RawMessage
+	// Volc the upstream the Volcengine Speech extension's key gives; DeepSeek the upstream the DeepSeek Speech
+	// extension's settings and key give.
+	HubJSON, Gateway, Volc, DeepSeek json.RawMessage
 }
 
 var voice = moduleswitch.NewPort[Voice]("builtinext.ProvideVoice")

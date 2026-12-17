@@ -49,6 +49,7 @@
         "lib/url-rules.js",
         "lib/compatibility.js",
         "lib/annotation-logic.js",
+        "lib/actions.js",
         "lib/hotkeys.js",
         "lib/extension-theme.js",
         "lib/destination-picker.js",

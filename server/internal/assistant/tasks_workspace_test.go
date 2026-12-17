@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -906,8 +907,8 @@ func TestTaskCheckoutRefusalKeepsTheNodeCode(t *testing.T) {
 	if ownCheckoutRefusal(errors.New("other")) != nil || ownCheckoutRefusal(&rpc.Error{Code: "worktree_failed"}) != nil {
 		t.Fatal("an unclassified failure must fall back to creation")
 	}
-	if !nodePathWithin("/wt/app/task-x", "/wt/app") || nodePathWithin("/wt/app-other", "/wt/app") ||
-		!nodePathWithin(`c:\WT\app\x`, `C:\wt\app`) || nodePathWithin("/wt/app", "") {
+	if !spacework.PathWithin("/wt/app/task-x", "/wt/app") || spacework.PathWithin("/wt/app-other", "/wt/app") ||
+		!spacework.PathWithin(`c:\WT\app\x`, `C:\wt\app`) || spacework.PathWithin("/wt/app", "") {
 		t.Fatal("nodePathWithin")
 	}
 }

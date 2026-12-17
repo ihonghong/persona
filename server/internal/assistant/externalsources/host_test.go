@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -178,10 +180,30 @@ func TestWatchViewHidesOpaqueIDs(t *testing.T) {
 			t.Errorf("isOpaqueWatchID(%q) = %v, want %v", raw, got, opaque)
 		}
 	}
-	if got := formatWatchMentions([]string{" alice ", "@bob", "ou_123", ""}); !slices.Equal(got, []string{"@alice", "@bob"}) {
+	if got := formatWatchMentions(i18n.Lang("en"), []string{" alice ", "@bob", "ou_123", ""}); !slices.Equal(got, []string{"@alice", "@bob"}) {
 		t.Fatalf("mentions %v", got)
 	}
 	if got := humanizeWatchSlug("health_and-fitness"); got != "Health and fitness" {
 		t.Fatalf("slug %q", got)
+	}
+}
+
+func TestWatchViewNamesDirectMessagesInPlainWords(t *testing.T) {
+	en := i18n.Lang("en")
+	label := i18n.T(en, "assistant-external_watches.mention_direct_messages")
+	got := formatWatchMentions(en, []string{"me", "dm", "@DM", " Dm ", "@alice"})
+	if want := []string{"@me", label, label, label, "@alice"}; !slices.Equal(got, want) {
+		t.Fatalf("mentions %q, want %q", got, want)
+	}
+	if label != "direct messages" {
+		t.Fatalf("English label %q", label)
+	}
+	if summary := externalWatchMatchSummary(en, "Lark chat", nil, nil, nil, formatWatchMentions(en, []string{"me", "dm"})); summary != "Lark chat · Mentions @me, direct messages" {
+		t.Fatalf("match summary %q", summary)
+	}
+	for _, l := range []i18n.Lang{"zh-Hans", "ja"} {
+		if got := formatWatchMentions(l, []string{"dm"}); len(got) != 1 || got[0] == "" || strings.Contains(got[0], "@") || got[0] == label {
+			t.Errorf("%s: dm shown as %q", l, got)
+		}
 	}
 }

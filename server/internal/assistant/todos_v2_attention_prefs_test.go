@@ -37,10 +37,13 @@ func TestTodosV2AttentionPrefsSettingsReadWriteAndValidation(t *testing.T) {
 		return view
 	}
 
-	// Defaults when never written.
+	// Defaults when never written. The retired v2 boolean shells are no longer
+	// emitted; the six attention preferences keep their defaults.
+	defaultW, _ := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
+	assertProfileWireAbsent(t, defaultW, "todos_v2", "integrations_v2", "settings_v2")
 	def := getView(s)
-	if !def.TodosV2 {
-		t.Fatal("default todos_v2 is off, want on")
+	if def.TodosV2 != nil {
+		t.Fatalf("default view must not promote the stored todos_v2 shell, got %v", *def.TodosV2)
 	}
 	if def.TodosV2AutoSeen != todosV2AutoSeenAllAutonomous {
 		t.Fatalf("default todos_v2_auto_seen = %q, want %q", def.TodosV2AutoSeen, todosV2AutoSeenAllAutonomous)
@@ -117,15 +120,18 @@ func TestTodosV2AttentionPrefsSettingsReadWriteAndValidation(t *testing.T) {
 		}
 	}
 
-	// Persist non-default values together with todos_v2=true and verify reload from store.
+	// Persist non-default values together with the legacy todos_v2 key. The
+	// retired shell is accepted for parsing but no longer drives the wire or
+	// the stale expected_* conflict.
 	putRaw(`{"todos_v2":true,"expected_todos_v2":true,"todos_v2_auto_seen":"subtasks","todos_v2_pending_review_sla_hours":0,"todos_v2_can_wait_sla_hours":72,"todos_v2_fold_children":false}`, http.StatusOK)
-	// Stale expected_todos_v2 still returns 409 conflict cleanly.
-	putRaw(`{"todos_v2":true,"expected_todos_v2":false}`, http.StatusConflict)
+	putRaw(`{"todos_v2":true,"expected_todos_v2":false}`, http.StatusOK)
 
 	reloaded := newServiceOn(t, f, st)
+	reloadW, _ := permissionSettingsRequest(t, reloaded, http.MethodGet, "/api/v1/assistant", reloaded.managerIdentity(), "full", "")
+	assertProfileWireAbsent(t, reloadW, "todos_v2")
 	got := getView(reloaded)
-	if !got.TodosV2 || got.TodosV2AutoSeen != "subtasks" || got.TodosV2PendingReviewSLAHours != 0 || got.TodosV2CanWaitSLAHours != 72 || got.TodosV2FoldChildren {
-		t.Fatalf("reloaded prefs mismatch: todos_v2=%t auto_seen=%q pending=%d can_wait=%d fold=%t",
+	if got.TodosV2 != nil || got.TodosV2AutoSeen != "subtasks" || got.TodosV2PendingReviewSLAHours != 0 || got.TodosV2CanWaitSLAHours != 72 || got.TodosV2FoldChildren {
+		t.Fatalf("reloaded prefs mismatch: todos_v2=%v auto_seen=%q pending=%d can_wait=%d fold=%t",
 			got.TodosV2, got.TodosV2AutoSeen, got.TodosV2PendingReviewSLAHours, got.TodosV2CanWaitSLAHours, got.TodosV2FoldChildren)
 	}
 }
@@ -439,8 +445,9 @@ func TestTodosV2AttentionPrefsFoldChildrenWithSavedOptOut(t *testing.T) {
 		t.Fatalf("fold_children=true did not fold %s under %s: %+v", childQuiet.ID, goal.ID, foldedPayload.Board.StatusGroups[0].Entries)
 	}
 
-	_, afterView := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
-	if !afterView.TodosV2 || afterView.TodosV2AutoSeen != "off" || afterView.TodosV2PendingReviewSLAHours != 12 || afterView.TodosV2CanWaitSLAHours != 24 || !afterView.TodosV2FoldChildren {
+	afterW, afterView := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
+	assertProfileWireAbsent(t, afterW, "todos_v2")
+	if afterView.TodosV2 != nil || afterView.TodosV2AutoSeen != "off" || afterView.TodosV2PendingReviewSLAHours != 12 || afterView.TodosV2CanWaitSLAHours != 24 || !afterView.TodosV2FoldChildren {
 		t.Fatalf("saved preferences mismatch: %+v", afterView)
 	}
 }

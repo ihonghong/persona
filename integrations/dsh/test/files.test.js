@@ -224,7 +224,8 @@ test('dsh-files returns windowed history over the full disk catalog, including a
 })
 
 test('dsh-files history still hides archived sessions from the live list', async (t) => {
-  const now = Date.parse('2026-12-06T12:00:00Z')
+  // Both rows must pass the live list's rolling age filter.
+  const now = Date.now()
   const day = 86_400_000
   const { n, st, rt } = await setup(t, {
     json: { [`${HOME}/storages/workspace.json`]: { global: { archivedSessionIds: ['session-archived'] } } },

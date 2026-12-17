@@ -202,22 +202,47 @@ func TestPlanLogicalLeadPin(t *testing.T) {
 		return "claude", nil
 	}
 
-	if pick, ok := convswitch.PlanLogicalLeadPin("server", "worker-b", "claude", "claude", "", "claude-work", "claude-pinned", "high", agents, sameEngine); !ok ||
+	if pick, ok := convswitch.PlanLogicalLeadPin("server", "worker-b", "claude", "claude", "", "claude-work", "claude-pinned", "high", agents, sameEngine, nil); !ok ||
 		pick.MachineID != "worker-b" || pick.Launcher != "claude-work" || pick.Model != "claude-pinned" || pick.Effort != "high" {
 		t.Fatalf("same-engine pin = %+v, %v", pick, ok)
 	}
-	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", "claude", "claude", "own-model", "claude", "claude-pinned", "", agents, sameEngine); ok {
+	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", "claude", "claude", "own-model", "claude", "claude-pinned", "", agents, sameEngine, nil); ok {
 		t.Fatal("segment with own model must not be overridden by direction pin")
 	}
-	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", "claude", "claude", "", "codex", "gpt-5", "", agents, sameEngine); ok {
+	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", "claude", "claude", "", "codex", "gpt-5", "", agents, sameEngine, nil); ok {
 		t.Fatal("cross-engine pin must not apply to active claude segment")
 	}
-	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", "claude", "claude", "", "hosted-claude", "claude-pinned", "", agents, sameEngine); ok {
+	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", "claude", "claude", "", "hosted-claude", "claude-pinned", "", agents, sameEngine, nil); ok {
 		t.Fatal("different runtime connection must not apply as same-engine pin")
 	}
 	extName := proto.ExternalLauncherName("adapter", "demo")
-	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", extName, "claude|external:"+extName, "", "claude", "claude-pinned", "", agents, sameEngine); ok {
+	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", extName, "claude|external:"+extName, "", "claude", "claude-pinned", "", agents, sameEngine, nil); ok {
 		t.Fatal("external segment must not apply direction pin")
+	}
+	// A pin out of the segment's managed private profile is skipped like one of another engine; one inside it applies.
+	claudeAll := func(string, string) string { return "claude" }
+	leaves := func(from, to string) bool { return from == "gw-key" && to != "gw-key" && to != "gw-key-2" }
+	if _, ok := convswitch.PlanLogicalLeadPin("server", "server", "gw-key", "claude", "", "claude", "", "", claudeAll, sameEngine, leaves); ok {
+		t.Fatal("pin out of the managed profile must not apply to the active segment")
+	}
+	if pick, ok := convswitch.PlanLogicalLeadPin("server", "server", "gw-key", "claude", "", "gw-key-2", "", "high", claudeAll, sameEngine, leaves); !ok || pick.Launcher != "gw-key-2" {
+		t.Fatalf("pin inside the managed profile = %+v, %v", pick, ok)
+	}
+}
+
+func TestPlanLeadPinSkipsAPinOutOfTheManagedProfile(t *testing.T) {
+	agents := func(_ string, l string) string { return "claude" }
+	leaves := func(from, to string) bool { return from == "gw-key" && to == "claude" }
+	row := proto.Session{Agent: "claude", Launcher: "gw-key"}
+	if _, ok := convswitch.PlanLeadPin("server", "", row, true, "claude", "", "", agents, nil, leaves); ok {
+		t.Fatal("pin out of the managed profile must not apply to an unswitched lead")
+	}
+	if pick, ok := convswitch.PlanLeadPin("server", "", row, true, "gw-key", "opus", "", agents, nil, leaves); !ok || pick.Launcher != "gw-key" || pick.Model != "opus" {
+		t.Fatalf("pin inside the managed profile = %+v, %v", pick, ok)
+	}
+	row.Launcher = "claude"
+	if pick, ok := convswitch.PlanLeadPin("server", "", row, true, "gw-key", "", "", agents, nil, leaves); !ok || pick.Launcher != "gw-key" {
+		t.Fatalf("pin from a connection without a private profile = %+v, %v", pick, ok)
 	}
 }
 

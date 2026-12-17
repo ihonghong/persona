@@ -462,7 +462,7 @@ var engineDrivers = engineRegistry{
 	proto.EngineHerdrCore: {newHost: func(logf engineLog) host.Host {
 		client := herdrcore.New()
 		client.Log = logf
-		return &herdrCoreHost{c: client}
+		return newHerdrCoreHost(client)
 	}},
 	proto.EngineOrca: {
 		newHost: newOrcaEngineHost,

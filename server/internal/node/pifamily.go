@@ -1,35 +1,29 @@
 package node
 
+// The pi/omp family identity and the node's per-pane memory of omp panes. The pure family rules live in
+// server/internal/agentexec/light (family.go); this file keeps the node-backed pane bookkeeping that decides whether a
+// stopped session's file may still be one a live omp pane is writing (ompdisk.go).
+
 import (
 	"strings"
 	"time"
+
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 )
 
-// The agents Persona reads as pi (pi.go): pi itself, and omp (Oh My Pi), a pi fork whose extension API, session files and
-// conversation model are pi's (docs/integrations/omp.md). A pane and its keys are the host's; the conversation and the
-// control (send, interrupt, cards, live text) are the Persona extension in that same process. Both start in herdr and
-// resume there, with their own command.
-
 const (
-	piAgent  = "pi"
-	ompAgent = "omp"
+	piAgent  = light.AgentPi
+	ompAgent = light.AgentOmp
 )
 
 // piFamily says whether agent is one Persona reads as pi.
-func piFamily(agent string) bool { return agent == piAgent || agent == ompAgent }
+func piFamily(agent string) bool { return light.IsPiFamily(agent) }
 
-// piFamilyNoExtension is what a running agent of the family says without Persona's extension: its terminal only, and
-// how to install the extension.
-func piFamilyNoExtension(agent string) string {
-	if agent == ompAgent {
-		return "这个 omp 没有装 Persona 的扩展：手机上只能看终端。装上（omp install <Persona>/integrations/omp）再重开 omp，就能看对话、发消息"
-	}
-	return piNoExtension
-}
+// piFamilyNoExtension is what a running agent of the family says without Persona's extension.
+func piFamilyNoExtension(agent string) string { return light.NoExtensionNotice(agent) }
 
-// piFamilyCode is the code a refused send to a running agent of the family carries without its extension (pi's own
-// code is pi_no_extension, unchanged).
-func piFamilyCode(agent string) string { return agent + "_no_extension" }
+// piFamilyCode is the code a refused send to a running agent of the family carries without its extension.
+func piFamilyCode(agent string) string { return light.NoExtensionCode(agent) }
 
 // familyNote is an omp pane in this pass and the session it reports, empty while it is listed by its fallback id.
 type familyNote struct {

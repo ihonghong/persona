@@ -10,6 +10,7 @@ import { BeautifulApprovalCard } from './BeautifulUI';
 import { Disclosure } from './Disclosure';
 import { CardDetailsFormat, CardDetailsSheet } from './CardDetailsSheet';
 import { HeldMessageCard } from './HeldMessageCard';
+import { ActionBatchApprovalCard } from './ActionBatchApprovalCard';
 import { QuestionContextCard } from './QuestionContextCard';
 import { LengthMetrics } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
@@ -31,6 +32,7 @@ import { util } from '@kit.ArkTS';
 import { HttpFailure } from '../platform/HubTransport';
 import type { PermissionDiff } from '../core/PermissionDiff';
 import { extractPermissionDiff } from '../core/PermissionDiff';
+import type { ActionBatchCardView } from '../core/OutboundSenders';
 import type { OutboundSenderState } from '../core/OutboundSenders';
 import {
   isPermissionEditedTextBlank,
@@ -89,7 +91,7 @@ import {
   interactionCanUseOwnerApprovalPhrase, interactionPermissionAnsweredEcho,
   interactionIsSessionReview, interactionSummary, interactionReviewKind, interactionReviewReport,
   interactionReviewCount, interactionBlockingCount, interactionReviewerLauncher, interactionReviewerModel,
-  interactionSessionReviewUid, questionBodyDisclosure
+  interactionSessionReviewUid, interactionActionBatchView, interactionIsActionBatchExpired, questionBodyDisclosure
 } from '../models/InteractionDecision';
 import { Tokens } from '../design/Tokens';
 import { Colors } from '../design/Colors';
@@ -2624,8 +2626,12 @@ export struct InteractionDecisionForm {
     if (action !== 'deny' && !this.shouldShowEditReasonChips()) this.editReason = '';
     this.submit(action);
   }
+  private actionBatchView(): ActionBatchCardView | undefined {
+    return interactionActionBatchView(this.request);
+  }
   private permissionAllowed():boolean {
     return this.canRespond() &&
+      !interactionIsActionBatchExpired(this.request) &&
       this.permissionHardBlockSatisfied() &&
       this.permissionSenderState().canSend &&
       !this.permissionEditedTextBlank() &&
@@ -2917,8 +2923,15 @@ export struct InteractionDecisionForm {
           .fontWeight(600).fontColor(Colors.ink).id('interaction.permission.tool')
       }.width('100%')
       this.permissionVoiceLintSection()
-      this.permissionPlainExplanationSection()
-      if (this.permissionDiff()) {
+      if (!this.actionBatchView()) {
+        this.permissionPlainExplanationSection()
+      }
+      if (this.actionBatchView()) {
+        ActionBatchApprovalCard({
+          view: this.actionBatchView()!,
+          compact: this.headerEnvironment.isCompactSlab
+        })
+      } else if (this.permissionDiff()) {
         PermissionDiffView({ diff: this.permissionDiff()!, requestKey: this.request.id + ':' + this.request.raw })
       } else {
         if (this.permissionSubject) {

@@ -24,6 +24,8 @@ func TestCheckGitLogShowDiffShortlogFlags(t *testing.T) {
 		{"log -n digits", "log", []string{"-n", "5", "--committer", "Alice"}},
 		{"log -n5 inline", "log", []string{"-n5", "--committer=Alice"}},
 		{"diff -wb boolean w", "diff", []string{"-wb", "HEAD~1", "HEAD"}},
+		{"diff --diff-algorithm=default", "diff", []string{"--diff-algorithm=default", "HEAD~1", "HEAD"}},
+		{"log --diff-algorithm default", "log", []string{"--diff-algorithm", "default", "-n", "1"}},
 	}
 	for _, tc := range allowed {
 		t.Run("allow/"+tc.name, func(t *testing.T) {
@@ -88,5 +90,99 @@ func TestGitGlobalFlagsAndVersion(t *testing.T) {
 	}
 	if CheckGitVersion([]string{"--extra"}) || CheckGitVersion([]string{"--build-options", "--extra"}) {
 		t.Fatal("expected unexpected git version arguments to be rejected")
+	}
+}
+
+func TestCheckGitRangeDiffFlags(t *testing.T) {
+	allowSafe := func(s string) bool { return s != ".env" }
+	allowed := [][]string{
+		{"origin/main..old", "origin/main..new"},
+		{"--dual-color", "--creation-factor=60", "A...B"},
+		{"--creation-factor", "60", "--left-only", "A..B", "C..D"},
+		{"--no-dual-color", "--diff-merges", "remerge", "--remerge-diff", "A...B"},
+		{"--diff-merges=remerge", "A...B", "--", "src"},
+	}
+	for _, args := range allowed {
+		if !CheckGitLogShowDiff("range-diff", args, allowSafe, allowSafe) {
+			t.Errorf("CheckGitLogShowDiff(range-diff, %q) = false, want true", args)
+		}
+	}
+	refused := []struct {
+		sub  string
+		args []string
+	}{
+		{"range-diff", []string{"--output=/tmp/out", "A...B"}},
+		{"range-diff", []string{"--ext-diff", "A...B"}},
+		{"range-diff", []string{"--dual-color=1", "A...B"}},
+		{"range-diff", []string{"--creation-factor=abc", "A...B"}},
+		{"range-diff", []string{"--creation-factor"}},
+		{"range-diff", []string{"--diff-merges"}},
+		{"range-diff", []string{"--diff-merges=", "A...B"}},
+		{"range-diff", []string{"A...B", "--", ".env"}},
+		{"diff", []string{"--dual-color", "HEAD"}},
+		{"diff", []string{"--creation-factor=60", "HEAD"}},
+		{"log", []string{"--remerge-diff", "HEAD"}},
+		{"show", []string{"--remerge-diff", "HEAD"}},
+		{"diff-tree", []string{"--remerge-diff", "HEAD"}},
+	}
+	for _, tc := range refused {
+		if CheckGitLogShowDiff(tc.sub, tc.args, allowSafe, allowSafe) {
+			t.Errorf("CheckGitLogShowDiff(%q, %q) = true, want false", tc.sub, tc.args)
+		}
+	}
+}
+
+func TestCheckGitLogShowDiffReadOnlyFlags(t *testing.T) {
+	allowSafe := func(s string) bool { return s != ".env" }
+	allowed := []struct {
+		sub  string
+		args []string
+	}{
+		{"diff", []string{"-z", "--name-only", "HEAD~1", "HEAD"}},
+		{"diff", []string{"-a", "--full-index", "--cc", "--no-color-moved", "--color-moved-ws=ignore-all-space", "HEAD~1", "HEAD"}},
+		{"diff", []string{"--text", "--color-moved-ws", "allow-indentation-change", "HEAD~1", "HEAD"}},
+		{"diff-tree", []string{"-z", "--no-commit-id", "--name-only", "-r", "--diff-merges", "first-parent", "HEAD"}},
+		{"log", []string{"-z", "-n", "5", "--cherry", "--no-min-parents", "--no-max-parents", "HEAD~5...HEAD"}},
+		{"log", []string{"--all", "--exclude", "refs/stash", "--exclude=refs/notes/*", "--root", "--diff-merges=first-parent"}},
+		{"show", []string{"-z", "--cc", "--diff-merges", "combined", "--full-index", "HEAD"}},
+		{"show", []string{"--exclude=refs/stash", "--root", "HEAD"}},
+	}
+	for _, tc := range allowed {
+		if !CheckGitLogShowDiff(tc.sub, tc.args, allowSafe, allowSafe) {
+			t.Errorf("CheckGitLogShowDiff(%q, %q) = false, want true", tc.sub, tc.args)
+		}
+	}
+	refused := []struct {
+		sub  string
+		args []string
+	}{
+		{"diff", []string{"--text=1", "HEAD"}},
+		{"diff", []string{"--full-index=1", "HEAD"}},
+		{"diff", []string{"--cc=1", "HEAD"}},
+		{"diff", []string{"--no-color-moved=1", "HEAD"}},
+		{"diff", []string{"--color-moved-ws"}},
+		{"diff", []string{"--color-moved-ws=", "HEAD"}},
+		{"log", []string{"--cherry=1", "HEAD"}},
+		{"log", []string{"--no-min-parents=1", "HEAD"}},
+		{"log", []string{"--no-max-parents=1", "HEAD"}},
+		{"log", []string{"--remerge-diff", "HEAD"}},
+		{"log", []string{"--diff-merges=remerge", "HEAD"}},
+		{"log", []string{"--diff-merges", "remerge", "HEAD"}},
+		{"log", []string{"--diff-merges=r", "HEAD"}},
+		{"show", []string{"--diff-merges=remerge", "HEAD"}},
+		{"diff-tree", []string{"--diff-merges", "r", "HEAD"}},
+		{"log", []string{"--exclude"}},
+		{"log", []string{"--exclude=", "--all"}},
+		{"shortlog", []string{"-z", "HEAD"}},
+		{"shortlog", []string{"-a", "HEAD"}},
+		{"shortlog", []string{"--exclude=refs/stash", "--all"}},
+		{"shortlog", []string{"--diff-merges=first-parent", "HEAD"}},
+		{"diff", []string{"-z", "HEAD", "--", ".env"}},
+		{"log", []string{"--diff-merges=first-parent", "HEAD", "--", ".env"}},
+	}
+	for _, tc := range refused {
+		if CheckGitLogShowDiff(tc.sub, tc.args, allowSafe, allowSafe) {
+			t.Errorf("CheckGitLogShowDiff(%q, %q) = true, want false", tc.sub, tc.args)
+		}
 	}
 }

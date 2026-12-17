@@ -1933,7 +1933,7 @@ export struct AssistantCards {
   private planTaskPrerequisiteText(item: Record<string, Object>, task: Record<string, Object>, receiptAt: string): string {
     if (!receiptAt || Wire.bool(task, 'skipped') || Object.keys(Wire.object(task, 'covered_by')).length > 0) return '';
     const todoId = Wire.text(task, 'todo_id');
-    const todoRaw = todoId ? this.dispatchTodo(todoId) : {};
+    const todoRaw: Record<string, Object> = todoId ? this.dispatchTodo(todoId) : Wire.payload([], []);
     if (Object.keys(todoRaw).length > 0) {
       if (receiptDispatchLink(todoRaw, receiptAt)) return '';
       const agents = Wire.rows(todoRaw, 'agents');
@@ -3923,8 +3923,8 @@ export struct AssistantCards {
   @Builder decisionArrow(next:boolean) {
     Button({type:ButtonType.Normal}) {
       Stack() {
-        PhoneOutlineIcon({name:'decisionChevron',color:Colors.systemControls && Colors.styleID==='glass' && !this.canMoveDecision(next) ?
-          $r('app.color.decision_pager_disabled') : Colors.ink})
+        PhoneOutlineIcon({name:'decisionChevron',color:this.canMoveDecision(next) ? Colors.ink :
+          (Colors.systemControls && Colors.styleID==='glass' ? $r('app.color.decision_pager_disabled') : Colors.secondary)})
           .rotate({angle:next ? -90 : 90}).scale({x:Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(13)),
             y:Math.min(this.environment.fontScale,Tokens.interfaceScaleFor(13))})
       }.width(this.metric(28)).height(this.metric(28))

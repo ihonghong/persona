@@ -1,0 +1,68 @@
+{
+  "string": [
+    {
+      "name": "chart_v17_titled",
+      "value": "{title}：{text}"
+    },
+    {
+      "name": "chart_v17_kind_bar",
+      "value": "棒グラフ"
+    },
+    {
+      "name": "chart_v17_kind_line",
+      "value": "折れ線グラフ"
+    },
+    {
+      "name": "chart_v17_kind_area",
+      "value": "面グラフ"
+    },
+    {
+      "name": "chart_v17_kind_candlestick",
+      "value": "ローソク足チャート"
+    },
+    {
+      "name": "chart_v17_kind_donut",
+      "value": "ドーナツグラフ"
+    },
+    {
+      "name": "chart_v17_kind_pie",
+      "value": "円グラフ"
+    },
+    {
+      "name": "chart_v17_summary",
+      "value": "{kind}、{count}点"
+    },
+    {
+      "name": "chart_v17_summary_series",
+      "value": "{kind}、{count}点、{series}"
+    },
+    {
+      "name": "chart_v17_series_sep",
+      "value": "、"
+    },
+    {
+      "name": "chart_v17_references",
+      "value": "参考注記：{references}"
+    },
+    {
+      "name": "chart_v17_reference_line",
+      "value": "基準線 {value}"
+    },
+    {
+      "name": "chart_v17_reference_line_labeled",
+      "value": "{label}、基準線 {value}"
+    },
+    {
+      "name": "chart_v17_reference_band",
+      "value": "基準範囲 {from}～{to}"
+    },
+    {
+      "name": "chart_v17_reference_band_labeled",
+      "value": "{label}、基準範囲 {from}～{to}"
+    },
+    {
+      "name": "chart_v17_right_axis_badge",
+      "value": "右"
+    }
+  ]
+}

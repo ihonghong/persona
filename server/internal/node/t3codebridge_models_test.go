@@ -61,19 +61,19 @@ func TestT3CodeFirstMessageStartsWithAModelWhenTheProjectHasNone(t *testing.T) {
 func t3codeTestBridge(t *testing.T, f *fakeT3Code) *t3codeBridge {
 	t.Helper()
 	m := newT3CodeMCP(f.srv.URL+"/mcp", f.token)
-	if err := m.initialize(context.Background()); err != nil {
+	if err := m.InitializeForTest(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	b := newT3CodeBridge(m, nil, t.Logf)
 	if st, ok := t3codeServerOf(t3codeHome()); ok {
-		b.settings = st.settings // as runT3CodeBridge
+		b.SetSettingsForTest(st.Settings()) // as runT3CodeBridge
 	}
-	b.namesAtLaunch = m.toolTakes(context.Background(), "t3_thread_launch", "generateTitle") // as run
-	projects, err := b.listProjects(context.Background())
+	b.SetNamesAtLaunchForTest(m.ToolTakesForTest(context.Background(), "t3_thread_launch", "generateTitle")) // as run
+	projects, err := b.ListProjectsForTest(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.projects = projects
+	b.SetProjectsForTest(projects)
 	return b
 }
 
@@ -112,7 +112,7 @@ func TestT3CodeModelRules(t *testing.T) {
 			f.defaults = c.defaults
 			b := t3codeTestBridge(t, f)
 			params, _ := json.Marshal(map[string]any{"cwd": c.cwd, "prompt": "go", "launcher": c.launcher, "agent_type": c.kind, "model": c.mo})
-			if _, err := b.request(context.Background(), "session.start", params); err != nil {
+			if _, err := b.RequestForTest(context.Background(), "session.start", params); err != nil {
 				t.Fatalf("start: %v", err)
 			}
 			f.mu.Lock()
@@ -132,11 +132,11 @@ func TestT3CodeStartsWithTheProjectDefaultWhenProvidersAreNotListed(t *testing.T
 	f.noCaps = true
 	b := t3codeTestBridge(t, f)
 	params, _ := json.Marshal(map[string]any{"cwd": "/code/demo/docs", "prompt": "go", "launcher": "claude"})
-	if _, err := b.request(context.Background(), "session.start", params); err != nil {
+	if _, err := b.RequestForTest(context.Background(), "session.start", params); err != nil {
 		t.Fatalf("a start in a project with a default model: %v", err)
 	}
 	params, _ = json.Marshal(map[string]any{"cwd": "/code/demo", "prompt": "go", "launcher": "claude"})
-	if _, err := b.request(context.Background(), "session.start", params); err == nil {
+	if _, err := b.RequestForTest(context.Background(), "session.start", params); err == nil {
 		t.Fatal("a start in a project with no default model was taken with no providers listed")
 	}
 	f.mu.Lock()
@@ -154,7 +154,7 @@ func TestT3CodeRefusesALauncherItHasNoProviderFor(t *testing.T) {
 	b := t3codeTestBridge(t, f)
 	start := func(params map[string]any) (map[string]any, error) {
 		raw, _ := json.Marshal(params)
-		res, err := b.request(context.Background(), "session.start", raw)
+		res, err := b.RequestForTest(context.Background(), "session.start", raw)
 		row, _ := res.(map[string]any)
 		return row, err
 	}
@@ -177,9 +177,9 @@ func TestT3CodeRefusesALauncherItHasNoProviderFor(t *testing.T) {
 	// A kind T3 Code has no driver for, with its first message.
 	_, err = start(map[string]any{"cwd": "/code/demo", "launcher": "traex", "prompt": "go"})
 	refused(err, "traex")
-	b.mu.Lock()
-	waiting := len(b.waiting)
-	b.mu.Unlock()
+	b.MuLockForTest()
+	waiting := len(b.WaitingForTest())
+	b.MuUnlockForTest()
 
 	// A session opened for Codex whose provider is turned off before its first message.
 	res, err := start(map[string]any{"cwd": "/code/demo", "launcher": "codex"})
@@ -194,7 +194,7 @@ func TestT3CodeRefusesALauncherItHasNoProviderFor(t *testing.T) {
 	}
 	f.mu.Unlock()
 	send, _ := json.Marshal(map[string]any{"session_id": sid, "text": "hello"})
-	_, err = b.request(context.Background(), "session.send", send)
+	_, err = b.RequestForTest(context.Background(), "session.send", send)
 	refused(err, "codex", "在 T3 Code 的设置里打开")
 
 	f.mu.Lock()

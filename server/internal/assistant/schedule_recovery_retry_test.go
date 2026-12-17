@@ -322,8 +322,10 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 	second.schedule().SetTurnPoll(20 * time.Millisecond)
 	go second.Run(runCtx)
 
+	var retryText string
 	select {
-	case <-sent:
+	case p := <-sent:
+		retryText, _ = p["text"].(string)
 	case <-time.After(3 * time.Second):
 		t.Fatalf("replacement manager did not dispatch the restored recovery retry; sends=%d", n.sent())
 	}
@@ -339,7 +341,8 @@ func testScheduledProviderRecoveryRetrySurvivesRestart(t *testing.T, st Store) {
 		doc, err := second.schedule().ReadDelayedWaits(context.Background())
 		return err == nil && len(doc.Waits) == 1 && doc.Waits[0].Dispatch != nil && doc.Waits[0].Dispatch.RunID != ""
 	})
-	n.setItems(proto.Item{ID: "retry-ok", Role: "assistant", Kind: proto.KindText, Text: "Recovered"})
+	n.setItems(proto.Item{ID: "retry-prompt", Role: "user", Kind: proto.KindText, Text: retryText},
+		proto.Item{ID: "retry-ok", Role: "assistant", Kind: proto.KindText, Text: "Recovered"}, turnDurationItem())
 	n.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateIdle,
 		Assistant: true, Cwd: "/home/me/.persona/assistant", LastText: "Recovered", UpdatedAt: time.Now()})
 	waitFor(t, "the completed retry to leave delayed_waits", func() bool {
@@ -405,7 +408,9 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 		}
 
 		// Once transient recovery succeeds, the original run completes cleanly with no extra scheduled prompt.
-		f.items = []proto.Item{{ID: "ok-1", Role: "assistant", Kind: proto.KindText, Text: "Recovered answer"}}
+		f.items = []proto.Item{{ID: "run-prompt", Role: "user", Kind: proto.KindText,
+			Text: schedule.TaskPrompt(task, now, now, time.UTC, false, false, true)},
+			{ID: "ok-1", Role: "assistant", Kind: proto.KindText, Text: "Recovered answer"}, turnDurationItem()}
 		f.setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, State: proto.StateIdle,
 			Assistant: true, LastText: "Recovered answer", UpdatedAt: time.Now().UTC()})
 		select {

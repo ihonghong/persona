@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -172,4 +173,181 @@ func TestUnansweredRelayKeepsThePreviousFailureOrPromotionVisible(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestBackgroundReplyMultipartAndCoalescedInputs(t *testing.T) {
+	direct := proto.Item{ID: "u0#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Show the report."}
+	answer := proto.Item{ID: "a0#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Here is the report."}
+	patrolSrc := &proto.MessageSource{Kind: proto.SourcePatrol}
+	convSrc := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer"}
+
+	t.Run("coalesced_owner_image_not_misclassified_as_background", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "Relay check.", Source: convSrc},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, ClientMsgID: "owner-msg-1"},
+			{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "No response requested."},
+		}
+		if BackgroundReplyMissing(items) {
+			t.Fatal("owner image with ClientMsgID coalesced onto background line was misclassified as background")
+		}
+		items[2].Text = "Here is what the screenshot shows."
+		if RoutineConversationReply(items) {
+			t.Fatal("owner image with ClientMsgID coalesced onto conversation relay was silenced as routine relay")
+		}
+	})
+
+	t.Run("unsequenced_owner_image_after_patrol", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "p1", Role: "user", Kind: proto.KindText, Text: "Check work.", Source: patrolSrc},
+			{ID: "img1", Role: "user", Kind: proto.KindImage},
+			{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "No response requested."},
+		}
+		if BackgroundReplyMissing(items) {
+			t.Fatal("unsequenced owner image (Seq=0) must not inherit preceding patrol source")
+		}
+	})
+
+	t.Run("trailing_multipart_patrol_text_plus_image_preserves_owner_turn", func(t *testing.T) {
+		items := []proto.Item{
+			direct,
+			answer,
+			{ID: "p1#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Check work.", Source: patrolSrc},
+			{ID: "p1#1", Seq: 3, Role: "user", Kind: proto.KindImage},
+		}
+		if BackgroundReplyMissing(items) {
+			t.Fatal("trailing multipart patrol (text+image) silenced earlier direct owner turn")
+		}
+	})
+
+	t.Run("trailing_multipart_patrol_image_plus_text_preserves_owner_turn", func(t *testing.T) {
+		items := []proto.Item{
+			direct,
+			answer,
+			{ID: "p1#media0", Seq: 3, Role: "user", Kind: proto.KindImage},
+			{ID: "p1#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Check work.", Source: patrolSrc},
+		}
+		if BackgroundReplyMissing(items) {
+			t.Fatal("trailing multipart patrol (image+text) silenced earlier direct owner turn")
+		}
+	})
+
+	t.Run("trailing_multipart_patrol_image_plus_text_after_background_stays_quiet", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "p1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "First patrol.", Source: patrolSrc},
+			{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "No response requested."},
+			{ID: "p2#media0", Seq: 3, Role: "user", Kind: proto.KindImage},
+			{ID: "p2#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Second patrol.", Source: patrolSrc},
+		}
+		if !BackgroundReplyMissing(items) {
+			t.Fatal("trailing image-first patrol after silent patrol must stay quiet instead of treating orphaned media item as direct turn")
+		}
+	})
+
+	t.Run("image_first_relay_closed_by_media_user_item_id", func(t *testing.T) {
+		items := []proto.Item{
+			direct,
+			answer,
+			{ID: "1@abc#media0", Seq: 3, Role: "user", Kind: proto.KindImage},
+			{ID: "1@abc#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Status ping.", Source: convSrc},
+			{ID: "2@abc#turn_duration", Seq: 4, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{UserItemID: "1@abc#media0"}},
+		}
+		if !BackgroundReplyMissing(items) {
+			t.Fatal("image-first relay closed by media UserItemID should count as completed background turn without reply")
+		}
+	})
+
+	t.Run("unanswered_image_first_relay_after_routine_reply", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "r1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Routine check.", Source: convSrc},
+			{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "All green."},
+			{ID: "3@abc#media0", Seq: 3, Role: "user", Kind: proto.KindImage},
+			{ID: "3@abc#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Follow-up ping.", Source: convSrc},
+		}
+		if !RoutineConversationReply(items) {
+			t.Fatal("unanswered image-first relay must unwind as one group to expose completed routine reply above")
+		}
+	})
+
+	t.Run("clipped_thinking_not_treated_as_placeholder_outcome", func(t *testing.T) {
+		items := []proto.Item{
+			direct,
+			answer,
+			{ID: "r1#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Check status.", Source: convSrc},
+			{ID: "t1#0", Seq: 4, Role: "assistant", Kind: proto.KindThinking, Text: "No response requested", FullSize: 500},
+		}
+		if BackgroundReplyMissing(items) {
+			t.Fatal("clipped thinking block (FullSize > 0) must not count as a placeholder relay outcome")
+		}
+	})
+
+	t.Run("stale_prior_turn_duration_after_trailing_patrol_preserves_owner_turn", func(t *testing.T) {
+		base := []proto.Item{
+			direct,
+			answer,
+			{ID: "p1#0", Seq: 3, Role: "user", Kind: proto.KindText, Text: "Check work.", Source: patrolSrc},
+			{ID: "p1#1", Seq: 3, Role: "user", Kind: proto.KindImage},
+		}
+		stale := append(append([]proto.Item{}, base...), proto.Item{
+			ID: "td0", Seq: 4, Role: "system", Kind: "turn_duration",
+			TurnDuration: &proto.TurnDuration{UserItemID: direct.ID},
+		})
+		if BackgroundReplyMissing(stale) {
+			t.Fatal("stale prior-turn duration after unanswered trailing patrol silenced direct owner turn")
+		}
+		closed := append(append([]proto.Item{}, base...), proto.Item{
+			ID: "td1", Seq: 4, Role: "system", Kind: "turn_duration",
+			TurnDuration: &proto.TurnDuration{UserItemID: "p1#0"},
+		})
+		if !BackgroundReplyMissing(closed) {
+			t.Fatal("patrol closed by its own duration without reply should remain quiet")
+		}
+	})
+
+	t.Run("fold_background_placeholders_preserves_echo_identity_on_coalesced_line", func(t *testing.T) {
+		relay := prompts.MessageSourceText("Relay check.", convSrc)
+		lines := &tline{}
+		raw, err := json.Marshal(map[string]any{
+			"type": "user", "uuid": "u1", "timestamp": ts(1),
+			"message": map[string]any{"role": "user", "content": []any{
+				map[string]any{"type": "text", "text": relay},
+				map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": "AA=="}},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines.add(string(raw))
+		lines.reply("a1", "u1", "No response requested.", 2)
+		f := NewFile(writeLines(t, lines))
+		items, err := f.Refresh()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 3 || items[1].Kind != proto.KindImage || items[2].Kind != proto.KindText {
+			t.Fatalf("unexpected parsed items: %+v", items)
+		}
+		// Control: untagged image belongs to the background relay, so placeholder folds.
+		if folded := f.FoldBackgroundPlaceholders(items); folded[2].Kind != proto.KindThinking {
+			t.Fatalf("untagged background text+image should fold placeholder, got %q", folded[2].Kind)
+		}
+		// Page read with echo-tagged owner image on the same coalesced line must stay visible.
+		tagged := append([]proto.Item{}, items...)
+		tagged[1].ClientMsgID = "owner-img-1"
+		if got := f.FoldBackgroundPlaceholders(tagged); got[2].Kind != proto.KindText {
+			t.Fatalf("echo-tagged owner image on coalesced line should keep placeholder visible, got %q", got[2].Kind)
+		}
+		// Incremental watch (reply-only tail) with echo tagger must also keep placeholder visible.
+		tagger := func(before []proto.Item) []proto.Item {
+			out := append([]proto.Item{}, before...)
+			for i := range out {
+				if out[i].ID == items[1].ID {
+					out[i].ClientMsgID = "owner-img-1"
+				}
+			}
+			return out
+		}
+		if got := f.FoldBackgroundPlaceholdersWith(items[2:], tagger); got[0].Kind != proto.KindText {
+			t.Fatalf("incremental watch with echo tagger should keep owner placeholder visible, got %q", got[0].Kind)
+		}
+	})
 }

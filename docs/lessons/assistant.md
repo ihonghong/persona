@@ -1,5 +1,55 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- A runtime can accept a scheduled follow-up as steering for a user's ongoing turn (#34089).
+  Recheck the target after preparation and on a restored dispatch. When the initial hold expires,
+  keep a still-busy one-off in the durable retry path. Only an unsent occurrence can take this path.
+  The next idle edge can wake it. Its original due time and dispatch identity stay intact.
+
+- A delayed session list can deliver a task's end after the owner has sent another message (#34036).
+  The most recent row's error belongs to the newer turn. Use the original injected run ID and an end
+  tied to its user item, then check the pending record and writer again under the schedule lock.
+  Keep reconnect reads bounded and off the list consumer. Never replay task input to establish an outcome.
+  Check an earlier receipt before rejecting a busy later turn (#34069). The source can live in a persisted
+  envelope. Claude identifies the final message by parent UUID. A suppressed failure alert can still be
+  due, so preserve its eligibility separately from the record of what was sent.
+  Antigravity supplies both the opening item and the reply line (#34083). Check both. A compaction
+  notice can follow the end and remains the actual tail for the live-session check. Use the watcher's
+  compaction predicate (#34103) for the whole suffix. A continuation summary can follow the boundary.
+  In a later conversation segment (#34115), history scopes the input, reply and end IDs together.
+  The native parent still names the physical reply. Check all three segments before resolving that parent.
+
+- A passive receipt owns its input, not a whole conversation (#34018). Check for active ownership separately
+  when routing approvals, selecting an anchor, mirroring a turn and publishing completion markers. A delayed answer
+  can arrive in the same read as the next turn. Only a current answer may suppress that turn's mirror.
+  Keep the same boundary for each folded part (#34047), including an untagged app input. Trace explicit
+  continuations back to an original message before suppressing their mirror. If a page starts at a wake,
+  require the same final item and sequence on the bounded transcript read.
+
+- A completed send and an observed turn are separate facts (#33974). The session list and the delayed settlement
+  callback can present the same idle conversation twice. Keep a bounded wait after a queued send, release on a
+  working update, and retain working-to-idle changes seen while the send is still in flight.
+
+- Keep the origin of a default alongside its value before replacing a manager hello (#33378). A local launcher
+  can match the hub's choice today and mask a different one tomorrow. Bind both the reply and the updates to
+  the connection at dial time. Looking up the current connection when an old reply runs gives it the new
+  connection's authority.
+
+- A launch failure leaves the original runtime identity intact (#33580). Resolve the original
+  launcher once before retrying so an intervening probe cannot change the permission decision. A fixed task
+  has a dedicated dispatch health check. Refusing its plan earlier can exhaust the task before its next retry.
+
+- A retry can outlive the machine's launcher inventory (#34009). Take the original runtime from the live
+  declaration, overrides or last-seen data first. Only known built-in names remain identifiable without them.
+  Use the launcher view’s name fallback for Cursor, OMP and Pi as well (#34023). An unknown alias cannot
+  establish a same-runtime retry.
+
+- A Codex preview can begin with the live snapshot even after a thread has a useful name (#33602).
+  Check `thread.name` through `thread/read` and `thread/list`. A scoped Persona session ID can differ from
+  the native thread ID. Use the creating connection and read the current name before writing, since
+  someone may already have renamed the thread in another client. Recheck session ownership after the read.
+  A task can start in a restricted subfolder with no explicit space. Use `runSpace` on the started session
+  before sharing a task label.
+
 - Supervisor privacy must cover every projection of the same work (#31969). Redacting only
   `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,
   conversation and secretary groups. Filter those groups before deriving the legacy response and recompute
@@ -457,7 +507,7 @@ Pitfalls, unusual behavior, and decisions at the time (formerly `CLAUDE.md`; ind
 
 - Headless `claude -p` auto-compacts via `CLAUDE_CODE_AUTO_COMPACT_WINDOW`; idle compaction only interactive. `stream-json` `/compact` manually compacts. First resumed-process message sometimes does not compact, second does; one miss not proof unsupported.
 - `ssh_host` aliases exist only hub ~/.ssh/config. Giving remote assistant ssh <alias> supplies unusable command.
-- Npm lark-cli has `#!/usr/bin/env node`; nvm paths missing systemd personad PATH (2026-11-03,#273). Command name not found; absolute script still fails env node. Node login-shell `command -v` finds absolute path, prepends its directory to PATH (`node/larkcligate.go`); assistant wrappers same.
+- Npm lark-cli has `#!/usr/bin/env node`; nvm paths missing systemd personad PATH (2026-11-03,#273). Command name not found; absolute script still fails env node. Node login-shell `command -v` finds absolute path, prepends its directory to PATH (`larkgate/larkcligate.go`); assistant wrappers same.
 - Lark-cli user sending requires app `im:message.send_as_user`, absent in default app (2026-11-04,#273). `auth login --domain all` gets 200+ scopes but not it; `im +messages-send --as user` `missing_scope`, `auth login --scope …` suggested by the error cannot grant app-disabled permission. Bot `im:message` exists, so assistant send / reply `--as bot`; phone card states identity from --as. Failed upstream only after phone approval: gate confirms intent, success depends permissions.
 - Session `last_text` is node preview, whitespace collapsed /200 characters (`node/sessions.go` snippet), not renderable Markdown (2026-11-04,#1508). Completion-card summaries became one-line lists / headings with truncated ** / backticks and web plaintext symbols. Full completion cards read `lastTurn` via `session.items`, `clipMarkdown` by lines without splitting markup. One/two-line progress / pushes strip Markdown (`textfmt.PlainMarkdown` / `textfmt.PushText` in `server/internal/textfmt`, web `lib/plain-markdown.ts`).
 - Hub feed append-only does not mean later Sent status can stay client-memory (2026-11-04,#1519). GitHub comment sent, refresh reverted card to Draft / Send, nearly duplicate. Persist body.sent_at, rebroadcast same ID, replace body by ID; incremental fetch includes later updates. Same investigation found prompt `查不到的用【】标出来` (“mark unknowns in brackets”), sending literal `【预计今晚 / 几点前】` (“[expected tonight / by what time]”). One-tap drafts must not leave blanks for user completion.
@@ -588,6 +638,11 @@ Pitfalls, unusual behavior, and decisions at the time (formerly `CLAUDE.md`; ind
   all. `botUpdateAnswerCard` (`server/internal/modules/lark/turn.go`) waits `answer_card_wait` (5 seconds, the first progress backoff) and
   tries once more before the answer falls back to a card of its own; another refusal still falls back at once. Waiting
   synchronously is the whole fix here: the run is over, so no tick can write that card later.
+
+- **A live input can outlive its projection.** A runtime may accept an input into a native queue, show it in the
+  conversation and then drop the projection when the foreground wait expires. A missing answer cannot prove the worker
+  refused the input. Preserve its ID for readback. A busy session can already be on its next request, so check the
+  original turn's closing marker before declaring the result unknown.
 
 - **A quiet ending says nothing when the run has no card left, so a timeout must carry a note** (#3930). `channel.Run.Check`
   returned the 2-hour held timeout (`HeldMost`) with no note, and `checkChannelRun` turns an empty note into `Quiet`; the
@@ -1140,6 +1195,13 @@ must not grant an indefinite exemption: the launching Agent's stop time bounds t
 Before #5732, a side conversation supervised the tasks it handed out, and "waits for review" was told once per review. A side conversation that had stopped, or whose turn ended without `task_review`, left its task awaiting review for good: the send-time fallback to the main conversation covers only a conversation that is gone, the orphan check leaves out a task waiting for review on purpose, and the stuck-queue remedy covers only the background supervisor. When a signal is told once to a reader that may never act, give it a bounded wait and a second home (`handOverUnreviewed`, `server/internal/assistant/side_handover.go`), and record the move where a restart finds it (here the ledger's `supervisor`), so it happens once.
 
 Telling the same review to another conversation is not a new signal to the deduplication window (`superviseDedupWindow`): its fingerprint is the task, the kind and the agent's last words, not who was told. A hand-over inside the window is dropped as "said the same" unless its fingerprint is forgotten first (`forgetSupervision`, as a gone background supervisor's queue does). Check "is this conversation in a turn" against the machine's list the way `backgroundThere` does: a manager that has just started has an empty list, which says nothing about a conversation being gone.
+
+## File ownership in the Lark gate on macOS (#34298)
+
+A gate extraction left the Darwin adapter without its native stat implementation. That made a private directory
+look like an unknown destination, so even a local QR code could require a write confirmation. Share the adapter
+with file details and test it with a real private file on macOS. Also check a different caller and missing native
+metadata. Unknown ownership must still fail the local output check.
 
 ## A lark-cli risk lookup can fail quietly, and then every read is a write (#8389)
 

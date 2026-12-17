@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "park_watch_title",
+      "value": "命令监控"
+    },
+    {
+      "name": "park_watch_auto_approve",
+      "value": "所有未禁止的监控命令免审批"
+    },
+    {
+      "name": "park_watch_auto_approve_hint",
+      "value": "默认关闭。开启后，督办 Agent 的监控命令不再经过审核或审批卡，但 Persona 原有的禁止规则不变。读取凭据、破坏性或提权操作、重定向和 shell 管道仍会被拒绝。对新建和恢复的监控都生效；关闭后恢复询问。"
+    },
+    {
+      "name": "park_watch_unconfirmed",
+      "value": "Persona 服务器未确认命令监控审批设置，请重新加载后再试。"
+    },
+    {
+      "name": "accept_landing_guards_title",
+      "value": "验收与交接门禁"
+    },
+    {
+      "name": "accept_goal_landing_check",
+      "value": "验收对照目标是否落地"
+    },
+    {
+      "name": "accept_goal_landing_check_hint",
+      "value": "当目标要求合入、发布或部署时，若没有 PR/部署证据或关联的落地后续待办，验收会被拒绝。纯规则判定，不调用模型。默认关闭。"
+    },
+    {
+      "name": "accept_unlanded_followup_required",
+      "value": "本地交付必须带后续待办"
+    },
+    {
+      "name": "accept_unlanded_followup_required_hint",
+      "value": "只停在本地 commit、草稿或方案的交付，必须带关联的后续待办才能验收关单；调研和报告类目标豁免。默认关闭。"
+    },
+    {
+      "name": "handoff_requires_structure",
+      "value": "跨对话交接必须结构化"
+    },
+    {
+      "name": "handoff_requires_structure_hint",
+      "value": "只在聊天里说由主对话或其他对话收口 PR/CI/发布不算交接；必须有关联后续待办、Agent 移交或督办权转移。默认关闭。"
+    },
+    {
+      "name": "accept_landing_guard_unconfirmed",
+      "value": "Persona 服务器未确认该验收门禁设置，请重新加载后再试。"
+    }
+  ]
+}

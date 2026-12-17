@@ -54,8 +54,14 @@ func RenderLarkxDMFullTurn(d LarkxDMFullTurn) string {
 	return render("assistant/larkx_dm_full_turn", d)
 }
 
-// LarkxDMReview is the cheap model's output-boundary review prompt.
-type LarkxDMReview struct{ Language string }
+// LarkxDMReview is the cheap model's output-boundary review prompt. OwnerNote is the owner's configured answer
+// boundary for this visitor (or the per-visitor rules); CustomPrompt is the owner's supplementary review guidance.
+// Both are owner-authored data rendered through the context escaper; neither can remove the built-in safety floor.
+type LarkxDMReview struct {
+	Language     string
+	OwnerNote    string
+	CustomPrompt string
+}
 
 // RenderLarkxDMReview renders the strict-JSON review instruction.
 func RenderLarkxDMReview(d LarkxDMReview) string {

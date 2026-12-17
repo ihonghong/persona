@@ -302,7 +302,7 @@ func (h larkHost) SessionLink(web, machine, session string, assistant bool) stri
 	return sessionLink(web, machine, session, assistant)
 }
 
-func (h larkHost) FeishuRuns() int                             { return len(h.s.channelRuns(channel.Feishu)) }
+func (h larkHost) FeishuRuns() int                             { return h.s.channelWaiting(channel.Feishu).Answers }
 func (h larkHost) VisiblePending() []proto.Interaction         { return h.s.visiblePendingInteractions() }
 func (h larkHost) PendingQuestion(ix proto.Interaction) string { return pendingQuestion(ix) }
 
@@ -479,7 +479,7 @@ func (s *Service) startChatAgent(ctx context.Context, machine string, params map
 			Model: str("model"), Effort: str("effort"), Speed: str("speed"),
 			Capability: str("capability"), LegacyPermissionMode: str("permission_mode"),
 		},
-		DraftFn: launchadapt.DraftFromLarkStart, KeepLegacyDefaults: true,
+		DraftFn: launchadapt.DraftFromLarkStart, EntryPoint: "agent_start", KeepLegacyDefaults: true,
 		Caller: assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
 	})
 	if err != nil {

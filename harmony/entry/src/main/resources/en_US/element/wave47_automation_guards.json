@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "park_watch_title",
+      "value": "Command watches"
+    },
+    {
+      "name": "park_watch_auto_approve",
+      "value": "Approve command watches without asking"
+    },
+    {
+      "name": "park_watch_auto_approve_hint",
+      "value": "Off by default. When on, supervised Agents' watch commands run without review or approval cards, except commands Persona already forbids. Credential reads, destructive or privileged operations, redirection and shell pipelines stay refused. Applies to new and restored watches. Turn off to ask again."
+    },
+    {
+      "name": "park_watch_unconfirmed",
+      "value": "The Persona server did not confirm the command-watch approval setting. Reload before trying again."
+    },
+    {
+      "name": "accept_landing_guards_title",
+      "value": "Acceptance & handoff guards"
+    },
+    {
+      "name": "accept_goal_landing_check",
+      "value": "Check accepted work against its goal"
+    },
+    {
+      "name": "accept_goal_landing_check_hint",
+      "value": "When the goal asks for a merge, release or deployment, acceptance is refused unless there is PR/deploy evidence or a linked landing follow-up. Rule-based, no model call. Off by default."
+    },
+    {
+      "name": "accept_unlanded_followup_required",
+      "value": "Require a follow-up for local-only deliveries"
+    },
+    {
+      "name": "accept_unlanded_followup_required_hint",
+      "value": "A delivery that stops at a local commit, draft or proposal must carry a linked follow-up to-do before acceptance closes the task. Research and report goals are exempt. Off by default."
+    },
+    {
+      "name": "handoff_requires_structure",
+      "value": "Require structured handoffs between conversations"
+    },
+    {
+      "name": "handoff_requires_structure_hint",
+      "value": "Saying in chat that the main or another conversation handles PR/CI/release is not enough; the handoff must be a linked follow-up, an agent transfer, or a supervision move. Off by default."
+    },
+    {
+      "name": "accept_landing_guard_unconfirmed",
+      "value": "The Persona server did not confirm this acceptance guard setting. Reload before trying again."
+    }
+  ]
+}

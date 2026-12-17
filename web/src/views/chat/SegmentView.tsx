@@ -1,5 +1,5 @@
 import { type CSSProperties, Fragment, lazy, memo, type ReactNode, type RefObject, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { createPortal } from "react-dom";
 import { clock } from "../../lib/format";
 import type { stripCloseout as stripCloseoutText } from "../../lib/closeout-text";
 import { useCloseoutReader } from "./closeout-chunks";
@@ -9,24 +9,26 @@ import { withChildSessions } from "../../lib/child-cards";
 import { agentStatus, isNestedSubagentStep, nestedSubagentStatus, nestingKey, subagentFor, withNestedSubagents } from "../../lib/tasks";
 import { turnImages } from "../../lib/turn-images";
 import { estimateTurnToolViews } from "../../lib/turn-tool-view-estimate";
-import { exchangeSteps, parseUserText, segmentIdentity, isLoopTick, isOwnMessage, toolChip, type Context, type Segment, type SideRequest, type UserMessage } from "../../lib/turns";
+import { exchangeSteps, parseUserText, segmentIdentity, isLoopTick, isOwnMessage, type Context, type Segment, type SideRequest, type UserMessage } from "../../lib/turns";
 import { withoutCutMark } from "../../lib/tool-detail-reads";
 import { usageKey } from "../../lib/turn-usage";
 import type { Item } from "../../lib/types";
 import { ENGINE_SWITCH_KIND, legacyEngineSwitch } from "../../lib/engine-switch";
 import { isApprovalResult } from "../../lib/injected";
 import { parseInternalCardReview } from "../../lib/internal-card-review";
-import { planCardStep, spawnedChild, turnWorkId, workBlocks, type ToolStep, type WorkNode } from "../../lib/work-groups";
+import { planCardStep, spawnedChild, turnWorkId, workBlocks, type ToolStep } from "../../lib/work-groups";
 import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { channelOf, useChannels } from "../../lib/channel-source";
 import { splitQuotes } from "../../lib/drafts";
 import { cx, EASE } from "../../ui/atoms";
 import { ChannelMark, OriginMark } from "../../ui/ChannelMark";
 import { openerFrom, type ExternalOrigin } from "../../lib/conversation-origins";
-import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
+import { MessageBody } from "../../ui/MessageBody";
+import { messageStream } from "./MessageStream";
+import { useMessageProcessBlocks } from "./message-display-mode";
 import { BlockShareContext, type BlockShareHandler } from "../../ui/block-share";
 import { CardConversation, CardItem } from "../../ui/AssistantCard";
-import { cardReply } from "../../lib/assistant-blocks";
+import { cardReply } from "../../lib/assistant-card-actions";
 import { CardReplyPlaces } from "../../lib/card-reply-place";
 import { CardReplyNote } from "./CardReplyNote";
 import { InjectedHint, LoopTick, MergedBubble, PeerMessage } from "./Messages";
@@ -68,15 +70,13 @@ import { useMessageFeedback } from "../../lib/message-send";
 import { segmentItemIds } from "../../lib/chat-search";
 import { useReveal } from "./search-reveal";
 import { inOpenedFold, useExpanded, useWorkGroupExpansion } from "./expanded";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
-import { PHONE, useMedia } from "../../lib/viewport";
 import {
   MESSAGE_ANSWER_BODY,
+  MESSAGE_PROCESS_BLOCKS_REGION,
   MESSAGE_THINKING_BLOCK,
   MESSAGE_TURN_CHANGES,
   MESSAGE_TURN_SOURCES,
   MESSAGE_WORK_STEPS,
-  projectMessageProcessBlocks,
 } from "./message-process-blocks-placements";
 
 // a finished reply's Sources row (#9132): its chunk loads only for a turn that looked something up on the web
@@ -89,49 +89,20 @@ const BotmuxPart = lazy(() => import("./BotmuxMessages"));
 const ToolViews = lazy(() => import("./ToolViews").then((m) => ({ default: m.TurnToolViews })));
 const InlineUserBubble = lazy(() => import("./InlineUserBubble").catch(() => ({ default: ({ render }: { render: () => ReactNode }) => render() })));
 
-/** A message longer than this many lines folds to ten of them (FOLDED), with "Expand" under it (the reference client's UserMessage). */
-export const BUBBLE_MAX_LINES = 14;
-/** Before it is measured: about this many characters to a line of the 488 px bubble. */
-const CHARS_PER_LINE = 30;
 /** A folded message: ten lines high, scrolling inside (the chat scrolls on at its top and end). */
 const FOLDED = "max-h-[10lh] overflow-y-auto";
-/** Characters to a line of a bubble narrower than any drawn (a phone's holds about 17 wide ones): a message within
- *  BUBBLE_MAX_LINES even there is short in any bubble, and is not measured. */
-const NARROWEST_CHARS = 10;
 
-/** How many lines a message takes in its bubble, by its text (the bubble measures itself once drawn). */
-export function bubbleLines(text: string, perLine = CHARS_PER_LINE): number {
-  return text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil([...l].length / perLine)), 0);
-}
-
-/** ModelChangeDivider's height as drawn (Chrome, 2026-11-12): its 8 px above and below, the chip's 4 px padding, 1 px
- *  border and 16.5 px line (11 px text, the inherited 1.5). The exchange's 14 px gap comes on top. */
-export const MODEL_DIVIDER_HEIGHT = 42.5;
-/** EngineSwitchDivider's height folded: the model change divider's row (the same 8 px above and below, and a chip of the
- *  same padding, border and 16.5 px line; its 12 px icons are shorter than the line). The handoff opened adds its own
- *  once drawn. */
-export const ENGINE_DIVIDER_HEIGHT = MODEL_DIVIDER_HEIGHT;
-/** Compact tool view card height estimate before a deferred turn mounts. */
-export const TOOL_VIEW_HEIGHT = 244;
-/** A promoted source's collapsed row before it mounts: card padding and the inline disclosure. */
-const PROMOTED_RELAY_SOURCE_HEIGHT = 40;
-
-/** A finished exchange's height in px before it is first drawn (content-visibility, docs/web/web.md "Long chats"), by
- *  its text the way bubbleLines counts it: its bubble (folded past BUBBLE_MAX_LINES), its words at 2.5 times the
- *  bubble's characters to a line (the column is wider, and Markdown's short and blank lines take less than a line), a
- *  row for each other block, and the model change divider when it has one (`modelChange`), the engine switch divider
- *  folded likewise (`engineSwitch`). Once drawn it keeps its own height. */
-export function segmentHeight(user: UserMessage | undefined, nodes: WorkNode[], modelChange = false, engineSwitch = false, toolViews = 0): number {
-  // gap: the exchange's blocks stand 14 px apart (`gap-3.5`, cindy's msg-stream-items)
-  const line = 24, gap = 14, row = 28;
-  const lines = user && !user.promotedRelay ? bubbleLines(user.text) : 0;
-  let h = user ? (user.promotedRelay ? PROMOTED_RELAY_SOURCE_HEIGHT : (lines > BUBBLE_MAX_LINES ? 10 : lines) * line + 20 + (user.images.length ? 102 : 0)) : 0;
-  for (const n of nodes) h += n.kind === "step" && n.step.kind === "text" ? bubbleLines(n.step.item.text ?? "", CHARS_PER_LINE * 2.5) * line : row;
-  if (modelChange) h += MODEL_DIVIDER_HEIGHT;
-  if (engineSwitch) h += ENGINE_DIVIDER_HEIGHT;
-  if (toolViews > 0) h += toolViews * TOOL_VIEW_HEIGHT + Math.max(0, toolViews - 1) * 8;
-  return Math.round(h + gap * Math.max(0, nodes.length + (user ? 1 : 0) + (modelChange ? 1 : 0) + (engineSwitch ? 1 : 0) + (toolViews > 0 ? 1 : 0) - 1));
-}
+// Height estimates shared with the chat's virtualizer (views/chat/virtual/estimate.ts); re-exported here for the
+// existing callers and tests.
+export {
+  BUBBLE_MAX_LINES,
+  bubbleLines,
+  ENGINE_DIVIDER_HEIGHT,
+  MODEL_DIVIDER_HEIGHT,
+  segmentHeight,
+  TOOL_VIEW_HEIGHT,
+} from "./virtual/estimate";
+import { BUBBLE_MAX_LINES, bubbleLines, NARROWEST_CHARS, segmentHeight } from "./virtual/estimate";
 
 export type SendGutterState = "sending" | "waiting" | "failed" | "inDoubt";
 
@@ -434,10 +405,6 @@ function ChannelSource({ clientMsgId, openedBy }: { clientMsgId?: string; opened
   );
 }
 
-/** An answer's prose at the chat's body size, 1.6 lines. Important: styles.css's `.prose-j` (14 / 1.7) is outside
- *  Tailwind's layers, so it would win over a plain utility. */
-const ANSWER = "[&_.prose-j]:text-[length:var(--chat-body)]! [&_.prose-j]:leading-[1.6]!";
-
 /** What the agent said, without a bubble, the chat's body size (15, 16 on a phone) / 1.6. `fade`: it just came in, its
  *  words fade in once. Still streaming, it has the same right-click / long-press menu (copy what is there so far, quote
  *  it); only a finished turn's last reply has the bar under it (`bar`, #5314).
@@ -497,14 +464,13 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
         },
       } : undefined}>
       {cut && <p className="mb-1 text-[13px] leading-[1.384615] text-ink-2" data-cut-short>{t("chat-messageactions.cut_short")}</p>}
-      <div ref={answerRef} className={ANSWER} data-answer={live ? "streaming" : true} data-source-fingerprint={item?.source_fingerprint} data-items={item?.id}>
-        {/* the cards in it are this item's blocks (ui/AssistantCard.tsx): `<item id>/<n>` */}
-        <BlockShareContext.Provider value={shareBlock}>
-          <CardItem.Provider value={item?.id ? { id: item.id, text } : null}>
-            <MarkdownOnDemand text={text} mid={mid} cwd={cwd} replyItem={item?.id} streaming={live || undefined} fade={fade || undefined} lineBreaks />
-          </CardItem.Provider>
-        </BlockShareContext.Provider>
-      </div>
+      <BlockShareContext.Provider value={shareBlock}>
+        <CardItem.Provider value={item?.id ? { id: item.id, text } : null}>
+          <MessageBody ref={answerRef} text={text} mid={mid} cwd={cwd} itemId={item?.id} fingerprint={item?.source_fingerprint} live={live} fade={fade}
+            virtualSessionKey={!live && mid && sid ? `${mid}/${sid}` : undefined}
+            virtualSegmentKey={!live ? (lineId ?? item?.id) : undefined} />
+        </CardItem.Provider>
+      </BlockShareContext.Provider>
       {full.more}
       {!live && mid && sid && <LazyReplyFiles text={text} mid={mid} cwd={cwd} />}
       {!live && mid && sid && <LazyReplyPorts text={text} mid={mid} sid={sid} cwd={cwd} />}
@@ -557,7 +523,6 @@ export const SegmentView = memo(function SegmentView({
   beforeWords,
   trace,
   renderTraceInput,
-  offscreen,
   busy,
   dockTurnClock,
   liveLabel,
@@ -579,9 +544,6 @@ export const SegmentView = memo(function SegmentView({
   /** A supervision round draws its transcript without foreground reply extras. */
   trace?: boolean;
   renderTraceInput?: RenderTraceInput;
-  /** A finished exchange before the last two: off screen it is not drawn (the `seg-cv` class), and the chat watches its
-   *  height through this (ChatView `watchSegment`, returning the unwatch) to keep the view still when it changes. */
-  offscreen?: (section: HTMLElement) => () => void;
   /** The chat's last exchange while its turn is still running. A pending next prompt does not make the
    *  completed previous exchange busy: its reply actions and displayed translation remain usable. */
   busy?: boolean;
@@ -590,26 +552,15 @@ export const SegmentView = memo(function SegmentView({
   /** Semantic stage label for a live foreground turn summary, forwarded into WorkGroup. */
   liveLabel?: string;
 }) {
-  const { subagents, tasks, scope, workflowCalls = NO_WORKFLOW_CALLS, lineStyle, collaborationRoles: rolesOn, manager, closeoutSegment, children, windowHistory, windowDrawn, suppressWindowMount, registerJumpSettled } = useChatContext();
-  const publicPlacements = usePublicUIPlacements();
-  const phoneViewport = useMedia(PHONE);
-  const processBlocks = useMemo(
-    () => projectMessageProcessBlocks(publicPlacements, phoneViewport ? "compact" : "regular"),
-    [publicPlacements, phoneViewport],
-  );
+  const { preparingWindow, subagents, tasks, scope, workflowCalls = NO_WORKFLOW_CALLS, lineStyle, collaborationRoles: rolesOn, manager, closeoutSegment, children } = useChatContext();
+  const processBlocks = useMessageProcessBlocks();
   const turnDone = !live && !seg.turnContinues;
   const showFinishedDetails = turnDone && !trace;
   const collaborationRoles = rolesOn === true && !trace;
   const own = useMemo(() => exchangeSteps(seg), [seg]);
-  // A long chat creates every section and its estimate up front, but not every rich body. Once drawn (including while it
-  // was live or among the final two) an exchange stays mounted: scrolling cannot throw away a menu, focus or selection.
-  const defer = !trace && offscreen && windowHistory && typeof IntersectionObserver !== "undefined";
+  // The chat's bidirectional virtualizer owns whether this exchange is in the DOM; SegmentView itself always draws
+  // its full body when mounted (and is unmounted together with its row when it leaves the window and is not pinned).
   const revealIds = useMemo(() => segmentItemIds(seg), [seg]);
-  const revealed = useReveal(scope, revealIds, () => {});
-  const [near, setNear] = useState(false);
-  const kept = useRef(!defer);
-  if (!defer || revealed) kept.current = true;
-  const mounted = kept.current || near;
   // the subagents its subagents launched, each a card of its own by when it started (#5030); a trace shows the calls only.
   // Keyed by what places them, not the list: that changes with every subagent's tokens and steps.
   const nesting = trace ? "" : nestingKey(subagents);
@@ -685,58 +636,6 @@ export const SegmentView = memo(function SegmentView({
   // stream placeholder unless batched live text is streaming above it (#12380).
   const liveRow = processBlocks.showWorkSteps && working && (!dockTurnClock || streaming !== undefined) && <WorkGroup g={{ kind: "group", id: `work-live-${seg.id}`, children: [], live: true, startedAt: Date.parse(turnStart ?? "") || undefined }} p={processBlocks.combineThinkingAndWork ? p : workOnlyProps} />;
   const imageStrip = images.length > 0 && <LazyTurnImages images={images} mid={mid} sid={sid} cwd={getSession(mid, sid)?.cwd} />;
-  const box = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!defer || mounted || !el) return;
-    const scrollerEl = el.closest<HTMLElement>("[data-chat-scroll]");
-    let skippedWhileJumping = false;
-    const mountNow = () => {
-      const was = el.getBoundingClientRect().height;
-      // Commit and compensate with the observer's frame: a deferred update would move the rows below first and let
-      // ResizeObserver correct them a frame later. ChatView advances its baseline, so this is not applied twice.
-      flushSync(() => setNear(true));
-      windowDrawn?.(el, was);
-    };
-    const nearView = new IntersectionObserver((entries) => {
-      if (!entries.at(-1)?.isIntersecting) {
-        skippedWhileJumping = false;
-        return;
-      }
-      if (suppressWindowMount?.current) {
-        skippedWhileJumping = true;
-        return;
-      }
-      skippedWhileJumping = false;
-      mountNow();
-    }, { root: scrollerEl, rootMargin: "100% 0px" });
-    nearView.observe(el);
-    const unreg = registerJumpSettled?.(() => {
-      if (!skippedWhileJumping || !el.isConnected) return;
-      skippedWhileJumping = false;
-      if (!scrollerEl) {
-        mountNow();
-        return;
-      }
-      const scRect = scrollerEl.getBoundingClientRect();
-      const elRect = el.getBoundingClientRect();
-      const margin = scrollerEl.clientHeight;
-      if (elRect.bottom >= scRect.top - margin && elRect.top <= scRect.bottom + margin) {
-        mountNow();
-      } else {
-        nearView.unobserve(el);
-        nearView.observe(el);
-      }
-    });
-    return () => {
-      nearView.disconnect();
-      unreg?.();
-    };
-  }, [defer, mounted, windowDrawn, suppressWindowMount, registerJumpSettled]);
-  useLayoutEffect(() => {
-    const el = box.current;
-    return offscreen && el ? offscreen(el) : undefined;
-  }, [offscreen]);
   // only a refusal's fallback draws a divider; any other change of model is the reply's own label (#26534)
   const divided = Boolean(seg.modelChange?.refusal);
   // the files this finished Agent exchange changed (cindy's TurnChangesCard): its own edits, never a Persona
@@ -765,16 +664,8 @@ export const SegmentView = memo(function SegmentView({
   const engineSwitch = collaborationRoles ? seg.engineSwitch : legacyEngineSwitch(seg.engineSwitch);
   const switched = Boolean(engineSwitch);
   const approvalResult = isApprovalResult(seg.user?.injected);
-  const guess = useMemo(() => (offscreen ? ({ "--seg-est": `${segmentHeight(seg.user, nodes, divided, switched, toolViewCount) + (changes ? 12 + turnChangesHeight(changes) : 0) + (sourced ? 14 + SOURCES_HEIGHT : 0)}px` } as CSSProperties) : undefined), [offscreen, seg.user, nodes, divided, switched, toolViewCount, changes, sourced]);
-  // Native browser find can still land on the raw words (content-visibility keeps them searchable); the observer then
-  // mounts their rich representation. In-chat search uses `revealed` above and goes straight to the exact item instead.
-  // The placeholder holds the section's estimate too: otherwise Chrome caches its shorter raw-text height in
-  // `contain-intrinsic-block-size: auto`, and the later rich mount starts from a different height than the old body did.
-  const placeholder = useMemo(() => {
-    if (mounted) return "";
-    const user = seg.user?.promotedRelay ? [] : [seg.user?.text, ...(seg.user?.contexts.map((c) => c.text) ?? [])];
-    return [...user, ...own.flatMap((s) => s.kind === "tool" ? [toolChip(s.use), s.result?.text] : [s.item.text])].filter(Boolean).join("\n");
-  }, [mounted, own, seg.user]);
+  // The exchange's first-draw estimate (also the virtualizer's estimate before the row has been measured).
+  const estimate = useMemo(() => segmentHeight(seg.user, nodes, divided, switched, toolViewCount) + (changes ? 12 + turnChangesHeight(changes) : 0) + (sourced ? 14 + SOURCES_HEIGHT : 0), [seg.user, nodes, divided, switched, toolViewCount, changes, sourced]);
   // the model that wrote the finished reply: named for people, the provider's own name a tap away (#26534)
   const replyModel = showFinishedDetails ? seg.replyModel : undefined;
   const latestAnswer = (latestItem || streaming !== undefined) && (
@@ -784,12 +675,21 @@ export const SegmentView = memo(function SegmentView({
   );
   const moveAnswer = latestAnswer && wasLive.current && typeof document !== "undefined";
   const internalReview = useMemo(() => (!trace ? parseInternalCardReview(seg.user) : null), [trace, seg.user]);
+  // During the lazy window handoff an interactive review would open its portal against a
+  // short-lived owner. Reserve its collapsed height until the permanent row takes over.
+  const mounted = !preparingWindow || !internalReview || live;
   const [reviewOpen, setReviewOpen] = useExpanded(`${scope}review:${seg.id}`);
   useReveal(scope, internalReview ? revealIds : [], () => {
     if (reviewOpen) return;
     setReviewOpen(true);
     return () => setReviewOpen(false);
   });
+  const extras = (imageStrip || toolViewCount > 0) && (
+    <>
+      {imageStrip}
+      {toolViewCount > 0 && <Suspense key="tool-views" fallback={null}><ToolViews steps={own} mid={mid} sid={sid} onContentChange={live ? setToolViewsPresent : undefined} /></Suspense>}
+    </>
+  );
   const segmentBody = (
     <Fragment>
       {/* the first message the conversation's new engine got (#5054): the switch divider above it, the user's words below */}
@@ -814,37 +714,28 @@ export const SegmentView = memo(function SegmentView({
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
       {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}
       {live && <Fragment key="before-words">{beforeWords}</Fragment>}
-      {processBlocks.order.map((blockId) => {
+      {messageStream[MESSAGE_PROCESS_BLOCKS_REGION](processBlocks, extras, (blockId) => {
         if (blockId === MESSAGE_THINKING_BLOCK) {
-          if (processBlocks.combineThinkingAndWork || thinkingNodes.length === 0) return null;
-          return <WorkNodes key={blockId} nodes={thinkingNodes} p={thinkingProps} live={live} />;
+          if (thinkingNodes.length === 0) return null;
+          return <WorkNodes nodes={thinkingNodes} p={thinkingProps} live={live} />;
         }
         if (blockId === MESSAGE_WORK_STEPS) {
           const workProps = processBlocks.combineThinkingAndWork ? p : workOnlyProps;
-          if (!activeWorkNodes.length && !liveRow && !imageStrip && toolViewCount === 0) return null;
+          if (!activeWorkNodes.length && !liveRow) return null;
           return (
-            <Fragment key={blockId}>
+            <>
               {activeWorkNodes.length > 0 && (
                 <WorkNodes nodes={activeWorkNodes} p={workProps} live={live} fade liveAnswerTarget={moveAnswer && narrationInWork ? workAnswer : undefined} />
               )}
               {liveRow}
-              {imageStrip}
-              {toolViewCount > 0 && <Suspense key="tool-views" fallback={null}><ToolViews steps={own} mid={mid} sid={sid} onContentChange={live ? setToolViewsPresent : undefined} /></Suspense>}
-            </Fragment>
+            </>
           );
         }
         if (blockId === MESSAGE_ANSWER_BODY) {
-          const fallbackExtras = !processBlocks.showWorkSteps && (imageStrip || toolViewCount > 0);
-          const hasAnswerContent = Boolean(latestAnswer || (replyModel && !latestAnswer) || own.some(botmuxStep) || (!live && beforeWords) || fallbackExtras);
+          const hasAnswerContent = Boolean(latestAnswer || (replyModel && !latestAnswer) || own.some(botmuxStep) || (!live && beforeWords));
           if (!hasAnswerContent) return null;
           return (
-            <Fragment key={blockId}>
-              {fallbackExtras && (
-                <>
-                  {imageStrip}
-                  {toolViewCount > 0 && <Suspense key="tool-views" fallback={null}><ToolViews steps={own} mid={mid} sid={sid} onContentChange={live ? setToolViewsPresent : undefined} /></Suspense>}
-                </>
-              )}
+            <>
               {!live && <Fragment key="before-words">{beforeWords}</Fragment>}
               {moveAnswer ? (
                 <>
@@ -855,7 +746,7 @@ export const SegmentView = memo(function SegmentView({
               {/* the model that wrote the reply, under its words (Answer) or, with no words, under its work (#26534) */}
               {replyModel && !latestAnswer && <ReplyModelLabel model={replyModel} />}
               {own.some(botmuxStep) && <Suspense key="botmux-replies" fallback={null}><BotmuxPart steps={own} mid={mid} /></Suspense>}
-            </Fragment>
+            </>
           );
         }
         if (blockId === MESSAGE_TURN_SOURCES) {
@@ -871,7 +762,7 @@ export const SegmentView = memo(function SegmentView({
     </Fragment>
   );
   return (
-    <section ref={box} className={offscreen ? "seg-cv flex flex-col gap-3.5" : "flex flex-col gap-3.5"} style={guess} data-segment data-comment-turn={seg.user?.id}>
+    <section className="flex flex-col gap-3.5" style={{ "--seg-est": `${estimate}px` } as CSSProperties} data-segment data-segment-identity={identity} data-comment-turn={seg.user?.id}>
       {mounted ? (
         internalReview ? (
           <div data-internal-card-review={internalReview.source} className="rounded-control border border-line bg-inset/60 px-3 py-2">
@@ -887,7 +778,7 @@ export const SegmentView = memo(function SegmentView({
         ) : (
           segmentBody
         )
-      ) : <div className="whitespace-pre-wrap" style={{ blockSize: "var(--seg-est)" }} data-segment-placeholder>{placeholder}</div>}
+      ) : <div style={{ height: estimate }} aria-hidden />}
     </section>
   );
 });

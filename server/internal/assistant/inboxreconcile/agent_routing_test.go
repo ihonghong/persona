@@ -546,6 +546,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 	}
 
 	// 7. Round 2 settles at T2 > T1: sweep records ChainAgentStopped and wakes processing conversation!
+	prevTurn := readStoredInboxItem(t, st, itemID).Agent.ProcessingTurn
 	hub.mu.Lock()
 	for i := range hub.sessions["server"] {
 		if hub.sessions["server"][i].SessionID == "ag-linked-1" {
@@ -557,6 +558,9 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 	triggerInboxPass(t, ctx, svc, 2)
 	waitUntil(t, 5*time.Second, "round 2 agent stop wakes AI twin", func() bool {
 		it := readStoredInboxItem(t, st, itemID)
+		if it.Agent == nil || it.Agent.ProcessingTurn == "" || it.Agent.ProcessingTurn == prevTurn || len(it.Agent.Pending) != 0 {
+			return false
+		}
 		for i := len(it.Chain) - 1; i >= 0; i-- {
 			if it.Chain[i].Kind == assistant.ChainAgentStopped && it.Chain[i].Detail == "Round 2 output with p99 latency" {
 				return true

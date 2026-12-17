@@ -9,6 +9,7 @@ import { anchorOf, jumpToComment, onJumpToComment, rangeFor, readElementBounds, 
 import { textQuote, type TextAnchor } from "../../lib/comments";
 import { addQuote, cancelNote, getQuotes, removeQuote, setCommentImages, setNote, useQuotes, type CommentImage, type CommentImagePicker } from "../../lib/drafts";
 import { focusComposer } from "../../lib/card-keys";
+import { selectionAutofocusLab } from "../../lib/labs";
 import { dataSaverEnabled } from "../../lib/lazy-page";
 import { useLinkManager, useShownManager } from "../../lib/manager-choice";
 import { modelPurpose } from "../../lib/model-config";
@@ -270,7 +271,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     }
   }, [scroller, closeDraft]);
 
-  const read = useCallback(() => {
+  const read = useCallback((focused = false) => {
     const el = scroller.current;
     const sel = document.getSelection();
     // Keep the bar open while the user is typing in it, has an unsaved note/image, or is editing an existing pin; only re-measure on scroll/resize.
@@ -295,11 +296,11 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       anchor: anchorOf(range),
       range: range.cloneRange(),
       rect,
-      focused: false,
+      focused,
       quote: {},
     };
     setDraft((prev) =>
-      prev && prev.text === next.text && sameAnchor(prev.rect, next.rect) && sameRange(prev.range, next.range) ? prev : next,
+      !focused && prev && prev.text === next.text && sameAnchor(prev.rect, next.rect) && sameRange(prev.range, next.range) ? prev : next,
     );
   }, [can, scroller, reposition]);
 
@@ -328,9 +329,10 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
 
   useEffect(() => {
     let frame = 0;
+    let mouseDrag: number | undefined;
     const soon = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(read);
+      frame = requestAnimationFrame(() => read());
     };
     const down = (e: PointerEvent) => {
       if (e.target instanceof Node && scroller.current?.contains(e.target) && contextPress(e)) {
@@ -342,14 +344,21 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       }
       if (e.target instanceof Node && scroller.current?.contains(e.target)) {
         dragging.current = true;
+        mouseDrag = e.button === 0 && e.pointerType === "mouse" ? e.pointerId : undefined;
         if (can && e.button === 0 && !dataSaverEnabled()) void preloadCommentBar().catch(() => {});
         if (!draftRef.current?.focused && draftNoteRef.current === "") setDraft(null);
       }
     };
-    const up = () => {
+    const up = (e: PointerEvent) => {
       if (!dragging.current) return;
       dragging.current = false;
-      soon();
+      const released = e.type === "pointerup" && e.button === 0 && mouseDrag !== undefined && e.pointerId === mouseDrag;
+      mouseDrag = undefined;
+      if (released && hasFinePointer() && selectionAutofocusLab()) {
+        // Capture these words now. A later selectionchange may already be a keyboard adjustment.
+        cancelAnimationFrame(frame);
+        read(true);
+      } else soon();
     };
     const el = scroller.current;
     document.addEventListener("selectionchange", soon);

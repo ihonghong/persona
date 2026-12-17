@@ -92,6 +92,7 @@ type PageStore interface {
 	GrantAssistantPageData(context.Context, db.AssistantPageGrantRow) (*db.AssistantPageGrantRow, error)
 	GrantAssistantPageSlots(context.Context, db.AssistantPageGrantRow, int64) (*db.AssistantPageGrantRow, error)
 	WithAssistantPageSlots(context.Context, string, string, func(context.Context, *db.AssistantPageRow, json.RawMessage) error) error
+	FillAssistantPageKeys(context.Context, string, db.PageKeyFill) (bool, error)
 	WithAssistantPageReading(context.Context, func(context.Context) (*db.AssistantPageRow, error)) error
 	BindAssistantPageRoutineWithGrant(context.Context, string, string, time.Time, string) (*db.AssistantPageRow, bool, error)
 	DiscardAssistantPageRefresh(context.Context, *db.AssistantPageRow) error

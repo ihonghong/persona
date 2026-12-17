@@ -82,6 +82,9 @@ func TestAgyDesktopEnrichCwdAndTitle(t *testing.T) {
 	noTranscriptID := "55555555-6666-4777-8888-999999999999"
 	titledID := "66666666-7777-4888-8999-aaaaaaaaaaaa"
 	manualID := "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	populatedSubID := "88881111-2222-4333-8444-555566667777"
+	startedSubID := "88882222-3333-4444-8555-666677778888"
+	blockedSubID := "88883333-4444-4555-8666-777788889999"
 
 	repoDir := filepath.Join(n.home, "repos", "persona")
 	otherRepoDir := filepath.Join(n.home, "repos", "other-service")
@@ -103,77 +106,33 @@ func TestAgyDesktopEnrichCwdAndTitle(t *testing.T) {
 	agyTestFile(t, desktopRoot, titledID,
 		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Should not replace explicit title"}`+"\n",
 	)
+	agyTestFile(t, desktopRoot, populatedSubID,
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-30T04:37:15Z sender=`+rootID+` priority=HIGH content=Audit retry loop\n</SYSTEM_MESSAGE>"}`+"\n",
+	)
+	agyTestFile(t, desktopRoot, startedSubID,
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-30T04:37:15Z sender=`+rootID+` priority=HIGH content=Persona started task\n</SYSTEM_MESSAGE>"}`+"\n",
+	)
+	agyTestFile(t, desktopRoot, blockedSubID,
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","source":"SYSTEM","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-30T04:37:15Z sender=`+rootID+` priority=HIGH content=Waiting for approval\n</SYSTEM_MESSAGE>"}`+"\n",
+	)
 
 	n.runtimes = newRuntimeRegistry()
 	rt := n.runtimes.add(nil)
 	rt.ready = true
-	rt.hello.Runtime = agyDesktopRuntimeID
-	rt.hello.Agent = agyDesktopRuntimeID
-	rt.hello.Name = agyStandIn
+	rt.hello.Runtime, rt.hello.Agent, rt.hello.Name = agyDesktopRuntimeID, agyDesktopRuntimeID, agyStandIn
 
 	now := time.Now().UTC()
 	// Place subID BEFORE rootID to verify parent cwd inheritance works regardless of list order.
 	rawRows := []proto.Session{
-		{
-			SessionID:  agyDesktopPrefix + subID,
-			Agent:      agyDesktopRuntimeID,
-			AgentLabel: agyStandIn,
-			Title:      agyStandIn,
-			Cwd:        "",
-			Status:     proto.StatusIdle,
-			UpdatedAt:  now,
-		},
-		{
-			SessionID:     agyDesktopPrefix + rootID,
-			Agent:         agyDesktopRuntimeID,
-			AgentLabel:    agyStandIn,
-			Title:         agyStandIn,
-			Cwd:           "",
-			Model:         "gemini-4-neon-xhigh",
-			ContextTokens: 1200,
-			Status:        proto.StatusDone,
-			UpdatedAt:     now,
-		},
-		{
-			SessionID:  agyDesktopPrefix + diskOnlySubID,
-			Agent:      agyDesktopRuntimeID,
-			AgentLabel: agyDesktopStandIn,
-			Title:      agyDesktopStandIn,
-			Cwd:        "",
-			Status:     proto.StatusIdle,
-			UpdatedAt:  now,
-		},
-		{
-			SessionID:  agyDesktopPrefix + noTranscriptID,
-			Agent:      agyDesktopRuntimeID,
-			AgentLabel: agyStandIn,
-			Title:      agyStandIn,
-			Cwd:        "",
-			LastText:   "Created the watchdog health check service and reported back",
-			Status:     proto.StatusUnknown,
-			UpdatedAt:  now,
-		},
-		{
-			SessionID:  agyDesktopPrefix + titledID,
-			Agent:      agyDesktopRuntimeID,
-			AgentLabel: agyStandIn,
-			Title:      "Fix Local Extension Installation",
-			Cwd:        "/explicit/workspace",
-			Status:     proto.StatusIdle,
-			UpdatedAt:  now,
-		},
-		{
-			SessionID:   agyDesktopPrefix + manualID,
-			Agent:       agyDesktopRuntimeID,
-			AgentLabel:  agyStandIn,
-			Title:       agyStandIn,
-			TitleManual: true,
-			TitleSource: proto.TitleSourceManual,
-			Cwd:         "/explicit/manual",
-			LastText:    "Should not overwrite manual title",
-			Status:      proto.StatusIdle,
-			UpdatedAt:   now,
-		},
+		{SessionID: agyDesktopPrefix + subID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: agyStandIn, Status: proto.StatusIdle, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + rootID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: agyStandIn, Model: "gemini-4-neon-xhigh", ContextTokens: 1200, Status: proto.StatusDone, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + diskOnlySubID, Agent: agyDesktopRuntimeID, AgentLabel: agyDesktopStandIn, Title: agyDesktopStandIn, Status: proto.StatusIdle, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + noTranscriptID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: agyStandIn, LastText: "Created the watchdog health check service and reported back", Status: proto.StatusUnknown, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + titledID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: "Fix Local Extension Installation", Cwd: "/explicit/workspace", Status: proto.StatusIdle, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + manualID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: agyStandIn, TitleManual: true, TitleSource: proto.TitleSourceManual, Cwd: "/explicit/manual", LastText: "Should not overwrite manual title", Status: proto.StatusIdle, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + populatedSubID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: "Audit retry loop summary", Cwd: repoDir, Status: proto.StatusDone, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + startedSubID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: "Persona started summary", Cwd: repoDir, StartedByPersona: true, Status: proto.StatusDone, UpdatedAt: now},
+		{SessionID: agyDesktopPrefix + blockedSubID, Agent: agyDesktopRuntimeID, AgentLabel: agyStandIn, Title: "Approval needed", Cwd: repoDir, IsSubagent: true, ParentSessionID: agyDesktopPrefix + rootID, Status: proto.StatusBlocked, UpdatedAt: now},
 	}
 	n.runtimes.setSessions(rt, normalizeRuntimeSessions(rt, rawRows))
 
@@ -184,11 +143,8 @@ func TestAgyDesktopEnrichCwdAndTitle(t *testing.T) {
 
 	// 1. Root session: cwd from workspace.txt, title from first prompt, space filled, context_window resolved.
 	rootRow := byID[agyDesktopPrefix+rootID]
-	if rootRow.Cwd != repoDir {
-		t.Fatalf("root cwd = %q, want %q", rootRow.Cwd, repoDir)
-	}
-	if rootRow.SpaceID != repoDir || rootRow.SpaceName != "persona" {
-		t.Fatalf("root space = (%q, %q), want (%q, %q)", rootRow.SpaceID, rootRow.SpaceName, repoDir, "persona")
+	if rootRow.Cwd != repoDir || rootRow.SpaceID != repoDir || rootRow.SpaceName != "persona" {
+		t.Fatalf("root cwd/space = (%q, %q, %q), want %q", rootRow.Cwd, rootRow.SpaceID, rootRow.SpaceName, repoDir)
 	}
 	if rootRow.Title != "Fix local desktop cwd and untitled issue…" || rootRow.TitleSource != proto.TitleSourcePrompt {
 		t.Fatalf("root title = %q (source %q), want clipped prompt", rootRow.Title, rootRow.TitleSource)
@@ -196,34 +152,25 @@ func TestAgyDesktopEnrichCwdAndTitle(t *testing.T) {
 
 	// 2. Subagent listed before parent: inherits parent cwd from disk/row and gets SYSTEM_MESSAGE task prompt title.
 	subRow := byID[agyDesktopPrefix+subID]
-	if subRow.Cwd != repoDir {
-		t.Fatalf("subagent cwd = %q, want inherited %q", subRow.Cwd, repoDir)
-	}
-	if subRow.Title != "Verify PR #42 unit tests" || subRow.TitleSource != proto.TitleSourcePrompt {
-		t.Fatalf("subagent title = %q (source %q), want %q", subRow.Title, subRow.TitleSource, "Verify PR #42 unit tests")
+	if subRow.Cwd != repoDir || subRow.Title != "Verify PR #42 unit tests" || subRow.TitleSource != proto.TitleSourcePrompt {
+		t.Fatalf("subagent = (%q, %q, %q)", subRow.Cwd, subRow.Title, subRow.TitleSource)
 	}
 
 	// 3. Subagent whose parent is not in the active runtime list: inherits parent cwd from parent brain on disk.
 	diskSubRow := byID[agyDesktopPrefix+diskOnlySubID]
-	if diskSubRow.Cwd != otherRepoDir {
-		t.Fatalf("disk-parent subagent cwd = %q, want %q", diskSubRow.Cwd, otherRepoDir)
-	}
-	if diskSubRow.Title != "Inspect remote deployment health" || diskSubRow.TitleSource != proto.TitleSourcePrompt {
-		t.Fatalf("disk-parent subagent title = %q (source %q)", diskSubRow.Title, diskSubRow.TitleSource)
+	if diskSubRow.Cwd != otherRepoDir || diskSubRow.Title != "Inspect remote deployment health" || diskSubRow.TitleSource != proto.TitleSourcePrompt {
+		t.Fatalf("disk-parent subagent = (%q, %q, %q)", diskSubRow.Cwd, diskSubRow.Title, diskSubRow.TitleSource)
 	}
 
 	// 4. Transcript-absent row: falls back to home for cwd and LastText for stand-in title.
 	noTransRow := byID[agyDesktopPrefix+noTranscriptID]
-	if noTransRow.Cwd != n.home {
-		t.Fatalf("no-transcript cwd = %q, want home %q", noTransRow.Cwd, n.home)
-	}
-	if noTransRow.Title != "Created the watchdog health check servic…" || noTransRow.TitleSource != proto.TitleSourcePrompt {
-		t.Fatalf("no-transcript title = %q (source %q)", noTransRow.Title, noTransRow.TitleSource)
+	if noTransRow.Cwd != n.home || noTransRow.Title != "Created the watchdog health check servic…" || noTransRow.TitleSource != proto.TitleSourcePrompt {
+		t.Fatalf("no-transcript row = (%q, %q, %q)", noTransRow.Cwd, noTransRow.Title, noTransRow.TitleSource)
 	}
 
-	// 5. Explicit non-stand-in title and explicit cwd are preserved untouched.
+	// 5. Explicit non-stand-in title and explicit cwd are preserved untouched (and non-subagent stays top-level).
 	titledRow := byID[agyDesktopPrefix+titledID]
-	if titledRow.Title != "Fix Local Extension Installation" || titledRow.Cwd != "/explicit/workspace" || titledRow.TitleSource == proto.TitleSourcePrompt {
+	if titledRow.Title != "Fix Local Extension Installation" || titledRow.Cwd != "/explicit/workspace" || titledRow.TitleSource == proto.TitleSourcePrompt || titledRow.IsSubagent || titledRow.ParentSessionID != "" {
 		t.Fatalf("titled row mutated unexpectedly: %+v", titledRow)
 	}
 
@@ -231,6 +178,24 @@ func TestAgyDesktopEnrichCwdAndTitle(t *testing.T) {
 	manualRow := byID[agyDesktopPrefix+manualID]
 	if manualRow.Title != agyStandIn || !manualRow.TitleManual || manualRow.TitleSource != proto.TitleSourceManual {
 		t.Fatalf("manual title mutated unexpectedly: %+v", manualRow)
+	}
+
+	// 7. Subagent row that already has cwd, explicit title, and UpdatedAt still gets subagent attribution.
+	popSub := byID[agyDesktopPrefix+populatedSubID]
+	if !popSub.IsSubagent || !popSub.AgentIntroduced() || popSub.ParentSessionID != agyDesktopPrefix+rootID || popSub.Title != "Audit retry loop summary" {
+		t.Fatalf("populated subagent missed attribution: isSub=%v intro=%v parent=%q title=%q", popSub.IsSubagent, popSub.AgentIntroduced(), popSub.ParentSessionID, popSub.Title)
+	}
+
+	// 8. StartedByPersona rows are never reclassified as subagents from transcript parent metadata.
+	startedSub := byID[agyDesktopPrefix+startedSubID]
+	if startedSub.IsSubagent || startedSub.ParentSessionID != "" {
+		t.Fatalf("StartedByPersona row reclassified as subagent: %+v", startedSub)
+	}
+
+	// 9. Blocked subagent rows stay parent-less while waiting for approval (keeping only asking_parent_session_id).
+	blockedSub := byID[agyDesktopPrefix+blockedSubID]
+	if blockedSub.IsSubagent || blockedSub.ParentSessionID != "" || blockedSub.AskingParentSessionID() != agyDesktopPrefix+rootID {
+		t.Fatalf("blocked subagent lost parent-less contract: isSub=%v parent=%q asking=%q", blockedSub.IsSubagent, blockedSub.ParentSessionID, blockedSub.AskingParentSessionID())
 	}
 }
 

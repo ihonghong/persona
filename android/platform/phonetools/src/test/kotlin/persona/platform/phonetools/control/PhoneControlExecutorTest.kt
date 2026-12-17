@@ -29,6 +29,8 @@ class PhoneControlExecutorTest {
         var beforeInput: () -> Unit = {}
         var currentRisk = ActionRiskContext("input_text", currentPackage = "com.example.shop")
         var inputTextCalls = mutableListOf<String>()
+        var pasteCalls = mutableListOf<Triple<String, String?, String?>>()
+        var pasteOutcome: ActionOutcome = ActionOutcome.Ok("Pasted verified text")
         var filledCodes = mutableListOf<String>()
         var launchedApps = mutableListOf<String>()
         var cachesCleared = 0
@@ -64,6 +66,20 @@ class PhoneControlExecutorTest {
             if (!authorize(currentRisk)) return ActionOutcome.Failed("refused")
             val _ = inputTextCalls.add(text)
             return ActionOutcome.Ok("Entered text")
+        }
+
+        override suspend fun pasteVerified(
+            ref: String?,
+            snapshotId: String?,
+            expectedSha256: String,
+            expectedNonce: String?,
+            authorize: (ActionRiskContext) -> Boolean,
+        ): ActionOutcome {
+            if (!authorize(ActionRiskContext("paste", currentPackage = "com.example.shop"))) {
+                return ActionOutcome.Failed("refused")
+            }
+            pasteCalls.add(Triple(expectedSha256, expectedNonce, ref))
+            return pasteOutcome
         }
 
         override suspend fun pressBack() = ActionOutcome.Ok("Back")
@@ -907,6 +923,61 @@ class PhoneControlExecutorTest {
         val gate = obs.result!!["screen_gate"]!!.jsonObject
         assertEquals("biometric_or_captcha", gate["waiting_for"]!!.jsonPrimitive.content)
         assertFalse(obs.result!!["using_virtual_display"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun pasteRequiresFreshTaskSnapshotAndValidProof() = runTest {
+        val fake = FakeScreenPort()
+        val executor = PhoneControlExecutor({ fake }, { true }, { SafetyGateConfig() }, sampleDeviceState())
+        val proof = "a".repeat(64)
+        suspend fun observe() = executor.execute(testCall("observe", "observe", buildJsonObject { put("task_id", "t") }))
+        suspend fun paste(key: String, sid: String = "snap-1", hash: String? = proof) =
+            executor.execute(testCall(key, "action", buildJsonObject {
+                put("task_id", "t")
+                put("snapshot_id", sid)
+                put("action", "paste")
+                putJsonObject("params") {
+                    if (hash != null) put("expected_sha256", hash)
+                }
+            })).result!!["ok"]!!.jsonPrimitive.boolean
+
+        assertFalse(paste("missing"))
+        observe()
+        assertFalse(paste("bad-hash", hash = "zzz"))
+        assertFalse(paste("stale", sid = "old"))
+        observe()
+        assertTrue(paste("ok"))
+        assertEquals(1, fake.pasteCalls.size)
+        assertEquals(Triple(proof, null, null), fake.pasteCalls.single())
+        observe()
+        // A text argument must never be accepted on paste.
+        val withText = executor.execute(testCall("text-arg", "action", buildJsonObject {
+            put("task_id", "t"); put("snapshot_id", "snap-1"); put("action", "paste")
+            putJsonObject("params") { put("expected_sha256", proof); put("text", "injected") }
+        })).result!!
+        assertFalse(withText["ok"]!!.jsonPrimitive.boolean)
+        assertEquals(1, fake.pasteCalls.size)
+    }
+
+    @Test
+    fun pasteForwardsNonceAndFailureWithoutRetrying() = runTest {
+        val fake = FakeScreenPort()
+        fake.pasteOutcome = ActionOutcome.Failed("clipboard_hash_mismatch")
+        val executor = PhoneControlExecutor({ fake }, { true }, { SafetyGateConfig() }, sampleDeviceState())
+        executor.execute(testCall("observe", "observe", buildJsonObject { put("task_id", "t") }))
+        val res = executor.execute(testCall("p", "action", buildJsonObject {
+            put("task_id", "t"); put("snapshot_id", "snap-1"); put("action", "paste")
+            putJsonObject("params") {
+                put("expected_sha256", "b".repeat(64))
+                put("clip_nonce", "nonce-123")
+                put("ref", "@e1")
+            }
+        })).result!!
+        assertFalse(res["ok"]!!.jsonPrimitive.boolean)
+        val call = fake.pasteCalls.single()
+        assertEquals("b".repeat(64), call.first)
+        assertEquals("nonce-123", call.second)
+        assertEquals("@e1", call.third)
     }
 
     private companion object {

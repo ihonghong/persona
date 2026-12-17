@@ -2,6 +2,7 @@
 - 开放任务：共 0 件（完整列表用 task_list）
 - 模型档位：unavailable (model_profiles_list to retry)
 - 默认编程 Agent：Claude Code (claude)（launcher 留空即走这里）
+- Model allowances (per account: used %, reset time, time left; choose accounts and models from this before dispatching, never run a model just to check): no computer or gateway reported any (unknown, not unlimited)
 - 在线的电脑：服务器（server）；离线：笔记本（laptop）、台式机（desk）
 - Agents：需要你 1 个，完成未看 2 个，工作中 0 个（详情用 agents_list）
   - 需要你：在问（server，session_id=eeeeeeee，链接 http://hub.example.com:18660/s/server/eeeeeeee-5）：删掉这个分支吗？

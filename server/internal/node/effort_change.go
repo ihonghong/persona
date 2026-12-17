@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 // effortChange keeps a busy Claude Code's requested effort separate from its confirmed effort.
@@ -86,12 +87,29 @@ func (n *Node) setTerminalEffort(ctx context.Context, id, pane, effort string, p
 				return nil
 			}
 		}
+		// A /effort picker left open holds the terminal (blocked): closed here, the change goes in now instead of
+		// waiting for a turn that is not running.
+		if a.AgentStatus == proto.StatusBlocked {
+			if closed, err := n.strayEffortPicker(ctx, pane); err != nil {
+				return err
+			} else if closed {
+				a.AgentStatus = proto.StatusIdle
+			}
+		}
 		if a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusDone {
 			share.setEffortChange(id, effortChange{target: effort, pane: pane})
 			*pending = true
 			return nil
 		}
-	} else if live && (a.AgentStatus == proto.StatusWorking || a.AgentStatus == proto.StatusBlocked) {
+	} else if live && a.AgentStatus == proto.StatusBlocked {
+		// Blocked is a dialog on the screen, not a turn: say so (a picker left open is closed, and the change goes on),
+		// rather than call the agent working while sends to it are refused for the dialog.
+		if closed, err := n.strayEffortPicker(ctx, pane); err != nil {
+			return err
+		} else if !closed {
+			return n.paneDialogRefusal(ctx, pane)
+		}
+	} else if live && a.AgentStatus == proto.StatusWorking {
 		return fmt.Errorf("Agent 正在工作，这一轮结束后再改思考强度")
 	}
 
@@ -229,4 +247,13 @@ func (n *Node) driveModes(id string) func() {
 func (n *Node) driveTerminalEffort(ctx context.Context, id, pane, effort string) error {
 	defer n.driveModes(id)()
 	return n.tuiSetEffort(ctx, pane, effort)
+}
+
+// paneDialogRefusal is the dialog_open refusal for a change pane's agent is blocked from: the dialog's first line when
+// the screen shows one, the bare refusal when it cannot be read. Nothing was pressed.
+func (n *Node) paneDialogRefusal(ctx context.Context, pane string) error {
+	if s, err := n.readPane(ctx, pane, "visible", 60); err == nil && screen.DialogHead(screen.Plain(s)) != "" {
+		return dialogRefusal(screen.Plain(s))
+	}
+	return refusal(screen.DialogOpen, dialogMessage, map[string]any{"delivered": "none"})
 }

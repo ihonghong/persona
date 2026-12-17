@@ -120,6 +120,11 @@ class PhoneControlRuntime(
         val pm = appContext.getSystemService(PowerManager::class.java)
         val km = appContext.getSystemService(KeyguardManager::class.java)
         val um = appContext.getSystemService(UserManager::class.java)
+        // The extension's doctor renders these fields; surface the live privileged-shell state
+        // instead of the zero defaults (the refactor that introduced DeviceControlSnapshot
+        // stopped populating them, so wireless ADB looked disconnected in the extension).
+        val shellUi = privilegedShell.state.value
+        val shellReady = privilegedShell.isReady
         DeviceControlSnapshot(
             masterEnabled = isEffectiveEnabled(),
             interactive = pm?.isInteractive ?: true,
@@ -132,6 +137,17 @@ class PhoneControlRuntime(
             residentConnection = resident.value,
             permissions = permissionsProvider(),
             safetyPolicy = currentSafetyConfig(),
+            virtualDisplayActive = virtualDisplay.isActive,
+            // The extension's backend formatter understands the short wire names; map the
+            // controller's internal enum wire names to that vocabulary.
+            virtualDisplayBackend = when (shellUi.backend) {
+                "shizuku" -> "shizuku"
+                "none" -> "none"
+                else -> "wireless_adb"
+            },
+            virtualDisplayReady = shellReady,
+            wirelessAdbPaired = shellUi.wirelessPaired,
+            shizukuReady = shellUi.shizukuRunning && shellUi.shizukuPermissionGranted,
         )
     }
 
@@ -235,6 +251,9 @@ class PhoneControlRuntime(
                             PhoneControlAccessibilityService.instance,
                             PhoneControlNotificationListener.isConnected,
                             PrivacySafePauseStore.paused,
+                            // Wireless ADB/Shizuku attach and ready transitions must refresh the
+                            // meta's wireless_adb_paired/shizuku_ready/virtual_display_* fields.
+                            privilegedShell.state,
                         ),
                     ) { _ -> buildRegistrationOrNull() }
                         .distinctUntilChanged()
@@ -529,6 +548,7 @@ class PhoneControlRuntime(
             "session",
             "otp_consume",
             "fill_verification_code",
+            "safe_paste",
         )
     }
 }

@@ -84,7 +84,7 @@ export struct ComposerTopStrip {
         content: tr('composer_queue_edit'),
         symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_pencil'))
       })
-        .enabled(!this.busy)
+        .enabled(this.queue.editableQueue && !this.busy)
         .onClick(() => {
           Haptics.tap();
           this.onEditQueued(index);
@@ -96,7 +96,7 @@ export struct ComposerTopStrip {
           content: tr('composer_queue_move_up'),
           symbolStartIcon: new SymbolGlyphModifier(Symbols.up)
         })
-          .enabled(index > 0 && !this.busy)
+          .enabled(this.queue.reordersQueue && index > 0 && !this.busy)
           .onClick(() => {
             Haptics.tap();
             this.onMoveQueued(index, -1);
@@ -107,7 +107,7 @@ export struct ComposerTopStrip {
           content: tr('composer_queue_move_down'),
           symbolStartIcon: new SymbolGlyphModifier(Symbols.down)
         })
-          .enabled(index < this.queue.ownCount - 1 && !this.busy)
+          .enabled(this.queue.reordersQueue && index < this.queue.ownCount - 1 && !this.busy)
           .onClick(() => {
             Haptics.tap();
             this.onMoveQueued(index, 1);
@@ -127,7 +127,7 @@ export struct ComposerTopStrip {
         symbolStartIcon: new SymbolGlyphModifier(IconActions.symbol('delete'))
       })
         .contentFontColor(Colors.danger)
-        .enabled(!this.busy)
+        .enabled(this.queue.editableQueue && !this.busy)
         .onClick(() => {
           Haptics.tap();
           this.onDeleteQueued(index);
@@ -382,7 +382,8 @@ export struct ComposerTopStrip {
                 radius: Tokens.radiusCard
               })
             }, (item: QueuedComposerItem, index: number) => JSON.stringify([
-              item.id, index, item.text, item.relayed, item.sender, item.noWake, item.deferred, this.queue.ownCount, this.queue.steersQueue
+              item.id, index, item.text, item.relayed, item.sender, item.noWake, item.deferred,
+              this.queue.ownCount, this.queue.steersQueue, this.queue.editableQueue, this.queue.reordersQueue
             ]))
           }
           .width('100%')

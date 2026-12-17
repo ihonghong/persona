@@ -501,7 +501,7 @@ private struct MessageActionBarHost: ViewModifier {
     #endif
     private var placement: UIPlacementProjection? {
         #if os(iOS)
-        hub?.uiPlacementProjection(in: MessageFooterPlacement.region.id)
+        hub?.messageShellPlacements.messages
         #else
         nil
         #endif

@@ -162,7 +162,7 @@ var (
 	hubPart          = []string{"internal/hub", "internal/hubedge"}
 	managerPart      = []string{"internal/assistant", "internal/devices", "internal/extmgr", "internal/manager"}
 	executionDomains = []string{"internal/agentexec", "internal/sessionexec", "internal/hooks", "internal/execpolicy"}
-	localExecutors   = []string{"internal/taskworkspace/local", "internal/preview/local"}
+	localExecutors   = []string{"internal/taskworkspace/local", "internal/preview/local", "internal/machineops/local"}
 	nodePart         = slices.Concat([]string{"internal/node"}, executionDomains, localExecutors)
 )
 

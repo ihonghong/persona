@@ -14,6 +14,7 @@ import { navigate, parse, showsSession } from "../../lib/router";
 import { hubHas, upsertSession, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { Button, IconButton, toast } from "../../ui/atoms";
+import { useAssistantMenu } from "../assistant/AssistantChat";
 import { lazyDialog } from "../LazyOverlay";
 
 const NewMainDialog = lazyDialog(() => import("../assistant/NewMainDialog").then((m) => m.NewMainDialog));
@@ -85,7 +86,16 @@ export function useContinueInNewChat(session: Session, assistant: boolean | unde
   return { start, starting };
 }
 
-export function ContextRestartNotice({ session, assistant, isMain }: { session: Session; assistant?: boolean; isMain: boolean }) {
+export function ContextRestartNotice({ session, assistant, isMain, isDirectionLeader }: {
+  session: Session;
+  assistant?: boolean;
+  isMain: boolean;
+  isDirectionLeader?: boolean;
+}) {
+  // The menu owns the in-place dialog. A newer hub alone cannot supply the client action.
+  const canNewSegment = useStore((s) => isDirectionLeader && hubHas(s.features, "assistant_new_segment"));
+  const { newSegment, dialogs } = useAssistantMenu(canNewSegment ? session : undefined);
+  const onNewSegment = canNewSegment ? newSegment?.open : undefined;
   const supervisor = useStore((s) => isBackgroundSupervisor(s.assistant, session.session_id));
   const canNewMain = useStore((s) => hubHas(s.features, NEW_MAIN_FEATURE));
   const key = "context-restart-dismissed:" + JSON.stringify([session.manager, session.machine_id, session.session_id]);
@@ -97,30 +107,28 @@ export function ContextRestartNotice({ session, assistant, isMain }: { session: 
     setDismissed(true);
     try { localStorage.setItem(key, "1"); } catch { /* The notice stays dismissed while this chat is open. */ }
   };
-  const { start: continueInNewChat, starting } = useContinueInNewChat(session, assistant, dismiss);
+  const { start: continueInNewChat, starting: continuing } = useContinueInNewChat(session, assistant, dismiss);
   if (dismissed || session.archived || session.is_subagent || session.read_only_reason ||
       session.space === "health" || supervisor ||
       session.compaction?.state === "running" || (isMain && !canNewMain)) return null;
 
-  const start = async () => {
-    if (isMain) {
-      setNewMain(true);
-      return;
-    }
-    await continueInNewChat();
-  };
+  const start = isMain ? () => setNewMain(true) : isDirectionLeader ? onNewSegment : continueInNewChat;
+  const starting = isDirectionLeader ? !onNewSegment || newSegment?.disabled : continuing;
   const action = isMain ? t("assistant-assistantchat.new_main_ellipsis")
+    : isDirectionLeader ? t("chat-contextrestart.new_segment")
     : starting ? t("chat-contextrestart.starting") : t("chat-contextrestart.continue");
+  const message = isMain ? t("chat-contextrestart.main")
+    : !isDirectionLeader ? t("chat-contextrestart.regular")
+    : onNewSegment ? t("chat-contextrestart.direction") : t("chat-contextrestart.direction_unavailable");
 
   return (
     <>
       <div data-context-restart-notice role="status" className="flex flex-wrap items-center gap-2 rounded-control bg-orange-tint px-3 py-1.5 text-xs text-ink">
-        <span className="min-w-32 flex-1">
-          {isMain ? t("chat-contextrestart.main") : t("chat-contextrestart.regular")}
-        </span>
+        <span className="min-w-32 flex-1">{message}</span>
         <Button tone="quiet" className="touch-hit shrink-0 whitespace-nowrap" onClick={start} disabled={starting}>{action}</Button>
-        <IconButton icon="x" label={t("chat-contextrestart.dismiss")} onClick={dismiss} disabled={starting} />
+        <IconButton icon="x" label={t("chat-contextrestart.dismiss")} onClick={dismiss} disabled={continuing} />
       </div>
+      {onNewSegment && dialogs}
       {newMain && isMain && <NewMainDialog open onClose={() => setNewMain(false)} session={session} />}
     </>
   );

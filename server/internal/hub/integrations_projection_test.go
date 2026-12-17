@@ -83,7 +83,7 @@ func TestIntegrationProjectionRelayFollowsOnlyTheTarget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		if target != "" {
 			req.Header.Set(assistantwire.ManagerHeader, target)
 		}

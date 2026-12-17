@@ -81,6 +81,7 @@
   "notice_pair_switched_readonly": "已跳过无法强制只读的 {skipped}，改由 {runtime} / {channel} 运行。",
   "notice_pair_switched_signed_out": "{skipped} 未登录，已切换到 {runtime} / {channel}。",
   "notice_pair_switched_unhealthy": "已跳过不健康的 {skipped}，改由 {runtime} / {channel} 运行。",
+  "notice_pair_used_unhealthy": "尽管近期有健康告警，仍按 {runtime} / {channel} 启动。",
   "notice_default_model_replaced": "默认模型 {original} 在此不可用，已改用 {replacement}。",
   "notice_default_effort_dropped": "已省略「{runtime}」不支持的默认思考等级 {effort}。",
   "notice_default_speed_downgraded": "「{runtime}」不支持该默认速度档位，已降回标准速度。",

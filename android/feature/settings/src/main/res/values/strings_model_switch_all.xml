@@ -18,6 +18,8 @@
     <string name="settings_switch_all_options">Also</string>
     <string name="settings_switch_all_include_background">Also switch background processing models</string>
     <string name="settings_switch_all_include_background_hint">Off by default: background processing calls run frequently, and switching them to a sign-in subscription launcher can trigger rate limits or risk controls.</string>
+    <string name="settings_switch_all_legacy_background_warning">This older version cannot keep background processing models unchanged. Applying will switch them too.</string>
+    <string name="settings_switch_all_legacy_background_confirm">I understand and want to switch background processing models too.</string>
     <string name="settings_switch_all_background_kept_badge">Kept by default</string>
     <string name="settings_switch_all_include_overrides">Also switch uses that set their own model</string>
     <string name="settings_switch_all_include_tiers">Also switch the active profile\'s Agent presets</string>

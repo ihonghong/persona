@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "launcher_health_all_blocked_title",
+      "value": "默认启动器「{launcher}」已受阻"
+    },
+    {
+      "name": "launcher_health_partial_blocked_title",
+      "value": "默认启动器「{launcher}」在部分电脑上受阻"
+    },
+    {
+      "name": "launcher_health_affected_purposes",
+      "value": "受影响配置：{purposes}"
+    },
+    {
+      "name": "launcher_health_recommended_fallback",
+      "value": "可用健康备选：{fallback}。点击下方用途或「管理提供商」即可切换。"
+    },
+    {
+      "name": "model_switch_include_background",
+      "value": "同时切换后台处理模型"
+    },
+    {
+      "name": "model_switch_include_background_hint",
+      "value": "默认关闭。高频后台调用可能在订阅制启动器上触发限流或风控。"
+    },
+    {
+      "name": "model_switch_kept_by_default",
+      "value": "默认保留"
+    },
+    {
+      "name": "model_switch_legacy_background_confirm",
+      "value": "当前 Hub 版本会一并切换后台处理模型，确认继续？"
+    },
+    {
+      "name": "cursor_default_permission_mode_title",
+      "value": "Cursor 默认权限模式"
+    },
+    {
+      "name": "cursor_default_permission_mode_hint",
+      "value": "未单独指定会话模式时，将应用于新的 Cursor ACP 会话。"
+    }
+  ]
+}

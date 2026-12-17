@@ -16,6 +16,16 @@ it("pairs contributions with the host role and the region's bound IDs", () => {
     role: "row-decoration", region: "core/navigation.sidebar-conversations", id: "core/navigation.conversation-create",
   } as const).not.toExtend<ShellContribution>();
   expectTypeOf({ role: "composer", region: "core/composer.actions", id: "core/composer.model" } as const).toExtend<ShellContribution>();
+  expectTypeOf({ role: "composer", region: "core/composer.attachments-menu", id: "core/composer.reference-role" } as const).toExtend<ShellContribution>();
+  expectTypeOf({ role: "status-bar", region: "core/composer.status-bar", id: "core/composer.model" } as const).not.toExtend<ShellContribution>();
+  const optional = { role: "module-slot", region: "core/tasks.board-toolbar" } as const satisfies ShellHost;
+  expectTypeOf({ ...optional, id: "module/task-workspace/board-mode" } as const).toExtend<ShellContribution>();
+  expectTypeOf({ ...optional, id: "module/task-workspace/select-branch" } as const).not.toExtend<ShellContribution>();
+  expectTypeOf({ ...optional, id: "module/voice/call" } as const).not.toExtend<ShellContribution>();
+  const live = { role: "module-live", region: "core/media.live-call-and-recording" } as const satisfies ShellHost;
+  expectTypeOf({ ...live, id: "module/voice/call" } as const).not.toExtend<ShellContribution>();
+  const activity = { role: "status-bar", region: "core/conversation.activity-status" } as const satisfies ShellHost;
+  expectTypeOf({ ...activity, id: "core/conversation.running-status-bar" } as const).not.toExtend<ShellContribution>();
   const delivery = { role: "composer", region: "core/composer.input-and-delivery" } as const satisfies ShellHost;
   expectTypeOf({ ...delivery, id: "core/composer.model" } as const).not.toExtend<ShellContribution>();
 });

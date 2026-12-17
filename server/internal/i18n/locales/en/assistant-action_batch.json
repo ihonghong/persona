@@ -1,0 +1,7 @@
+{
+  "review": "Send {count} messages once? Approval expires at {expiry}. Any change needs a new review.",
+  "from": "Lark account {account} ({command})",
+  "to": "To {chat}",
+  "reply": "Reply to message {message} from {sender} · {excerpt}",
+  "text": "Full message · {text}"
+}

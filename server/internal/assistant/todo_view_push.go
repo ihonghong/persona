@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -220,7 +221,7 @@ func (s *Service) todoViewsSeen(gen uint64, p todoProjection, ids map[string]boo
 		b.told[p.facts[i].ID] = c
 		listed := todoListedClass{view: c}
 		if p.taskListErr == nil && p.tasks != nil && p.tasks[i].listed {
-			listed.task = taskFingerprint(p.tasks[i].summary)
+			listed.task = taskview.Fingerprint(p.tasks[i].summary)
 			listed.taskNextChangeAt = p.tasks[i].nextChangeAt
 		}
 		b.listed[p.facts[i].ID] = listed

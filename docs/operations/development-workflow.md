@@ -59,7 +59,7 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
   platform checks; PRs run the incremental checks described above.
 - Server: `scripts/test/test-server.sh` (real Postgres on the hub machine); portable CI creates its own disposable Postgres 18 container.
   Format changed Go files before pushing (`gofmt -w` / `python3 scripts/ci/gofmt.py server sdk/go`, also run by `scripts/test/check-fast.sh`).
-  Deploy: `scripts/deploy/deploy.sh [machine id…]`.
+  Deploy with `scripts/deploy/deploy.sh [--platforms host|auto|list] [machine id…]` (see [platform selection](config.md)).
 - iOS: `scripts/app/sim.sh [--with-watch] [-openSession <machine>/<session>]` builds, installs on your simulator and pairs it; without
   `--with-watch` it leaves out the watch app and share extension, and it builds only the Rust core's simulator slice
   (`docs/operations/testing.md`, "Development builds"). Before xcodegen / Xcode, run `python3 scripts/persona_config.py xcconfig`, and

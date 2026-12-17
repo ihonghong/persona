@@ -348,7 +348,8 @@ func SedScripts(args []string) (scripts []string, hasFiles, ok bool) {
 			}
 			key, val, inline := strings.Cut(a, "=")
 			switch key {
-			case "--quiet", "--silent", "--regexp-extended", "--unbuffered":
+			case "--quiet", "--silent", "--regexp-extended", "--unbuffered",
+				"--null-data", "--posix", "--sandbox":
 				if inline {
 					return nil, false, false
 				}
@@ -378,7 +379,7 @@ func SedScripts(args []string) (scripts []string, hasFiles, ok bool) {
 			}
 			for j := 1; j < len(a); j++ {
 				switch a[j] {
-				case 'n', 'E', 'r', 'u':
+				case 'n', 'E', 'r', 'u', 'z':
 				case 'e':
 					val := a[j+1:]
 					if j+1 == len(a) {

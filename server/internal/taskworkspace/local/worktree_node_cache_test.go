@@ -169,10 +169,10 @@ func TestWorktreeNodeCacheExt4HardlinkRoSymlinkSafetyAndRollback(t *testing.T) {
 	for i, name := range []string{"node-old1", "node-old2"} {
 		d := filepath.Join(cacheRoot, name, "node_modules")
 		_ = os.MkdirAll(d, 0o755)
-		_ = writeTargetCacheMeta(filepath.Join(cacheRoot, name, targetCacheMetaFile), targetCacheMeta{
-			Mode:      targetCacheModeExt4,
-			UpdatedAt: time.Now().UTC().Add(time.Duration(i-10) * time.Minute),
-		})
+		ts := time.Now().UTC().Add(time.Duration(i-10) * time.Minute)
+		metaPath := filepath.Join(cacheRoot, name, targetCacheMetaFile)
+		_ = writeTargetCacheMeta(metaPath, targetCacheMeta{Mode: targetCacheModeExt4, UpdatedAt: ts})
+		_ = os.Chtimes(metaPath, ts, ts)
 	}
 	pruneWarmCachesByPrefix(cacheRoot, nodeCachePrefix, maxWarmTargetCaches)
 	ents, _ := os.ReadDir(cacheRoot)

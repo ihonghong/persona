@@ -599,7 +599,7 @@ func TestReadDocForRoomOwnerTokenFallbackGate(t *testing.T) {
 	svc := NewService(host)
 
 	// 1. Arbitrary URL (allowOwnerFallback=false) that the bot cannot read must NOT use the owner token.
-	doc, handled, err := svc.readDocForRoom(ctx, srvURL+"/docx/doxcnOwnerOnly", false)
+	doc, handled, err := svc.readDocForRoom(ctx, recordingwire.CaptureDocRead{URL: srvURL + "/docx/doxcnOwnerOnly", Owner: "ou_owner"})
 	if err != nil || !handled || doc.Content != "" || doc.UsedOwnerToken || doc.UnreadableReason == "" {
 		t.Fatalf("arbitrary denied doc: doc=%+v handled=%v err=%v", doc, handled, err)
 	}
@@ -608,7 +608,7 @@ func TestReadDocForRoomOwnerTokenFallbackGate(t *testing.T) {
 	}
 
 	// 2. Arbitrary URL (allowOwnerFallback=false) that the bot CAN read succeeds without the owner token.
-	doc, handled, err = svc.readDocForRoom(ctx, srvURL+"/docx/doxcnBotReadable", false)
+	doc, handled, err = svc.readDocForRoom(ctx, recordingwire.CaptureDocRead{URL: srvURL + "/docx/doxcnBotReadable", Owner: "ou_owner"})
 	if err != nil || !handled || doc.Title != "Public Spec" || !strings.Contains(doc.Content, "Bot-readable spec body.") || doc.UsedOwnerToken {
 		t.Fatalf("bot-readable doc: doc=%+v handled=%v err=%v", doc, handled, err)
 	}
@@ -617,7 +617,7 @@ func TestReadDocForRoomOwnerTokenFallbackGate(t *testing.T) {
 	}
 
 	// 3. Meeting-captured URL (allowOwnerFallback=true) falls back to the owner token and flags UsedOwnerToken.
-	doc, handled, err = svc.readDocForRoom(ctx, srvURL+"/docx/doxcnOwnerOnly", true)
+	doc, handled, err = svc.readDocForRoom(ctx, recordingwire.CaptureDocRead{URL: srvURL + "/docx/doxcnOwnerOnly", Owner: "ou_owner", AllowOwnerFallback: true})
 	if err != nil || !handled || doc.Title != "Shared Q4 Roadmap" || !strings.Contains(doc.Content, "Owner-visible roadmap body.") || !doc.UsedOwnerToken {
 		t.Fatalf("captured doc with owner fallback: doc=%+v handled=%v err=%v", doc, handled, err)
 	}
@@ -627,7 +627,7 @@ func TestReadDocForRoomOwnerTokenFallbackGate(t *testing.T) {
 
 	// 4. Non-Feishu URL is not handled.
 	userTokenCalls.Store(0)
-	_, handled, err = svc.readDocForRoom(ctx, "https://example.com/external-page", true)
+	_, handled, err = svc.readDocForRoom(ctx, recordingwire.CaptureDocRead{URL: "https://example.com/external-page", Owner: "ou_owner", AllowOwnerFallback: true})
 	if err != nil || handled || userTokenCalls.Load() != 0 {
 		t.Fatalf("external url: handled=%v err=%v ownerCalls=%d", handled, err, userTokenCalls.Load())
 	}
@@ -685,6 +685,7 @@ func TestPersistChatMaterialOwnerTokenFallbackRestrictedToOwnerSender(t *testing
 		capture:     capPort,
 		recordingID: "rec_chat_owner_gate",
 		meetingID:   "7000999",
+		owner:       "ou_owner",
 		startedAt:   baseTime,
 		clock:       newCaptionClock(baseTime),
 	}

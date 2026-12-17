@@ -48,7 +48,8 @@ type options struct {
 	machines, sessions, clients  int
 	interval, warmup             time.Duration
 	minutes, memRate             int
-	keep                         bool
+	keep, mixed, ramp            bool
+	bursts                       int
 	compareBefore, compareAfter  string
 	work, stats, hub, token, pgc string
 }
@@ -70,7 +71,14 @@ func main() {
 	flag.IntVar(&o.minutes, "minutes", 20, "the measured window")
 	flag.IntVar(&o.memRate, "memprofilerate", 0, "runtime.MemProfileRate of the measured processes (0: the default, 512 KiB)")
 	flag.BoolVar(&o.keep, "keep", false, "keep the throwaway home directory")
+	flag.BoolVar(&o.mixed, "mixed", false, "run a five-machine mixed read workload with logical sessions and tasks")
+	flag.BoolVar(&o.ramp, "ramp", false, "mixed workload: five equal stages at 0.5x, 1x, 1.5x, 2x and recovery")
+	flag.IntVar(&o.bursts, "tool-bursts", 0, "mixed workload: cold discovery bursts/min at 1x instead of 24 revision watches")
 	flag.Parse()
+	if o.mixed {
+		o.machines = len(mixedSizes)
+		o.sessions = mixedSizes[0]
+	}
 	if *compare {
 		if flag.NArg() != 2 {
 			fmt.Fprintln(os.Stderr, "usage: fleetsoak -compare <before>/report.json <after>/report.json")
@@ -106,6 +114,12 @@ func main() {
 
 func (o *options) validate() error {
 	switch {
+	case o.ramp && (!o.mixed || o.minutes%5 != 0):
+		return errors.New("-ramp needs -mixed and a multiple of five minutes")
+	case o.mixed && (o.interval < time.Millisecond || o.interval > time.Minute):
+		return errors.New("mixed node interval must be between 1ms and 1m")
+	case o.mixed && (o.bursts < 0 || o.bursts > 600):
+		return errors.New("-tool-bursts must be between 0 and 600")
 	case o.machines < 1:
 		return fmt.Errorf("-machines must be >= 1 (got %d)", o.machines)
 	case o.sessions < 1:
@@ -145,6 +159,15 @@ func run(ctx context.Context, o *options) (*report, error) {
 	o.stats = filepath.Join(o.out, "stats")
 	if err := os.MkdirAll(o.stats, 0o700); err != nil {
 		return nil, err
+	}
+	if o.mixed {
+		files, err := os.ReadDir(o.stats)
+		if err != nil {
+			return nil, err
+		}
+		if len(files) != 0 {
+			return nil, errors.New("mixed soak needs an empty stats directory")
+		}
 	}
 	// A short path: the home directory holds unix sockets.
 	if o.work, err = os.MkdirTemp("/tmp", "fleetsoak-"); err != nil {
@@ -192,6 +215,12 @@ func run(ctx context.Context, o *options) (*report, error) {
 	if err := writeHubConfig(filepath.Join(home, ".persona"), port, o.token, database, o.machines); err != nil {
 		return nil, err
 	}
+	if o.mixed {
+		if err := seedMixed(ctx, filepath.Join(home, ".persona"), database); err != nil {
+			return nil, err
+		}
+		rep.Mixed, rep.Ramp, rep.Bursts = true, o.ramp, o.bursts
+	}
 	logFile, err := os.Create(filepath.Join(o.out, "hub.log"))
 	if err != nil {
 		return nil, err
@@ -205,6 +234,9 @@ func run(ctx context.Context, o *options) (*report, error) {
 		"PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", "USER=" + os.Getenv("USER"),
 		"PERSONA_HUB_EDGE=0", "PERSONA_SPLIT_PROGRAMS=0", "PERSONA_LOCAL_NODE=0",
 		soakStatsEnv + "=" + o.stats, fmt.Sprintf("%s=%d", soakSessionsEnv, o.sessions), soakIntervalEnv + "=" + o.interval.String()}
+	if o.mixed {
+		hub.Env = append(hub.Env, fmt.Sprintf("%s=%d", mixedEnv, o.minutes), fmt.Sprintf("FLEETSOAK_RAMP=%t", o.ramp), fmt.Sprintf("FLEETSOAK_BURSTS=%d", o.bursts), "GOMAXPROCS=2")
+	}
 	if o.memRate > 0 {
 		hub.Env = append(hub.Env, fmt.Sprintf("%s=%d", soakMemRateEnv, o.memRate))
 	}
@@ -267,14 +299,20 @@ func run(ctx context.Context, o *options) (*report, error) {
 	}); err != nil {
 		return nil, err
 	}
-	rep.Catalog = o.loadMarket(hubCtx)
+	if !o.mixed {
+		rep.Catalog = o.loadMarket(hubCtx)
+	}
 	say("market catalog: %d entries, %d with a channel; the channel list has %d from the market",
 		rep.Catalog.Entries, rep.Catalog.WithChannels, rep.Catalog.MarketChannels)
 
 	var apps appClients
 	var subscribed [][2]string
 	for m := 1; m <= o.machines; m++ {
-		subscribed = append(subscribed, [2]string{machineID(m), sessionID(m, m%o.sessions)})
+		size := o.sessions
+		if o.mixed {
+			size = mixedSizes[m-1]
+		}
+		subscribed = append(subscribed, [2]string{machineID(m), sessionID(m, m%size)})
 	}
 	apps.run(hubCtx, o.hub, o.token, o.clients, subscribed)
 
@@ -287,6 +325,11 @@ func run(ctx context.Context, o *options) (*report, error) {
 		return nil, err
 	}
 	start := time.Now()
+	var reads chan error
+	if o.mixed {
+		reads = make(chan error, 1)
+		go func() { reads <- o.mixedReads(hubCtx, start) }()
+	}
 	rep.WindowStart = start.UTC().Truncate(time.Second)
 	lists, messages := apps.lists.Load(), apps.messages.Load()
 	say("measuring for %d minutes (load %s)", o.minutes, rep.LoadBefore)
@@ -321,6 +364,20 @@ func run(ctx context.Context, o *options) (*report, error) {
 	}
 	if rep.ClientLists == 0 {
 		return nil, errors.New("the app connections read no session list: the fleet's changes did not reach the hub's clients")
+	}
+	if reads != nil {
+		if err := <-reads; err != nil {
+			return nil, err
+		}
+		// The last discovery may still be within its deadline after sampling stops.
+		if err := waitFor(hubCtx, alive, watchTimeout, "tool receipts", func() bool {
+			return soakExists(filepath.Join(o.stats, "tools.csv"))
+		}); err != nil {
+			return nil, err
+		}
+		if err := o.checkMixed(); err != nil {
+			return nil, err
+		}
 	}
 	if err := writeReport(o.out, rep); err != nil {
 		return nil, err

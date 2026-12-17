@@ -591,12 +591,7 @@ func featureOn(v channel.View, id string) bool {
 // channelDrives: channel id drives this conversation — its target, or a run of it is on it.
 func (s *Service) channelDrives(ctx context.Context, id, machine, session string) bool {
 	for _, r := range s.channelRuns(id) {
-		if r.MachineID == machine && r.SessionID == session {
-			return true
-		}
-		// The hub's own approvals (mail_send) do not name the conversation: one on the assistant's machine while a
-		// run goes on is most likely that run's.
-		if session == "" && r.MachineID == machine {
+		if r.Drives(machine, session) {
 			return true
 		}
 	}
@@ -672,12 +667,7 @@ func (s *Service) askInChannel(ctx context.Context, id string, ix proto.Interact
 	}
 	a := channel.NewAsk(id, ix, now)
 	text, answerable := channel.AskText(s.botLang(ctx), ix, a)
-	reply := ""
-	for _, r := range s.channelRuns(id) {
-		if r.MachineID == ix.MachineID && r.SessionID == ix.SessionID {
-			reply = r.ReplyTo
-		}
-	}
+	reply := channel.ApprovalReplyTo(s.channelRuns(id), ix.MachineID, ix.SessionID)
 	if err := s.channelSend(ctx, id, "ask:"+ix.ID, text, channel.OutAsk, reply); err != nil {
 		return // not asked there (nowhere to send to yet): the app has it
 	}
@@ -1099,6 +1089,9 @@ func (s *Service) channelLastTurnOf(ctx context.Context, machine, session string
 		Items []proto.Item `json:"items"`
 	}
 	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res); err != nil {
+		return "", "", "", false
+	}
+	if channel.WatchedMirror(ctx, busTranscript{s: s, machine: machine, session: session}, res.Items, s.channelRuns(""), machine, session) {
 		return "", "", "", false
 	}
 	asked := ""

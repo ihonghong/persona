@@ -1,7 +1,6 @@
-// Finished exchanges off screen are not drawn (content-visibility: auto, `.seg-cv` in styles.css; docs/web/web.md
-// "Long chats"): each takes a guessed height (SegmentView segmentHeight) until it is first drawn, then its own. The
-// chat sets `overflow-anchor: none` (#1124), so the browser does not keep the view still when one above it changes:
-// ChatView's ResizeObserver does, before paint, from what these work out.
+// Height-change compensation helpers for the chat's virtualizer (docs/web/web.md "Long chats"): before paint, a row
+// above the viewport that changed height (measured vs estimated slot, or an inner fold) moves what is on screen by the
+// change above the view's top. The chat sets `overflow-anchor: none` (#1124), so the browser does not do this itself.
 
 export interface SizeChange {
   /** Its top on screen now (px). */

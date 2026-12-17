@@ -2,9 +2,10 @@ import { wirePackageName } from '../../runtime-sdk/lib/compat.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
-import { installCurrent, packageHash } from '../../runtime-sdk/lib/package.js'
+import { currentHash, installCurrent, packageHash } from '../../runtime-sdk/lib/package.js'
 import { createPiHost, herdrPaneOf, piWebOf } from '../lib/pi.js'
 
 /** A pi session manager over entries (file order); the branch runs from the leaf back through parentId. */
@@ -841,7 +842,7 @@ test('a pi in a herdr pane lists the pane and records that it runs in herdr (onc
 test('the companion gives sessions that ran in herdr a resume command, and never wakes them in pi-web', async (t) => {
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const dir = mkdtempSync('/tmp/jpi-unit-')
+  const dir = mkdtempSync(join(tmpdir(), 'jpi-unit-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const line = (o) => JSON.stringify(o) + '\n'
   const herdrFile = join(dir, 'a_s-herdr.jsonl')
@@ -882,7 +883,7 @@ function withCommands(s) {
   return s
 }
 function store(t) {
-  const dir = mkdtempSync('/tmp/jrt-pistore-')
+  const dir = mkdtempSync(join(tmpdir(), 'jrt-pistore-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
@@ -902,7 +903,7 @@ test('takes the node\'s version: installs it as current, waits until the process
   await a.fire('agent_start') // a turn runs: not now
   await n.ready
   assert.deepEqual(n.hello.package, { name: PKG, hash: 'the-running-version' })
-  await until('the package installed', () => { try { return readlinkSync(join(dir, 'current')) === v2.hash } catch { return false } })
+  await until('the package installed', () => currentHash(dir) === v2.hash)
   await new Promise((r) => setTimeout(r, 50))
   assert.equal(reloads(a).length + reloads(b).length, 0, 'not while a turn runs')
   assert.equal(host.retired, false)
@@ -927,7 +928,7 @@ test('a session that cannot run the reload command: installed, nothing sent to t
   host.register(old.pi)
   await a.fire('session_start')
   await old.fire('session_start')
-  await until('installed', () => { try { return readlinkSync(join(dir, 'current')) === n.offer.hash } catch { return false } })
+  await until('installed', () => currentHash(dir) === n.offer.hash)
   await new Promise((r) => setTimeout(r, 50))
   assert.equal(a.pi.sent.length + old.pi.sent.length, 0)
   assert.equal(host.retired, false)
@@ -946,7 +947,7 @@ test('the companion installs the node\'s version and exits for its supervisor', 
   host2.start()
   await until('exit called', () => exits.length === 1)
   assert.equal(exits[0], n.offer.hash)
-  assert.equal(readlinkSync(join(dir, 'current')), n.offer.hash)
+  assert.equal(currentHash(dir), n.offer.hash)
 })
 
 test('a store lock retries the verified package without fetching it again', async (t) => {
@@ -990,11 +991,9 @@ test('a newer offer invalidates an older pi lock retry', async (t) => {
   n.offer = newer
   rmSync(lock, { recursive: true, force: true })
   n.peer.close(new Error('a newer node offer arrives'))
-  await until('the newer offer installs', () => {
-    try { return readlinkSync(join(dir, 'current')) === newer.hash } catch { return false }
-  })
+  await until('the newer offer installs', () => currentHash(dir) === newer.hash)
   await new Promise((r) => setTimeout(r, 160))
-  assert.equal(readlinkSync(join(dir, 'current')), newer.hash, 'the older timed retry cannot roll current back')
+  assert.equal(currentHash(dir), newer.hash, 'the older timed retry cannot roll current back')
   assert.equal(n.packageCalls.length, 2)
 })
 
@@ -1026,13 +1025,13 @@ test('a rollback hello keeps a stale pi retry from installing while reconnecting
   n.peer.close(new Error('node rollback'))
   await until('the rollback hello is negotiating', () => n.hellos > hellos)
   await new Promise((resolve) => setTimeout(resolve, 160))
-  assert.equal(readlinkSync(join(dir, 'current')), running.hash, 'the cached package cannot install before the replacement hello')
+  assert.equal(currentHash(dir), running.hash, 'the cached package cannot install before the replacement hello')
   n.hello = undefined
   answerHello()
   n.holdHello = undefined
   await until('the rollback hello completed', () => n.hello?.package?.hash === running.hash)
   await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(readlinkSync(join(dir, 'current')), running.hash)
+  assert.equal(currentHash(dir), running.hash)
   assert.equal(n.packageCalls.length, 1)
 })
 
@@ -1093,7 +1092,7 @@ test('a valid package whose hash differs from the hello offer is not installed',
   host.start()
   await until('the replacement package answered', () => n.packageCalls.length === 1)
   await new Promise((resolve) => setTimeout(resolve, 80))
-  assert.equal(readlinkSync(join(dir, 'current')), running.hash, 'C is not cached or installed for the B offer')
+  assert.equal(currentHash(dir), running.hash, 'C is not cached or installed for the B offer')
   assert.equal(n.packageCalls.length, 1, 'the mismatched response does not start a retry loop')
 })
 

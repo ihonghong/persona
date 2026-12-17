@@ -122,6 +122,25 @@ export interface TaskSummary {
   idle?: CoreTaskIdle;
   /** The collaboration-role pipeline projection while that Labs switch is on; absent while it is off. */
   role_pipeline?: RolePipelineSummary;
+  /** When the task was created. Absent when the stored row does not carry a creation time. */
+  created_at?: string;
+  /** When the task was completed; absent while it is open or its completion time is not stored. */
+  done_at?: string;
+  /** When the task was cancelled; absent unless it was cancelled. */
+  cancelled_at?: string;
+  /** The task's due time; absent when no due time is set. */
+  due_at?: string;
+  /** The slug of the project the task belongs to; absent when it belongs to no project. */
+  project?: string;
+  /**
+   * The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the To-dos
+   * board; absent when the task resolves to no direction.
+   */
+  effective_direction_id?: string;
+  /** The label of effective_direction_id from the owner's direction settings; absent when no label is known. */
+  effective_direction_name?: string;
+  /** Whether the task currently has an open ask awaiting the owner. */
+  ask_pending?: boolean;
 }
 
 /**

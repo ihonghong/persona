@@ -3,6 +3,7 @@ package shellread
 import (
 	"net/url"
 	"strings"
+	"time"
 )
 
 func ghShortValueFlags(cmd, sub string) string {
@@ -39,6 +40,24 @@ func ghShortValueFlags(cmd, sub string) string {
 		return "RqtL"
 	case "workflow view":
 		return "Rr"
+	case "auth status":
+		return "h"
+	case "gist list":
+		return "L"
+	case "gist view":
+		return "f"
+	case "project list", "project item-list", "project field-list":
+		return "qLt"
+	case "project view":
+		return "qt"
+	case "ruleset list":
+		return "RLo"
+	case "ruleset view":
+		return "Ro"
+	case "ruleset check":
+		return "R"
+	case "cache list":
+		return "RqkLOrSt"
 	default:
 		return ""
 	}
@@ -50,13 +69,37 @@ func ghShortValueFlags(cmd, sub string) string {
 func ghLongValueFlag(cmd, sub, flag string) bool {
 	key := cmd + " " + sub
 	switch flag {
-	case "--jq", "--json", "--template":
-		return key != "pr diff" && key != "workflow view"
+	case "--jq", "--template":
+		switch key {
+		case "pr diff", "workflow view", "gist list", "gist view",
+			"ruleset list", "ruleset view", "ruleset check", "alias list", "extension list":
+			return false
+		default:
+			return true
+		}
+	case "--json":
+		switch key {
+		case "pr diff", "workflow view", "gist list", "gist view",
+			"project list", "project view", "project item-list", "project field-list",
+			"ruleset list", "ruleset view", "ruleset check", "alias list", "extension list":
+			return false
+		default:
+			return true
+		}
 	case "--repo":
-		return key != "repo view" && key != "repo list" && key != "search repos"
+		switch key {
+		case "repo view", "repo list", "search repos", "auth status",
+			"gist list", "gist view", "project list", "project view",
+			"project item-list", "project field-list", "alias list", "extension list":
+			return false
+		default:
+			return true
+		}
 	case "--limit":
 		switch key {
-		case "pr list", "issue list", "repo list", "label list",
+		case "pr list", "issue list", "repo list", "label list", "gist list",
+			"project list", "project item-list", "project field-list",
+			"ruleset list", "cache list",
 			"search code", "search commits", "search issues", "search prs", "search repos",
 			"run list", "release list", "workflow list":
 			return true
@@ -132,6 +175,26 @@ func ghLongValueFlag(cmd, sub, flag string) bool {
 		return flag == "--order"
 	case "workflow view":
 		return flag == "--ref"
+	case "auth status":
+		return flag == "--hostname"
+	case "gist list":
+		return flag == "--filter"
+	case "gist view":
+		return flag == "--filename"
+	case "project list", "project view", "project field-list":
+		return flag == "--format" || flag == "--owner"
+	case "project item-list":
+		switch flag {
+		case "--field", "--field-id", "--format", "--owner", "--query":
+			return true
+		}
+	case "ruleset list", "ruleset view":
+		return flag == "--org"
+	case "cache list":
+		switch flag {
+		case "--key", "--order", "--ref", "--sort":
+			return true
+		}
 	}
 	return false
 }
@@ -159,6 +222,9 @@ func GitHubQuery(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		return true
+	}
 	if args[0] == "api" {
 		return apiRead(args[1:])
 	}
@@ -169,6 +235,10 @@ func GitHubQuery(args []string) bool {
 		return false
 	}
 	switch args[0] {
+	case "auth":
+		if args[1] != "status" {
+			return false
+		}
 	case "pr":
 		switch args[1] {
 		case "view", "diff", "list", "status", "checks":
@@ -181,13 +251,25 @@ func GitHubQuery(args []string) bool {
 		default:
 			return false
 		}
-	case "repo":
+	case "repo", "gist", "run", "release", "workflow":
 		switch args[1] {
 		case "view", "list":
 		default:
 			return false
 		}
-	case "label":
+	case "project":
+		switch args[1] {
+		case "list", "view", "item-list", "field-list":
+		default:
+			return false
+		}
+	case "ruleset":
+		switch args[1] {
+		case "list", "view", "check":
+		default:
+			return false
+		}
+	case "label", "cache", "alias", "extension":
 		if args[1] != "list" {
 			return false
 		}
@@ -197,16 +279,12 @@ func GitHubQuery(args []string) bool {
 		default:
 			return false
 		}
-	case "run", "release", "workflow":
-		switch args[1] {
-		case "view", "list":
-		default:
-			return false
-		}
 	default:
 		return false
 	}
 	isRunList := args[0] == "run" && args[1] == "list"
+	isAuthStatus := args[0] == "auth" && args[1] == "status"
+	isRulesetOrg := args[0] == "ruleset" && (args[1] == "list" || args[1] == "view")
 	valFlags := ghShortValueFlags(args[0], args[1])
 	for j := 2; j < len(args); j++ {
 		a := args[j]
@@ -215,7 +293,7 @@ func GitHubQuery(args []string) bool {
 		}
 		if strings.HasPrefix(a, "--") {
 			flag, _, inline := strings.Cut(a, "=")
-			if flag == "--web" || flag == "--output" || flag == "--watch" {
+			if flag == "--web" || flag == "--output" || flag == "--watch" || (isAuthStatus && flag == "--show-token") {
 				return false
 			}
 			// Only advance when a following token exists: trailing flags such as
@@ -229,7 +307,7 @@ func GitHubQuery(args []string) bool {
 			short, _, _ := strings.Cut(a[1:], "=")
 			for k := 0; k < len(short); k++ {
 				ch := short[k]
-				if (ch == 'w' && !isRunList) || ch == 'o' {
+				if (ch == 'w' && !isRunList) || (ch == 'o' && !isRulesetOrg) || (isAuthStatus && ch == 't') {
 					return false
 				}
 				// Stop scanning only when a short flag actually takes a value for this subcommand
@@ -245,6 +323,25 @@ func GitHubQuery(args []string) bool {
 				}
 			}
 		}
+	}
+	return true
+}
+
+func isSafeGHAPIHeader(v string) bool {
+	if v == "" || strings.HasPrefix(v, "@") || strings.ContainsAny(v, "\r\n") {
+		return false
+	}
+	name, _, ok := strings.Cut(v, ":")
+	if !ok {
+		return false
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || strings.ContainsAny(name, " \t") {
+		return false
+	}
+	switch name {
+	case "authorization", "proxy-authorization", "cookie", "x-http-method-override":
+		return false
 	}
 	return true
 }
@@ -271,7 +368,7 @@ func apiRead(args []string) bool {
 				return false
 			}
 			continue
-		case "-X", "--method", "--jq", "-q", "--preview", "-p":
+		case "-X", "--method", "--jq", "-q", "--preview", "-p", "--cache", "-H", "--header":
 		default:
 			return false
 		}
@@ -287,7 +384,16 @@ func apiRead(args []string) bool {
 		}
 		switch key {
 		case "-X", "--method":
-			if v != "GET" && v != "HEAD" {
+			if !strings.EqualFold(v, "GET") && !strings.EqualFold(v, "HEAD") {
+				return false
+			}
+		case "--cache":
+			d, err := time.ParseDuration(v)
+			if err != nil || d < 0 {
+				return false
+			}
+		case "-H", "--header":
+			if !isSafeGHAPIHeader(v) {
 				return false
 			}
 		case "--jq", "-q":

@@ -116,7 +116,7 @@ func (s *Service) writeThread(ctx context.Context, id string, th *TodoThread, gu
 func (s *Service) todoThreadRoutes() {
 	// PUT /api/v1/todos/{id}/thread: bind the todo to a chat thread {channel, chat_id, thread_id, title?}, replacing
 	// the one it had.
-	s.handle("PUT /api/v1/todos/{id}/thread", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWave0Thread("PUT /api/v1/todos/{id}/thread", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := s.threadTodo(w, r)
 		if !ok {
 			return
@@ -140,7 +140,7 @@ func (s *Service) todoThreadRoutes() {
 	})
 
 	// DELETE /api/v1/todos/{id}/thread: unbind it (a todo with no thread stays as it is).
-	s.handle("DELETE /api/v1/todos/{id}/thread", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWave0Thread("DELETE /api/v1/todos/{id}/thread", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := s.threadTodo(w, r)
 		if !ok {
 			return

@@ -162,10 +162,24 @@ export struct AssistantViewCard {
     return this.presentation?.intelligentUIV1 === true;
   }
 
+  private hasDuplicateLeadingHeaderTitle(p: AssistantViewModel | undefined): boolean {
+    if (!p || p.pageStack.length > 0) return false;
+    const rootTitle = (p.pageTitle || '').trim();
+    if (!rootTitle) return false;
+    const sections = p.view['sections'];
+    if (!Array.isArray(sections) || sections.length === 0) return false;
+    const firstSection = sections[0] as Record<string, Object>;
+    const items = firstSection ? firstSection['items'] : undefined;
+    if (!Array.isArray(items) || items.length === 0) return false;
+    const firstItem = items[0] as Record<string, Object>;
+    return Wire.text(firstItem, 'type') === 'header' && Wire.text(firstItem, 'title').trim() === rootTitle;
+  }
+
   private usesBareSurface(): boolean {
     const p = this.presentation;
     if (!p) return false;
-    const hasTitleChrome = (this.showTitle || p.pageStack.length > 0) && (!!p.pageTitle || p.pageStack.length > 0);
+    const visiblePageTitle = this.hasDuplicateLeadingHeaderTitle(p) ? '' : p.pageTitle;
+    const hasTitleChrome = (this.showTitle || p.pageStack.length > 0) && (!!visiblePageTitle || p.pageStack.length > 0);
     const hasRecord = !!(p.actionRecordText || p.actionRecordEntries.length > 0 || p.selectedSummaryKey);
     const hasAttempt = !!(p.canRetryOriginal || p.actionError || p.error || p.acknowledged);
     return !hasTitleChrome && !this.densityCollapsed() && usesBareHTMLSurface({
@@ -188,9 +202,9 @@ export struct AssistantViewCard {
         .maxFontScale(Tokens.typeMaxScale('bodyUi'))
         .fontColor(Colors.v35InkSecondary)
     } else {
-      if ((this.showTitle || this.presentation.pageStack.length > 0) && (this.presentation.pageTitle || this.presentation.pageStack.length > 0)) Row({ space: Tokens.gap }) {
+      if ((this.showTitle || this.presentation.pageStack.length > 0) && ((!!this.presentation.pageTitle && !this.hasDuplicateLeadingHeaderTitle(this.presentation)) || this.presentation.pageStack.length > 0)) Row({ space: Tokens.gap }) {
         if (this.presentation.pageStack.length > 0) Button({ type: ButtonType.Circle }) { SymbolGlyph(IconActions.symbol('back')).fontSize(Tokens.symbolFont).fontColor([Colors.v35Ink]) }.attributeModifier(ButtonStyles.icon).accessibilityText(tr('back')).bindTips(tr('back')).onClick(() => this.presentation?.back())
-        if (this.presentation.pageTitle) Text(this.presentation.pageTitle)
+        if (this.presentation.pageTitle && !this.hasDuplicateLeadingHeaderTitle(this.presentation)) Text(this.presentation.pageTitle)
           .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('cardTitle'))
           .maxFontScale(Tokens.typeMaxScale('cardTitle'))

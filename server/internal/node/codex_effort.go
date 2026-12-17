@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,8 +33,9 @@ import (
 // subagents and a compatible CLI keep refusing both (modes.go), and the Codex App's own chats go through the App.
 
 // codexEffortLevels are Codex's reasoning efforts, weakest first: the Codex settings page's choices (codexconfig.go)
-// and what a thread offers when its app-server's model/list does not name its model.
-var codexEffortLevels = proto.CodexEffortLevels
+// and what a thread offers when its app-server's model/list does not name its model. The canonical list lives in
+// agentexec/codex; this alias keeps the node call sites and integrated tests unchanged.
+var codexEffortLevels = codex.EffortLevels
 
 // codexModelEfforts is what model/list says about a model's efforts.
 type codexModelEfforts struct {
@@ -98,46 +100,16 @@ func (c *codexRemote) loadModels() {
 }
 
 // Both external and Persona-owned app-servers advertise the same model metadata.
+// The parsing and typed model/list payload live in agentexec/codex; this adapter
+// maps the shared typed result onto the connection's unexported model record.
 func readCodexModels(ctx context.Context, call func(context.Context, string, any, any) error) (map[string]codexModelEfforts, error) {
-	models := map[string]codexModelEfforts{}
-	cursor := ""
-	for page := 0; page < 20; page++ {
-		params := map[string]any{"includeHidden": true}
-		if cursor != "" {
-			params["cursor"] = cursor
-		}
-		var res struct {
-			Data []struct {
-				Model   string              `json:"model"`
-				ID      string              `json:"id"`
-				Default string              `json:"defaultReasoningEffort"`
-				Tiers   []proto.ServiceTier `json:"serviceTiers"`
-				Efforts []struct {
-					Effort string `json:"reasoningEffort"`
-				} `json:"supportedReasoningEfforts"`
-			} `json:"data"`
-			NextCursor *string `json:"nextCursor"`
-		}
-		if err := call(ctx, "model/list", params, &res); err != nil {
-			return nil, err
-		}
-		for _, m := range res.Data {
-			e := []string{}
-			for _, x := range m.Efforts {
-				if x.Effort != "" && !slices.Contains(e, x.Effort) {
-					e = append(e, x.Effort)
-				}
-			}
-			for _, k := range []string{m.Model, m.ID} {
-				if k != "" {
-					models[k] = codexModelEfforts{levels: e, def: m.Default, tiers: m.Tiers}
-				}
-			}
-		}
-		if res.NextCursor == nil || *res.NextCursor == "" || *res.NextCursor == cursor {
-			break
-		}
-		cursor = *res.NextCursor
+	parsed, err := codex.ReadModels(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	models := make(map[string]codexModelEfforts, len(parsed))
+	for id, m := range parsed {
+		models[id] = codexModelEfforts{levels: m.Levels(), def: m.Default(), tiers: m.Tiers()}
 	}
 	return models, nil
 }
@@ -366,15 +338,10 @@ func (n *Node) setCodexSettings(ctx context.Context, id string, c *codexRemote, 
 }
 
 // codexEffortRefusal is why effort is not a level a model taking levels can be set to (empty: it takes none), nil when
-// it is one. The app-server route and the terminal route (codex_terminal_modes.go) hold a pick to the same rule.
+// it is one. The app-server route and the terminal route (codex_terminal_modes.go) hold a pick to the same rule. The
+// rule lives in agentexec/codex so the standalone adapter tests cover it.
 func codexEffortRefusal(levels []string, effort string) error {
-	if len(levels) == 0 {
-		return fmt.Errorf("这个会话的模型不支持设置思考强度")
-	}
-	if !slices.Contains(levels, effort) {
-		return fmt.Errorf("这个会话的模型不支持思考强度 %s（可选：%s）", effort, strings.Join(levels, " / "))
-	}
-	return nil
+	return codex.EffortRefusal(levels, effort)
 }
 
 // codexEffortTimeout bounds thread/settings/update: a settings change answers at once, and the phone waits for it.

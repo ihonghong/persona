@@ -39,7 +39,7 @@ func init() {
 		State: func(s builtinext.VoiceSources) (string, []string, error) {
 			cfg, err := voice.Merge(voice.Sources{Form: s.Form, Key: s.Key, STTKey: s.STTKey, TTSKey: s.TTSKey, AvatarKey: s.AvatarKey,
 				AvatarRoomAPIKey: s.AvatarRoomAPIKey, AvatarRoomAPISecret: s.AvatarRoomAPISecret, HubJSON: s.HubJSON,
-				Gateway: s.Gateway, Volc: s.Volc})
+				Gateway: s.Gateway, Volc: s.Volc, DeepSeek: s.DeepSeek})
 			if err != nil {
 				return "", nil, err
 			}

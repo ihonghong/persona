@@ -70,7 +70,8 @@ func CheckGitLogShowDiff(sub string, args []string, pathspecAllowed, operandAllo
 				// Optional-value flags accept inline "=value" only so they cannot swallow a following pathspec.
 			case "--author-date-order", "--left-only", "--right-only", "--parents", "--children",
 				"--full-history", "--dense", "--sparse", "--no-abbrev", "--no-notes",
-				"--minimal", "--renames", "--ignore-space-at-eol":
+				"--minimal", "--renames", "--ignore-space-at-eol",
+				"--cherry", "--no-min-parents", "--no-max-parents":
 				if inline {
 					return false
 				}
@@ -117,7 +118,7 @@ func CheckGitLogShowDiff(sub string, args []string, pathspecAllowed, operandAllo
 					val = args[i]
 				}
 				switch val {
-				case "myers", "minimal", "patience", "histogram":
+				case "default", "myers", "minimal", "patience", "histogram":
 				default:
 					return false
 				}
@@ -125,12 +126,80 @@ func CheckGitLogShowDiff(sub string, args []string, pathspecAllowed, operandAllo
 				if sub != "stash-show" || inline {
 					return false
 				}
-			case "--no-prefix", "--function-context":
+			case "--no-prefix", "--function-context", "--text", "--full-index", "--cc", "--root", "--no-color-moved":
 				if sub == "shortlog" || inline {
 					return false
 				}
-			case "--no-commit-id", "--root":
+			case "--no-commit-id":
 				if sub != "diff-tree" || inline {
+					return false
+				}
+			case "--dual-color", "--no-dual-color", "--remerge-diff":
+				if sub != "range-diff" || inline {
+					return false
+				}
+			case "--creation-factor":
+				if sub != "range-diff" {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if !gitPlainDigitsRe.MatchString(val) {
+					return false
+				}
+			case "--diff-merges":
+				if sub != "log" && sub != "show" && sub != "diff-tree" && sub != "range-diff" {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if val == "" {
+					return false
+				}
+				if sub != "range-diff" {
+					// Reject remerge/r (which re-runs merges and can invoke configured external merge drivers).
+					switch val {
+					case "off", "none", "on", "first-parent", "1", "separate", "m", "combined", "c", "dense-combined", "cc":
+					default:
+						return false
+					}
+				}
+			case "--color-moved-ws":
+				if sub == "shortlog" {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if val == "" {
+					return false
+				}
+			case "--exclude":
+				if sub != "log" && sub != "show" {
+					return false
+				}
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if val == "" {
 					return false
 				}
 			case "--word-diff-regex", "--ignore-matching-lines":
@@ -190,7 +259,7 @@ func CheckGitLogShowDiff(sub string, args []string, pathspecAllowed, operandAllo
 						}
 						j = len(arg)
 					}
-				case 'W', 'R':
+				case 'W', 'R', 'z', 'a':
 					if sub == "shortlog" {
 						return false
 					}

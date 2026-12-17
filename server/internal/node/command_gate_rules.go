@@ -1662,11 +1662,11 @@ func resolvePathCandidate(word, cwd string) string {
 }
 
 func commandTouchesGatedConnector(cfg proto.AssistantLark, v larkVerdict, rawCommand, analysisCommand string, gateWriteFound bool) bool {
-	return len(v.calls) > 0 ||
-		len(v.unread) > 0 ||
-		v.cliWrite ||
+	return len(v.Calls) > 0 ||
+		len(v.Unread) > 0 ||
+		v.CliWrite ||
 		gateWriteFound ||
-		v.nonCallMentionsGateOrCLI ||
+		v.NonCallMentionsGateOrCLI ||
 		textMentionsGateOrCLI(cfg.Gates, rawCommand) ||
 		textMentionsGateOrCLI(cfg.Gates, analysisCommand) ||
 		strippedHeredocsMentionGateOrCLI(rawCommand, cfg.Gates)

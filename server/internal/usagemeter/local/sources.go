@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/codexrewrite"
 	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/tokenuse/usageparse"
 )
 
 // UsageSource describes one agent's files. Each file gets its own parser.
@@ -38,7 +39,7 @@ type Claude struct{ projects func() []string }
 
 func (Claude) Agent() string                { return tokenuse.Claude }
 func (c Claude) Paths(_ time.Time) []string { return c.projects() }
-func (Claude) Parser() tokenuse.Parser      { return tokenuse.ClaudeParser() }
+func (Claude) Parser() tokenuse.Parser      { return usageparse.ClaudeParser() }
 func (Claude) Session(path string) string   { return claudeUsageSession(path) }
 
 // StartDir: the session's own transcript's first directory for a subagent's or a workflow agent's file too (theirs
@@ -83,7 +84,7 @@ func (c Codex) Agent() string {
 	}
 	return tokenuse.Codex
 }
-func (c Codex) Parser() tokenuse.Parser { return tokenuse.CodexParser(c.Agent()) }
+func (c Codex) Parser() tokenuse.Parser { return usageparse.CodexParser(c.Agent()) }
 
 // StartDir: the rollout's session_meta's cwd.
 func (Codex) StartDir(path string, headCwd func(string) string) string { return headCwd(path) }
@@ -133,7 +134,7 @@ type piUsageFiles struct {
 }
 
 func (p piUsageFiles) Agent() string           { return p.name }
-func (p piUsageFiles) Parser() tokenuse.Parser { return tokenuse.PiParser(p.name) }
+func (p piUsageFiles) Parser() tokenuse.Parser { return usageparse.PiParser(p.name) }
 
 // StartDir: the session header's cwd.
 func (piUsageFiles) StartDir(path string, headCwd func(string) string) string { return headCwd(path) }
@@ -178,7 +179,7 @@ type Agy struct {
 }
 
 func (Agy) Agent() string           { return agyAgent }
-func (Agy) Parser() tokenuse.Parser { return tokenuse.NewAgyParser() }
+func (Agy) Parser() tokenuse.Parser { return usageparse.NewAgyParser() }
 
 // AgyRoots keeps the default, T3 profiles and learned roots in that order, once per real directory.
 func AgyRoots(def, t3Home string, extra []string, budget time.Duration, readable func(string, time.Time) (string, bool)) []string {

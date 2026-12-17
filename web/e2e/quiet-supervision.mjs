@@ -136,9 +136,8 @@ async function run(browser, size, theme, scenario) {
   };
   const openActivity = async () => {
     const mainHeader = page.locator("header").filter({ has: page.locator("[data-chat-title]") }).first();
-    // i18n-ignore: wide uses the title menu and narrow uses the localized More actions button.
-    if (size === "wide") await mainHeader.locator("[data-assistant-name-menu]").click();
-    else await mainHeader.getByRole("button", { name: "更多操作", exact: true }).last().click();
+    // i18n-ignore: the browser runs in zh-Hans.
+    await mainHeader.getByRole("button", { name: "更多操作", exact: true }).last().click();
     // i18n-ignore: the browser runs in zh-Hans.
     const activityItem = page.getByRole("menuitem", { name: "后台活动", exact: true });
     await activityItem.waitFor();

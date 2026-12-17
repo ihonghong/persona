@@ -510,7 +510,7 @@ func (s *Service) writeWorkerOutcome(ctx context.Context, e *kb.Engine, projects
 	}
 	recordedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	base := kb.ProjectMemoryRecord{TodoID: t.ID, Agent: session, Turn: turn, ItemIndex: itemIndex,
-		Verification: kb.ProjectMemoryAgentReported, RecordedAt: recordedAt}
+		Verification: kb.ProjectMemoryAgentReported, Origin: kb.OriginAgent, RecordedAt: recordedAt}
 	var records []kb.ProjectMemoryRecord
 	if modelErr == nil {
 		for i, d := range out.Decisions {

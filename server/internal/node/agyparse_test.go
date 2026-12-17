@@ -51,7 +51,7 @@ func agyParseNow(t *testing.T, n *Node, dir string) ([]agyStep, agyRevision, []b
 		t.Fatal("read did not retain a snapshot")
 	}
 	parsed := snapshot.primary
-	return agyOwnSteps(parsed.fold.steps), parsed.fold.revision(parsed.length, [32]byte(parsed.digest.Sum(nil))), raw
+	return agyOwnSteps(parsed.fold.Steps()), parsed.fold.Revision(parsed.length, [32]byte(parsed.digest.Sum(nil))), raw
 }
 
 // Going on from the last parse gives what a whole parse gives, whatever happened to the file in between (#13470): the
@@ -107,8 +107,8 @@ func TestAgyParseIncrementalMatchesFull(t *testing.T) {
 			t.Fatalf("%s: incremental parse differs from a whole one\n got %+v\nwant %+v", s.name, gotRev, wantRev)
 		}
 		whole.agyForgetSnapshot(filepath.Join(dir, agyTestID))
-		if h, w := agyReadNow(t, n, dir), agyReadNow(t, whole, dir); h.token != w.token || !reflect.DeepEqual(h.items, w.items) {
-			t.Fatalf("%s: history %s %+v, a whole parse %s %+v", s.name, h.token, h.items, w.token, w.items)
+		if h, w := agyReadNow(t, n, dir), agyReadNow(t, whole, dir); h.Token() != w.Token() || !reflect.DeepEqual(h.Items(), w.Items()) {
+			t.Fatalf("%s: history %s %+v, a whole parse %s %+v", s.name, h.Token(), h.Items(), w.Token(), w.Items())
 		}
 	}
 }
@@ -123,7 +123,7 @@ func TestAgyParseGoesOnFromTheLastFold(t *testing.T) {
 	n.mu.Lock()
 	snapshot, ok := n.agySnapshots.peek(filepath.Join(dir, agyTestID))
 	if ok {
-		snapshot.primary.fold.steps[0].Content = "marked"
+		snapshot.primary.fold.Steps()[0].SetContent("marked")
 	}
 	n.mu.Unlock()
 	if !ok {
@@ -131,15 +131,15 @@ func TestAgyParseGoesOnFromTheLastFold(t *testing.T) {
 	}
 	agyTestAppend(t, file, agyParseLine(1, "PLANNER_RESPONSE", "DONE", "2026-01-01T00:00:01Z", "Hi"))
 	h := agyReadNow(t, n, dir)
-	if len(h.items) != 2 || h.items[0].Text != "marked" || h.items[1].Text != "Hi" {
-		t.Fatalf("append: %+v, want the kept fold and the new line only", h.items)
+	if len(h.Items()) != 2 || h.Items()[0].Text != "marked" || h.Items()[1].Text != "Hi" {
+		t.Fatalf("append: %+v, want the kept fold and the new line only", h.Items())
 	}
 	raw, _ := os.ReadFile(file)
 	if err := os.WriteFile(file, bytes.Replace(raw, []byte("Hello"), []byte("Howdy"), 1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if h := agyReadNow(t, n, dir); len(h.items) != 2 || h.items[0].Text != "Howdy" {
-		t.Fatalf("rewrite: %+v, want a whole parse", h.items)
+	if h := agyReadNow(t, n, dir); len(h.Items()) != 2 || h.Items()[0].Text != "Howdy" {
+		t.Fatalf("rewrite: %+v, want a whole parse", h.Items())
 	}
 }
 
@@ -156,8 +156,8 @@ func TestAgyParseHandsOutItsOwnSteps(t *testing.T) {
 	user := agyParseLine(0, "USER_INPUT", "DONE", "2026-01-01T00:00:00Z", "Hello")
 	file := agyTestFile(t, dir, agyTestID, user+fmt.Sprintf(record, preview, `,"truncated_fields":["content"]`))
 	agyTestWrite(t, filepath.Join(dir, "brain", agyTestID, agyFullTranscriptPath), user+fmt.Sprintf(record, reply, ""))
-	if h := agyReadNow(t, n, dir); len(h.items) != 2 || h.items[1].Text != reply {
-		t.Fatalf("history %+v, want the reply restored from the full export", h.items)
+	if h := agyReadNow(t, n, dir); len(h.Items()) != 2 || h.Items()[1].Text != reply {
+		t.Fatalf("history %+v, want the reply restored from the full export", h.Items())
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
@@ -167,7 +167,7 @@ func TestAgyParseHandsOutItsOwnSteps(t *testing.T) {
 	n.mu.Lock()
 	snapshot, ok := n.agySnapshots.peek(filepath.Join(dir, agyTestID))
 	n.mu.Unlock()
-	if !ok || !reflect.DeepEqual(snapshot.primary.fold.steps, want) {
+	if !ok || !reflect.DeepEqual(snapshot.primary.fold.Steps(), want) {
 		t.Fatal("restoring the reply changed the parse kept to go on from")
 	}
 
@@ -181,8 +181,8 @@ func TestAgyParseHandsOutItsOwnSteps(t *testing.T) {
 	if len(first) != 4 || len(second) != 4 {
 		t.Fatalf("parsed %d steps, then %d, want 4", len(first), len(second))
 	}
-	if first[2].Status != "RUNNING" || second[2].Status != "DONE" {
-		t.Fatalf("the first parse's steps changed under it: %q, then %q", first[2].Status, second[2].Status)
+	if first[2].Status() != "RUNNING" || second[2].Status() != "DONE" {
+		t.Fatalf("the first parse's steps changed under it: %q, then %q", first[2].Status(), second[2].Status())
 	}
 }
 

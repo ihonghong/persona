@@ -688,7 +688,6 @@ func TestSideHandoverLivenessOnNonHubComputer(t *testing.T) {
 	if got, ok := e.s.todoNow(todo.ID); !ok || got.Supervision == nil || got.Supervision.Supervisor != "conv1" {
 		t.Fatalf("idle non-hub side conversation past review timeout should hand over to main, got %+v", got.Supervision)
 	}
-
 	// 4. When box is online and side-box is gone from box's ready assistant inventory, open tasks hand over to main.
 	goneTodo := Todo{
 		ID:     "todo_remote_side_gone",
@@ -707,7 +706,8 @@ func TestSideHandoverLivenessOnNonHubComputer(t *testing.T) {
 		proto.Session{SessionID: "other-box", MachineID: "box", Assistant: true, Status: proto.StatusIdle, Title: "Other"},
 	)
 	e.s.handOverUnreviewed(ctx, now)
+	e.s.handOverUnreviewed(ctx, now.Add(superviseTick)) // two passes (#33509)
 	if got, ok := e.s.todoNow(goneTodo.ID); !ok || got.Supervision == nil || got.Supervision.Supervisor != "conv1" {
-		t.Fatalf("gone non-hub side conversation should hand over to main, got %+v", got.Supervision)
+		t.Fatalf("gone non-hub side conversation should hand over to main after two passes, got %+v", got.Supervision)
 	}
 }

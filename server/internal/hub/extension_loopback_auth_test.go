@@ -163,7 +163,7 @@ func TestHubRelayForwardsLoopbackOriginOnlyForLocalPlaintext(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/extensions/example/-/auth/loopback", strings.NewReader(`{}`))
 	req.RemoteAddr = "127.0.0.1:55555"
 	req.Host = "localhost:7777"
-	req.Header.Set("Authorization", "Bearer "+devTok)
+	req.Header = http.Header{"Authorization": {"Bearer " + devTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	req.Header.Set(extwire.HeaderLoopbackOrigin, "http://127.0.0.1:9999")
 	rec := httptest.NewRecorder()
 	routes.ServeHTTP(rec, req)
@@ -177,6 +177,8 @@ func TestHubRelayForwardsLoopbackOriginOnlyForLocalPlaintext(t *testing.T) {
 	req.RemoteAddr = net.JoinHostPort(netip.AddrFrom4([4]byte{192, 168, 1, 42}).String(), "55556")
 	req.Host = "127.0.0.1:7777"
 	req.Header.Set("Authorization", "Bearer "+devTok)
+	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	req.Header.Set(extwire.HeaderLoopbackOrigin, "http://127.0.0.1:7777")
 	rec = httptest.NewRecorder()
 	routes.ServeHTTP(rec, req)

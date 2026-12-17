@@ -11,6 +11,7 @@
 import { useSyncExternalStore } from "react";
 import { reportBoundary } from "../../lib/error-hook";
 import { sameManager } from "../../lib/manager-choice";
+import type { OutboundCallContextPacket } from "../../lib/voice-request";
 import { closeContexts, openContexts, type VoiceContexts } from "./audio-contexts";
 import { showOutside } from "./outside";
 import type { VoiceConversation, VoiceDeps, VoiceSnapshot } from "./conversation";
@@ -98,7 +99,7 @@ function setCurrent(next: Current | null) {
 /** `ui`: the page's own code for a call (its bar, chat/VoiceCall.tsx), loaded with the call's: the first call
  *  is on only once both are in, so the bar draws at once in the composer's place. `contexts`: the audio an earlier click
  *  made for this call (a call pressed on the new-conversation page, dialing.ts), the call's own from then on. */
-type Start = VoiceOwner & { extensionID: string; manager?: string; recent: VoiceLine[]; label: string; deps?: VoiceDeps; ui?: () => Promise<unknown>; contexts?: VoiceContexts };
+type Start = VoiceOwner & { extensionID: string; manager?: string; recent: VoiceLine[]; label: string; callID?: string; contextPacket?: OutboundCallContextPacket; deps?: VoiceDeps; ui?: () => Promise<unknown>; contexts?: VoiceContexts };
 
 function loadStack(ui?: () => Promise<unknown>): Promise<CallStack> {
   return (loading ??= Promise.all([import("./call-stack"), ui?.()]).then(
@@ -138,7 +139,7 @@ function startNow(s: CallStack, o: Start, contexts?: VoiceContexts): VoiceConver
     c.end({ kind: "replaced" });
     setCurrent(null);
   }
-  const call = new s.VoiceConversation({ mid: o.mid, sid: o.sid, extensionID: o.extensionID, manager: o.manager, recent: o.recent, deps: o.deps ?? s.browserDeps(o.mid, o.sid, o.extensionID, contexts ?? o.contexts, o.manager) });
+  const call = new s.VoiceConversation({ mid: o.mid, sid: o.sid, extensionID: o.extensionID, manager: o.manager, recent: o.recent, callID: o.callID, contextPacket: o.contextPacket, deps: o.deps ?? s.browserDeps(o.mid, o.sid, o.extensionID, contexts ?? o.contexts, o.manager) });
   setCurrent({ call, owner: o.owner, label: o.label, since: Date.now(), over: false });
   void call.begin();
   return call;

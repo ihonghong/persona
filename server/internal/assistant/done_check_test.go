@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // agentStopped leaves task agent s1 on box stopped with reply as its last words, without telling the assistant its turn
@@ -161,4 +162,47 @@ func TestDoneCheckApplyIndeterminateJudgeFailureStaysBadGateway(t *testing.T) {
 	if cur := todoNow(s, todo.ID); cur.Supervision.State == reviewNeedsUser || cur.Supervision.Waits != nil || len(f.pushed()) != 0 {
 		t.Fatalf("an indeterminate failure invented an owner action: %+v, pushes=%+v", cur.Supervision, f.pushed())
 	}
+}
+
+// Single-agent interrupted turns stopped between a tool call and its answer keep main's behavior:
+// taskReplies returns empty, judgeTaskDone makes zero model calls (unsure), and Re-check(apply)
+// does not judge or mark the task done/pending_review (including when the same session is linked
+// twice via an alias).
+func TestRR10SingleAgentInterruptedRecheck(t *testing.T) {
+	run := func(t *testing.T, s *Service, f *fakeHub, id string, alias bool) {
+		t.Helper()
+		ctx, now := context.Background(), time.Now().UTC()
+		row := proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
+			Status: proto.StatusDone, State: proto.StateUnread, LastText: "All tests pass. Let me also run lint.", UpdatedAt: now}
+		if alias {
+			row.SetAliases([]string{"s1-alias"})
+			if err := s.linkTodoAgent(ctx, id, "box", "s1-alias", "alias", "/code/app", "claude"); err != nil {
+				t.Fatalf("link alias: %v", err)
+			}
+		}
+		f.setSessions("box", row)
+		f.setItems(
+			proto.Item{ID: "u1", Kind: proto.KindText, Role: "user", Text: "Fix the login bug", TS: now.Add(-5 * time.Second)},
+			proto.Item{ID: "a1", Kind: proto.KindText, Role: "assistant", Text: "All tests pass. Let me also run lint.", TS: now.Add(-4 * time.Second)},
+			proto.Item{ID: "t1", Kind: proto.KindToolUse, Role: "assistant", Text: "Bash", TS: now.Add(-3 * time.Second)},
+			proto.Item{ID: "n1", Kind: proto.KindNotice, Role: "system", Text: transcript.InterruptedNotice, TS: now.Add(-2 * time.Second)},
+		)
+		f.judge = `{"verdict":"done","reason":"all tests pass"}`
+		replies, _, _ := s.taskReplies(ctx, todoNow(s, id))
+		b1 := judgeCalls(f)
+		c, err := s.judgeTaskDone(ctx, todoNow(s, id))
+		d1 := judgeCalls(f) - b1
+		b2 := judgeCalls(f)
+		got := doneCheck(t, s, id, `{"apply":true}`)
+		cur := todoNow(s, id)
+		if err != nil || len(replies) != 0 || d1 != 0 || judgeCalls(f)-b2 != 0 || c.Verdict != verdictUnsure || got.Verdict == verdictDone {
+			t.Fatalf("single-agent interrupted recheck: err=%v replies=%d direct=%d recheck=%d judge=%q got=%+v", err, len(replies), d1, judgeCalls(f)-b2, c.Verdict, got)
+		}
+		if cur.Supervision != nil && cur.Supervision.State == reviewPending {
+			t.Fatalf("supervised single-agent task moved to pending_review: %+v", cur.Supervision)
+		}
+	}
+	t.Run("unsupervised", func(t *testing.T) { s, f := newTaskService(t); run(t, s, f, startedTask(t, s, f).ID, false) })
+	t.Run("supervised", func(t *testing.T) { s, f, todo := newSupervisedService(t); run(t, s, f, todo.ID, false) })
+	t.Run("alias_duplicate_single_session", func(t *testing.T) { s, f, todo := newSupervisedService(t); run(t, s, f, todo.ID, true) })
 }

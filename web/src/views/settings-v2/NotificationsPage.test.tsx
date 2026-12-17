@@ -337,7 +337,7 @@ describe("Settings v2 NotificationsPage", () => {
   it("wires Hub group collaboration and Feishu roundtable template controls with search jump, template validation, and permission gating", async () => {
     await initI18n("zh-Hans");
     let collab = { enabled: false, writable: true };
-    let lark = { enabled: false, template_group_id: "", topics: 0 };
+    let lark = { enabled: false, template_group_id: "", topics: 0, requests: [], bindings: [] };
     const puts: { url: string; body: unknown }[] = [];
 
     vi.stubGlobal(
@@ -354,7 +354,7 @@ describe("Settings v2 NotificationsPage", () => {
         if (url.includes("/settings/collab/lark")) {
           if (method === "PUT" && body) {
             puts.push({ url, body });
-            lark = { ...lark, ...(body as typeof lark) };
+            lark = { ...lark, ...(body as typeof lark), enabled: body.enable_requests === true };
           }
           return json(lark);
         }
@@ -431,7 +431,7 @@ describe("Settings v2 NotificationsPage", () => {
 
     await act(async () => larkSwitch.click());
     await flush();
-    expect(puts.at(-1)?.body).toEqual({ enabled: true, template_group_id: "grp_panel" });
+    expect(puts.at(-1)?.body).toEqual({ enable_requests: true, template_group_id: "grp_panel" });
     expect(larkSwitch.getAttribute("aria-checked")).toBe("true");
 
     // Hub read-only permission (writable: false) disables both switches and template selector

@@ -55,7 +55,7 @@ func (c *Component) switchSource(p ModelProvider, group assistantwire.ModelSwitc
 
 func (c *Component) serveSwitchSources(w http.ResponseWriter, r *http.Request) {
 	ctx := c.host.WithRequestDeviceMemo(r.Context())
-	out := assistantwire.ModelSwitchSources{Sources: []assistantwire.ModelSwitchSource{}, Balanced: true}
+	out := assistantwire.ModelSwitchSources{Sources: []assistantwire.ModelSwitchSource{}, Balanced: true, BackgroundOptIn: true}
 	for _, p := range c.ModelProviders(ctx) {
 		if group, ok := switchSourceGroup(p); ok {
 			out.Sources = append(out.Sources, c.switchSource(p, group))

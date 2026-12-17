@@ -2,7 +2,6 @@ package taskworkspace
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -34,8 +33,7 @@ func historyHandler(todos modapi.TodoPort, logf func(string, ...any)) http.Handl
 			page.NextCursor = base64.RawURLEncoding.EncodeToString(
 				[]byte(last.UpdatedAt.Format(time.RFC3339Nano) + "\n" + last.ID.String()))
 		}
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(page); err != nil {
+		if err := writeWorkspaceJSON(w, r, page); err != nil {
 			logf("write history: %v", err)
 		}
 	}

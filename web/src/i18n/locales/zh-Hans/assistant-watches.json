@@ -34,6 +34,7 @@
   "match_from": "发件人：{value}",
   "match_keywords": "关键词：{value}",
   "match_mentions": "提及 {value}",
+  "match_kinds": "事件类型：{value}",
   "match_any": "有新动态时",
   "source_mail": "邮件",
   "source_lark": "飞书",

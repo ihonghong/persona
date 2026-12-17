@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/relayproto"
 	"github.com/nwverse/persona/server/internal/webpush"
 )
 
@@ -64,7 +65,7 @@ func (h *Hub) ringComputers(call assistantwire.CallRing) int {
 			h.logf("urgent call %s: web push %s: %v", call.ID, cmp.Or(s.Browser, s.Device), err)
 			continue
 		}
-		w.dispatch(s, plain, webpush.Message{TTL: time.Duration(voipTTL(call.TTL)) * time.Second, Urgency: webpush.UrgencyHigh, Topic: webpush.TopicFor(webPushTag(map[string]any{"kind": "call", "id": call.ID.String()}))})
+		w.dispatch(s, plain, webpush.Message{TTL: time.Duration(relayproto.ClampVoIPTTL(call.TTL)) * time.Second, Urgency: webpush.UrgencyHigh, Topic: webpush.TopicFor(webPushTag(map[string]any{"kind": "call", "id": call.ID.String()}))})
 		rang++
 	}
 	return rang

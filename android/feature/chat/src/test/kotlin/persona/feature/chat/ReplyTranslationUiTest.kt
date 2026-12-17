@@ -29,6 +29,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import persona.core.contracts.Item
 import persona.core.contracts.SessionKey
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
 import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.api.MailTranslation
 import persona.core.contracts.api.ReplyTranslationAnswer
@@ -153,9 +155,9 @@ class ReplyTranslationUiTest {
         override suspend fun cancelReplyTranslation(id: String) = Unit
     }
 
-    private fun footerPlacementFor(translateVisibility: UIPlacementVisibility?): ChatActionPlacement {
+    private fun shellFor(translateVisibility: UIPlacementVisibility?): ConversationShell {
         if (translateVisibility == null) {
-            return ChatActionPlacement(null, UIPlacementFormFactor.Compact, MessageFooterAction.region)
+            return ConversationShell(null, UIPlacementFormFactor.Compact)
         }
         val host = UIPlacementBinding(hosts = listOf("android"))
         val baseline = listOf(
@@ -176,7 +178,7 @@ class ReplyTranslationUiTest {
             UIPlacementLayout(revision = UIPlacementRevision("opted-in"), baseline = baseline, overrides = overrides),
             UIPlacementRecommendation("rec", baseline),
         )
-        return ChatActionPlacement(snapshot, UIPlacementFormFactor.Compact, MessageFooterAction.region)
+        return ConversationShell(UIPlacementEditorState(snapshot, UIPlacementAccess.Ready), UIPlacementFormFactor.Compact)
     }
 
     @Composable
@@ -198,8 +200,8 @@ class ReplyTranslationUiTest {
         val host = androidx.compose.runtime.remember(manager, uiLocaleTag, target) {
             ReplyTranslationHost(manager, uiLocaleTag, target)
         }
-        val footerPlacement = androidx.compose.runtime.remember(translateVisibility) {
-            footerPlacementFor(translateVisibility)
+        val shell = androidx.compose.runtime.remember(translateVisibility) {
+            shellFor(translateVisibility)
         }
         val rowActions = androidx.compose.runtime.remember(menu) {
             ChatRowActions(
@@ -222,7 +224,7 @@ class ReplyTranslationUiTest {
         PersonaTheme(darkTheme = dark, reduceMotion = true, style = AppStyle.Glass) {
             CompositionLocalProvider(
                 LocalChatRowActions provides rowActions,
-                LocalMessageFooterPlacement provides footerPlacement,
+                LocalConversationShell provides shell,
                 LocalReplyUsage provides usageMap,
                 LocalReplyAnswers provides finishedAnswers,
                 LocalReplyTranslation provides host,

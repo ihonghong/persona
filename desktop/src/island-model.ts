@@ -1,3 +1,4 @@
+import { LIVE, type IslandLiveAction } from "./shell-actions.js";
 import { notificationRoute } from "./contract.cjs";
 
 // The island at the MacBook notch (#7669, docs/desktop/desktop.md "Island at the MacBook notch"): what the web sends,
@@ -56,11 +57,10 @@ export interface IslandLiveWords {
   readonly paused: string;
 }
 
-/** What a live row's button or words ask (main.ts hands it to the ringer or to the page). */
-export type IslandLiveAction = "answer" | "decline" | "mute" | "unmute" | "hang-up" | "pause-recording" | "resume-recording" | "stop-recording" | "open";
+export type { IslandLiveAction } from "./shell-actions.js";
 
 export interface IslandLiveButton {
-  readonly action: IslandLiveAction;
+  readonly action: Exclude<IslandLiveAction, "open">;
   readonly label: string;
   /** green: answers; red: ends (Decline, Hang Up, Stop); plain: the rest. */
   readonly tone: "green" | "red" | "plain";
@@ -76,25 +76,29 @@ export interface IslandLiveRow {
   readonly buttons: readonly IslandLiveButton[];
 }
 
+function liveButtons(bindings: Omit<IslandLiveButton, "tone">[]): IslandLiveButton[] {
+  return bindings.map(button => ({ ...button, tone: LIVE[button.action].island }));
+}
+
 /** The live rows, a ringing call first, then the call, then the recording. */
 export function islandLiveRows(live: IslandLive, words: IslandLiveWords): IslandLiveRow[] {
   const rows: IslandLiveRow[] = [];
   if (live.ring) {
-    rows.push({ kind: "ring", title: live.ring.title, line: live.ring.body, buttons: [
-      { action: "decline", label: live.ring.decline, tone: "red" }, { action: "answer", label: live.ring.answer, tone: "green" },
-    ] });
+    rows.push({ kind: "ring", title: live.ring.title, line: live.ring.body, buttons: liveButtons([
+      { action: "decline", label: live.ring.decline }, { action: "answer", label: live.ring.answer },
+    ]) });
   }
   if (live.call) {
-    rows.push({ kind: "call", title: live.call.name, line: "", ...(live.call.since ? { since: live.call.since } : {}), buttons: [
-      live.call.muted ? { action: "unmute", label: words.unmute, tone: "plain" } : { action: "mute", label: words.mute, tone: "plain" },
-      { action: "hang-up", label: words.hangUp, tone: "red" },
-    ] });
+    rows.push({ kind: "call", title: live.call.name, line: "", ...(live.call.since ? { since: live.call.since } : {}), buttons: liveButtons([
+      live.call.muted ? { action: "unmute", label: words.unmute } : { action: "mute", label: words.mute },
+      { action: "hang-up", label: words.hangUp },
+    ]) });
   }
   if (live.recording) {
-    rows.push({ kind: "recording", title: live.recording.name, line: live.recording.paused ? words.paused : words.recording, buttons: [
-      live.recording.paused ? { action: "resume-recording", label: words.resume, tone: "plain" } : { action: "pause-recording", label: words.pause, tone: "plain" },
-      { action: "stop-recording", label: words.stop, tone: "red" },
-    ] });
+    rows.push({ kind: "recording", title: live.recording.name, line: live.recording.paused ? words.paused : words.recording, buttons: liveButtons([
+      live.recording.paused ? { action: "resume-recording", label: words.resume } : { action: "pause-recording", label: words.pause },
+      { action: "stop-recording", label: words.stop },
+    ]) });
   }
   return rows;
 }

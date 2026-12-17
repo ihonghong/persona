@@ -47,7 +47,7 @@ func TestStandbyScheduleLoopDoesNotSpinOnAPastTask(t *testing.T) {
 		setTasks(s, Task{ID: "fu_1", Repeat: RepeatOnce, At: time.Now().Add(-time.Minute), Prompt: "x", Enabled: true})
 
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		defer cancel()
+		defer func() { cancel(); synctest.Wait() }()
 		s.ScheduleLoop(ctx)
 
 		// setTasks and one loop turn: the root's limit was 3 because its New asked for a hello too (newServiceVia).

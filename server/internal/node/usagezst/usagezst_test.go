@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"github.com/nwverse/persona/server/internal/node/usagezst/zsttest"
 	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/tokenuse/usageparse"
 )
 
 func scanLines(r io.Reader, fn func([]byte) bool) int64 {
@@ -107,9 +108,10 @@ func TestBackfillStateSinglePassBudgetAndCancel(t *testing.T) {
 		state.SetDir("~/repo")
 		var outputs []int64
 		for _, span := range [][2]time.Time{{w1, w2}, {w2, w3}, {w3, horizon}} {
-			parser := tokenuse.CodexParser(tokenuse.Codex)
+			parser := usageparse.CodexParser(tokenuse.Codex)
 			if _, err := state.ScanSlice(context.Background(), p, st.Size(), open, nil, scanLines, parser.Line, func(r tokenuse.Record) {
-				if !r.Time.Before(span[0]) && r.Time.Before(span[1]) {
+				recTime := time.Unix(0, r.TimeNanos).UTC()
+				if !recTime.Before(span[0]) && recTime.Before(span[1]) {
 					outputs = append(outputs, r.Tokens.Output)
 				}
 			}, span[0], span[1], horizon, 50); err != nil {
@@ -144,7 +146,7 @@ func TestBackfillStateSinglePassBudgetAndCancel(t *testing.T) {
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	cancelState := usagezst.NewBackfillState(usagezst.NewBackfillBudget(100))
-	parser := tokenuse.CodexParser(tokenuse.Codex)
+	parser := usageparse.CodexParser(tokenuse.Codex)
 	if _, err := cancelState.ScanSlice(cancelledCtx, p, st.Size(), open, nil, scanLines, parser.Line, func(tokenuse.Record) {}, w1, w2, horizon, 50); err == nil || cancelState.Scanned() {
 		t.Fatalf("cancelled ScanSlice err=%v scanned=%v", err, cancelState.Scanned())
 	}
@@ -170,7 +172,7 @@ func TestStreamLiveStampCaching(t *testing.T) {
 		if stamp.Unchanged(st.Size(), st.ModTime()) {
 			return 0
 		}
-		parser := tokenuse.CodexParser(tokenuse.Codex)
+		parser := usageparse.CodexParser(tokenuse.Codex)
 		var reqs int
 		_, ok := usagezst.StreamLive(p, st.Size(), open, func(r io.Reader, fn func([]byte)) int64 {
 			return scanLines(r, func(b []byte) bool { fn(b); return true })
@@ -236,7 +238,7 @@ func TestWindowCapDecompressionLimitAndPoolRecovery(t *testing.T) {
 	st, _ := os.Stat(bombPath)
 	state := usagezst.NewBackfillState(usagezst.NewBackfillBudget(10))
 	end := start.Add(7 * 24 * time.Hour)
-	parser := tokenuse.CodexParser(tokenuse.Codex)
+	parser := usageparse.CodexParser(tokenuse.Codex)
 	if _, err := state.ScanSlice(context.Background(), bombPath, st.Size(), os.Open, nil, scanLines, parser.Line, func(tokenuse.Record) {}, start, end, end, 50); !errors.Is(err, usagezst.ErrLimitExceeded) {
 		t.Fatalf("bomb ScanSlice err = %v, want ErrLimitExceeded", err)
 	}

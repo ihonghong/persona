@@ -13,7 +13,7 @@ import { Icon } from "../../ui/icons";
 import { TreePaneSplitter } from "../../ui/TreePaneSplitter";
 import { SubtaskPanelRow, sortSubtasks } from "../assistant/TaskPanel";
 import { useTaskLookup } from "../assistant/Tasks";
-import { ChatView } from "../chat/ChatView";
+import { useChatSurface } from "../chat/chat-surface";
 import { TasksDetailToggle, TasksRailToggle } from "./TasksRailToggle";
 import {
   commitTaskSessionWidth,
@@ -94,6 +94,7 @@ export function TaskPanes({ panes, detailId, sessionId, detail, session }: { pan
 }
 
 export function TaskSessionPane({ tabbed, panes, task, agent, detailId, railCollapsed, onToggleRail, onHandOver, onOpenTask }: TaskSessionPaneProps) {
+  const { ChatView } = useChatSurface();
   const detailFolded = !panes.detail;
   const lead = (
     <>

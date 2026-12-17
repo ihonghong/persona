@@ -73,6 +73,18 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 		}{v, ok}
 		return v, ok
 	}
+	// Resolve conflicts against one snapshot per listing. Building it can read settings.
+	var assistantNames map[string]bool
+	assistantOffers := func(name string) bool {
+		if assistantNames == nil {
+			tools := h.assistantToolsNow()
+			assistantNames = make(map[string]bool, len(tools))
+			for _, tool := range tools {
+				assistantNames[tool.Name] = true
+			}
+		}
+		return assistantNames[name]
+	}
 	taken := map[string]bool{}
 	// Snapshots (not List) copies each mutable Record under the registry lock and shares the immutable effective
 	// Manifest, so a concurrent contribution switch (SetContribution writes the record and replaces Manifest under
@@ -91,7 +103,7 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 			case h.connectors != nil && h.connectors.Offers(name):
 				ps.dataLog("mcp_tools/"+name, fmt.Sprintf("plugin %s: tool %s not offered: a connector tool with that name wins", p.Record.ID, name))
 				continue
-			case slices.ContainsFunc(h.assistantToolsNow(), func(t proto.Tool) bool { return t.Name == name }):
+			case assistantOffers(name):
 				ps.dataLog("mcp_tools/"+name, fmt.Sprintf("plugin %s: tool %s not offered: an assistant tool with that name wins", p.Record.ID, name))
 				continue
 			}

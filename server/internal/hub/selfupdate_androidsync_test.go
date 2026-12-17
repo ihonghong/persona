@@ -80,7 +80,7 @@ func TestAndroidAppFromTheRelease(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/app/android/"+path, nil)
 		r.RemoteAddr = net.JoinHostPort(netip.AddrFrom4([4]byte{127, 0, 0, 1}).String(), "1")
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w
@@ -195,7 +195,7 @@ func TestAndroidAppFromBetaRelease(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/app/android/"+path, nil)
 		r.RemoteAddr = net.JoinHostPort(netip.AddrFrom4([4]byte{127, 0, 0, 1}).String(), "1")
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		return w

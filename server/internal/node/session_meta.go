@@ -87,6 +87,8 @@ type quickMeta struct {
 	sandbox      string // Codex: the turn's sandbox, which with mode (its approval policy) gives the app's mode back
 	// Only the complete scan can distinguish a model change from an effort-only acknowledgment.
 	codexModelSwitchAt time.Time
+	claudeModelSet     string // the latest /model <id> Claude Code confirmed (transcript.Meta.ClaudeModelSet)
+	claudeModelSetAt   time.Time
 	// contextTokens / contextWindow: the latest reply's input tokens and, for Codex, the window its rollout records
 	// (transcript.Meta; Session.ContextTokens / ContextWindow, #2430). Carried over from the last read when the tail
 	// holds no reply (one huge line can fill it).
@@ -326,6 +328,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 		// All newly appended rows are in the tail, so it can invalidate the previous fallback itself.
 		tm.ModelFallback = prev.modelFallback
 		tm.Speed = prev.speed
+		tm.ClaudeModelSet, tm.ClaudeModelSetAt = prev.claudeModelSet, prev.claudeModelSetAt
 		if tm.Codex && prev.modelAt.After(tm.ModelAt) {
 			tm.Model, tm.ModelAt = prev.model, prev.modelAt
 		}
@@ -360,6 +363,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 			prevOpen, prevClosed := tm.TurnOpen, tm.TurnClosed
 			quickLine(line, &tm, &tail)
 			tm.ObserveSpeed(line)
+			tm.ObserveClaudeModelSet(line)
 			if tm.Codex {
 				switch {
 				case tm.TurnClosed && !prevClosed:
@@ -532,6 +536,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 		}
 	}
 	m.speed = tm.Speed
+	m.claudeModelSet, m.claudeModelSetAt = tm.ClaudeModelSet, tm.ClaudeModelSetAt
 	m.version, m.versionAt, m.ultracode, m.ultracodeAt = tm.Version, tm.VersionAt, tm.Ultracode, tm.UltracodeAt
 	m.contextTokens, m.contextWindow, m.contextAt, m.cacheTTL = tm.ContextTokens, tm.ContextWindow, tm.ContextAt, tm.CacheTTL
 	m.codexContextTotal = tm.CodexContextTotal
@@ -577,6 +582,9 @@ func (n *Node) mergeNamingMetadata(path string, m *quickMeta) {
 	}
 	if sc.meta.Speed.Supersedes(m.speed) {
 		m.speed = sc.meta.Speed
+	}
+	if sc.meta.ClaudeModelSetAt.After(m.claudeModelSetAt) { // a long tool result can push it out of the tail
+		m.claudeModelSet, m.claudeModelSetAt = sc.meta.ClaudeModelSet, sc.meta.ClaudeModelSetAt
 	}
 	m.outputTokens = sc.meta.OutputTokens
 	m.contextRestartRecommended = sc.meta.ContextRestartRecommended()

@@ -19,7 +19,7 @@ import { formatTokens } from "../../lib/tokens";
 import type { BackgroundTask, LoopInfo, Session, Workflow } from "../../lib/types";
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { workDuration, type AgentStatus } from "../../lib/work-groups";
-import { otherBackground, recentWorkflows, workflowDurationMs, workflowName, workflowProgress, workflowTaskStatus } from "../../lib/workflows";
+import { otherBackground, recentWorkflows, workflowDurationMs, workflowName, workflowProgress, workflowTaskStatus } from "../../lib/workflow-reads";
 import { Button, copyText, cx, IconButton, Spinner, useNow } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { PanelHeader } from "../../ui/PanelHeader";

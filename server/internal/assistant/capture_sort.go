@@ -30,9 +30,6 @@ func (s *Service) quickCaptures() *captures.Component {
 // that holds only its Host and the Service's wake, which nothing replaces.
 func (s *Service) captureRoutes() { s.quickCaptures().Routes() }
 
-// captureLoop sorts the captures until ctx ends (service_run.go starts it).
-func (s *Service) captureLoop(ctx context.Context) { s.quickCaptures().Loop(ctx) }
-
 // trackRowOf is e as quick capture reads it (tracks_api.go's trackRow), when ok.
 func trackRowOf(e trackEntry, ok bool) (captures.Track, bool) {
 	if !ok {

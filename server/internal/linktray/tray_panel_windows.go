@@ -25,9 +25,7 @@ func (a *app) togglePanel() {
 
 func (a *app) openPanel() {
 	if !webViewInstalled() {
-		showMessage(a.hwnd, "Persona Link", i18n.T(a.lang, "link-tray.no_webview"))
-		r, _ := a.icon.rect()
-		a.showMenu(r.Left, r.Top)
+		a.panelWithoutWebView()
 		return
 	}
 	a.refresh(true)
@@ -35,12 +33,14 @@ func (a *app) openPanel() {
 		html, err := Page("panel", a.lang, Boot{Theme: themeFor(systemDark(), backdropAvailable()), Version: a.host.Version(), View: &a.view})
 		if err != nil {
 			log.Printf("tray: panel: %v", err)
+			a.panelOpenFailed()
 			return
 		}
 		a.panel, err = newWebWindow(a.class, a.hwnd, true, "Persona Link", panelWidth, panelGuess, html, a.fromPage(a.panelMessage))
 		if err != nil {
 			log.Printf("tray: panel: %v", err)
 			a.panel = nil
+			a.panelOpenFailed()
 			return
 		}
 		a.panelPending = true
@@ -50,6 +50,26 @@ func (a *app) openPanel() {
 	}
 	a.pushView()
 	a.showPanelNow()
+}
+
+// showMenuAtIcon opens the native menu next to the tray icon (or the cursor if its rect is unavailable).
+func (a *app) showMenuAtIcon() {
+	r, _ := a.icon.rect()
+	a.showMenu(r.Left, r.Top)
+}
+
+// panelWithoutWebView is the missing-runtime path: say so accurately and open the native menu, whose catalog
+// projection keeps reconnect, pairing entry, recovery and quit reachable.
+func (a *app) panelWithoutWebView() {
+	showMessage(a.hwnd, "Persona Link", webViewFallbackText(a.lang))
+	a.showMenuAtIcon()
+}
+
+// panelOpenFailed is the present-runtime-but-setup-failed path: the generic message must not tell the user to install
+// a runtime they already have, and the native menu remains the recovery surface.
+func (a *app) panelOpenFailed() {
+	showMessage(a.hwnd, "Persona Link", webViewOpenFailedText(a.lang))
+	a.showMenuAtIcon()
 }
 
 func (a *app) showPanelNow() {
@@ -118,7 +138,7 @@ func (a *app) panelMessage(r request) {
 			On bool
 		}
 		_ = json.Unmarshal(r.Args, &act)
-		a.action(act.ID, act.On, func(err error) { a.panel.reply(r.ID, nil, a.localize(err)) })
+		a.action(act.ID, act.On, func(err error, _ string) { a.panel.reply(r.ID, nil, a.localize(err)) })
 	case "rename":
 		var in struct{ Name string }
 		_ = json.Unmarshal(r.Args, &in)
@@ -142,8 +162,9 @@ func (a *app) notice(tone, text string) {
 	}
 }
 
-// action does what a row of the panel or the menu says. done is called on the UI thread with how it went.
-func (a *app) action(id string, on bool, done func(error)) {
+// action does what a row of the panel or the menu says. done is called on the UI thread with how it went and the
+// localized success text (empty when there is none).
+func (a *app) action(id string, on bool, done func(err error, ok string)) {
 	finish := func(err error, ok string) {
 		if err != nil {
 			a.notice(ToneDanger, ErrorText(a.lang, err))
@@ -152,7 +173,7 @@ func (a *app) action(id string, on bool, done func(error)) {
 		}
 		a.changed()
 		if done != nil {
-			done(err)
+			done(err, ok)
 		}
 	}
 	switch id {
@@ -178,7 +199,7 @@ func (a *app) action(id string, on bool, done func(error)) {
 		finish(SetAutostart(a.o.Exe, on), "")
 	case ActQuit:
 		if done != nil {
-			done(nil)
+			done(nil, "")
 		}
 		a.quit()
 	case ActPanel:
@@ -192,44 +213,39 @@ func (a *app) action(id string, on bool, done func(error)) {
 	}
 }
 
-// showMenu is the icon's context menu at (x, y): the native menu works without WebView2.
+// showMenu is the icon's context menu at (x, y): the native menu works without WebView2. Its rows are projected from
+// the single Go action catalog (menuModel), the same records the embedded panel draws, so the menu never drifts.
 func (a *app) showMenu(x, y int32) {
 	menu, _, _ := procCreatePopupMenu.Call()
 	if menu == 0 {
 		return
 	}
 	defer procDestroyMenu.Call(menu)
-	labels := MenuLabels(a.lang)
+	rows := menuModel(a.lang, a.snap)
+	// ids maps a click's Win32 item id (the 1-based position among add()ed rows) back to its action id. Separators
+	// have Win32 id 0 and are not in ids.
 	ids := []string{}
 	add := func(flags uint32, text string, id string) {
 		ids = append(ids, id)
 		procAppendMenuW.Call(menu, uintptr(flags), uintptr(len(ids)), uintptr(unsafe.Pointer(utf16Ptr(text))))
 	}
-	add(mfString|mfGrayed, "Persona Link · "+a.view.Pill, "")
-	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	add(mfString, labels[ActPanel], ActPanel)
-	for _, act := range a.view.Actions {
-		if act.ID == ActReconnect {
+	for _, row := range rows {
+		switch row.Kind {
+		case menuSeparator:
+			procAppendMenuW.Call(menu, mfSeparator, 0, 0)
+		case menuHeader:
+			add(mfString|mfGrayed, row.Label, "")
+		case menuAction:
 			flags := uint32(mfString)
-			if act.Disabled {
+			if row.Disabled {
 				flags |= mfGrayed
 			}
-			add(flags, labels[ActReconnect], ActReconnect)
+			if row.Checked {
+				flags |= mfChecked
+			}
+			add(flags, row.Label, row.ID)
 		}
 	}
-	add(mfString, labels[ActPair], ActPair)
-	for _, act := range a.view.Actions {
-		if act.ID == ActRename {
-			add(mfString, labels[ActRename], ActRename)
-		}
-	}
-	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
-	auto := uint32(mfString)
-	if a.snap.Autostart {
-		auto |= mfChecked
-	}
-	add(auto, labels[ActAutostart], ActAutostart)
-	add(mfString, labels[ActQuit], ActQuit)
 
 	procSetForegroundWindow.Call(a.hwnd) // or the menu does not close when the user clicks elsewhere
 	chosen, _, _ := procTrackPopupMenuEx.Call(menu, tpmReturn|tpmRightBtn, uintptr(x), uintptr(y), a.hwnd, 0)
@@ -238,5 +254,17 @@ func (a *app) showMenu(x, y int32) {
 		return
 	}
 	id := ids[chosen-1]
-	a.action(id, !a.snap.Autostart, nil)
+	a.action(id, !a.snap.Autostart, func(err error, ok string) {
+		// When the panel is open and visible it shows the inline notice itself. Otherwise the native menu reports the
+		// outcome in a message box, so a failure from reconnect, service recovery or opening logs is never dropped in
+		// the WebView2-free (or panel-never-opened) path.
+		if a.panel != nil && a.panel.visible() {
+			return
+		}
+		if err != nil {
+			showMessage(a.hwnd, "Persona Link", ErrorText(a.lang, err))
+		} else if ok != "" {
+			showMessage(a.hwnd, "Persona Link", ok)
+		}
+	})
 }

@@ -282,21 +282,27 @@ public nonisolated struct ModelSwitchSources: Codable, Hashable, Sendable {
     /// True when POST /api/v1/model-config/switch-all accepts 2–3 sources to form a cross-family,
     /// remaining-quota-paced balanced pool.
     public var balanced: Bool?
+    /// True when POST /api/v1/model-config/switch-all keeps background processing (kb) unchanged by default and
+    /// accepts include_background to opt in.
+    public var backgroundOptIn: Bool?
 
-    public init(sources: [ModelSwitchSource] = [], balanced: Bool? = nil) {
+    public init(sources: [ModelSwitchSource] = [], balanced: Bool? = nil, backgroundOptIn: Bool? = nil) {
         self.sources = sources
         self.balanced = balanced
+        self.backgroundOptIn = backgroundOptIn
     }
 
     enum CodingKeys: String, CodingKey {
         case sources
         case balanced
+        case backgroundOptIn = "background_opt_in"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.sources = try c.decode([ModelSwitchSource].self, forKey: .sources)
         self.balanced = try c.decodeIfPresent(Bool.self, forKey: .balanced)
+        self.backgroundOptIn = try c.decodeIfPresent(Bool.self, forKey: .backgroundOptIn)
     }
 }
 

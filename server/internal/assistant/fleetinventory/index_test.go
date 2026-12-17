@@ -300,3 +300,159 @@ func TestLogicalIndexApplyRevisionsKeepsStructureAndOldSnapshot(t *testing.T) {
 		t.Fatalf("a structural reload did not replace old aliases and removed roots: %+v", reloaded)
 	}
 }
+
+func TestLogicalIndexSharesFailedRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var book fleetinventory.Index
+		rows := []db.LogicalConversation{{MachineID: "mac", SessionID: "root"}}
+		if _, _, err := book.Read(false, func(context.Context) ([]db.LogicalConversation, error) { return rows, nil }, nil); err != nil {
+			t.Fatal(err)
+		}
+		book.Invalidate()
+		failure := errors.New("unavailable")
+		loads := 0
+		release := make(chan struct{})
+		load := func(context.Context) ([]db.LogicalConversation, error) {
+			loads++
+			<-release
+			return nil, failure
+		}
+		for i := range 32 {
+			go func() {
+				display := i%2 == 0
+				got, _, err := book.Read(display, load, nil)
+				if display && (err != nil || len(got) != 1) || !display && (!errors.Is(err, failure) || got != nil) {
+					t.Errorf("display=%t: got %v, %v", display, got, err)
+				}
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if loads != 1 {
+			t.Errorf("one failed refresh made %d database calls", loads)
+		}
+	})
+}
+
+func TestLogicalIndexChangesDuringRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var book fleetinventory.Index
+		loads := 0
+		release := make(chan struct{})
+		// A store may reuse unchanged rows and segment arrays across reads.
+		stored := []db.LogicalConversation{{MachineID: "mac", SessionID: "root", Revision: 1,
+			Segments: []logwire.Segment{revisionSegment("active", "source", "active", 1)}}}
+		load := func(context.Context) ([]db.LogicalConversation, error) {
+			loads++
+			if loads == 2 {
+				<-release
+			}
+			return stored, nil
+		}
+		old, _, err := book.Read(false, load, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		book.InvalidateCoalesced()
+		for range 32 {
+			go func() {
+				rows, index, err := book.Read(false, load, nil)
+				if err != nil || len(rows) != 1 || rows[0].Revision != 9 || rows[0].Segments[0].SourceRevision != 7 || index[[2]string{"mac", "source"}] != &rows[0] {
+					t.Errorf("read during revision update: %v, %v", rows, err)
+				}
+			}()
+		}
+		synctest.Wait()
+		// Neither the display path nor a revision update should wait for the strict refresh.
+		if rows, _, err := book.ReadCoalesced(false, load, nil); err != nil || &rows[0] != &old[0] {
+			t.Fatal("lost the fresh display snapshot")
+		}
+		book.ApplyRevisions("mac", map[string]int64{"source": 7}, map[string]map[string]int64{"mac": {"root": 9}})
+		if rows, _ := book.Cached(); rows[0].Revision != 9 || old[0].Revision != 1 {
+			t.Fatal("revision was delayed or mutated a published snapshot")
+		}
+		close(release)
+		synctest.Wait()
+		if old[0].Revision != 1 || old[0].Segments[0].SourceRevision != 1 {
+			t.Fatal("publishing the refreshed index mutated the prior snapshot")
+		}
+		if loads != 2 {
+			t.Fatalf("burst triggered %d refreshes", loads-1)
+		}
+	})
+}
+
+func TestLogicalIndexDiscardsSupersededRead(t *testing.T) {
+	var book fleetinventory.Index
+	loads := 0
+	load := func(context.Context) ([]db.LogicalConversation, error) {
+		loads++
+		if loads == 1 {
+			book.Invalidate()
+			return []db.LogicalConversation{{MachineID: "mac", SessionID: "removed"}}, nil
+		}
+		if rows, _ := book.Cached(); len(rows) != 0 {
+			t.Fatal("published the superseded result")
+		}
+		return nil, nil
+	}
+	rows, index, err := book.ReadCoalesced(false, load, nil)
+	if err != nil || len(rows) != 0 || len(index) != 0 || loads != 2 {
+		t.Fatalf("after removal: %v, %v, %d loads", rows, err, loads)
+	}
+}
+
+func TestLogicalIndexListChangeDuringStrictRead(t *testing.T) {
+	var book fleetinventory.Index
+	loads := 0
+	load := func(context.Context) ([]db.LogicalConversation, error) {
+		loads++
+		if loads == 1 {
+			book.InvalidateCoalesced()
+		}
+		return nil, nil
+	}
+	if _, _, err := book.Read(false, load, nil); err != nil || loads != 1 {
+		t.Fatalf("an overlapping notification restarted the original read: %d loads, %v", loads, err)
+	}
+	if _, _, err := book.Read(false, load, nil); err != nil || loads != 2 {
+		t.Fatalf("the next strict read missed the notification: %d loads, %v", loads, err)
+	}
+}
+
+func TestLogicalIndexWaiterKeepsOwnDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var book fleetinventory.Index
+		load := func(context.Context) ([]db.LogicalConversation, error) {
+			return []db.LogicalConversation{{SessionID: "root"}}, nil
+		}
+		if _, _, err := book.Read(false, load, nil); err != nil {
+			t.Fatal(err)
+		}
+		book.Invalidate()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _, err := book.Read(false, func(ctx context.Context) ([]db.LogicalConversation, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}, nil)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("loader returned %v", err)
+			}
+		}()
+		synctest.Wait()
+		// Like a reader joining a retry with only a fraction of its budget left.
+		book.SetReadTimeout(100 * time.Millisecond)
+		for _, display := range []bool{false, true} {
+			start := time.Now()
+			rows, _, err := book.Read(display, load, nil)
+			if time.Since(start) != 100*time.Millisecond || display && (err != nil || len(rows) != 1) ||
+				!display && (!errors.Is(err, context.DeadlineExceeded) || rows != nil) {
+				t.Errorf("display=%t after %v: got %d rows, %v", display, time.Since(start), len(rows), err)
+			}
+		}
+		<-done
+	})
+}

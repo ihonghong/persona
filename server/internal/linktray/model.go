@@ -188,7 +188,7 @@ func Build(l i18n.Lang, s Snapshot) View {
 	if name := hubName(s); name != "" {
 		v.Tooltip += " · " + name
 	}
-	v.Actions = actions(l, s, look)
+	v.Actions = catalogActions(l, s, look)
 	v.Name = machineName(s)
 	return v
 }
@@ -467,34 +467,4 @@ func passiveLines(l i18n.Lang, s Snapshot, st *link.Status) []Line {
 	}
 	out := append([]Line{{Icon: "offline", Text: title, Primary: true, Tone: ToneDanger}, mode}, failures(st.Error)...)
 	return append(append(out, hub...), machine...)
-}
-
-// actions are the panel's rows (Mac: MenuView's rows), with what only Windows needs: the scheduled task and the logs.
-func actions(l i18n.Lang, s Snapshot, look Look) []Action {
-	var out []Action
-	if s.Mode() != link.ModePassive {
-		// Only a running persona-link with a pairing can redial.
-		out = append(out, Action{ID: ActReconnect, Label: i18n.T(l, "link-tray.action_reconnect"), Icon: "refresh",
-			Disabled: s.live() == nil || look == LookUnpaired})
-	}
-	pair := Action{ID: ActPair, Label: i18n.T(l, "link-tray.action_pair_change"), Icon: "link"}
-	if look == LookUnpaired {
-		pair.Label = i18n.T(l, "link-tray.action_pair_paste")
-	}
-	out = append(out, pair)
-	if renamable(s) {
-		out = append(out, Action{ID: ActRename, Label: i18n.T(l, "link-tray.action_rename"), Icon: "pencil"})
-	}
-	switch {
-	case !s.Task.Installed:
-		out = append(out, Action{ID: ActInstall, Label: i18n.T(l, "link-tray.action_install"), Icon: "download"})
-	case look == LookDown || look == LookNodeMissing:
-		out = append(out, Action{ID: ActRestart, Label: i18n.T(l, "link-tray.action_restart"), Icon: "restart"})
-	}
-	on := s.Autostart
-	out = append(out,
-		Action{ID: ActLogs, Label: i18n.T(l, "link-tray.action_logs"), Icon: "folder"},
-		Action{ID: ActAutostart, Label: i18n.T(l, "link-tray.action_autostart"), Icon: "sign_in", Checked: &on},
-		Action{ID: ActQuit, Label: i18n.T(l, "link-tray.action_quit"), Icon: "power", Hint: i18n.T(l, "link-tray.quit_hint")})
-	return out
 }

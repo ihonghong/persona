@@ -1,4 +1,5 @@
 import type { BrowserWindow, Event, Input, KeyboardEvent, Menu, WebContents } from "electron";
+import { ZOOM, zoomRoles, type ZoomRole } from "./shell-actions.js";
 
 const MIN_ZOOM = 0.25;
 const DEFAULT_ZOOM = 1;
@@ -15,13 +16,12 @@ interface ZoomContents extends Pick<WebContents, "getZoomFactor" | "setZoomFacto
   once(event: "destroyed", listener: () => void): void;
 }
 
-type ZoomAction = "in" | "out" | "reset";
-
-function zoomAction(input: Input): ZoomAction | undefined {
+function zoomAction(input: Input): ZoomRole | undefined {
   if (input.type !== "keyDown" || !input.control || input.alt || input.meta || input.isComposing) return;
-  if (input.key === "=" || input.key === "+") return "in";
-  if (!input.shift && input.key === "-") return "out";
-  if (!input.shift && input.key === "0") return "reset";
+  return zoomRoles.find(role => {
+    const binding = ZOOM[role];
+    return (!input.shift || binding.shift) && binding.keys.some(key => key === input.key);
+  });
 }
 
 /** One local page zoom for the desktop windows, independent of Chromium's per-origin zoom. */
@@ -49,7 +49,7 @@ export class WindowZoom {
     // Keep Electron's menu, including the roles, labels and accelerators it provides.
     for (const item of menu.items.flatMap(group => group.submenu?.items ?? [])) {
       const role = item.role?.toLowerCase();
-      const action = role === "zoomin" ? "in" : role === "zoomout" ? "out" : role === "resetzoom" ? "reset" : undefined;
+      const action = zoomRoles.find(key => key.toLowerCase() === role);
       if (!action) continue;
       const nativeClick = item.click.bind(item);
       item.click = (event: KeyboardEvent, window: BrowserWindow | null, focusedContents: WebContents | null) => {
@@ -81,11 +81,11 @@ export class WindowZoom {
     });
   }
 
-  private change(contents: ZoomContents, action: ZoomAction): void {
+  private change(contents: ZoomContents, action: ZoomRole): void {
     const current = contents.getZoomFactor();
     let next = DEFAULT_ZOOM;
-    if (action === "in") next = ZOOM_FACTORS.find(factor => factor > current * (1 + ZOOM_STEP_EPSILON)) ?? MAX_ZOOM;
-    if (action === "out") next = ZOOM_FACTORS.findLast(factor => factor < current * (1 - ZOOM_STEP_EPSILON)) ?? MIN_ZOOM;
+    if (action === "zoomIn") next = ZOOM_FACTORS.find(factor => factor > current * (1 + ZOOM_STEP_EPSILON)) ?? MAX_ZOOM;
+    if (action === "zoomOut") next = ZOOM_FACTORS.findLast(factor => factor < current * (1 - ZOOM_STEP_EPSILON)) ?? MIN_ZOOM;
     if (next === this.factor && Math.abs(current - next) < ZOOM_EPSILON) return;
     const firstChange = this.factor === undefined;
     this.factor = next;

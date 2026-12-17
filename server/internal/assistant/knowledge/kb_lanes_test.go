@@ -400,3 +400,19 @@ func TestKBIndexCauseTellsFailuresApart(t *testing.T) {
 		}
 	}
 }
+
+// The knowledge base's default model is counted as Information processing (kb), never as Sorting (inbox.triage): its
+// steps run on their own purposes (ModelFor), and a call through the default lands on kb as well.
+func TestKBDefaultModelIsNotSorting(t *testing.T) {
+	s := newKBService(t, newFakeHub())
+	e := kbEng(t, s)
+	m, ok := e.Model.(kbCountedModel)
+	if !ok || m.use != "kb" {
+		t.Fatalf("the engine's default model is %#v, want kb's", e.Model)
+	}
+	for _, id := range []string{"kb.compress", "kb.items", "kb.project", "kb.dedupe", "kb.moments", "kb.topics"} {
+		if got, ok := e.ModelFor(id).(kbCountedModel); !ok || got.use != id {
+			t.Fatalf("%s runs on %#v", id, e.ModelFor(id))
+		}
+	}
+}

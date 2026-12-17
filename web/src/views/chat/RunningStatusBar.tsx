@@ -25,7 +25,7 @@ import { formatTokens } from "../../lib/tokens";
 import { timeOrNaN } from "../../lib/times";
 import type { Item, SessionLive } from "../../lib/types";
 import { TICKING_DURATION, workDuration } from "../../lib/work-groups";
-import { workflowCounts, type BackgroundLine, type WaitLine } from "../../lib/workflows";
+import { workflowCounts, type BackgroundLine, type WaitLine } from "../../lib/workflow-reads";
 import { stalledText } from "../../lib/background-work";
 import { stateName } from "../../lib/state-labels";
 import { cx, useNow } from "../../ui/atoms";

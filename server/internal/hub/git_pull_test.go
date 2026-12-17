@@ -63,8 +63,7 @@ func TestGitPullRouteAndPermissions(t *testing.T) {
 	for lang, want := range map[string]string{"en": "uncommitted changes", "ja": "コミットしていない変更", "zh-Hans": "未提交的改动"} {
 		req := httptest.NewRequest("POST", path, strings.NewReader(`{"cwd":"/work/sample"}`))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Accept-Language", lang)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {lang}}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		var out map[string]any

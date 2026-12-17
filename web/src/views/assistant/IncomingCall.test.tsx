@@ -165,4 +165,28 @@ describe("the incoming call", () => {
     expect(card()?.getAttribute("data-phase")).toBe("elsewhere");
     expect(asked.voice).toEqual([]);
   });
+
+  it("invokes onFallback within 2 s from Answer when realtime does not connect (M6)", async () => {
+    vi.useFakeTimers();
+    try {
+      const fallbacks: unknown[] = [];
+      act(() => root.render(<IncomingCall id="call_1" onGone={gone} onFallback={(c) => fallbacks.push(c)} />));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      act(() => (host.querySelector('[data-testid="incoming-call-answer"]') as HTMLElement).click());
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(fallbacks).toHaveLength(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(fallbacks).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

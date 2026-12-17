@@ -1353,6 +1353,12 @@ final class AppModel {
         }
         agentsDisplay.onChange = { [weak self] in self?.syncHerdrTabNameGroups() }
         let link = HubLink(group: group, config: config, pins: pins, agentsDisplay: agentsDisplay)
+        // Task/module route gating uses each Manager's own roster capability once the roster is read; a kept roster
+        // from the last launch does not name requests yet (`rosterAsked`).
+        link.managerRoster = { [weak self] in
+            guard let self, self.rosterAsked, let roster = self.managerRosters[group] else { return nil }
+            return roster
+        }
         link.live.onEvent = { [weak self, weak link] ev in
             guard let self, let link, self.link(group) === link else { return }
             self.handle(ev.stamped(group), group: group)
@@ -4792,8 +4798,13 @@ final class AppModel {
         // WatchSync drops unchanged content; repeated calls still drive its freshness resend and the widget writer.
         summariesChanged()
         var effortSettled = false
+        var withdrawnSettled = false
         for (old, new) in olds {
             for session in new {
+                if let withdrawn = session.withdrawnQueuedIDs, !withdrawn.isEmpty,
+                   chats[session.key]?.settleWithdrawnQueued(withdrawn) == true {
+                    withdrawnSettled = true
+                }
                 if let effort = session.pendingEffort {
                     if effortRequests[session.key] == nil { updateOutboxEffort(session.key, to: effort) }
                     if session.effortChangeFailed == true, visibleSession == session.key,
@@ -4816,6 +4827,7 @@ final class AppModel {
             notifyTransitions(old: old, new: new)
             AgentSync.shared.sessions(new)
         }
+        if withdrawnSettled { saveOutbox() }
         if effortSettled { flushOutbox() }
         #if canImport(PersonaAgentSwitch)
         if observeAgentSwitch, !olds.isEmpty {
@@ -7055,9 +7067,12 @@ final class AppModel {
     /// Keeps a launcher / model / effort pick for the assistant conversation `key` (#5033, PUT
     /// …/assistant/conversations/{id}/model): drawn at once, put back with the hub's words if it says no. The pick
     /// holds from the next message, on every device. A pinned pick stays pinned when another model is picked.
+    /// When the conversation `canSwitch` and the hub asks for an explicit connection switch instead
+    /// (`explicit_switch_required`, delivered `none`), the pick is put back without an error and the answer is
+    /// `.handoffRequired`, so the caller confirms that switch.
     @discardableResult
-    func keepConversationModel(_ key: SessionKey, pick: ModelPick) async -> Bool {
-        guard let api = api(key.group) else { return false }
+    func keepConversationModel(_ key: SessionKey, pick: ModelPick, canSwitch: Bool = false) async -> ConversationModelKeep {
+        guard let api = api(key.group) else { return .failed }
         let before = session(key)?.modelPick
         var next = pick
         if before?.isPinned == true { next.pinned = true }
@@ -7068,12 +7083,15 @@ final class AppModel {
                                                                                       effort: pick.effort, machineID: key.machineID,
                                                                                       runtime: pick.runtime, channel: pick.channel))
             Haptics.success()
-            return true
+            return .saved
         } catch {
             patchSession(key) { $0.modelPick = before }
-            show(error)
-            Haptics.error()
-            return false
+            let outcome = ConversationModelKeep.refused(error, canSwitch: canSwitch)
+            if outcome == .failed {
+                show(error)
+                Haptics.error()
+            }
+            return outcome
         }
     }
 

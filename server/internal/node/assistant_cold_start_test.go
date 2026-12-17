@@ -461,6 +461,10 @@ func TestAssistantControlPastDeadlineKeepsStage(t *testing.T) {
 	if _, err := p.controlAnswer(cancelled, map[string]any{"subtype": "set_permission_mode"}); err != context.Canceled {
 		t.Fatalf("cancelled = %#v", err)
 	}
+	n := codexTestNode(t)
+	if _, err := n.spawnClaudeWith("conv-cancel", t.TempDir(), "claude", false, false, spawnRound{}, modelExecution{StartupContext: cancelled}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("spawnClaudeWith with canceled StartupContext = %v, want context.Canceled", err)
+	}
 }
 
 func TestAssistantColdStartRoundFallbackKeepsRequestedSettings(t *testing.T) {

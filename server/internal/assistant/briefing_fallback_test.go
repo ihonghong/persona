@@ -445,10 +445,12 @@ func briefRetryRun(t *testing.T, succeedRetry bool) (*Service, *fakeHub, *briefF
 			case <-time.After(5 * time.Second):
 				return
 			}
-			f.mu.Lock()
-			if step == 2 && succeedRetry { // the retry's prompt as sent, its answer and the turn's end
-				f.items = []proto.Item{f.items[0], {ID: "a2", Role: "assistant", Kind: proto.KindText, Text: briefSummary}, {ID: "e2", Role: "assistant", Kind: "turn_duration"}}
+			if step == 2 && succeedRetry {
+				retryPrompt, _ := f.lastSend(t)["text"].(string)
+				f.setItems(proto.Item{ID: "u2", Role: "user", Kind: proto.KindText, Text: retryPrompt},
+					proto.Item{ID: "a2", Role: "assistant", Kind: proto.KindText, Text: briefSummary}, turnDurationItem())
 			}
+			f.mu.Lock()
 			for i := range f.sessions["server"] {
 				if f.sessions["server"][i].SessionID == "s1" {
 					f.sessions["server"][i].Status, f.sessions["server"][i].State = proto.StatusIdle, proto.StateIdle

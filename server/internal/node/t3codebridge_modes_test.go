@@ -23,7 +23,7 @@ func t3codeStartRow(t *testing.T, b *t3codeBridge, params map[string]any) (map[s
 		params["prompt"] = "go"
 	}
 	raw, _ := json.Marshal(params)
-	res, err := b.request(context.Background(), "session.start", raw)
+	res, err := b.RequestForTest(context.Background(), "session.start", raw)
 	if err != nil {
 		return nil, err
 	}
@@ -169,9 +169,9 @@ func TestT3CodeStartsInThePermissionModePicked(t *testing.T) {
 			t.Errorf("prompt %q: err = %v, want a refusal naming the modes it has", prompt, err)
 		}
 	}
-	b.mu.Lock()
-	waiting := len(b.waiting)
-	b.mu.Unlock()
+	b.MuLockForTest()
+	waiting := len(b.WaitingForTest())
+	b.MuUnlockForTest()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if waiting != 0 || len(f.launches) != 0 {

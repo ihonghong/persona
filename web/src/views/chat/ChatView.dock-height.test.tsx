@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Interaction, Item, Session } from "../../lib/types";
-import type { Todo } from "../../lib/todos";
+import type { Todo, TodoDecisionLaterReceipt } from "../../lib/todos";
 import { COMMAND_DOCK_MAX, DESKTOP_CARD_DOCK_MAX, DOCK_MAX } from "./dock";
 
 const media = vi.hoisted(() => {
@@ -95,6 +95,80 @@ afterEach(() => {
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   reset();
   vi.unstubAllGlobals();
+});
+
+describe("owner decisions in Assistant conversations", () => {
+  const at = "2026-12-08T00:00:00Z";
+  const task: Todo = {
+    id: "launch", title: "Launch date", origin: "main", created_at: at, updated_at: at,
+    supervision: { supervisor: "c1", state: "needs_user" },
+    ask: { outcome: "decide", asked_at: at, verdict: "Needs your decision", question: "When should we launch?",
+      options: [{ label: "Friday", leads_to: "" }, { label: "Monday", leads_to: "" }] },
+    view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+  };
+  const cards = () => host.querySelectorAll("[data-decision-row]");
+  const click = async (selector: string) => {
+    await act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+    await act(() => vi.dynamicImportSettled());
+    await flush();
+  };
+  const show = async (todos: Todo[], main = "main", embedded = false) => {
+    Object.assign(getState(), { todos, assistant: { machine_id: "hub", main, conversations: [] } });
+    act(() => root.render(<ChatView mid="hub" sid="c1" assistant embedded={embedded} onToggleSidebar={() => {}} />));
+    await act(() => vi.dynamicImportSettled());
+    await flush();
+  };
+  it("docks one decision, hands it to the tray and collapses to the capsule for this round", async () => {
+    await show([task]);
+    expect(cards()).toHaveLength(1);
+    expect(dockMax()).toBe(DESKTOP_CARD_DOCK_MAX);
+    await click('[data-tray-entry="needs"]');
+    expect(cards()).toHaveLength(0);
+    await click('button[data-needs-row="task:launch"]');
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0].closest("[data-assistant-tray]")).not.toBeNull();
+    await click('[data-tray-entry="needs"]');
+    await click(`button[aria-label="${t("chat-interactions.decision_collapse")}"]`);
+    expect(cards()).toHaveLength(0);
+    expect(dockMax()).toBe(DOCK_MAX);
+    expect(host.querySelector('[data-tray-entry="needs"] [data-tray-entry-count]')?.textContent).toBe("1");
+    await show([{ ...task, ask: { ...task.ask!, asked_at: "2026-12-09T00:00:00Z" } }]);
+    expect(cards()).toHaveLength(1);
+  });
+  it("folds on a narrow screen and opens the oldest eligible decision", async () => {
+    media.narrow = true;
+    await show([{ ...task, id: "other", ask: { ...task.ask!, asked_at: "2026-12-09T00:00:00Z" } }, task]);
+    expect(cards()).toHaveLength(0);
+    await click("[data-chat-cards-fold]");
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0].getAttribute("data-needs-row")).toBe("task:launch");
+    expect(dockMax()).toBe(DOCK_MAX);
+  });
+  it("leaves a watched decision in Main's folded Needs you tray", async () => {
+    await show([task], "c1");
+    expect(cards()).toHaveLength(0);
+    expect(host.querySelector('[data-tray-entry="needs"] [data-tray-entry-count]')?.textContent).toBe("1");
+    expect(host.querySelector("[data-chat-cards-fold]")).toBeNull();
+  });
+  it("skips unrelated, finished, deferred, dismissed and structured questions", async () => {
+    await show([
+      { ...task, id: "unrelated", supervision: { supervisor: "other", state: "needs_user" } },
+      { ...task, id: "done", done_at: at },
+      { ...task, id: "later", decision_later: { round_at: at, later_until: "2026-12-09T00:00:00Z", receipt: "later" as TodoDecisionLaterReceipt } },
+      { ...task, id: "dismissed", decision_review: { review_at: at, dismissal_id: "dismissed" } },
+      { ...task, id: "question", ask: { ...task.ask!, questions: agentQuestion.questions } },
+    ]);
+    expect(cards()).toHaveLength(0);
+    expect(dockMax()).toBe(DOCK_MAX);
+    await show([task], "main", true);
+    expect(cards()).toHaveLength(0);
+  });
+  it("lets a live task interaction take the slot", async () => {
+    Object.assign(getState(), { interactions: [agentQuestion] });
+    await show([{ ...task, agents: [{ machine_id: "hub", session_id: "s1", linked_at: at }] }]);
+    expect(host.querySelector("[data-decision-pager]")).not.toBeNull();
+    expect(cards()).toHaveLength(0);
+  });
 });
 
 describe("ChatView dock height cap", () => {

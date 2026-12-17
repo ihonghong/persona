@@ -1,11 +1,13 @@
-import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
+import type { ShellContribution } from "../../core/ui-contracts";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
-export const COMPOSER_STATUS_BAR_REGION = "core/composer.status-bar" satisfies WebUIPlacementRegionID;
+type Status = Extract<ShellContribution, { role: "status-bar"; region: "core/composer.status-bar" }>;
 
-export const COMPOSER_STATUS_SOURCE = "core/composer.status-source" satisfies WebUIPlacementEntryID;
-export const COMPOSER_STATUS_WORKSPACE = "core/composer.status-workspace" satisfies WebUIPlacementEntryID;
-export const COMPOSER_STATUS_QUOTA = "core/composer.status-quota" satisfies WebUIPlacementEntryID;
+export const COMPOSER_STATUS_BAR_REGION = "core/composer.status-bar" satisfies Status["region"];
+
+export const COMPOSER_STATUS_SOURCE = "core/composer.status-source" satisfies Status["id"];
+export const COMPOSER_STATUS_WORKSPACE = "core/composer.status-workspace" satisfies Status["id"];
+export const COMPOSER_STATUS_QUOTA = "core/composer.status-quota" satisfies Status["id"];
 
 export const composerStatusBarPlacementBinding = {
   region: COMPOSER_STATUS_BAR_REGION,

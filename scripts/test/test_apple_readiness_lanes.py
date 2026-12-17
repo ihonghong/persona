@@ -33,7 +33,7 @@ class AppleReadinessLaneTests(readiness.AppleReadinessTests):
         self.assertFalse((self.output / "regular-readiness-context.json").exists())
         self.assertEqual((self.root / "budgets").read_text().splitlines(), [
             "Generate iPhone-only offline unit-test project|120", "Generate offline unit-test Xcode project|120",
-            "Build iOS offline unit tests|1800", "No CallKit in the simulator build|300",
+            "Build iOS offline unit tests|3600", "No CallKit in the simulator build|300",
             "Create stock iOS 26.0 test simulator|100",
             "Verify hosted iOS test readiness|900", "Grant Reminders access to the owned test app|300",
             "iOS offline unit and design/token tests|1800", "Inspect test results (ios-unit)|120",
@@ -61,7 +61,7 @@ class AppleReadinessLaneTests(readiness.AppleReadinessTests):
         self.assertFalse((self.output / "regular-readiness-context.json").exists())
         self.assertEqual((self.root / "budgets").read_text().splitlines(), [
             "Generate iPhone-only offline unit-test project|120", "Generate offline unit-test Xcode project|120",
-            "Build iOS offline unit tests|1800", "No CallKit in the simulator build|300",
+            "Build iOS offline unit tests|3600", "No CallKit in the simulator build|300",
             "Create stock iOS 26.0 test simulator|100",
             "Verify hosted iOS test readiness|900", "Grant Reminders access to the owned test app|300",
             "iOS offline unit and design/token tests|1800", "Inspect test results (ios-unit)|120",

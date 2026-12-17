@@ -79,7 +79,7 @@ func TestClaudeNativeEnvironmentMembershipUsesProfileAndAccount(t *testing.T) {
 	writeTranscript(t, home, running, sidA, time.Now(), string(line), `{"type":"custom-title","customTitle":"Session title"}`)
 	index := readClaudeDesktopIndex(home)
 	wantID := claudeDesktopEnvironmentID(first, "account", "saved")
-	if got := index.about[sidA].environment; got != wantID {
+	if got := index.About[sidA].Environment; got != wantID {
 		t.Fatalf("native membership = %q, want %q", got, wantID)
 	}
 	for _, live := range []bool{false, true} {
@@ -159,7 +159,7 @@ func TestClaudeNativeEnvironmentFailureKeepsSessionDiscovery(t *testing.T) {
 	if len(rows) != 1 || sources != 1 || len(errs) != 1 || rows[0].Cwd != root || rows[0].SourceID != projectSpace+realPath(root) {
 		t.Fatalf("corrupt mirror must preserve directory discovery: %+v, %d, %+v", rows, sources, errs)
 	}
-	if !readClaudeDesktopIndex(home).visible[sidA] {
+	if !readClaudeDesktopIndex(home).Visible[sidA] {
 		t.Fatal("invalid optional environment membership hid a readable session")
 	}
 }

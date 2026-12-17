@@ -78,7 +78,7 @@ func TestScheduledMergedTurnPureRun(t *testing.T) {
 				key := extractRunKey(t, prompt)
 				promptItem := proto.Item{
 					ID: "u-run", Role: "user", Kind: proto.KindText, Text: prompt,
-					Source: schedule.TaskMessageSource(task), TS: time.Now(),
+					TS: time.Now(),
 				}
 				// Starting=true and newly landed user prompt before StatusWorking must not prematurely end the watch.
 				node.setItems(promptItem)
@@ -108,7 +108,7 @@ func TestScheduledMergedTurnPureRun(t *testing.T) {
 					Status: proto.StatusDone, State: proto.StateIdle, LastText: "All clean.",
 					Rev: 3, UpdatedAt: time.Now().Add(time.Second),
 				}
-				node.setItems(promptItem, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", false), quietReply("All clean."))
+				node.setItems(promptItem, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", false), quietReply("All clean."), turnDurationItem())
 				node.setSessions("server", doneSess)
 				<-time.After(4 * s.schedule().TurnPoll())
 				synctest.Wait()
@@ -200,7 +200,7 @@ func TestScheduledMergedTurnWithAutomatedMessages(t *testing.T) {
 				now := time.Now()
 				pItem := proto.Item{
 					ID: "u-run", Role: "user", Kind: proto.KindText, Text: prompt,
-					Source: schedule.TaskMessageSource(task), TS: now,
+					TS: now,
 				}
 				items := tc.build(pItem, now)
 				// Strict roundTurn (StartGrant) must still refuse every merged-message turn.
@@ -226,7 +226,7 @@ func TestScheduledMergedTurnWithAutomatedMessages(t *testing.T) {
 				if !tc.quiet && qErr == nil {
 					t.Fatal("schedule_run_quiet must be refused when human input is in the turn")
 				}
-				endItems := append(items, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", !tc.quiet), quietReply("Done."))
+				endItems := append(items, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", !tc.quiet), quietReply("Done."), turnDurationItem())
 				doneSess := proto.Session{
 					SessionID: sess.SessionID, MachineID: "server", Assistant: true,
 					Status: proto.StatusDone, State: proto.StateIdle, LastText: "Done.",
@@ -341,12 +341,12 @@ func TestScheduledMergedTurnFinishedAndExpiredRefused(t *testing.T) {
 			prompt := node.lastSend(t)["text"].(string)
 			key := extractRunKey(t, prompt)
 			now := time.Now()
-			pItem := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, Source: schedule.TaskMessageSource(task), TS: now}
+			pItem := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, TS: now}
 			node.setItems(pItem)
 			node.setSessions("server", proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true, Status: proto.StatusWorking, State: proto.StateWorking, Rev: 1, UpdatedAt: now})
 			synctest.Wait()
 			<-time.After(2 * s.schedule().TurnPoll())
-			node.setItems(pItem, quietReply("Done."))
+			node.setItems(pItem, quietReply("Done."), turnDurationItem())
 			node.setSessions("server", proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle, LastText: "Done.", Rev: 2, UpdatedAt: now.Add(time.Second)})
 			<-time.After(4 * s.schedule().TurnPoll())
 			synctest.Wait()
@@ -376,7 +376,7 @@ func TestScheduledMergedTurnFinishedAndExpiredRefused(t *testing.T) {
 			prompt := node.lastSend(t)["text"].(string)
 			key := extractRunKey(t, prompt)
 			now := time.Now()
-			pItem := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, Source: schedule.TaskMessageSource(task), TS: now}
+			pItem := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, TS: now}
 			node.setItems(pItem)
 			node.setSessions("server", proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true, Status: proto.StatusWorking, State: proto.StateWorking, Rev: 1, UpdatedAt: now})
 			synctest.Wait()
@@ -407,7 +407,7 @@ func TestScheduledMergedTurnFinishedAndExpiredRefused(t *testing.T) {
 			now := time.Now()
 			s.schedule().NoteRound("server", "s1", task.ID, "", now)
 			prompt := prompts.MessageSourceText(schedule.TaskPrompt(task, now, now, time.UTC, false, false, true), schedule.TaskMessageSource(task))
-			node.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, Source: schedule.TaskMessageSource(task), TS: now})
+			node.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, TS: now})
 
 			// The first watch window can expire while the draft still accepts state (#33234).
 			<-time.After(schedule.RunWatchTimeout + time.Second)
@@ -447,7 +447,7 @@ func TestScheduledMergedTurnBackgroundAndSettleKeepsQuietAndState(t *testing.T) 
 		prompt := node.lastSend(t)["text"].(string)
 		key := extractRunKey(t, prompt)
 		now := time.Now()
-		pItem := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, Source: schedule.TaskMessageSource(task), TS: now}
+		pItem := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: prompt, TS: now}
 		bgLaunch := proto.Item{
 			ID: "bg1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "toolu_bg1",
 			Text: "Async agent launched successfully.\nagentId: a1",
@@ -497,7 +497,7 @@ func TestScheduledMergedTurnBackgroundAndSettleKeepsQuietAndState(t *testing.T) 
 			Status: proto.StatusDone, State: proto.StateIdle, LastText: "All clean.",
 			Rev: 4, UpdatedAt: now.Add(4 * time.Second),
 		}
-		items = append(items, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", false), quietReply("All clean."))
+		items = append(items, quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", false), quietReply("All clean."), turnDurationItem())
 		node.setItems(items...)
 		node.setSessions("server", finalSess)
 		<-time.After(5 * s.schedule().TurnPoll())
@@ -542,7 +542,7 @@ func TestScheduledMergedTurnRetryKeepsLiveRound(t *testing.T) {
 				}
 				now := time.Now()
 				prompt := proto.Item{ID: "u-first", Role: "user", Kind: proto.KindText,
-					Text: node.lastSend(t)["text"].(string), Source: schedule.TaskMessageSource(task), TS: now}
+					Text: node.lastSend(t)["text"].(string), TS: now}
 				working := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
 					Status: proto.StatusWorking, State: proto.StateWorking, Rev: 1, UpdatedAt: now}
 				node.setItems(prompt)
@@ -564,7 +564,7 @@ func TestScheduledMergedTurnRetryKeepsLiveRound(t *testing.T) {
 				node.mu.Lock()
 				node.onAssistantSend = func(f *fakeHub, p map[string]any) {
 					retryPrompt := proto.Item{ID: "u-retry", Role: "user", Kind: proto.KindText,
-						Text: p["text"].(string), Source: schedule.TaskMessageSource(task), TS: time.Now()}
+						Text: p["text"].(string), TS: time.Now()}
 					f.items = []proto.Item{retryPrompt}
 					f.sessions["server"] = []proto.Session{{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
 						Status: proto.StatusWorking, State: proto.StateWorking, Rev: 3, UpdatedAt: time.Now()}}
@@ -592,7 +592,7 @@ func TestScheduledMergedTurnRetryKeepsLiveRound(t *testing.T) {
 				}
 				done := proto.Session{SessionID: sess.SessionID, MachineID: "server", Assistant: true,
 					Status: proto.StatusDone, State: proto.StateIdle, LastText: "All clean.", Rev: 4, UpdatedAt: time.Now().Add(time.Second)}
-				node.setItems(retryPrompt, quietUse("retry-quiet", schedule.ScheduleRunQuietTool), quietResult("retry-quiet", false), quietReply("All clean."))
+				node.setItems(retryPrompt, quietUse("retry-quiet", schedule.ScheduleRunQuietTool), quietResult("retry-quiet", false), quietReply("All clean."), turnDurationItem())
 				node.setSessions("server", done)
 				<-time.After(4 * s.schedule().TurnPoll())
 				synctest.Wait()

@@ -565,7 +565,8 @@ fun ChatComposer(
         toolbarEnd = if (tools.keepModelInToolbar) ({ accessModel(tools.showModel) }) else null,
         trailing = {
             ComposerTrailingControls(
-                tools = tools,
+                micInTrailingSlot = tools.micInTrailingSlot,
+                micVisible = tools.micVisible,
                 dictate = dictate,
                 enabled = enabled,
                 sending = sending,

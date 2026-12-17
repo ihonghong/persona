@@ -221,6 +221,18 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 			}
 			unsent := err != nil // model preparation has not sent the task's message
 			if err == nil {
+				// A runtime may accept a follow-up as steering for the owner's turn.
+				// A spent in-memory hold admits a durable wait, not permission to steer.
+				// Recheck after preparation, including retries restored after a restart.
+				if !manual && t.Repeat == RepeatOnce && dispatch.busyDeferrable {
+					if row, ok := c.host.Session(ctx, m.ID, t.SessionID); ok && sessionWorking(row) {
+						if err := dispatch.check(ctx); err != nil {
+							return taskAttemptResult{err: err, handled: true}
+						}
+						dispatch.markBusy(ErrTaskBusy, m.ID, t.SessionID)
+						return taskAttemptResult{err: errScheduledBusyDeferred, handled: true}
+					}
+				}
 				c.noteRunRound(m.ID, t.SessionID, t.ID, t.RunGrantBasis, run.ID, time.Now(), briefingSnapshot) // before sending, so the turn may plan at once
 				c.host.ClearConversationOriginDevice(t.SessionID)
 				dispatch.baseline = c.scheduledRunBaseline(ctx, t.MachineID, t.SessionID)
@@ -283,11 +295,13 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	c.host.Logf("task %s resolved execution: retried=%t launcher=%q model=%q effort=%q task_model=%t task_effort=%t", t.ID, retried,
 		ex.Launcher, ex.Model, ex.Effort, model.override.Model != "", model.override.Effort != "")
 	here, launcher := ex.MachineID, ex.Launcher
+	t.SpaceTargetWorkdir = ex.SpaceTargetWorkdir
 	ex.LegacyCompatible = legacyExecution && !proto.IsExternalLauncher(launcher)
 	t.PermissionMode = ex.PermissionMode
 	run.Conversation = "new"
-	// With default directories, prepare once per run so the canonical node directory is part of compatibility.
-	if t.Cwd == "" {
+	// Prepare once per run so the canonical node directory is part of compatibility. Space tasks always start in
+	// the Space directory, including when they also carry a separate target work folder.
+	if t.Space != "" || t.Cwd == "" {
 		ex.Cwd, err = c.host.PrepareSpace(ctx, here, t.Space)
 		if err != nil {
 			return taskAttemptResult{task: t, run: run, err: err}

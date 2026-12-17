@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -214,7 +215,8 @@ func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch as
 	}
 	senders := slices.Clone(watch.PreFilter.Senders)
 	keywords := slices.Clone(watch.PreFilter.Keywords)
-	mentions := formatWatchMentions(watch.PreFilter.Mentions)
+	mentions := formatWatchMentions(l, watch.PreFilter.Mentions)
+	kinds := slices.Clone(watch.PreFilter.Kinds)
 	return assistantwire.ExternalWatchView{
 		ID:              watch.ID,
 		Title:           title,
@@ -224,7 +226,8 @@ func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch as
 		Senders:         senders,
 		Keywords:        keywords,
 		Mentions:        mentions,
-		MatchSummary:    externalWatchMatchSummary(l, sourceLabel, senders, keywords, mentions),
+		Kinds:           kinds,
+		MatchSummary:    externalWatchMatchSummary(l, sourceLabel, kinds, senders, keywords, mentions),
 		OnMatch:         watch.OnMatch,
 		OnMatchLabel:    externalWatchActionLabel(l, watch.OnMatch),
 		Instruction:     strings.TrimSpace(watch.Instruction),
@@ -330,10 +333,14 @@ func externalWatchPlainSource(l i18n.Lang, ref assistantwire.ExternalRef) (label
 	return base, ""
 }
 
-func externalWatchMatchSummary(l i18n.Lang, sourceLabel string, senders, keywords, mentions []string) string {
+func externalWatchMatchSummary(l i18n.Lang, sourceLabel string, kinds, senders, keywords, mentions []string) string {
 	const prefix = "assistant-external_watches."
 	parts := []string{sourceLabel}
 	hasFilter := false
+	if len(kinds) > 0 {
+		hasFilter = true
+		parts = append(parts, i18n.T(l, prefix+"match_kinds", i18n.Args{"value": strings.Join(kinds, ", ")}))
+	}
 	if len(senders) > 0 {
 		hasFilter = true
 		parts = append(parts, i18n.T(l, prefix+"match_from", i18n.Args{"value": strings.Join(senders, ", ")}))
@@ -377,7 +384,7 @@ func externalWatchStatusLabel(l i18n.Lang, status assistantwire.ExternalWatchSta
 	}
 }
 
-func formatWatchMentions(mentions []string) []string {
+func formatWatchMentions(l i18n.Lang, mentions []string) []string {
 	if len(mentions) == 0 {
 		return nil
 	}
@@ -385,6 +392,10 @@ func formatWatchMentions(mentions []string) []string {
 	for _, raw := range mentions {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" || isOpaqueWatchID(trimmed) {
+			continue
+		}
+		if label, ok := inboxview.WatchMentionDirectMessagesLabel(l, trimmed); ok {
+			out = append(out, label)
 			continue
 		}
 		out = append(out, "@"+strings.TrimPrefix(trimmed, "@"))

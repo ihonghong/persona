@@ -56,6 +56,7 @@ func (b *todoRevisionBook) id() string {
 // todoRevisionChanged invalidates a list and schedules its refresh, including changes outside the to-do rows.
 func (s *Service) todoRevisionChanged() {
 	s.trevision.changed()
+	s.todoListResponses.sessions.Invalidate("")
 	s.todosPushSoon()
 }
 

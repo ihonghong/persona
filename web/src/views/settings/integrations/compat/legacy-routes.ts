@@ -20,7 +20,7 @@ export function isIntegrationTab(tab: string | null): tab is IntegrationTab {
 }
 
 export function normalizeDataFlowTab(value: string | null | undefined): DataFlowTab | undefined {
-  return value === "overview" || value === "rules" || value === "sources" ? value : undefined;
+  return value === "overview" || value === "rules" || value === "sources" || value === "inbox-automation" ? value : undefined;
 }
 
 function sourceView(state?: string | null, tab?: DataFlowTab): IntegrationView {

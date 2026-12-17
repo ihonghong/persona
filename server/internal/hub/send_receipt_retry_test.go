@@ -63,8 +63,7 @@ func postOp(t *testing.T, h *Hub, mux http.Handler, opID, body string) (int, map
 	t.Helper()
 	req := httptest.NewRequest("POST", sendPath, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-	req.Header.Set("X-Persona-Op-Id", opID)
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {opID}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
 	out := map[string]any{}

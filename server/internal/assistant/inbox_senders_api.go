@@ -366,7 +366,7 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 	switch sent, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft); sel.surface {
 	case inboxSurfaceSuggestion, inboxSurfaceHandoff: // a handoff card's is its conversation's suggestion
 		if g := cmp.Or(frozen, currentSuggestion(live)); g != nil {
-			lintReport, draft, card = outboundvoice.TelemetryLintReport(g.TelemetryLintReport, g.LintReport), g.Text, g.ToneCard
+			lintReport, draft, card = outboundvoice.TelemetryLintReportForCard(g.TelemetryLintReport, g.LintReport, g.ComposeAnnotated), g.Text, g.ToneCard
 		}
 	case inboxSurfaceTaskDraft:
 		draft, card = sent.Text(), sent.Card() // the message card's (sentDraft)

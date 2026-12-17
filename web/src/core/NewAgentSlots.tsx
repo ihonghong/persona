@@ -1,34 +1,16 @@
 // The New Agent slots (core/module-host.ts `newAgentSlots`, docs/web/web.md "Modules"): where the New Agent sheet
 // draws launch-option fields contributed by enabled modules. Modules load only when the sheet opens; while a module is
 // off (or the sheet is closed), nothing loads and no field or launch override is offered.
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { loadModule, newAgentSlotFillers, useModuleStates, type NewAgentLaunchPatch, type NewAgentSlot, type NewAgentSlotComponents } from "./module-host";
+import { moduleSlots } from "../lib/ui-placements-module-slots";
+import { SlotBoundary } from "./SlotBoundary";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLoadedParts, useModuleSlot } from "./module-contributions";
+import { newAgentSlotFillers } from "./module-page-slots";
+import { type NewAgentLaunchPatch, type NewAgentSlot, type NewAgentSlotComponents } from "./module-host";
 
-class SlotBoundary extends Component<{ id: string; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch(error: unknown) {
-    console.error(`module "${this.props.id}" failed in a New Agent slot`, error);
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-function useNewAgentSlot<S extends NewAgentSlot>(slot: S, active: boolean): { id: string; Component: NonNullable<NewAgentSlotComponents[S]> }[] {
-  const states = useModuleStates();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const fillers = useMemo(() => (active ? newAgentSlotFillers(slot) : []), [slot, active, states]);
-  const missing = fillers.filter((f) => !f.Component).map((f) => f.id).join(",");
-  useEffect(() => {
-    if (!active) return;
-    for (const id of missing ? missing.split(",") : []) {
-      loadModule(id).catch((e: unknown) => console.error(`module "${id}" could not load`, e));
-    }
-  }, [active, missing]);
-  return useMemo(() => fillers.filter((f): f is { id: string; Component: NonNullable<NewAgentSlotComponents[S]> } => Boolean(f.Component)), [fillers]);
+function useNewAgentSlot<S extends NewAgentSlot>(slot: S, active: boolean) {
+  const fillers = useModuleSlot(slot, moduleSlots[slot], newAgentSlotFillers<S>, active);
+  return useLoadedParts<NonNullable<NewAgentSlotComponents[S]>>(fillers);
 }
 
 function samePatch(a: NewAgentLaunchPatch | undefined, b: NewAgentLaunchPatch | undefined): boolean {

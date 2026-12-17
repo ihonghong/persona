@@ -22,7 +22,6 @@ internal/assistant/agent_route_test.go|TestTaskPlanSupervisor|Leaders|6c16390e37
 internal/assistant/agent_send_task_test.go|TestAgentSendTaskFromLeaderWithoutMainKeepsItsSupervisor|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/agent_tasks.go|(*Service).agentTaskSupervisor|liveSideSupervisor|9e59e4f76a962db0|1 existing ordinary-side routing predicate or declaration; new decisions use unified supervision primitives
 internal/assistant/agent_tasks.go|(*Service).liveSideSupervisor|liveSideSupervisor|9e59e4f76a962db0|1 existing ordinary-side routing predicate or declaration; new decisions use unified supervision primitives
-internal/assistant/agent_tasks.go|(*Service).liveSideSupervisor|sideSupervisor|62e8bee2a62a7a82|1 existing ordinary-side routing predicate or declaration; new decisions use unified supervision primitives
 internal/assistant/agent_tasks_test.go|TestAgentStartCarriesTodoModelSource|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/agent_tasks_test.go|TestAgentStartIsATaskFromAnyConversation|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/agent_transfer_routing_test.go|TestAgentTransferQueuedOrdinarySignalOnlyReachesNewSupervisor|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles

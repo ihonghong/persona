@@ -12,6 +12,7 @@
 import { draftSha256, normalizeDraftLineEndings } from './DraftSha256.ts';
 
 export { draftSha256, normalizeDraftLineEndings };
+export * from './ActionBatchApproval.ts';
 
 export const SENDERS_TTL_MS: number = 30_000;
 export const MAX_SENDERS_CACHE_ENTRIES: number = 100;

@@ -67,7 +67,13 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 		safe = !ix.OutwardWrite && ix.GatedCommand == nil && readonlycmd.SafeCard(ix.ToolInput, ix.Cwd, bound && loop)
 	}
 	verified := bound && write && sess.PermissionMode != proto.ModePlan && !s.isInboxOrigin(ctx, ix.MachineID, ix.SessionID, false) && readonlycmd.WorkspaceShape(tool, ix.ToolInput, ix.Cwd)
-	rule := capabilityadapt.VerifiedRule(level, ix.Kind, tool, persona, safe, verified)
+	delegated := false
+	if persona && ix.Kind == proto.IxPermission && !ix.OutwardWrite && ix.GatedCommand == nil && (ix.MCPServerName == "" || compat.IsMCPServer(ix.MCPServerName)) {
+		if _, err := s.toolVisibilityRefusal(ctx, ix.MachineID, ix.SessionID, tool, false); err == nil {
+			_, delegated = readAccess(s).ForCall(ctx, s.canonical(ix.MachineID), ix.SessionID, tool, false)
+		}
+	}
+	rule := capabilityadapt.ScopedRule(level, ix.Kind, tool, persona, safe, verified, delegated)
 	var r proto.Resolution
 	switch {
 	case rule.Verdict == "allow":

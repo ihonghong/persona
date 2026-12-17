@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
@@ -46,8 +47,8 @@ func (n *Node) repoOfWorkspace(ctx context.Context, kind, workspace, cwd string)
 			return nil, "", repo, err
 		}
 		repo, err = localws.RepoAt(ctx, dir)
-		if err == nil && space.workspace != "" && within(space.cwd, realPath(repo.Root())) {
-			workspace = space.workspace
+		if err == nil && space.Workspace != "" && within(space.Cwd, realPath(repo.Root())) {
+			workspace = space.Workspace
 		}
 		return h, workspace, repo, err
 	}
@@ -65,10 +66,9 @@ func (n *Node) repoOfWorkspace(ctx context.Context, kind, workspace, cwd string)
 	return h, workspace, repo, nil
 }
 
-type spaceDirectory struct {
-	workspace, cwd string
-	fallback       bool
-}
+// spaceDirectory is the moved classic.SpaceDirectory projection; the alias
+// keeps the node worktree code and its field names working.
+type spaceDirectory = classic.SpaceDirectory
 
 var errNoHoldingSpace = errors.New("no workspace holds this directory")
 
@@ -76,10 +76,10 @@ var errNoHoldingSpace = errors.New("no workspace holds this directory")
 func spaceHoldingDirectory(ctx context.Context, h host.Host, dir string) (spaceDirectory, error) {
 	var dirs []spaceDirectory
 	if source, ok := h.(interface {
-		directorySpaces(context.Context) ([]spaceDirectory, error)
+		DirectorySpaces(context.Context) ([]spaceDirectory, error)
 	}); ok {
 		var err error
-		dirs, err = source.directorySpaces(ctx)
+		dirs, err = source.DirectorySpaces(ctx)
 		if err != nil {
 			return spaceDirectory{}, err
 		}
@@ -100,7 +100,7 @@ func spaceHoldingDirectory(ctx context.Context, h host.Host, dir string) (spaceD
 			return spaceDirectory{}, unsupported(h)
 		}
 		for _, s := range spaces {
-			dirs = append(dirs, spaceDirectory{workspace: s.ID, cwd: s.Cwd})
+			dirs = append(dirs, spaceDirectory{Workspace: s.ID, Cwd: s.Cwd})
 		}
 	}
 	d := realPath(filepath.Clean(dir))
@@ -108,19 +108,19 @@ func spaceHoldingDirectory(ctx context.Context, h host.Host, dir string) (spaceD
 	// A foreground process may cd elsewhere: use those directories only if no stable directory matches.
 	for _, fallback := range []bool{false, true} {
 		for _, s := range dirs {
-			if s.fallback != fallback || s.cwd == "" {
+			if s.Fallback != fallback || s.Cwd == "" {
 				continue
 			}
-			if c := realPath(filepath.Clean(s.cwd)); within(d, c) && len(c) > depth {
+			if c := realPath(filepath.Clean(s.Cwd)); within(d, c) && len(c) > depth {
 				best, depth = s, len(c)
-				best.cwd = c
+				best.Cwd = c
 			}
 		}
-		if best.workspace != "" {
+		if best.Workspace != "" {
 			break
 		}
 	}
-	if best.workspace == "" {
+	if best.Workspace == "" {
 		return spaceDirectory{}, fmt.Errorf("%s 不在这台电脑的任何工作区里: %w", dir, errNoHoldingSpace)
 	}
 	return best, nil

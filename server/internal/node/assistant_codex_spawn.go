@@ -215,9 +215,11 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	stdin, stdout, stderr = runner, runner.stdout, runner.stderr
 	cmd.Process, _ = os.FindProcess(runner.childPID)
 	started = true
+	processExecution := execution
+	processExecution.StartupContext = nil // a live or resident process must never keep the completed RPC's context
 	p := &assistantProc{runner: runner, id: id, agent: agent, launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), exitDone: make(chan struct{}),
 		stderrDone: make(chan struct{}),
-		born:       time.Now(), lastActive: time.Now(), model: execution, fingerprint: n.executionFingerprint(launcher, execution), procKey: n.processKey(launcher, execution),
+		born:       time.Now(), lastActive: time.Now(), model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: n.processKey(launcher, processExecution),
 		catalogDigest: catalog, instructions: instructions, personaMCPOnly: personaMCPOnly, categories: categories, origin: procOrigin,
 		pidStart: assistantPIDStart(cmd), writeLaunchPolicy: writePolicy}
 	proc.Store(p)

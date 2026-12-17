@@ -30,7 +30,7 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 	if c.wire == nil || thread.id == "" || thread.parent != "" {
 		return nil, refusal("queue_edit_unsupported", "This Codex conversation has no writable app-server queue.", nil)
 	}
-	_, entries, err := codexQueueListAll(ctx, c, thread.id)
+	entries, err := codexQueueListAll(ctx, c, thread.id)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 			return nil, changed()
 		}
 	}
-	if entry.ID == "" || entry.Text() == "" || !entry.TextOnly() {
+	if entry.ID() == "" || entry.Text() == "" || !entry.TextOnly() {
 		return nil, refusal("queue_edit_unsupported", "This Codex queue entry cannot be safely withdrawn as text.", nil)
 	}
 
@@ -54,7 +54,7 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 		Deleted bool `json:"deleted"`
 	}
 	err = c.wire.call(ctx, "thread/queue/delete", map[string]any{
-		"threadId": thread.id, "queuedSubmissionId": entry.ID,
+		"threadId": thread.id, "queuedSubmissionId": entry.ID(),
 	}, &result)
 	if err != nil {
 		n.refreshCodexQueueFromWire(c, thread.id)
@@ -69,6 +69,9 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 		remaining = append(remaining, expected[idx])
 	}
 	n.rememberCodexQueueTexts(thread.id, remaining)
+	if cid := entry.ClientMsgID(); cid != "" {
+		n.markCodexQueuedWithdrawn(id, cid)
+	}
 	n.refreshCodexQueueFromWire(c, thread.id)
 	n.notifyCodex()
 	n.notifySessionsSoon()

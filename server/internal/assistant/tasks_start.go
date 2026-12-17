@@ -2325,6 +2325,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 		if with.launcher != "" {
 			t.Launcher, t.Model, t.Tier = with.launcher, with.model, ""
 			t.LauncherDefaultModel = with.model == ""
+			t.Effort, t.Speed, t.Runtime, t.Channel, t.Host = models.RetrySwitchBinding(t.Effort, t.Speed, t.Runtime, t.Channel, t.Host, from, with.launcher)
 			t.RetryWith = nil
 		}
 		reopened, run, ok, err := s.reopenFailedTodo(ctx, todoID, *cur.DoneAt)

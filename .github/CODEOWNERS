@@ -1,64 +1,64 @@
 /docs/SUPER_RULES.md @chyroc
 
 # BEGIN persona-core (generated from schema/core-paths.txt by scripts/hooks/codeowners.py; do not edit)
-/.github/CODEOWNERS @chyroc @szupzj18
-/.github/workflows/ui-governance.yml @chyroc @szupzj18
-/android/module-guard-baseline.txt @chyroc @szupzj18
-/android/core/contracts/ @chyroc @szupzj18
-/android/core/data/ @chyroc @szupzj18
-/android/core/domain/ @chyroc @szupzj18
-/android/core/hub/ @chyroc @szupzj18
-/android/core/inbox/ @chyroc @szupzj18
-/android/core/moduleapi/ @chyroc @szupzj18
-/android/core/rustcore/ @chyroc @szupzj18
-/android/core/rustcore-android/ @chyroc @szupzj18
-/android/core/terminal-vt/ @chyroc @szupzj18
-/android/core/terminal-vt-android/ @chyroc @szupzj18
-/apple/modules-core-only.yml @chyroc @szupzj18
-/apple/modules.yml @chyroc @szupzj18
-/apple/Packages/PersonaAgentSwitch/ @chyroc @szupzj18
-/apple/Packages/PersonaCore/ @chyroc @szupzj18
-/apple/Packages/PersonaKit/ @chyroc @szupzj18
-/apple/Packages/PersonaModuleAPI/ @chyroc @szupzj18
-/apple/Packages/PersonaNavigationSchedules/ @chyroc @szupzj18
-/apple/Packages/PersonaTerminalVT/ @chyroc @szupzj18
-/apple/Packages/PersonaWire/ @chyroc @szupzj18
-/apple/Packages/TasksKernel/Sources/TasksKernel/ @chyroc @szupzj18
-/apple/Persona/App/Modules.swift @chyroc @szupzj18
-/native/ @chyroc @szupzj18
+/.github/CODEOWNERS @chyroc @szupzj18 @zhangqian-silk
+/.github/workflows/ui-governance.yml @chyroc @szupzj18 @zhangqian-silk
+/android/module-guard-baseline.txt @chyroc @szupzj18 @zhangqian-silk
+/android/core/contracts/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/data/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/domain/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/hub/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/inbox/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/moduleapi/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/rustcore/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/rustcore-android/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/terminal-vt/ @chyroc @szupzj18 @zhangqian-silk
+/android/core/terminal-vt-android/ @chyroc @szupzj18 @zhangqian-silk
+/apple/modules-core-only.yml @chyroc @szupzj18 @zhangqian-silk
+/apple/modules.yml @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/PersonaAgentSwitch/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/PersonaCore/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/PersonaKit/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/PersonaModuleAPI/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/PersonaNavigationSchedules/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/PersonaTerminalVT/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/PersonaWire/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Packages/TasksKernel/Sources/TasksKernel/ @chyroc @szupzj18 @zhangqian-silk
+/apple/Persona/App/Modules.swift @chyroc @szupzj18 @zhangqian-silk
+/native/ @chyroc @szupzj18 @zhangqian-silk
 /native/iphone-bridge/
-/schema/core-paths.txt @chyroc @szupzj18
-/schema/module-classification.txt @chyroc @szupzj18
-/schema/module.schema.json @chyroc @szupzj18
-/schema/wire/hub-upgrade.schema.json @chyroc @szupzj18
-/schema/wire/model-inheritance.schema.json @chyroc @szupzj18
-/scripts/ci/changed_ratchets.py @chyroc @szupzj18
-/scripts/ci/core-only-smoke.py @chyroc @szupzj18
-/scripts/ci/module-e2e.py @chyroc @szupzj18
-/scripts/ci/ui_placement_baseline.json @chyroc @szupzj18
-/scripts/ci/ui_placement_parity.py @chyroc @szupzj18
-/scripts/ci/ui_placement_ratchet.py @chyroc @szupzj18
-/scripts/ci/web_module_boundary_ratchet.py @chyroc @szupzj18
-/scripts/ci/ui_governance/ @chyroc @szupzj18
-/scripts/hooks/codeowners.py @chyroc @szupzj18
-/scripts/hooks/core-change-check.py @chyroc @szupzj18
-/scripts/hooks/merge-pr.sh @chyroc @szupzj18
-/scripts/test/apple_module_refs_baseline.json @chyroc @szupzj18
-/scripts/test/core_paths.py @chyroc @szupzj18
-/scripts/test/fake_gh.py @chyroc @szupzj18
-/scripts/test/module_classification.py @chyroc @szupzj18
-/scripts/test/test_apple_module_refs.py @chyroc @szupzj18
-/scripts/test/test_codeowners.py @chyroc @szupzj18
-/scripts/test/test_core_change_check.py @chyroc @szupzj18
-/scripts/test/test_core_paths.py @chyroc @szupzj18
-/scripts/test/test_core_references_no_module.py @chyroc @szupzj18
-/scripts/test/test_merge_pr_sh.py @chyroc @szupzj18
-/scripts/test/test_module_classification.py @chyroc @szupzj18
-/scripts/test/test_module_e2e_console.py @chyroc @szupzj18
-/scripts/test/test_module_flags.py @chyroc @szupzj18
-/scripts/test/test_module_schema.py @chyroc @szupzj18
-/sdk/go/ @chyroc @szupzj18
-/server/ @chyroc @szupzj18
+/schema/core-paths.txt @chyroc @szupzj18 @zhangqian-silk
+/schema/module-classification.txt @chyroc @szupzj18 @zhangqian-silk
+/schema/module.schema.json @chyroc @szupzj18 @zhangqian-silk
+/schema/wire/hub-upgrade.schema.json @chyroc @szupzj18 @zhangqian-silk
+/schema/wire/model-inheritance.schema.json @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/changed_ratchets.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/core-only-smoke.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/module-e2e.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/ui_placement_baseline.json @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/ui_placement_parity.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/ui_placement_ratchet.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/web_module_boundary_ratchet.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/ci/ui_governance/ @chyroc @szupzj18 @zhangqian-silk
+/scripts/hooks/codeowners.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/hooks/core-change-check.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/hooks/merge-pr.sh @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/apple_module_refs_baseline.json @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/core_paths.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/fake_gh.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/module_classification.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_apple_module_refs.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_codeowners.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_core_change_check.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_core_paths.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_core_references_no_module.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_merge_pr_sh.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_module_classification.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_module_e2e_console.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_module_flags.py @chyroc @szupzj18 @zhangqian-silk
+/scripts/test/test_module_schema.py @chyroc @szupzj18 @zhangqian-silk
+/sdk/go/ @chyroc @szupzj18 @zhangqian-silk
+/server/ @chyroc @szupzj18 @zhangqian-silk
 /server/cmd/briefing/
 /server/cmd/openai-speech/
 /server/cmd/second-opinion/
@@ -94,48 +94,52 @@
 /server/internal/modules/task-workspace/
 /server/internal/modules/voice/
 /server/scripts/transcribelive/
-/spec/ui-governance/ @chyroc @szupzj18
-/web/eslint.modules.config.mjs @chyroc @szupzj18
-/web/shell-imports.baseline.json @chyroc @szupzj18
-/web/src/core/module-boundary.lint.test.ts @chyroc @szupzj18
-/web/src/core/module-flags.ts @chyroc @szupzj18
-/web/src/core/module-host.test.ts @chyroc @szupzj18
-/web/src/core/module-host.ts @chyroc @szupzj18
-/web/src/core/module-hub-memory.test.tsx @chyroc @szupzj18
-/web/src/core/module-hub-reset.test.ts @chyroc @szupzj18
-/web/src/core/module-hub-storage.ts @chyroc @szupzj18
-/web/src/core/module-settings.ts @chyroc @szupzj18
-/web/src/core/module-switch-write.ts @chyroc @szupzj18
-/web/src/core/module-switch.ts @chyroc @szupzj18
-/web/src/core/ui-contracts/ @chyroc @szupzj18
-/web/src/lib/agent-filter.ts @chyroc @szupzj18
-/web/src/lib/agent-groups.ts @chyroc @szupzj18
-/web/src/lib/agent-kind.ts @chyroc @szupzj18
-/web/src/lib/agent-outgoing.ts @chyroc @szupzj18
-/web/src/lib/agent-repos-core.ts @chyroc @szupzj18
-/web/src/lib/hub-notify.ts @chyroc @szupzj18
-/web/src/lib/hub-update.ts @chyroc @szupzj18
-/web/src/lib/hub-upgrade-wire.ts @chyroc @szupzj18
-/web/src/lib/hubs.ts @chyroc @szupzj18
-/web/src/lib/machine-diagnosis.ts @chyroc @szupzj18
-/web/src/lib/model-config.ts @chyroc @szupzj18
-/web/src/lib/model-id.ts @chyroc @szupzj18
-/web/src/lib/model-inheritance-wire.ts @chyroc @szupzj18
-/web/src/lib/model-profiles.ts @chyroc @szupzj18
-/web/src/lib/session-actions.ts @chyroc @szupzj18
-/web/src/lib/session-groups.ts @chyroc @szupzj18
-/web/src/lib/session-history.ts @chyroc @szupzj18
-/web/src/lib/session-list.ts @chyroc @szupzj18
-/web/src/lib/session-review-agent.ts @chyroc @szupzj18
-/web/src/lib/task-association.ts @chyroc @szupzj18
-/web/src/lib/task-cards.ts @chyroc @szupzj18
-/web/src/lib/task-completion-check.ts @chyroc @szupzj18
-/web/src/lib/task-repositories.ts @chyroc @szupzj18
-/web/src/lib/task-trust.ts @chyroc @szupzj18
-/web/src/lib/todo-pushes.ts @chyroc @szupzj18
-/web/src/lib/todo-reorganize.ts @chyroc @szupzj18
-/web/src/lib/todo-tree.ts @chyroc @szupzj18
-/web/src/lib/todo-triage.ts @chyroc @szupzj18
-/web/src/lib/todo-view-wire.ts @chyroc @szupzj18
-/web/src/lib/configuration/ @chyroc @szupzj18
+/spec/ui-governance/ @chyroc @szupzj18 @zhangqian-silk
+/web/eslint.modules.config.mjs @chyroc @szupzj18 @zhangqian-silk
+/web/shell-imports.baseline.json @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-boundary.lint.test.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-code.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-contributions.test.tsx @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-contributions.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-flags.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-host.test.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-host.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-hub-memory.test.tsx @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-hub-reset.test.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-hub-storage.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-page-slots.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-settings.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-switch-write.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/module-switch.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/core/ui-contracts/ @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/agent-filter.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/agent-groups.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/agent-kind.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/agent-outgoing.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/agent-repos-core.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/hub-notify.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/hub-update.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/hub-upgrade-wire.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/hubs.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/machine-diagnosis.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/model-config.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/model-id.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/model-inheritance-wire.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/model-profiles.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/session-actions.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/session-groups.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/session-history.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/session-list.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/session-review-agent.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/task-association.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/task-cards.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/task-completion-check.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/task-repositories.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/task-trust.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/todo-pushes.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/todo-reorganize.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/todo-tree.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/todo-triage.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/todo-view-wire.ts @chyroc @szupzj18 @zhangqian-silk
+/web/src/lib/configuration/ @chyroc @szupzj18 @zhangqian-silk
 # END persona-core

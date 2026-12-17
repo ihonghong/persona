@@ -30,6 +30,10 @@ func (s *Service) outwardReader(ctx context.Context, machine, session string) bo
 	if session == "" {
 		return false
 	}
+	if _, pending := s.pendingPageRoutineStartBound(machine, session); pending {
+		// The hub created this exact page-routine start. Its origin is task-internal even before originSet can record it.
+		return false
+	}
 	b := &s.origins
 	b.mu.Lock()
 	if !s.originsLocked(ctx) {

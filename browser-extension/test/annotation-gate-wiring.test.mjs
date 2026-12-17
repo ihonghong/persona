@@ -34,17 +34,18 @@ test("popup CTA closes only after res.ok and renders a retryable failure otherwi
   assert.match(popup, /pickElementRetry/);
   // The old unconditional close inside the sendMessage callback is gone: there
   // must be no `() => { ... window.close() }` that ignores the response.
-  assert.doesNotMatch(popup, /sendMessage\([^)]*startAnnotationFromPopup[\s\S]{0,200}?\(\)\s*=>\s*\{[^}]*window\.close\(\)/);
+  assert.doesNotMatch(popup, /sendMessage\([^)]*popup\.pickElementBtn\.message[\s\S]{0,200}?\(\)\s*=>\s*\{[^}]*window\.close\(\)/);
 });
 
 test("popup starts with no page tool selected or advertised and keeps one-shot comments available", () => {
   const html = readFileSync(join(root, "popup.html"), "utf8");
   assert.doesNotMatch(html, /type="checkbox"[^>]*\bchecked/);
   assert.match(html, /id="pick-element-btn"[^>]*\bhidden/);
-  assert.match(html, /class="shortcuts-card"[^>]*\bhidden/);
+  assert.doesNotMatch(html, /class="shortcut(?:-line|s-hint)"(?![^>]*\bhidden)/);
   assert.match(html, /id="comment-selection-form"[\s\S]*?type="submit"/);
   assert.match(popup, /pickElementBtn.hidden = !toggleAnnotateBtn.checked/);
-  assert.match(popup, /shortcutsCard.hidden = !toggleInPageHotkeys.checked/);
+  assert.match(popup, /const enabled = toggleInPageHotkeys.checked/);
+  assert.match(popup, /shortcutToggleKeys.closest\(".shortcut-line"\).hidden = !enabled/);
 });
 
 test("quick annotation and text selection use the same frozen delivery as drafts", () => {

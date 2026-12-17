@@ -86,13 +86,13 @@ func (n *Node) syncHerdrHostBlocked() {
 		return
 	}
 	h, ok := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !ok || h.named == nil {
+	if !ok || h.NamedSessions() == nil {
 		return
 	}
 	n.mu.Lock()
 	blocked := slices.Clone(n.herdrSessionsBlocked)
 	n.mu.Unlock()
-	h.named.setBlocked(blocked)
+	h.NamedSessions().SetBlocked(blocked)
 }
 
 func (n *Node) endBlockedHerdrStreams(blocked map[string]bool) {
@@ -299,8 +299,8 @@ func (n *Node) listHerdrSessions(ctx context.Context, _ json.RawMessage) (any, e
 	}
 	var c *herdr.Client
 	if n.hosts != nil {
-		if h, ok := n.hosts.Get(host.Herdr).(*herdrHost); ok && h.c != nil {
-			c = h.c
+		if h, ok := n.hosts.Get(host.Herdr).(*herdrHost); ok && h.Client() != nil {
+			c = h.Client()
 		}
 	}
 	if c == nil {

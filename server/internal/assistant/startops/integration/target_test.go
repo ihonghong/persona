@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -53,6 +54,8 @@ func database(t *testing.T) *db.DB {
 
 type peer struct {
 	*grouptest.Node
+	respond func(assistant.DeviceCall) (string, error)
+
 	call func(context.Context, assistant.DeviceCall) (json.RawMessage, error)
 }
 
@@ -67,6 +70,10 @@ func (h peer) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.RawM
 	case assistantwire.DeviceAssistantPrepare:
 		return json.RawMessage(`{"cwd":"/home/me/.persona/assistant"}`), nil
 	case assistantwire.DeviceAssistantSend, proto.MethodStartStatus, assistantwire.DeviceSessionGet:
+		if h.respond != nil {
+			reply, err := h.respond(p)
+			return []byte(reply), err
+		}
 		return h.call(ctx, p)
 	}
 	return json.RawMessage(`{}`), nil
@@ -257,4 +264,74 @@ func TestStartTargetRecoveryPostgres(t *testing.T) {
 	if err != nil || row == nil || row.State != db.AssistantStartOpDone || row.TargetMachineID != "first" || sends.Load() != 1 || int(probes.Load()) != len(replies) {
 		t.Fatalf("receipt %+v, error %v, sends %d, probes %d", row, err, sends.Load(), probes.Load())
 	}
+}
+
+func TestStartEmptySessionIDDistinguishedFromCutConnection(t *testing.T) {
+	newSvc := func(st startops.Store, h peer) *assistant.Service {
+		store := struct {
+			*platformtest.MemStore
+			startops.Store
+		}{&platformtest.MemStore{}, st}
+		return assistant.New(assistant.Options{Hub: h, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+	}
+
+	t.Run("answered empty session_id preserves unknown receipt without node_unreachable", func(t *testing.T) {
+		var sends, probes atomic.Int32
+		st := startops.NewMemStore(nil, 4)
+		h := peer{Node: grouptest.Inventory("first"), call: func(_ context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
+			switch p.Method {
+			case assistantwire.DeviceAssistantSend:
+				sends.Add(1)
+				return json.RawMessage(`{}`), nil
+			case proto.MethodStartStatus:
+				probes.Add(1)
+				return json.RawMessage(`{"state":"unknown"}`), nil
+			}
+			return json.RawMessage(`{}`), nil
+		}}
+		s := newSvc(st, h)
+
+		w := post(t.Context(), s, op, "phone", prompt)
+		var body struct {
+			Code      string `json:"code"`
+			Error     string `json:"error"`
+			Delivered string `json:"delivered"`
+			Retryable bool   `json:"retryable"`
+		}
+		if w.Code != http.StatusBadGateway || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("response = %d %s", w.Code, w.Body)
+		}
+		if body.Code != "internal" || body.Error != "assistant.send returned no session_id" || body.Delivered != "unknown" || body.Retryable {
+			t.Fatalf("unexpected body = %+v (raw: %s)", body, w.Body)
+		}
+		// Retry with the same op_id queries start.status instead of dispatching a duplicate start.
+		w2 := post(t.Context(), s, op, "phone", prompt)
+		if w2.Code != http.StatusBadGateway || sends.Load() != 1 || probes.Load() != 1 {
+			t.Fatalf("retry = %d %s, sends=%d probes=%d", w2.Code, w2.Body, sends.Load(), probes.Load())
+		}
+	})
+
+	t.Run("cut connection still reports node_unreachable", func(t *testing.T) {
+		st := startops.NewMemStore(nil, 4)
+		h := peer{Node: grouptest.Inventory("first"), call: func(_ context.Context, p assistant.DeviceCall) (json.RawMessage, error) {
+			if p.Method == assistantwire.DeviceAssistantSend {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return json.RawMessage(`{}`), nil
+		}}
+		s := newSvc(st, h)
+
+		w := post(t.Context(), s, op, "phone", prompt)
+		var body struct {
+			Code      string `json:"code"`
+			Delivered string `json:"delivered"`
+			Retryable bool   `json:"retryable"`
+		}
+		if w.Code != http.StatusBadGateway || json.Unmarshal(w.Body.Bytes(), &body) != nil {
+			t.Fatalf("response = %d %s", w.Code, w.Body)
+		}
+		if body.Code != "node_unreachable" || body.Delivered != "unknown" || body.Retryable {
+			t.Fatalf("unexpected cut-connection body = %+v (raw: %s)", body, w.Body)
+		}
+	})
 }

@@ -50,7 +50,7 @@ func TestHerdrCoreNativeLive(t *testing.T) {
 	cli("server", "start")
 	t.Cleanup(func() { t.Logf("owned core stopped: %s", cli("server", "stop")) })
 	c := &herdrcore.Client{Socket: pipe}
-	h := &herdrCoreHost{c: c}
+	h := newHerdrCoreHost(c)
 	home, _ := os.UserHomeDir()
 	n := &Node{dir: dir, home: home, bin: bin}
 	t.Logf("owned session=%s pipe=%s", session, pipe)
@@ -84,7 +84,7 @@ func TestHerdrCoreNativeLive(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			t.Logf("terminal=%s argv=%q", created.Pane.ID, herdrCoreProgramIn(ctx).Argv)
+			t.Logf("terminal=%s argv=%q", created.Pane.ID, herdrCoreProgramIn(ctx).Argv())
 			// The existing startup-dialog matcher only answers recognized trust dialogs.
 			// No arbitrary permissions, commands, or key sequences are sent.
 			ready := false

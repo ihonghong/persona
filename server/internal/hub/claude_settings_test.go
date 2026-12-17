@@ -32,8 +32,7 @@ func TestClaudeSettingsRoutesForwardResponseLocale(t *testing.T) {
 				}
 				r := httptest.NewRequest(method, "https://example.com/api/v1/machines/box/claude-settings", strings.NewReader(body))
 				r.RemoteAddr = netip.AddrFrom4([4]byte{127, 0, 0, 1}).String() + ":1234"
-				r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-				r.Header.Set("Accept-Language", tc.header)
+				r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {tc.header}}
 				w := httptest.NewRecorder()
 				routes.ServeHTTP(w, r)
 				if w.Code != http.StatusOK {

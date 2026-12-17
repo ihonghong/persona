@@ -282,15 +282,20 @@ type todoListSnapshot struct {
 	settings   Settings
 }
 
-// readTodoList collects and projects every to-do with one settings snapshot. Keep those settings with the rows for
-// the board and revision. What each row is filed under is held against what the apps were told (todoViewsSeen).
-func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapshot, error) {
-	gen := s.todoViewGen() // before the to-dos are read: a push from then on makes these views old
+func (s *Service) todoListSettings(ctx context.Context) Settings {
 	cfg, _ := s.settingsLastGood(ctx)
 	observeTodoListInput(ctx, cfg, func(ctx context.Context) Settings {
 		current, _ := s.settingsLastGood(ctx)
 		return current
 	})
+	return cfg
+}
+
+// readTodoList collects and projects every to-do with one settings snapshot. Keep those settings with the rows for
+// the board and revision. What each row is filed under is held against what the apps were told (todoViewsSeen).
+func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapshot, error) {
+	gen := s.todoViewGen() // before the to-dos are read: a push from then on makes these views old
+	cfg := s.todoListSettings(ctx)
 	list, err := s.collectTodoRows(ctx, briefs, nil, zoneOf(cfg.Timezone))
 	if err != nil {
 		return todoListSnapshot{}, err
@@ -328,7 +333,8 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 		return listedTodo{}, nil, false, err
 	}
 	cfg, _ := s.settingsLastGood(ctx)
-	ids, hierarchy := s.todoDetailNeighborhood(id, legacy)
+	// Always build the direction neighborhood: the Core task detail projects effective_direction_* too.
+	ids, hierarchy := s.todoDetailNeighborhood(id, true)
 	if ids == nil {
 		return listedTodo{}, nil, false, nil
 	}
@@ -465,7 +471,7 @@ func (s *Service) todoViewRoutes() {
 		}
 	})
 	// GET /api/v1/todos/places: the To-dos sidebar's places with the list's counts (assistantwire.TodoPlaces).
-	s.handle("GET /api/v1/todos/places", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/places", func(w http.ResponseWriter, r *http.Request) {
 		_, p, err := s.todosViewed(r.Context(), false)
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
@@ -484,7 +490,7 @@ func (s *Service) todoReconcileRoutes() {
 		_, err := s.saveTodoDecision(ctx, todoStore, decision)
 		return err
 	}
-	reconcile.RegisterRoutes(s.handle, s.reconciler(), fullRole, record, s.ownerDoneTodo)
+	reconcile.RegisterRoutes(taskRoutesOf(s).HandleWave0, s.reconciler(), fullRole, record, s.ownerDoneTodo)
 }
 
 // overviewDigestRoutes registers the Overview's manager-owned read pair. Scoring/clustering and

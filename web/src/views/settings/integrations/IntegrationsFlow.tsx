@@ -16,6 +16,8 @@ import { managerOf } from "../../../lib/managers";
 import { ownedAssistant, type ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
 import { useLarkOn, useStore } from "../../../lib/store";
 import { useInboxSourcesGraphShown, useSubscriptionsShown } from "../../../lib/subscriptions";
+import { InboxAutomationPage } from "../inbox-automation/InboxAutomationPage";
+import { createInboxAutomationApi } from "../inbox-automation/http-api";
 import {
   isExternalSourcesUnsupported,
   normalizeExternalBindingSummary,
@@ -117,6 +119,7 @@ function ScopedIntegrationsFlow({
     ...(hasGraph ? [{ id: "overview" as const, label: t("subscriptions.flow_tab_overview") }] : []),
     { id: "rules" as const, label: t("subscriptions.flow_tab_rules") },
     { id: "sources" as const, label: t("subscriptions.flow_tab_sources") },
+    { id: "inbox-automation" as const, label: t("subscriptions.flow_tab_inbox_automation") },
   ], [hasGraph]);
 
   const fallbackTab: FlowTabId = initialTab && tabs.some((tab) => tab.id === initialTab)
@@ -200,6 +203,8 @@ function ScopedIntegrationsFlow({
     () => policyChannels.map((entry) => ({ ref: entry.ref, label: entry.label ?? externalRefLabel(entry.ref) })),
     [policyChannels],
   );
+
+  const inboxAutomationApi = useMemo(() => createInboxAutomationApi(client.managerId), [client.managerId]);
 
   const handlePolicySaved = useCallback((_savedRef: ExternalRef, _savedPolicy: ExternalPolicy) => {
     setPolicyRevision((n) => n + 1);
@@ -353,6 +358,17 @@ function ScopedIntegrationsFlow({
               listOnly
             />
           </Suspense>
+        </div>
+      )}
+
+      {resolvedTab === "inbox-automation" && (
+        <div
+          id={panelElementId("inbox-automation")}
+          role="tabpanel"
+          aria-labelledby={tabElementId("inbox-automation")}
+          data-flow-panel="inbox-automation"
+        >
+          <InboxAutomationPage key={`${client.managerId}:${reloadKey}`} api={inboxAutomationApi} />
         </div>
       )}
     </div>

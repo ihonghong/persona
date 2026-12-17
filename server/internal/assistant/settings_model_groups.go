@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -20,7 +21,7 @@ func (s *Service) modelGroupOwnSettings() []ownSetting {
 		id := id
 		larkStyle := id == models.PurposeLarkAgent || id == models.PurposeLarkxGuest
 		canFollow := id != "kb"
-		about, value := modelGroupCatalogProse(id, larkStyle, canFollow)
+		about, value := settings.ModelGroupCatalogProse(models.PurposeName(i18n.En, id), larkStyle, canFollow)
 		out = append(out, ownSetting{
 			Setting: Setting{Key: models.ModelKey(id), Title: models.PurposeName(i18n.En, id), Actions: actions, About: about, Value: value},
 			get:     func(ctx context.Context) (string, error) { return s.models().ModelGroupSetting(ctx, id) },
@@ -48,22 +49,6 @@ func (s *Service) modelGroupOwnSettings() []ownSetting {
 		})
 	}
 	return out
-}
-
-func modelGroupCatalogProse(id string, larkStyle, canFollow bool) (about, value string) {
-	value = "provider ID string from get's purpose.provider_ids (set and test)"
-	if larkStyle {
-		label := models.PurposeName(i18n.En, id)
-		about = "model and thinking effort for " + label + " conversations; get returns the effective binding, override, revision and valid provider IDs; set waits for phone approval and writes the same record as Settings › Model configuration › " + label + "; empty provider/model/effort inherit the conversation defaults; test makes one bounded connection request and saves nothing"
-		value = `{"provider": provider ID from purpose.provider_ids, "model": model id or null, "effort": effort or null}; only fields to change, or null to clear the whole override and inherit; a provider ID string is also accepted and clears that provider's old model/effort/permission mode`
-		return about, value
-	}
-	about = "provider, model and thinking effort for this background model group; get returns the effective provider, model, effort and revision plus valid provider IDs and advertised models/efforts; set waits for phone approval, a provider change clears the old provider's model, effort and permission mode, and an object tunes model/effort on the current provider; test makes one bounded connection request and saves no model-group setting"
-	value += ", or " + `{"provider"?: provider ID from purpose.provider_ids, "model"?: model id from the provider's models list, "effort"?: effort supported by that model}` + "; only fields to change; a provider ID string clears that provider's old model/effort/permission mode"
-	if canFollow {
-		value += "; set also accepts null to clear this group's override and follow its default"
-	}
-	return about, value
 }
 
 // testModelGroupProvider is the read-only test action. It uses the existing launcher check and returns an ordinary
@@ -112,6 +97,19 @@ func (s *Service) setTerminalCooldown(ctx context.Context, raw json.RawMessage) 
 	}
 	if change == nil || change.Unchanged() {
 		return &ownChange{summary: "assistant.model_terminal_cooldown is unchanged"}, nil
+	}
+	return &ownChange{cardText: change.CardText,
+		preview: &settingChangePreview{before: change.Before(), after: change.After()}, apply: change.Apply}, nil
+}
+
+// setQuotaRouting is setTerminalCooldown for the quota routing document (models.PrepareQuotaRouting).
+func (s *Service) setQuotaRouting(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	change, err := s.models().PrepareQuotaRouting(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if change.Unchanged() {
+		return &ownChange{summary: settings.QuotaRoutingKey + " is unchanged"}, nil
 	}
 	return &ownChange{cardText: change.CardText,
 		preview: &settingChangePreview{before: change.Before(), after: change.After()}, apply: change.Apply}, nil

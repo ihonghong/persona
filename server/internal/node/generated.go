@@ -72,6 +72,7 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 		"Elicitation":        []any{blocking("*")},
 		"Notification":       []any{notify},
 		"Stop":               []any{notify},
+		"SubagentStop":       []any{notify},
 		"UserPromptSubmit":   []any{notify},
 		"PreCompact":         []any{map[string]any{"hooks": []any{hook(2)}}},
 		"SessionStart":       []any{notify},

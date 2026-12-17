@@ -143,13 +143,17 @@ func TestReplyCallBySessionReviewsAndSendsOrHolds(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("all_confirm reply returned error: %+v", res)
 	}
-	if h.decisions != 1 || len(h.sends) != 0 {
-		t.Fatalf("expected 1 owner confirmation card and 0 sends, got decisions=%d sends=%d", h.decisions, len(h.sends))
+	if h.decisions != 1 || len(h.answerSends()) != 0 {
+		t.Fatalf("expected 1 owner confirmation card and 0 draft sends, got decisions=%d sends=%+v", h.decisions, h.sends)
+	}
+	if len(h.noticeSends()) != 1 {
+		t.Fatalf("held turn must send one visitor placeholder: %+v", h.sends)
 	}
 	// Approving the decision card delivers the stored draft.
 	s.DecisionDecided(ctx, "larkx_dm:om_confirm", "send")
-	if len(h.sends) != 1 || h.sends[0]["text"] != "Status is green as of today." {
-		t.Fatalf("approved draft not sent: %+v", h.sends)
+	answers := h.answerSends()
+	if len(answers) != 1 || answers[0]["text"] != "Status is green as of today." {
+		t.Fatalf("approved draft not sent: %+v", answers)
 	}
 }
 

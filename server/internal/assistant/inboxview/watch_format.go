@@ -36,6 +36,13 @@ func WatchSourceLabel(l i18n.Lang, ref assistantwire.ExternalRef) string {
 	return strings.Join(parts, " · ")
 }
 
+func WatchMentionDirectMessagesLabel(l i18n.Lang, term string) (string, bool) {
+	if !strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(term), "@"), assistantwire.ExternalMentionDirect) {
+		return "", false
+	}
+	return i18n.T(l, "assistant-external_watches.mention_direct_messages"), true
+}
+
 // WatchSender returns the first non-empty trimmed sender name.
 func WatchSender(senders []string) string {
 	for _, s := range senders {

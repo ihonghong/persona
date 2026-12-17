@@ -193,7 +193,6 @@ func TestHTTPMenuRefusals(t *testing.T) {
 		{"other", "full", `{"main_context_menu":true}`, 403},
 		{"", "full", `{"main_context_menu":null,"expected_ui_labs":{"main_context_menu":false}}`, 400},
 		{"assistant", "full", `{"main_context_menu":1}`, 400},
-		{"assistant", "full", `{"main_context_menu":true,"settings_v2":false}`, 409},
 	} {
 		out := labsProfileRequest(t, s, "PUT", tc.manager, tc.role, tc.body)
 		if out.Code != tc.status {

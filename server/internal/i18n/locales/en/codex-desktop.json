@@ -1,5 +1,6 @@
 {
   "control_unavailable": "View-only: the Codex App is not accepting messages or stop requests from Persona. Continue this chat in the Codex App on the computer.",
+  "queue_paused_after_interrupt": "Queue paused in the Codex App: the last turn was interrupted, so Codex will not auto-run queued messages. Start or send a turn in the Codex App on the computer to resume sending from Persona.",
   "recoverable_resume_or_continue": "View-only in the Codex App: resume or take over in a Persona terminal, or continue in a new session from here.",
   "recoverable_continue_only": "View-only in the Codex App: resume is unavailable here. Continue in a new session from here, or open the session in the Codex App on the computer."
 }

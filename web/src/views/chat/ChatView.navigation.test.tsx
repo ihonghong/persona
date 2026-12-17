@@ -204,7 +204,7 @@ it("starts queued backfill on an upward scroll within the first two turns", asyn
 });
 
 async function openMainSearch() {
-  act(() => host.querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!.click());
+  act(() => host.querySelector<HTMLButtonElement>(`header[data-chat-header] button[aria-label="${t("chat-chatview.more_actions")}"]`)!.click());
   const search = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes(t("chat-chatview.search_menu")))!;
   await act(async () => search.click());
   await imports();
@@ -283,6 +283,94 @@ it("fills the feed immediately when the main conversation opens at a saved posit
   expect(queries).toEqual([tailQuery, "?older_cursor=one", "?older_cursor=two"]);
   expect(firstScreen.pending).toBe(true);
   await act(async () => open());
+});
+
+function directionChats(scope: string) {
+  pointer.fine = true;
+  getState().assistant = { machine_id: "m", main: "main", leaders: ["one", "two"], conversations: [] };
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const box = this.closest<HTMLElement>("[data-chat-scroll]");
+    if (!box || !this.parentElement?.hasAttribute("data-line")) return new DOMRect();
+    const top = this.parentElement.dataset.line === `seg:${question.id}` ? 0 : 2500;
+    return new DOMRect(0, top - box.scrollTop, 800, 2500);
+  });
+  const open = (sid: string, landAt?: string) => act(async () => {
+    root.render(<ChatView key={sid} mid="m" sid={sid} assistant inPage cache={{ scope }} landAt={landAt} />);
+  });
+  const read = (top: number) => act(() => {
+    scroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -500 }));
+    scroller().scrollTop = top;
+    scroller().dispatchEvent(new Event("scroll"));
+  });
+  const jump = () => host.querySelector<HTMLButtonElement>("[data-jump-pill]");
+  return { open, read, jump };
+}
+
+it("remembers each direction across sidebar switches and forgets the position after jumping to latest", async () => {
+  const { open, read, jump } = directionChats("switch");
+  await open("one");
+  read(430);
+  await open("two");
+  expect(jump()).toBeNull();
+  read(870);
+  await open("one");
+  expect(scroller().scrollTop).toBe(430);
+  expect(jump()?.textContent).toBe(t("lib-disclosure.jump_to_bottom"));
+  await imports();
+  act(() => jump()!.click());
+  await advance(800);
+  expect(scroller().scrollTop).toBe(4500);
+  expect(jump()).toBeNull();
+  transcript.items = [...transcript.items, { ...latest, id: "new", seq: 5 }];
+  await open("two");
+  expect(scroller().scrollTop).toBe(870);
+  expect(jump()?.textContent).toBe(t("lib-disclosure.new_messages"));
+  await open("one");
+  expect(jump()).toBeNull();
+});
+
+it("restores within a direction’s clear boundary and drops positions from before a new clear", async () => {
+  const { open, read, jump } = directionChats("clear");
+  Object.assign(transcript, { clearFloorSeq: 0 });
+  try {
+    await open("one");
+    read(370);
+    await open("two");
+    await open("one");
+    expect(scroller().scrollTop).toBe(370);
+    await open("two");
+    Object.assign(transcript, { clearFloorSeq: 2, items: [latest] });
+    await open("one");
+    expect(jump()).toBeNull();
+    expect(transcript.loadEarlier).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(transcript, "clearFloorSeq");
+  }
+});
+
+it("pages back to a direction’s saved row after the first read and yields to an explicit message link", async () => {
+  const { open, read } = directionChats("page");
+  await open("one");
+  read(540);
+  await open("two");
+  Object.assign(transcript, { items: [latest], hasMore: true, firstRead: false });
+  await open("one");
+  await imports();
+  expect(transcript.loadEarlier).not.toHaveBeenCalled();
+  transcript.firstRead = true;
+  await open("one");
+  await imports();
+  expect(transcript.loadEarlier).toHaveBeenCalledOnce();
+  Object.assign(transcript, { items: [question, latest], hasMore: false });
+  await open("one");
+  await advance(100);
+  expect(scroller().scrollTop).toBe(540);
+  await open("two");
+  await open("one", latest.id);
+  await imports();
+  await advance(800);
+  expect(hit()?.textContent).toContain(latest.text);
+  expect(scroller().scrollTop).not.toBe(540);
 });
 
 it("drops deferred backfill when the reader leaves the conversation before the gate opens", async () => {

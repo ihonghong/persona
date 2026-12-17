@@ -145,7 +145,7 @@ func doArtifactNodeReq(t *testing.T, n *artifactMeshNode, host, method, path, to
 		req.Host = host
 	}
 	if tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)

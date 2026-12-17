@@ -493,6 +493,8 @@ export interface Session {
   queued?: string[];
   /** Zero-based positions in queued that may already have been delivered. Review or withdraw only. */
   queued_unconfirmed?: number[];
+  /** Recent client_msg_ids removed from a session's native queue without entering the transcript (#32509). */
+  withdrawn_queued_ids?: string[];
   /** In a Persona chat, the last this many of `queued` came from other conversations: the assistant delivers them when
    *  the turn ends, and the strip's actions leave them alone (#4342). */
   queued_relayed?: number;
@@ -1638,8 +1640,6 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** The background supervisor's conversation (#4927, lib/background-supervisor.ts): its session id once the hub made
    *  it; absent before that and from an older hub. Read-only. */
   background_supervisor?: string;
-  /** Compatibility signal for managers using the unified to-do projection. */
-  todos_v2?: boolean;
   /** Task Kernel Labs toggle (#19908). On by default and absent from older hubs. */
   tasks_kernel?: boolean;
   /** Auto-clear unseen badges for autonomously completed to-dos under todos_v2 (#16098, #16111); defaults to "all_autonomous". */
@@ -1654,8 +1654,6 @@ export interface AssistantInfo extends TodoReadMetadata {
   todos_v2_quiet_hours?: string;
   /** Digest batching window in minutes (0, 30, 60, or 120) for non-urgent notifications under todos_v2 (#16433). */
   todos_v2_digest_window_minutes?: TodosV2DigestWindowMinutes;
-  /** Older managers may not support editing channel routes. */
-  integrations_v2?: boolean;
   /** Experimental chat timeline highlights Labs toggle (#18813, #18863); off by default and absent from older hubs. */
   timeline_highlights?: boolean;
   /** Experimental collaboration roles and compact handoffs (#26447); off by default and absent from older managers. */

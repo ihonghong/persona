@@ -53,7 +53,9 @@ func layoutTabs(space map[string]any) []map[string]any {
 	return out
 }
 
-func hcHost(hc *fakeHC) *herdrCoreHost { return &herdrCoreHost{c: &herdrcore.Client{Socket: hc.sock}} }
+func hcHost(hc *fakeHC) *herdrCoreHost {
+	return newHerdrCoreHost(&herdrcore.Client{Socket: hc.sock})
+}
 
 // A start on a Herdr App machine opens a shell the way the app does (kept, its terminal identity, the app's labels)
 // as a new tab of the app's space for the directory, written into the layout document with everything else in it
@@ -345,7 +347,7 @@ func TestHerdrCoreConcurrentSpaceReused(t *testing.T) {
 	if len(spaces) != 1 || created.SpaceID != "S1" || len(layoutTabs(spaces[0])) != 2 {
 		t.Fatalf("created %+v, spaces %v", created, spaces)
 	}
-	term, err := hcHost(hc).c.Get(context.Background(), created.Pane.ID)
+	term, err := hcHost(hc).RawTerminal(context.Background(), created.Pane.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

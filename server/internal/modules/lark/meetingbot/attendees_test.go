@@ -38,7 +38,7 @@ func TestMeetingUploadParticipants(t *testing.T) {
 	if u.Capture == nil || !slices.Equal(u.Capture.Participants, []string{"Dana", "Ada", "Bo"}) {
 		t.Errorf("participants %+v", u.Capture)
 	}
-	if card, _, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording); slices.Contains(card.Attendees, "Room 4F-12") {
+	if card, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording); slices.Contains(card.Attendees, "Room 4F-12") {
 		t.Errorf("live card attendees %q", card.Attendees)
 	}
 

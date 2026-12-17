@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/collabwire"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,6 +41,7 @@ type Recording interface {
 }
 
 type Assistant interface {
+	DispatchCollabTurn(context.Context, collabwire.TurnDispatchRequest, func(context.Context) error) (collabwire.TurnDispatchOutput, error)
 	Cards
 	SecretFill
 	Recording
@@ -66,6 +68,7 @@ func New(opts devices.Options, report func(error)) (*Peers, *devices.Devices) {
 func (peers *Peers) NewExtensions(opts extmgr.Options, bus LocalBus, assistant Assistant) *extmgr.Manager {
 	defer peers.contain()
 	opts.Assistant, opts.AssistantEvent, opts.Connected = bus.Answer, bus.TellLocal, bus.Connected
+	opts.DispatchCollabTurn = assistant.DispatchCollabTurn
 	opts.Ask, opts.AskPrepared = assistant.AskCard, assistant.AskPreparedCard
 	opts.SecretFillReady, opts.ApproveSecretFill = assistant.SecretFillReady, assistant.ApproveSecretFill
 	opts.AssistantSocket, opts.RecordingCapture = assistant.ServeSocket, assistant.RecordingCapture

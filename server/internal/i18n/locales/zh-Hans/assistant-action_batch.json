@@ -1,0 +1,7 @@
+{
+  "review": "确认各发送一次，共 {count} 条？批准有效至 {expiry}。如有改动，需重新确认。",
+  "from": "飞书账号 {account}（{command}）",
+  "to": "发给 {chat}",
+  "reply": "回复 {sender} 的消息 {message} · {excerpt}",
+  "text": "消息全文 · {text}"
+}

@@ -29,8 +29,7 @@ func TestInboxRelayedErrorAndSavedStatusLocale(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		for _, path := range []string{"/api/v1/inbox/missing", "/api/v1/inbox"} {
 			req := localRequest("GET", path)
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			req.Header.Set("Accept-Language", string(lang))
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {string(lang)}}
 			rec := httptest.NewRecorder()
 			routes.ServeHTTP(rec, req)
 			var body map[string]any
@@ -97,8 +96,7 @@ func TestInboxListsLocalizedAsWhole(t *testing.T) {
 			want := legacyInboxMerge(lang, "items", []listAnswer{{id: assistantwire.AssistantID, status: 200, header: http.Header{}, body: body}})
 			for range 2 {
 				req := localRequest("GET", path+"?sources=all")
-				req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-				req.Header.Set("Accept-Language", string(lang))
+				req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {string(lang)}}
 				rec := httptest.NewRecorder()
 				routes.ServeHTTP(rec, req)
 				if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/json" || rec.Body.String() != want.Body.String() {

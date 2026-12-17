@@ -148,6 +148,7 @@ CREATE UNIQUE INDEX todo_reconcile_proposals_pkey ON public.todo_reconcile_propo
 CREATE UNIQUE INDEX todo_reconcile_proposals_todo_id_evidence_fingerprint_key ON public.todo_reconcile_proposals USING btree (todo_id, evidence_fingerprint)
 CREATE UNIQUE INDEX todo_recovery_session_state_pkey ON public.todo_recovery_session_state USING btree (todo_id, machine_id, session_id)
 CREATE UNIQUE INDEX todo_recovery_state_pkey ON public.todo_recovery_state USING btree (todo_id)
+CREATE UNIQUE INDEX todo_reports_pkey ON public.todo_reports USING btree (todo_id, id)
 CREATE UNIQUE INDEX todo_repository_link_receipts_pkey ON public.todo_repository_link_receipts USING btree (todo_id)
 CREATE UNIQUE INDEX todo_repository_sets_pkey ON public.todo_repository_sets USING btree (todo_id)
 CREATE UNIQUE INDEX todo_source_keys_pkey ON public.todo_source_keys USING btree (scope, source, source_key)
@@ -156,6 +157,8 @@ CREATE UNIQUE INDEX todo_spaces_unique_space ON public.todo_spaces USING btree (
 CREATE UNIQUE INDEX todo_supervision_pkey ON public.todo_supervision USING btree (todo_id)
 CREATE UNIQUE INDEX todo_visuals_pkey ON public.todo_visuals USING btree (todo_id)
 CREATE UNIQUE INDEX todo_workspace_rules_pkey ON public.todo_workspace_rules USING btree (todo_id)
+CREATE UNIQUE INDEX matter_contracts_pkey ON public.matter_contracts USING btree (todo_id)
+CREATE UNIQUE INDEX matter_handoffs_pkey ON public.matter_handoffs USING btree (todo_id)
 CREATE UNIQUE INDEX todos_external_run_identity ON public.todos USING btree (((external_run ->> 'source'::text)), ((external_run ->> 'run_id'::text))) WHERE (external_run IS NOT NULL)
 CREATE UNIQUE INDEX todos_pkey ON public.todos USING btree (id)
 CREATE UNIQUE INDEX todos_thread ON public.todos USING btree (((thread ->> 'channel'::text)), ((thread ->> 'chat_id'::text)), ((thread ->> 'thread_id'::text))) WHERE (thread IS NOT NULL)
@@ -169,6 +172,8 @@ appointment_call_receipts.appointment_call_receipts_call_id_fkey FOREIGN KEY (ca
 assistant_external_bindings.assistant_external_binding_todo FOREIGN KEY (todo_target) REFERENCES todos(id) ON DELETE CASCADE
 assistant_external_bindings.assistant_external_binding_watch FOREIGN KEY (watch_target) REFERENCES assistant_external_watches(id) ON DELETE CASCADE
 decision_images.decision_images_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+matter_contracts.matter_contracts_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+matter_handoffs.matter_handoffs_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 park_watches.park_watches_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 pt_handoff_receipts.pt_handoff_receipts_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 pt_items.pt_items_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
@@ -180,6 +185,7 @@ reference assistant_custody.todo_id
 reference checkpoint_forks.parent_todo_id
 reference interactions.todo_id
 reference model_routing.todo_id
+reference supervised_jobs.todo_id
 reference supervision_triage.todo_id
 reference task_brief_todos.continues
 reference task_links.external_ref
@@ -221,6 +227,7 @@ todo_pr_followups.todo_pr_followups_todo_id_fkey FOREIGN KEY (todo_id) REFERENCE
 todo_reconcile_proposals.todo_reconcile_proposals_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_recovery_session_state.todo_recovery_session_state_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_recovery_state.todo_recovery_state_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
+todo_reports.todo_reports_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_repository_link_receipts.todo_repository_link_receipts_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_repository_sets.todo_repository_sets_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE
 todo_spaces.todo_spaces_todo_id_fkey FOREIGN KEY (todo_id) REFERENCES todos(id) ON DELETE CASCADE

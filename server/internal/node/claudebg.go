@@ -193,7 +193,7 @@ func (n *Node) claudeSessionsIn(procs []claudeProc, seen map[string]bool, livePa
 				d := readClaudeDesktopIndex(n.home)
 				desktop = &d
 			}
-			desktopArchived = desktop.archived(id)
+			desktopArchived = desktop.Archived(id)
 			if desktopArchived {
 				if status == proto.StatusDone {
 					status = proto.StatusIdle
@@ -317,7 +317,7 @@ func (n *Node) claudeSessionsIn(procs []claudeProc, seen map[string]bool, livePa
 		}
 		n.setSessionContext(&s, m)
 		n.orcaHeads.note(id, m.first, p) // a worker Orca dispatched (orcaworkers.go)
-		if m.agentIntroduced || (desktop != nil && desktop.scheduled[id]) ||
+		if m.agentIntroduced || (desktop != nil && desktop.Scheduled[id]) ||
 			(transcript.ClaudeOneShot(c.Entrypoint) && source != proto.SourceClaudeDesktop) {
 			s.SetAgentIntroduced(true)
 		}
@@ -497,13 +497,13 @@ func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images 
 		}
 		return false, nil
 	}
-	p.fromMode = n.peerAttest(ctx, c, id)
-	p.voice = peerVoiceOf(ctx, n.bin, n.exe) // only the owner's own words read as the user's (#25790, #16407)
+	p = p.WithFromMode(n.peerAttest(ctx, c, id))
+	p = p.WithVoice(peerVoiceOf(ctx, n.bin, n.exe)) // only the owner's own words read as the user's (#25790, #16407)
 	err = peerSendAt(ctx, p, id, text, priority)
 	var pe *errPeer
 	if asPeer(err, &pe) {
 		log.Printf("send %s: claude %d's inbox refused: %v", id, c.pid, err)
-		return true, refusal(pe.code, pe.msg, map[string]any{"pid": c.pid})
+		return true, refusal(pe.Code(), pe.Message(), map[string]any{"pid": c.pid})
 	}
 	if peerTaken(ctx, func() string { return n.transcriptPath(id) }, offset, text, peerConfirmWait) {
 		log.Printf("send %s: claude %d (%s) took it through its inbox (%s)", id, c.pid, c.Entrypoint, priority)
@@ -523,7 +523,7 @@ func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images 
 		log.Printf("send %s: claude %d's inbox: %v", id, c.pid, err)
 		return true, uncertain(err)
 	}
-	if !p.voice.owner {
+	if !p.Voice().Owner() {
 		// The hold notice (when Claude writes one) names why and is the evidence the message is actually held: keep
 		// both with the record so the pane-less read-only card can show the same grey reason line as the terminal's
 		// held dialog and is only projected once the notice exists (#25972).
@@ -825,16 +825,16 @@ func (n *Node) interruptOutside(ctx context.Context, id string) (handled bool, e
 		offset = st.Size()
 	}
 	// The owner's Stop says the user pressed it; any other (a manager's session.interrupt) says Persona asked (#25790).
-	p.voice = peerVoiceOf(ctx)
+	p = p.WithVoice(peerVoiceOf(ctx))
 	stop := prompts.PeerStop()
-	if !p.voice.owner {
+	if !p.Voice().Owner() {
 		stop = prompts.PeerRelayStop()
 	}
-	p.fromMode = n.peerAttest(ctx, c, id)
+	p = p.WithFromMode(n.peerAttest(ctx, c, id))
 	err = peerSendAt(ctx, p, id, stop, peerNow)
 	var pe *errPeer
 	if asPeer(err, &pe) {
-		return true, refusal(pe.code, pe.msg, map[string]any{"pid": c.pid})
+		return true, refusal(pe.Code(), pe.Message(), map[string]any{"pid": c.pid})
 	}
 	if peerTaken(ctx, func() string { return n.transcriptPath(id) }, offset, stop, peerConfirmWait) {
 		log.Printf("interrupt %s: claude %d took the stop through its inbox", id, c.pid)

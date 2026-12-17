@@ -407,6 +407,7 @@ func seedHandledItem(t *testing.T, st *autoAgentMemStore, id string, mutate func
 			"state":      assistant.AgentRunning,
 			"machine_id": "server",
 			"session_id": "s1",
+			"of":         "msg-100",
 		},
 		"handling": map[string]any{
 			"state":      assistant.HandlingLooking,
@@ -947,6 +948,7 @@ func TestServiceAutoStartDelayWindowUserInterventionAndRestartRecovery(t *testin
 					"state":      assistant.AgentRunning,
 					"machine_id": "server",
 					"session_id": sid,
+					"of":         "msg-100",
 				}
 				row["suggestion"] = map[string]any{
 					"version":       1,

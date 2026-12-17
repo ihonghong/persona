@@ -17,7 +17,8 @@ import {
 import type { ViewVisibility } from './ViewExpr.ts';
 
 export const SURFACE_STREAM_PROTOCOL: number = 2;
-export const HARMONY_VIEW_UI_VERSION: number = 15;
+export const HARMONY_VIEW_UI_VERSION: number = 17;
+export const HARMONY_STREAM_V1_UI_VERSION: number = 15;
 export const SURFACE_STREAM_UI_VERSION: number = 14;
 export const SURFACE_STREAM_EVENT_TYPE: string = 'assistant_surface_stream';
 export const SURFACE_STREAM_MAX_SECTIONS: number = 64;

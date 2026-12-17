@@ -34,11 +34,17 @@ func retryableStartup(code string) bool {
 	return code == assistantwire.CodeCodexWriterBusy || code == assistantwire.CodeAssistantStartFailed
 }
 
+// CodeSteerTimeout is the node refusal raised when an interrupt was issued but its settlement was not observed within
+// the wait; the message was never written (refusal carries delivered:"none").
+const CodeSteerTimeout = "steer_timeout"
+
 // RelayBusyCodes are refusals from a conversation that cannot take a message now and will later.
 var RelayBusyCodes = []string{
 	assistantwire.CodeConversationBusy, "adapter_busy", assistantwire.CodeConversationCompacting,
 	"runtime_away", "assistant_control_failed", "adapter_timeout", "adapter_unavailable",
 	"adapter_revision_mismatch", "handover", "node_restarting", devicewire.CodeDeadline,
+	// It must retry at the turn boundary, not be dropped for good.
+	CodeSteerTimeout,
 }
 
 // RelayAdapterSetupCodes are external launcher adapter refusals resolved by fixing the connection setup.

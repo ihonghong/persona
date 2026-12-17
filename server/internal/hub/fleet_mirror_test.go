@@ -58,7 +58,7 @@ func (d *mirrorDevices) List() []devices.Summary {
 	var out []devices.Summary
 	for _, m := range d.h.machinesNow() {
 		m.mu.Lock()
-		s := devices.Summary{ID: m.cfg.ID, Name: m.cfg.Name, Kind: m.cfg.Kind, Home: m.info.Home, DataDir: m.info.DataDir, Online: m.online}
+		s := devices.Summary{ID: m.cfg.ID, Name: m.cfg.Name, Kind: m.cfg.Kind, Home: m.info.Home, DataDir: m.info.DataDir, Online: m.online, Reachable: m.online}
 		m.mu.Unlock()
 		out = append(out, s)
 	}

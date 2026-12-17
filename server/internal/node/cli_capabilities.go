@@ -69,7 +69,7 @@ func (n *Node) cliCapabilities(in assistantwire.CLICapabilitiesRequest) assistan
 	for i, tool := range out.Tools {
 		out.Tools[i].Description = i18n.T(lang, tool.DescriptionKey())
 	}
-	_, out.SkillSummaries = assistantskills.PinnedSection(in.PinnedSkills)
+	_, out.SkillSummaries = assistantskills.PinnedSection(in.PinnedSkills, n.skillSelection(cmp.Or(in.Cwd, n.assistantDirOf(".persona/assistant"))))
 	var files []string
 	switch engine {
 	case assistantwire.CLIClaude:

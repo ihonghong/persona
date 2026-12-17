@@ -32,6 +32,7 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 		"internal/extmgr/bots_register.go":                           2, // bots.feishu: the registration's device code and app secret
 		"internal/extmgr/larksync_host.go":                           1, // larkSyncHost.SealSecret: bots.feishu.sync, .sync.bots and .sync.bindings (user tokens)
 		"internal/extmgr/larkmeeting_host.go":                        1, // larkMeetingHost.SealSecret: bots.feishu.meeting_joins (a waiting join's meeting password)
+		"internal/extmgr/meetings_api.go":                            1, // meetingsHost.SealSecret: meetings.bookings (a booking's passcode)
 		"internal/extmgr/connectors.go":                              1, // connector_secrets
 		"internal/extmgr/secret_kept.go":                             1, // secrets.launcher_kept: the launcher and extension secrets a provider gave
 		"internal/extmgr/secret_words.go":                            1, // secrets.described: references' words a provider gave

@@ -32,7 +32,7 @@ func postTodo(t *testing.T, ctx context.Context, h *Hub, mux http.Handler, path,
 	t.Helper()
 	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "https://hub.example.com"+path, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:12345"
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if op != "" {
 		r.Header.Set("X-Persona-Op-Id", op)
 	}

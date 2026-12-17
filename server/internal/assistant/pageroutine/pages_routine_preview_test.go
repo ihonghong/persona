@@ -20,15 +20,15 @@ func TestPageWatchPreviewLocalization(t *testing.T) {
 			Alert:    &wire.PageWatchAlert{When: wire.PageWatchAlertRows, Rows: 3},
 		}
 		task := &schedule.Task{Repeat: schedule.RepeatDaily, Time: "09:00", Weekdays: []int{1, 3, 5}}
-		v := views.PagePreviewWatch(nil, w, pageWatchScheduleText(task, lang), "Issues", "Track incoming issues.", lang)
+		v := views.PagePreviewWatch(nil, w, views.PageWatchScheduleText(task, lang), "Issues", "Track incoming issues.", lang)
 		if _, err := wire.ParseAssistantView(views.PageJSON(v)); err != nil {
 			t.Fatalf("%s preview invalid: %v", lang, err)
 		}
 		// Interval wording
-		if got := pageWatchScheduleText(&schedule.Task{Repeat: schedule.RepeatInterval, EveryMinutes: 120}, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
+		if got := views.PageWatchScheduleText(&schedule.Task{Repeat: schedule.RepeatInterval, EveryMinutes: 120}, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
 			t.Fatalf("%s interval text: %q", lang, got)
 		}
-		if got := pageWatchScheduleText(&schedule.Task{Repeat: schedule.RepeatInterval, EveryMinutes: 90}, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
+		if got := views.PageWatchScheduleText(&schedule.Task{Repeat: schedule.RepeatInterval, EveryMinutes: 90}, lang); got == "" || strings.Contains(got, "assistant-page-routine.") {
 			t.Fatalf("%s 90m text: %q", lang, got)
 		}
 		// Status & below alerts

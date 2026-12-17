@@ -31,8 +31,8 @@ enum InboxAsk: CaseIterable {
 
 /// Hand to AI along the bottom of an opened item, iMessage's bar (docs/assistant/inbox.md "Item actions"): one row of
 /// one-tap asks, then [target ▾] [Hand to AI…] [↑]. A chip or a send goes to the target at once, behind a toast with Undo
-/// and View for `InboxHandOffModel.undoWindow`; the target is a menu (Main Chat, New Chat, then New Agent…, the latest
-/// three Agents and More…) and the last one chosen is remembered. New Agent… opens New Agent's page with the item instead. The page's content gets the bar's height as its bottom inset
+/// and View for `InboxHandOffModel.undoWindow`. On iPhone the target opens the destination drawer. The page's
+/// content gets the bar's height as its bottom inset
 /// (`safeAreaInset`), and the bar rides up with the keyboard.
 struct InboxHandOffBar: View {
     @Environment(AppModel.self) private var model
@@ -43,21 +43,33 @@ struct InboxHandOffBar: View {
     var draftTitle = String(localized: "Draft Reply [Inbox Chip]")
     let showsHandOff: Bool
     @State private var handOff: InboxHandOffModel
+    #if !os(iOS)
     @StoredValue(InboxHandOffModel.lastTargetKey) private var stored = InboxHandOffModel.Target.main.stored
+    #endif
     @State private var text = ""
     /// The queued ask was typed: Undo puts it back in the field.
     @State private var typed: String?
     /// The send just went: "Sent to …" with View, for a moment.
     @State private var justSent = false
+    #if !os(iOS)
     /// The target is the one this item's source went to last time (#2121): marked Last time until another is chosen.
     @State private var lastTime = false
     /// The Agent this source went to last time is gone: the main chat stands in, and the toast line says so once.
     @State private var lastGone = false
+    #endif
     /// New Agent… (#5933): New Agent's page, prefilled with the item and the ask.
     @State private var newAgent: InboxHandOffModel.NewAgentPrefill?
     @FocusState private var focused: Bool
+    #if os(iOS)
+    @State private var pickingDestination = false
 
-    init(item: InboxItem, draft: (() -> Void)?, draftTitle: String? = nil, showsHandOff: Bool = true) {
+    private func expand() {
+        focused = false
+        pickingDestination = true
+    }
+    #endif
+
+    init(item: InboxItem, draft: (() -> Void)?, draftTitle: String? = nil, showsHandOff: Bool) {
         self.item = item
         self.draft = draft
         if let draftTitle { self.draftTitle = draftTitle }
@@ -65,6 +77,7 @@ struct InboxHandOffBar: View {
         _handOff = State(initialValue: InboxHandOffModel.live(item, model: .shared))
     }
 
+    #if !os(iOS)
     /// The Agents the menu offers, latest first: three in the menu, the rest under More…. Read unwatched
     /// (`sessionsNow`): the bar is always on screen and must not be drawn again by every push about any agent.
     private var agents: [Session] {
@@ -73,6 +86,7 @@ struct InboxHandOffBar: View {
     static let inMenu = 3
     static let listed = 12
 
+    #endif
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -96,6 +110,7 @@ struct InboxHandOffBar: View {
             } else {
                 chips.transition(.opacity)
             }
+            #if !os(iOS)
             if lastGone {
                 Label(String(localized: "The Agent this went to last time has ended, so it goes to Main Chat"), systemImage: Theme.Icon.info)
                     .font(Theme.Font.caption)
@@ -103,6 +118,7 @@ struct InboxHandOffBar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("handoff-last-gone")
             }
+            #endif
             bar
         }
         .padding(.horizontal, Theme.Space.page)
@@ -112,14 +128,24 @@ struct InboxHandOffBar: View {
         // What scrolls under it stays under it: the page's text never runs through the chips.
         .background(.bar, ignoresSafeAreaEdges: .bottom)
         .animation(Theme.Motion.standard, value: toastKey)
+        #if !os(iOS)
         .onAppear(perform: preselect)
+        #endif
         // However it went (the Undo window ran out, View, Retry): it says so, with View, and this source remembers it.
         .onChange(of: handOff.sending) { was, now in
+            #if os(iOS)
+            if was, !now, handOff.sent == nil, let typed, text.isEmpty { text = typed }
+            #endif
             guard was, !now, let sent = handOff.sent else { return }
             Haptics.success()
             justSent = true
+            #if os(iOS)
+            handOff.route?.rememberSource(sent.target)
+            typed = nil
+            #else
             lastGone = false
             if let key = InboxHandOffMemory.key(item) { memory.remember(key, target: sent.target) }
+            #endif
         }
         .task(id: justSent) {
             guard justSent else { return }
@@ -129,7 +155,7 @@ struct InboxHandOffBar: View {
         #if os(iOS)
         .sheet(item: $newAgent) { p in
             NewChatView(initialPrompt: p.prompt, contextBlock: p.contextBlock, forwarded: [p.card], forwardedIcon: Theme.Icon.inbox,
-                        nameHint: p.nameHint, onlyGroup: p.group, onFirstMessage: { s, message in
+                        nameHint: p.nameHint, onlyGroup: p.group, inboxMachine: handOff.route?.owns, onFirstMessage: { s, message in
                 handOff.newAgentFirstMessage(message, for: s.key)
             }) { s in
                 newAgent = nil
@@ -147,6 +173,9 @@ struct InboxHandOffBar: View {
                 ForEach(InboxAsk.allCases, id: \.self) { a in
                     FilterChip(title: a.title, symbol: a.symbol, on: false) { queue(a.ask, typed: false) }
                         .accessibilityIdentifier("handoff-chip-\(a)")
+                        #if os(iOS)
+                        .disabled(!handOff.canSubmit)
+                        #endif
                     if a == .summarize, let draft {
                         FilterChip(title: draftTitle, symbol: Theme.Icon.draftReply, on: false, action: draft)
                             .accessibilityIdentifier("handoff-chip-draft")
@@ -161,7 +190,12 @@ struct InboxHandOffBar: View {
 
     private var bar: some View {
         HStack(spacing: Theme.Space.s) {
+            #if os(iOS)
+            Button(action: expand) { InboxTargetLabel(handOff: handOff, bar: true) }
+                .modifier(InboxDestinationDrawer(handOff: handOff, bar: true, showing: $pickingDestination, newAgent: openNewAgent))
+            #else
             targetMenu
+            #endif
             TextField(String(localized: "Hand to AI…"), text: $text)
                 .font(Theme.Font.body)
                 .lineLimit(1)
@@ -170,7 +204,11 @@ struct InboxHandOffBar: View {
                 .onSubmit(sendTyped)
                 .accessibilityIdentifier("handoff-field")
             ComposerRoundButton(symbol: Theme.Icon.send, label: String(localized: "Send"), id: "handoff-send", action: sendTyped)
+                #if os(iOS)
+                .disabled(trimmed.isEmpty || !handOff.canSubmit)
+                #else
                 .disabled(trimmed.isEmpty || handOff.sending)
+                #endif
                 .opacity(trimmed.isEmpty ? 0.35 : 1)
         }
         .padding(.leading, Theme.Space.s)
@@ -179,22 +217,17 @@ struct InboxHandOffBar: View {
         .modifier(ComposerSurface())
     }
 
+    #if os(iOS)
+    private func name(_ t: InboxHandOffModel.Target) -> String { handOff.name(t) }
+    #else
     private var targetMenu: some View {
         Menu {
             Button { choose(.main) } label: { Label(String(localized: "Main Chat"), systemImage: Theme.Icon.persona) }
             Button { choose(.newChat) } label: { Label(String(localized: "New Chat [Inbox Hand-Off]"), systemImage: Theme.Icon.newConversation) }
             let all = agents
-            #if os(iOS)
-            // New Agent… (#5933) heads the section, so it is there even with no Agent running.
-            Section(String(localized: "Agents")) {
-                Button { openNewAgent() } label: { Label(String(localized: "New Agent…"), systemImage: Theme.Icon.add) }
-                agentButtons(all)
-            }
-            #else
             if !all.isEmpty {
                 Section(String(localized: "Agents")) { agentButtons(all) }
             }
-            #endif
         } label: {
             HStack(spacing: Theme.Space.xs) {
                 ThemedIcon(symbol(handOff.target)).font(Theme.Font.label)
@@ -284,11 +317,15 @@ struct InboxHandOffBar: View {
         }
     }
 
+    #endif
     // MARK: Sending
 
     private func sendTyped() {
         let ask = trimmed
         guard !ask.isEmpty, !handOff.sending else { return }
+        #if os(iOS)
+        guard handOff.canSubmit else { return }
+        #endif
         text = ""
         focused = false
         queue(ask, typed: true)
@@ -313,7 +350,18 @@ struct InboxHandOffBar: View {
         if handOff.sending { return Toast(String(localized: "Handing to \(to)…"), style: .info) }
         if let error = handOff.error {
             return Toast(error, style: .error, action: handOff.lastAsk.map { ask in
+                #if os(iOS)
+                let original = handOff.target
+                return Toast.Action(title: String(localized: "Retry")) {
+                    Task {
+                        guard handOff.target == original, handOff.lastAsk == ask else { return }
+                        if typed == ask, trimmed == ask { text = "" }
+                        _ = await handOff.send(ask: ask)
+                    }
+                }
+                #else
                 Toast.Action(title: String(localized: "Retry")) { Task { _ = await handOff.send(ask: ask) } }
+                #endif
             })
         }
         if justSent, let sent = handOff.sent {
@@ -335,7 +383,11 @@ struct InboxHandOffBar: View {
 
     private func undo() {
         let back = handOff.undo()
+        #if os(iOS)
+        if let typed, back == typed, text.isEmpty { text = typed }
+        #else
         if let typed, back == typed { text = typed }
+        #endif
         typed = nil
     }
 
@@ -374,11 +426,16 @@ struct InboxHandOffBar: View {
     private func started(_ key: SessionKey, prefill: InboxHandOffModel.NewAgentPrefill) {
         text = ""
         let target = InboxHandOffModel.Target.agent(key)
+        #if os(iOS)
+        handOff.choose(target, title: model.session(key)?.displayTitle, bar: true)
+        handOff.route?.rememberSource(target)
+        #else
         handOff.target = target
         stored = target.stored
         lastTime = false
         lastGone = false
         memory.rememberStarted(item, agent: key)
+        #endif
         handOff.started(key, markDone: prefill.markDone)
         Haptics.success()
         openSent()

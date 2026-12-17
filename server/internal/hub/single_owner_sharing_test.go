@@ -263,8 +263,7 @@ func TestHubSingleOwnerSelfClaimAndConcurrency(t *testing.T) {
 			raw, _ = json.Marshal(body)
 		}
 		r := httptest.NewRequest(method, "https://app.example.test"+path, bytes.NewReader(raw))
-		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set("Content-Type", "application/json")
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		r.Header.Set(ManagerHeader, devicesOwner)
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, r)

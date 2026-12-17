@@ -82,7 +82,7 @@ func setupModelPolicyHubWithLaunchers(t *testing.T, nodeLaunchers []any) (*Hub, 
 			}
 		case "assistant.send":
 			starts.Add(1)
-			return map[string]any{"session": proto.Session{MachineID: "box", SessionID: "conv-new", Assistant: true}}, nil
+			return map[string]any{"session_id": "conv-new"}, nil
 		case "session.start":
 			starts.Add(1)
 			return map[string]any{"session": proto.Session{MachineID: "box", SessionID: "sess-new"}}, nil

@@ -683,7 +683,7 @@ test('7. Review regressions: authority-@ / double-encoded traversal / host-file 
   assert.match(forgetBlock, /this\.pendingShareTodo = undefined/);
   assert.match(forgetBlock, /this\.consumedShareHandoffTokens\.clear\(\)/);
 
-  const indexSrc = readEts('pages/Index.ets');
+  const indexSrc = readEts('pages/Index.ets') + '\n' + readEts('pages/IndexRouteHelpers.ets');
   assert.match(indexSrc, /prepareShareHandoffTarget\(/);
   assert.match(indexSrc, /setPendingShareDraft\(/);
   assert.match(indexSrc, /setPendingShareTodo\(/);

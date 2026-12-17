@@ -19,13 +19,13 @@ func TestT3CodeFullAccessThreadClosedFromPersona(t *testing.T) {
 	// The bridge's own session: T3 Code refuses it the archive of the full-access thread.
 	own := newT3CodeMCP(f.srv.URL+"/mcp", f.token)
 	ctx := context.Background()
-	if err := own.initialize(ctx); err != nil {
+	if err := own.InitializeForTest(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := own.call(ctx, "t3_thread_organize", map[string]any{"threadId": "thr-1", "action": "archive"}, nil); !t3codeEscalationDeniedForTest(err) {
+	if err := own.CallForTest(ctx, "t3_thread_organize", map[string]any{"threadId": "thr-1", "action": "archive"}, nil); !t3codeEscalationDeniedForTest(err) {
 		t.Fatalf("archiving with the bridge's session: %v, want runtime_mode_escalation_denied", err)
 	}
-	own.close()
+	own.CloseForTest()
 
 	useFakeT3Code(t, f)
 	n, _ := runtimeNode(t)

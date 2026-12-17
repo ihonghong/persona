@@ -1,0 +1,160 @@
+{
+  "string": [
+    {
+      "name": "meetings_booking_section_title",
+      "value": "Online Meetings"
+    },
+    {
+      "name": "meetings_refresh_action",
+      "value": "Refresh"
+    },
+    {
+      "name": "meetings_calendar_access_title",
+      "value": "Calendar"
+    },
+    {
+      "name": "meetings_calendar_grant_needed",
+      "value": "Allow Persona to read upcoming online meetings"
+    },
+    {
+      "name": "meetings_calendar_grant_pending",
+      "value": "Authorization is open — reopen the link to finish"
+    },
+    {
+      "name": "meetings_calendar_allow",
+      "value": "Allow"
+    },
+    {
+      "name": "meetings_calendar_open_link",
+      "value": "Open link"
+    },
+    {
+      "name": "meetings_mode_join_now",
+      "value": "Join now"
+    },
+    {
+      "name": "meetings_mode_book_ahead",
+      "value": "Book ahead"
+    },
+    {
+      "name": "meetings_input_placeholder",
+      "value": "Meeting link or number"
+    },
+    {
+      "name": "meetings_start_placeholder",
+      "value": "Start time (RFC 3339, e.g. 2026-12-18T09:00:00Z)"
+    },
+    {
+      "name": "meetings_passcode_placeholder",
+      "value": "Passcode (optional)"
+    },
+    {
+      "name": "meetings_join_now_button",
+      "value": "Join"
+    },
+    {
+      "name": "meetings_book_now_button",
+      "value": "Book"
+    },
+    {
+      "name": "meetings_book_once_button",
+      "value": "Book once"
+    },
+    {
+      "name": "meetings_book_series_button",
+      "value": "Book series"
+    },
+    {
+      "name": "meetings_join_state_waiting",
+      "value": "Waiting to join"
+    },
+    {
+      "name": "meetings_join_state_joined",
+      "value": "In meeting"
+    },
+    {
+      "name": "meetings_join_state_failed",
+      "value": "Join failed"
+    },
+    {
+      "name": "meetings_join_state_cancelled",
+      "value": "Join cancelled"
+    },
+    {
+      "name": "meetings_join_waiting_until",
+      "value": "Retrying until {time}"
+    },
+    {
+      "name": "meetings_stop_waiting",
+      "value": "Stop waiting"
+    },
+    {
+      "name": "meetings_open_recording",
+      "value": "Open recording"
+    },
+    {
+      "name": "meetings_open_provider_settings",
+      "value": "Provider settings"
+    },
+    {
+      "name": "meetings_booked_heading",
+      "value": "Booked meetings"
+    },
+    {
+      "name": "meetings_upcoming_heading",
+      "value": "Upcoming meetings"
+    },
+    {
+      "name": "meetings_repeat_once",
+      "value": "Once"
+    },
+    {
+      "name": "meetings_repeat_series",
+      "value": "Series"
+    },
+    {
+      "name": "meetings_source_owner",
+      "value": "You"
+    },
+    {
+      "name": "meetings_source_chat",
+      "value": "Assistant"
+    },
+    {
+      "name": "meetings_source_rule",
+      "value": "Auto-join rule"
+    },
+    {
+      "name": "meetings_booking_skip_next",
+      "value": "Skip next"
+    },
+    {
+      "name": "meetings_booking_cancel_once",
+      "value": "Cancel booking"
+    },
+    {
+      "name": "meetings_booking_cancel_series",
+      "value": "Cancel series"
+    },
+    {
+      "name": "meetings_booking_passcode_unreadable",
+      "value": "Passcode can no longer be read — re-book with its passcode to repair"
+    },
+    {
+      "name": "meetings_booking_overlap_deferred",
+      "value": "Overlaps an earlier booking — Persona joins only one meeting at a time"
+    },
+    {
+      "name": "meetings_private_fallback_title",
+      "value": "Private meeting"
+    },
+    {
+      "name": "meetings_load_more",
+      "value": "Load more"
+    },
+    {
+      "name": "meetings_try_again",
+      "value": "Try again"
+    }
+  ]
+}

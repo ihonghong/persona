@@ -212,18 +212,21 @@ describe("negotiated bounded runtime lists", () => {
   it("clears omitted queued fields on complete session upsert while preserving them on summary patches", async () => {
     hello(["sessions_list", "sessions_lookup"]);
     await settle();
-    upsertSession(session("s0", { waiting: undefined, queued: ["Queued item", "Relay"], queued_unconfirmed: [0], queued_relayed: 1 }));
+    upsertSession(session("s0", { waiting: undefined, queued: ["Queued item", "Relay"], queued_unconfirmed: [0], queued_relayed: 1, withdrawn_queued_ids: ["msg-w1"] }));
     expect(getSession("demo", "s0")?.queued).toEqual(["Queued item", "Relay"]);
     expect(getSession("demo", "s0")?.queued_unconfirmed).toEqual([0]);
     expect(getSession("demo", "s0")?.queued_relayed).toBe(1);
+    expect(getSession("demo", "s0")?.withdrawn_queued_ids).toEqual(["msg-w1"]);
     upsertSession(session("s0", { waiting: true, title: "Summary patch" }));
     expect(getSession("demo", "s0")?.queued).toEqual(["Queued item", "Relay"]);
     expect(getSession("demo", "s0")?.queued_unconfirmed).toEqual([0]);
     expect(getSession("demo", "s0")?.queued_relayed).toBe(1);
+    expect(getSession("demo", "s0")?.withdrawn_queued_ids).toEqual(["msg-w1"]);
     upsertSession(session("s0", { waiting: undefined, title: "Complete pushed row" }));
     expect(getSession("demo", "s0")?.queued_unconfirmed).toBeUndefined();
     expect(getSession("demo", "s0")?.queued).toBeUndefined();
     expect(getSession("demo", "s0")?.queued_relayed).toBeUndefined();
+    expect(getSession("demo", "s0")?.withdrawn_queued_ids).toBeUndefined();
   });
   it("retains a clicked filtered-row hint without treating it as complete detail", async () => {
     hello(["sessions_list", "sessions_lookup"]);

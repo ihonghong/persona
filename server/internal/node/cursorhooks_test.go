@@ -229,9 +229,7 @@ func TestCursorHooksUsePersonaNodeOnlyOfTheSameBuild(t *testing.T) {
 		}
 	}
 	builds := map[string]string{personad: "v2", node: "v1"}
-	old := cursorHookBuild
-	cursorHookBuild = func(_ context.Context, p string) (string, error) { return builds[p], nil }
-	t.Cleanup(func() { cursorHookBuild = old })
+	t.Cleanup(setCursorHookBuildForTest(func(_ context.Context, p string) (string, error) { return builds[p], nil }))
 	t.Setenv("PERSONA_SPLIT_PROGRAMS", "")
 
 	if got := cursorHookBin(personad, dir, dir); got != personad {
@@ -269,13 +267,11 @@ func TestCursorHooksNotInstalledOnServeWhenDisabled(t *testing.T) {
 	}
 
 	var buildCalls atomic.Int32
-	old := cursorHookBuild
-	cursorHookBuild = func(ctx context.Context, _ string) (string, error) {
+	t.Cleanup(setCursorHookBuildForTest(func(ctx context.Context, _ string) (string, error) {
 		buildCalls.Add(1)
 		<-ctx.Done()
 		return "", ctx.Err()
-	}
-	t.Cleanup(func() { cursorHookBuild = old })
+	}))
 
 	n, err := New("test")
 	if err != nil {
@@ -344,15 +340,14 @@ func TestCursorHooksInstallOnEnableOrLaunchOnly(t *testing.T) {
 		n, _, _ := setup(t)
 		started := make(chan struct{}, 2)
 		release := make(chan struct{})
-		old := cursorHookBuild
-		cursorHookBuild = func(_ context.Context, _ string) (string, error) {
+		restoreHookBuild := setCursorHookBuildForTest(func(_ context.Context, _ string) (string, error) {
 			select {
 			case started <- struct{}{}:
 			default:
 			}
 			<-release
 			return "v1", nil
-		}
+		})
 		t.Cleanup(func() {
 			select {
 			case <-release:
@@ -360,7 +355,7 @@ func TestCursorHooksInstallOnEnableOrLaunchOnly(t *testing.T) {
 				close(release)
 			}
 			n.cursor.hooksWait.Wait()
-			cursorHookBuild = old
+			restoreHookBuild()
 		})
 
 		done := make(chan struct{})
@@ -388,9 +383,7 @@ func TestCursorHooksInstallOnEnableOrLaunchOnly(t *testing.T) {
 
 	t.Run("configured Cursor launcher installs hooks, non-Cursor launchers do not", func(t *testing.T) {
 		n, _, _ := setup(t)
-		old := cursorHookBuild
-		cursorHookBuild = func(_ context.Context, _ string) (string, error) { return "v1", nil }
-		t.Cleanup(func() { cursorHookBuild = old })
+		t.Cleanup(setCursorHookBuildForTest(func(_ context.Context, _ string) (string, error) { return "v1", nil }))
 
 		n.setCatalog([]proto.ManagedLauncher{{Name: "claude-gw", Agent: "claude"}, {Name: "codex-gw", Agent: "codex"}})
 		n.cursor.hooksWait.Wait()
@@ -416,9 +409,7 @@ func TestCursorHooksInstallOnEnableOrLaunchOnly(t *testing.T) {
 
 	t.Run("ensureCursorHooksForLaunch installs even when history and managed launchers are off", func(t *testing.T) {
 		n, _, _ := setup(t)
-		old := cursorHookBuild
-		cursorHookBuild = func(_ context.Context, _ string) (string, error) { return "v1", nil }
-		t.Cleanup(func() { cursorHookBuild = old })
+		t.Cleanup(setCursorHookBuildForTest(func(_ context.Context, _ string) (string, error) { return "v1", nil }))
 
 		n.ensureCursorHooksForLaunch()
 		if st, err := cursorHooksState(n.cursorHooksFile(), cursorHooksWanted(n.bin, n.dir, n.home)); err != nil || st != "installed" {

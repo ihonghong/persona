@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestOwnerApprovalSettingsDefaultOffAndReadBack(t *testing.T) {
@@ -17,8 +20,8 @@ func TestOwnerApprovalSettingsDefaultOffAndReadBack(t *testing.T) {
 	if view.OwnerReplyApproval || view.PersistentOwnerActionCards || !reflect.DeepEqual(view.OwnerApprovalPhrases, []string{"发", "同意"}) {
 		t.Fatalf("default exact-approval settings: %+v", view)
 	}
-	if ownerActionPrepareOffered(s) {
-		t.Fatal("exact approval tool is offered while its opt-in is off")
+	if approvalOffered(s, ownerActionPrepareTool) || !approvalOffered(s, "propose_external_actions") {
+		t.Fatal("unexpected default approval tools")
 	}
 	for _, body := range []string{
 		`{"owner_reply_approval_phrases":[" 发"]}`,
@@ -36,7 +39,7 @@ func TestOwnerApprovalSettingsDefaultOffAndReadBack(t *testing.T) {
 	if w.Code != http.StatusOK || !saved.OwnerReplyApproval || !saved.PersistentOwnerActionCards || !reflect.DeepEqual(saved.OwnerApprovalPhrases, []string{"发", "Agree"}) {
 		t.Fatalf("save exact-approval settings: %d %+v %s", w.Code, saved, w.Body)
 	}
-	if !ownerActionPrepareOffered(s) {
+	if !approvalOffered(s, ownerActionPrepareTool) {
 		t.Fatal("exact approval tool is hidden after its opt-in is enabled")
 	}
 	read := httptest.NewRecorder()
@@ -51,7 +54,7 @@ func TestOwnerApprovalSettingsDefaultOffAndReadBack(t *testing.T) {
 	if w.Code != http.StatusOK || saved.OwnerReplyApproval || saved.PersistentOwnerActionCards || !reflect.DeepEqual(saved.OwnerApprovalPhrases, []string{"发", "Agree"}) {
 		t.Fatalf("reverse exact-approval switches: %d %+v", w.Code, saved)
 	}
-	if ownerActionPrepareOffered(s) {
+	if approvalOffered(s, ownerActionPrepareTool) {
 		t.Fatal("exact approval tool remains offered after its opt-in is disabled")
 	}
 
@@ -78,11 +81,6 @@ func TestOwnerApprovalSettingsDefaultOffAndReadBack(t *testing.T) {
 	}
 }
 
-func ownerActionPrepareOffered(s *Service) bool {
-	for _, tool := range s.Tools(context.Background()) {
-		if tool.Name == ownerActionPrepareTool {
-			return true
-		}
-	}
-	return false
+func approvalOffered(s *Service, name string) bool {
+	return slices.ContainsFunc(s.Tools(context.Background()), func(tool proto.Tool) bool { return tool.Name == name })
 }

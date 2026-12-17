@@ -47,7 +47,7 @@ func TestArtifactsOwnerEndpointsEnrollTheOwnersBrowserOnASingleOwnerHub(t *testi
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "https://app.example.com"+path, nil)
 		req.Host = "app.example.com"
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		if lang != "" {
 			req.Header.Set("Accept-Language", lang)
 		}
@@ -237,7 +237,7 @@ func TestArtifactsConcurrentFirstRequestsFromOneDeviceAllSucceed(t *testing.T) {
 				<-start
 				req := httptest.NewRequest(http.MethodGet, "https://app.example.com/api/v1/artifacts/config", nil)
 				req.Host = "app.example.com"
-				req.Header.Set("Authorization", "Bearer "+raw)
+				req.Header = http.Header{"Authorization": {"Bearer " + raw}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 				w := httptest.NewRecorder()
 				srv.Config.Handler.ServeHTTP(w, req)
 				var body struct {

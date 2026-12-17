@@ -85,11 +85,20 @@ func isMainSession(cfg Settings, machine, sid string) bool {
 	return sid != "" && cfg.Main == sid && machine != "" && cfg.mainRouteMachine() == machine
 }
 
-// compactRole reports the automatic-compaction role of (machine, sid): "main" for the main
-// conversation, "leader" for a current direction lead, "" for any other conversation. Leaders
-// share the main chat's compaction window and post-turn policy (#15318 delivered the window;
-// this extends the turn-end evaluation that previously matched cfg.Main alone). A leader routed
-// to another machine is not claimed on this machine's evaluation.
+// Only registered public space conversations on their own machine share the policy.
+func (s *Service) compactSpaces(ctx context.Context, machine, sid string) []string {
+	rows, ok := s.spaceCatalog(ctx)
+	if !ok {
+		return nil
+	}
+	return autocompact.Spaces(rows, sid, func(m string) bool { return s.sameMachine(machine, m) }, func(slug string) bool {
+		e, ok := s.spaceTrack(ctx, slug)
+		return ok && !e.Config.SpacePrivacy
+	}, func(slug string) bool {
+		return s.trackPolicy(ctx, slug).DenyMainRead
+	})
+}
+
 func (s *Service) compactRole(ctx context.Context, cfg Settings, machine, sid string) string {
 	if sid == "" || machine == "" {
 		return ""
@@ -97,30 +106,29 @@ func (s *Service) compactRole(ctx context.Context, cfg Settings, machine, sid st
 	if isMainSession(cfg, machine, sid) {
 		return "main"
 	}
-	if slices.Contains(cfg.Leaders, sid) && s.directionMachine(ctx, cfg, sid) == machine {
+	leader := slices.Contains(cfg.Leaders, sid)
+	if leader && s.directionMachine(ctx, cfg, sid) == machine {
 		return "leader"
+	}
+	if sid != cfg.Main && !leader && len(s.compactSpaces(ctx, machine, sid)) != 0 {
+		return "space"
 	}
 	return ""
 }
 
-// mainAutoCompactSessions observes session-list updates for the main conversation and every current
-// direction lead: tracking compaction completions, native context drops, and delayed token/rev
-// exports arriving shortly after a turn ends.
 func (s *Service) mainAutoCompactSessions(ctx context.Context, machine string, list []proto.Session) {
 	cfg := s.settings(ctx)
 	if machine == "" {
 		return
 	}
-	var sids []string
-	if cfg.Main != "" && cfg.mainRouteMachine() == machine {
+	leaders := cfg.Leaders
+	sids := slices.DeleteFunc(s.compactSpaces(ctx, machine, ""), func(id string) bool { return id == cfg.Main || slices.Contains(leaders, id) })
+	if isMainSession(cfg, machine, cfg.Main) {
 		sids = append(sids, cfg.Main)
 	}
-	for _, sid := range cfg.Leaders {
-		if sid == "" || sid == cfg.Main {
-			continue
-		}
-		if s.directionMachine(ctx, cfg, sid) == machine {
-			sids = append(sids, sid)
+	for _, id := range leaders {
+		if id != "" && id != cfg.Main && s.directionMachine(ctx, cfg, id) == machine {
+			sids = append(sids, id)
 		}
 	}
 	s.autoCompact().ObserveSessions(ctx, machine, sids, list)
@@ -176,7 +184,8 @@ func (s *Service) mainAutoCompactTurnEnd(ctx context.Context) bool {
 func (h *autoCompactHost) AuditWaits(ctx context.Context, machine, sid, summary string) {
 	s := h.s
 	cfg := s.settings(ctx)
-	if !autoSupervisionOf(cfg) || s.compactRole(ctx, cfg, machine, sid) == "" || s.ensureTodosLoaded(ctx) != nil {
+	role := s.compactRole(ctx, cfg, machine, sid)
+	if !autoSupervisionOf(cfg) || (role != "main" && role != "leader") || s.ensureTodosLoaded(ctx) != nil {
 		return
 	}
 	todos, hidden := s.recoveryTodos(ctx, sid, cfg.Main == sid, Todo{}, false)

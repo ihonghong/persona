@@ -89,6 +89,33 @@ var DevWorkTokens = []string{
 	"investigate", "investigation", "fix", "bug",
 }
 
+// IsRunbookOpsTask reports whether a task is explicitly scoped to mechanical
+// runbook/ops execution: its tier/description wins when a tier is named,
+// otherwise its title/why text. Read-only tasks and ordinary engineering,
+// debugging, design or research work return false so Codex stays a last resort.
+func IsRunbookOpsTask(tier, tierDesc string, readonly bool, title, why string) bool {
+	if strings.TrimSpace(tier) != "" {
+		return IsRunbookOpsTier(tier, tierDesc)
+	}
+	return !readonly && IsRunbookOpsTaskText(title, why)
+}
+
+// IsRunbookOpsTaskText reports whether a task's title/why text explicitly
+// describes mechanical runbook/ops execution, returning false for ordinary
+// development, debugging, design or research work.
+func IsRunbookOpsTaskText(title, why string) bool {
+	combined := strings.ToLower(strings.TrimSpace(title + " " + why))
+	if combined == "" {
+		return false
+	}
+	if ContainsWordToken(combined, DevWorkTokens) ||
+		ContainsAnySubstring(combined, "开发", "研发", "编码", "排查", "调试", "设计", "架构", "研究") { // i18n-ignore
+		return false
+	}
+	return ContainsWordToken(combined, RunbookOpsTokens) ||
+		ContainsAnySubstring(combined, "运维", "部署", "照手册", "按手册", "手册执行", "巡检", "值守") // i18n-ignore
+}
+
 // IsRunbookOpsTier reports whether a tier's name or description explicitly scopes it
 // to mechanical runbook/ops work (for example "deploy" / "Follow a runbook") rather
 // than development, debugging, design, or research.

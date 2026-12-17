@@ -32,16 +32,25 @@ const (
 
 // Why a call did not ring (the gates; docs/assistant/urgent-call.md "Hard gates"). The matter went out as a P0 push.
 const (
-	SkipOff           = "off"
-	SkipNoQuote       = "no_quote"
-	SkipNoRule        = "no_rule"
-	SkipNoHappening   = "no_happening"
-	SkipNoAction      = "no_action"
-	SkipAlreadyCalled = "already_called"
-	SkipQuiet         = "quiet"
-	SkipCap           = "cap"
-	SkipSpacing       = "spacing"
-	skipNoPhone       = "no_phone"
+	SkipOff              = "off"
+	SkipNoQuote          = "no_quote"
+	SkipNoRule           = "no_rule"
+	SkipNoHappening      = "no_happening"
+	SkipNoAction         = "no_action"
+	SkipAlreadyCalled    = "already_called"
+	SkipQuiet            = "quiet"
+	SkipCap              = "cap"
+	SkipSpacing          = "spacing"
+	skipNoPhone          = "no_phone"
+	SkipTriggerOff       = "trigger_off"
+	SkipSeverityFiltered = "severity_filtered"
+	SkipNotAddressed     = "not_addressed"
+	SkipAlreadyHandled   = "already_handled"
+	SkipAtComputer       = "at_computer"
+	SkipInMeeting        = "in_meeting"
+	SkipNoTrustedSource  = "no_trusted_source"
+	SkipUntrustedSource  = "untrusted_source"
+	SkipStale            = "stale"
 )
 
 // Limits of the gates.
@@ -123,6 +132,8 @@ func (s *Component) Tool(ctx context.Context, machine, self string, args json.Ra
 	if a.Why == WhyRule {
 		c.RuleID, c.RuleText = rule.ID, RuleText(rule, s.Language(ctx))
 	}
+	packet := s.buildPacketForCall(ctx, c, assistantwire.OutboundPurposeUrgent, "", "")
+	s.saveContextPacket(ctx, packet)
 	res, err := s.RingNew(ctx, st, &c, now)
 	if err != nil {
 		return "", err
@@ -165,7 +176,7 @@ func (s *Component) urgentGate(ctx context.Context, st CallStore, machine, self 
 		}
 	case WhyRule:
 		i := slices.IndexFunc(set.Rules, func(r Rule) bool { return r.ID == strings.TrimSpace(a.Rule) })
-		if i < 0 {
+		if i < 0 || set.Rules[i].Disabled {
 			return rule, SkipNoRule, nil
 		}
 		rule = set.Rules[i]
@@ -271,7 +282,7 @@ func (c *Component) urgentFallback(ctx context.Context, machine, self string, a 
 	if body == "" {
 		body = a.Happening
 	}
-	res, err := c.host.PushResult(c.host.CallCard(ctx), assistantwire.Notification{Subtitle: "Persona", DeviceID: machine, SessionID: self, Title: a.Title, Body: body,
+	res, err := c.host.PushResult(ctx, assistantwire.Notification{Subtitle: "Persona", DeviceID: machine, SessionID: self, Title: a.Title, Body: body,
 		Asked: true, Level: assistantwire.LevelP0, RelatedKey: "urgent:" + urgentMatter(a)})
 	if err != nil {
 		return "", err

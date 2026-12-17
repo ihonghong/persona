@@ -220,6 +220,139 @@ func TestRestoreMissingTouchesNothing(t *testing.T) {
 	}
 }
 
+func TestRestoreTurnHandlesRenamesUnchangedUntrackedAndStagedState(t *testing.T) {
+	t.Run("restores original file after git mv rename", func(t *testing.T) {
+		dir, port := newRepo(t)
+		const orig = "line1\nline2\nline3\nline4\n"
+		port.write("a.txt", orig)
+		mustGit(t, port, "add", "-A")
+		mustGit(t, port, "commit", "-q", "-m", "base")
+		port.snapshot(1)
+
+		mustGit(t, port, "mv", "a.txt", "b.txt")
+		indexBefore, err := os.ReadFile(filepath.Join(dir, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, dir, "a.txt"); got != orig {
+			t.Fatalf("a.txt after restore = %q, want %q", got, orig)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "b.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("b.txt still exists after restore: %v", err)
+		}
+		if res["restored"].(int) != 1 || res["removed"].(int) != 1 {
+			t.Fatalf("counts = restored:%v removed:%v files:%v, want 1/1", res["restored"], res["removed"], res["files"])
+		}
+		indexAfter, err := os.ReadFile(filepath.Join(dir, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(indexAfter) != string(indexBefore) {
+			t.Fatal("real index changed during rename restore")
+		}
+	})
+
+	t.Run("skips unchanged untracked files and absent staged files while removing recreated tracked-ignored files", func(t *testing.T) {
+		dir, port := newRepo(t)
+		port.write(".gitignore", "ignored.txt\nignored_tracked.txt\n")
+		port.write("a.txt", "base\n")
+		port.write("ignored_tracked.txt", "tracked-ignored\n")
+		mustGit(t, port, "add", "-A")
+		mustGit(t, port, "add", "-f", "ignored_tracked.txt")
+		mustGit(t, port, "commit", "-q", "-m", "base")
+
+		// Turn 1: delete ignored_tracked.txt, create untracked notes.txt, keep ignored.txt.
+		if err := os.Remove(filepath.Join(dir, "ignored_tracked.txt")); err != nil {
+			t.Fatal(err)
+		}
+		port.write("notes.txt", "keep untouched\n")
+		oldTime := time.Unix(1700000000, 0).UTC()
+		if err := os.Chtimes(filepath.Join(dir, "notes.txt"), oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+		port.write("ignored.txt", "untracked ignored\n")
+		port.snapshot(1)
+
+		// After Turn 1: edit a.txt, recreate ignored_tracked.txt, stage then delete ghost.txt, leave notes.txt untouched.
+		port.write("a.txt", "edited\n")
+		mustGit(t, port, "checkout", "--", "ignored_tracked.txt")
+		port.write("ghost.txt", "staged then deleted\n")
+		mustGit(t, port, "add", "ghost.txt")
+		if err := os.Remove(filepath.Join(dir, "ghost.txt")); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, dir, "a.txt"); got != "base\n" {
+			t.Fatalf("a.txt = %q, want base", got)
+		}
+		if got := read(t, dir, "notes.txt"); got != "keep untouched\n" {
+			t.Fatalf("notes.txt = %q, want keep untouched", got)
+		}
+		st, err := os.Stat(filepath.Join(dir, "notes.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.ModTime().UTC().Equal(oldTime) {
+			t.Fatalf("unchanged untracked notes.txt was rewritten: mtime=%v, want %v", st.ModTime().UTC(), oldTime)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "ignored_tracked.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("recreated tracked-ignored file still exists: %v", err)
+		}
+		if got := read(t, dir, "ignored.txt"); got != "untracked ignored\n" {
+			t.Fatalf("ignored.txt = %q, want untouched", got)
+		}
+		files := res["files"].([]string)
+		if res["restored"].(int) != 1 || res["removed"].(int) != 1 || strings.Join(files, ",") != "+a.txt,-ignored_tracked.txt" {
+			t.Fatalf("restore summary = restored:%v removed:%v files:%v, want 1/1 [+a.txt -ignored_tracked.txt]", res["restored"], res["removed"], files)
+		}
+	})
+
+	t.Run("restores cleanly when a tracked file was replaced unstaged by a directory before checkpoint", func(t *testing.T) {
+		dir, port := newRepo(t)
+		port.write("p", "original file\n")
+		mustGit(t, port, "add", "-A")
+		mustGit(t, port, "commit", "-q", "-m", "base")
+
+		// Replace tracked file p with directory p/x without staging, then capture Turn 1.
+		if err := os.Remove(filepath.Join(dir, "p")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "p"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		port.write("p/x", "turn one\n")
+		port.snapshot(1)
+
+		// Edit p/x and add p/extra after Turn 1, then rewind to Turn 1.
+		port.write("p/x", "turn two\n")
+		port.write("p/extra", "later\n")
+
+		res, err := RestoreTurn(context.Background(), port, "session-1", 1, dir)
+		if err != nil {
+			t.Fatalf("RestoreTurn failed when tracked path is a directory: %v", err)
+		}
+		if got := read(t, dir, "p/x"); got != "turn one\n" {
+			t.Fatalf("p/x = %q, want turn one", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "p", "extra")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("p/extra still exists: %v", err)
+		}
+		files := res["files"].([]string)
+		if res["restored"].(int) != 1 || res["removed"].(int) != 1 || strings.Join(files, ",") != "+p/x,-p/extra" {
+			t.Fatalf("restore summary = restored:%v removed:%v files:%v, want 1/1 [+p/x -p/extra]", res["restored"], res["removed"], files)
+		}
+	})
+}
+
 func mustGit(t *testing.T, port repoPort, args ...string) string {
 	t.Helper()
 	out, err := port.Git(context.Background(), port.root, nil, args...)

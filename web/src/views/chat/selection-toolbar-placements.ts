@@ -1,23 +1,17 @@
 // Pure projection for `core/message.selection-toolbar` (#28869 Phase 3-a2).
 // Aligns strictly with server/internal/assistant/uiplacements/uiplacementshttp/recommendation.go.
 // Falls back to bundled defaults when no snapshot is available or the region has not been adopted yet.
+import { orderPlacementGroup } from "../../lib/ui-placements-effective";
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
+import type { MessageActionID, MessageActionRegion } from "./message-action-model";
 import { uIPlacementRegionID, type UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
-export const SELECTION_TOOLBAR_REGION = uIPlacementRegionID("core/message.selection-toolbar" satisfies WebUIPlacementRegionID);
+export const SELECTION_TOOLBAR_REGION = uIPlacementRegionID("core/message.selection-toolbar" satisfies MessageActionRegion);
 
-export const SELECTION_TOOLBAR_ENTRY_IDS = [
-  "core/message.selection-copy",
-  "core/message.selection-share",
-  "core/message.selection-translate",
-  "core/message.selection-ask-on-side",
-  "core/message.selection-add-image",
-] as const satisfies readonly WebUIPlacementEntryID[];
+export type SelectionToolbarEntryID = MessageActionID<"core/message.selection-toolbar">;
 
-export type SelectionToolbarEntryID = (typeof SELECTION_TOOLBAR_ENTRY_IDS)[number];
-
+// Declaration order is the shipped order for entries the hub has not adopted.
 export const SELECTION_TOOLBAR_DEFAULTS: Readonly<Record<SelectionToolbarEntryID, UIPlacementVisibility>> = {
   "core/message.selection-copy": "pinned",
   "core/message.selection-share": "pinned",
@@ -26,8 +20,10 @@ export const SELECTION_TOOLBAR_DEFAULTS: Readonly<Record<SelectionToolbarEntryID
   "core/message.selection-add-image": "pinned",
 };
 
+export const SELECTION_TOOLBAR_ENTRY_IDS = Object.keys(SELECTION_TOOLBAR_DEFAULTS) as readonly SelectionToolbarEntryID[];
+
 export const selectionToolbarPlacementBinding = {
-  region: "core/message.selection-toolbar" satisfies WebUIPlacementRegionID,
+  region: "core/message.selection-toolbar" satisfies MessageActionRegion,
   entries: SELECTION_TOOLBAR_DEFAULTS,
 } as const;
 
@@ -39,8 +35,6 @@ export interface ResolvedSelectionToolbarPlacements {
   /** Visible entries in projected order (honoring explicit bucket.limit when set). */
   visible: readonly SelectionToolbarEntryID[];
 }
-
-const KNOWN_IDS = new Set<string>(SELECTION_TOOLBAR_ENTRY_IDS);
 
 const BUNDLED_FALLBACK: ResolvedSelectionToolbarPlacements = {
   live: false,
@@ -63,40 +57,15 @@ export function resolveSelectionToolbarPlacements(
   if (!bucket?.entries?.length) return BUNDLED_FALLBACK;
 
   const liveById = new Map<SelectionToolbarEntryID, UIPlacementVisibility>();
-  const liveOrder: SelectionToolbarEntryID[] = [];
   for (const entry of bucket.entries) {
     if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
-    if (!KNOWN_IDS.has(entry.id)) continue;
+    if (!Object.hasOwn(SELECTION_TOOLBAR_DEFAULTS, entry.id)) continue;
     const id = entry.id as SelectionToolbarEntryID;
-    if (!liveById.has(id)) liveOrder.push(id);
     liveById.set(id, entry.visibility);
   }
-  if (!liveOrder.length) return BUNDLED_FALLBACK;
+  if (!liveById.size) return BUNDLED_FALLBACK;
 
-  const order: SelectionToolbarEntryID[] = [];
-  const emitted = new Set<SelectionToolbarEntryID>();
-  let cursor = 0;
-  for (const id of SELECTION_TOOLBAR_ENTRY_IDS) {
-    if (liveById.has(id)) {
-      while (cursor < liveOrder.length) {
-        const nextId = liveOrder[cursor++]!;
-        if (emitted.has(nextId)) continue;
-        order.push(nextId);
-        emitted.add(nextId);
-        break;
-      }
-    } else if (!emitted.has(id)) {
-      order.push(id);
-      emitted.add(id);
-    }
-  }
-  for (const id of SELECTION_TOOLBAR_ENTRY_IDS) {
-    if (!emitted.has(id)) {
-      order.push(id);
-      emitted.add(id);
-    }
-  }
-
+  const order = orderPlacementGroup(SELECTION_TOOLBAR_ENTRY_IDS, liveById);
   const visibility = { ...SELECTION_TOOLBAR_DEFAULTS };
   for (const [id, vis] of liveById) visibility[id] = vis;
 

@@ -259,5 +259,14 @@
   ],
   "link-tray.ssh_error_target_unreachable": [
     "SSH 経由で {target} のハブから応答がないため、ハブが動いているかと宛先ポートが正しいかを確認してください。"
+  ],
+  "assistant-reports.verdict_take_to_agent": [
+    "ユーザーはおすすめを選びました：\n{option}\n\nこのとおり進めてください。"
+  ],
+  "assistant-reports.verdict_default_to_agent": [
+    "期限までにユーザーから返信がなかったため、おすすめの方法で進めます（取り消し可能。あとで変更される場合があります）：\n{option}\n\nこれで進めてください。"
+  ],
+  "assistant-reports.verdict_decided_to_agent": [
+    "ユーザーの決定（Lark から）：\n{decision}\n\nこのとおり進めてください。"
   ]
 }

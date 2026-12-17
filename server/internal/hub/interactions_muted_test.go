@@ -36,7 +36,7 @@ func TestInteractionsCarryMutedFlag(t *testing.T) {
 
 	r := httptest.NewRequest("GET", "https://example.com/api/v1/interactions", nil)
 	r.RemoteAddr = net.JoinHostPort(netip.AddrFrom4([4]byte{127, 0, 0, 1}).String(), "1234")
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = map[string][]string{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, r)
 	if w.Code != 200 {

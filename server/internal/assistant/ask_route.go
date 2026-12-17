@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -617,7 +618,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 	if _, deleted, err := s.deletedConversation(ctx, machine, lead); err == nil && deleted {
 		return false
 	}
-	return !sideRuntimeInventoryReady(lead, list)
+	return !taskapp.SideRuntimeInventoryReady(lead, "", list)
 }
 
 // ownerAuthLinkQuestion reports whether ix asks the owner to open an external login / OAuth / SSO authorization URL.

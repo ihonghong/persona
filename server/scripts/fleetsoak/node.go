@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -56,10 +57,11 @@ func fakeSSH(args []string) int {
 
 // fakeNode is one computer: its sessions as its node lists them.
 type fakeNode struct {
-	host string
-	mu   sync.Mutex
-	list []proto.Session
-	step int
+	host     string
+	mu       sync.Mutex
+	list     []proto.Session
+	step     int
+	rotating []proto.Session
 }
 
 func newFakeNode(host string, sessions int) *fakeNode {
@@ -72,6 +74,7 @@ func newFakeNode(host string, sessions int) *fakeNode {
 			Cwd: fmt.Sprintf("/home/soak/code/project-%d", i%5), PaneID: fmt.Sprintf("w1:p%d", i), Model: "claude-sonnet-4-5",
 			StartedByPersona: true, LastText: lastText(0, i), UpdatedAt: at.Add(-time.Duration(i) * time.Minute), Rev: int64(4096 + i)}
 	}
+	n.rotating = n.list
 	return n
 }
 
@@ -96,9 +99,9 @@ func hostNumber(host string) int {
 func (n *fakeNode) change() []byte {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	s := &n.list[(n.step/2)%len(n.list)]
+	s := &n.rotating[(n.step/2)%len(n.rotating)]
 	if s.Status == proto.StatusWorking {
-		s.Status, s.LastText = proto.StatusDone, lastText(n.step, (n.step/2)%len(n.list))
+		s.Status, s.LastText = proto.StatusDone, lastText(n.step, (n.step/2)%len(n.rotating))
 	} else {
 		s.Status = proto.StatusWorking
 	}
@@ -122,6 +125,24 @@ func (n *fakeNode) encodedLocked() []byte {
 	return b
 }
 
+func newMixedNode(host string) *fakeNode {
+	index := hostNumber(host) - 1
+	n := newFakeNode(host, mixedSizes[index])
+	if index == 0 {
+		// Four active conversations. The first eight roots have offline heads.
+		n.rotating = n.list[8:12]
+		for i := range n.rotating {
+			row := &n.rotating[i]
+			row.PaneID, row.Cwd, row.Rev = "", "/home/soak/.persona/assistant", 978
+		}
+	} else {
+		// Leave the archived tail idle.
+		active := [...]int{0, 71, 17, 3, 1}
+		n.rotating = n.list[:active[index]]
+	}
+	return n
+}
+
 func runFakeNode(host string) int {
 	sessions, _ := strconv.Atoi(os.Getenv(soakSessionsEnv))
 	if sessions <= 0 {
@@ -131,14 +152,27 @@ func runFakeNode(host string) int {
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
-	n := newFakeNode(host, sessions)
+	var n *fakeNode
+	if os.Getenv(mixedEnv) != "" {
+		n = newMixedNode(host)
+	} else {
+		n = newFakeNode(host, sessions)
+	}
 	p := rpc.New("n", os.Stdout)
-	p.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+	p.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
 		switch method {
 		case "node.info":
 			return proto.NodeInfo{Protocol: nodeproto.Version, ProtocolMin: nodeproto.MinManagerVersion,
 				Capabilities: append([]string{nodeproto.MachineUID}, nodeproto.Required...), Hostname: host, OS: "linux", Arch: "amd64",
 				Home: "/home/soak", Version: "dev", Program: nodeproto.ProgramPersonad, MachineUID: "fleetsoak-" + host}, nil
+		case "session.items":
+			if os.Getenv(mixedEnv) != "" {
+				var q durablehistory.Params
+				if err := json.Unmarshal(raw, &q); err != nil {
+					return nil, err
+				}
+				return n.historyPage(q), nil
+			}
 		case "sessions.list":
 			return rpc.Marshaled(n.encoded()), nil
 		}
@@ -146,6 +180,10 @@ func runFakeNode(host string) int {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		if os.Getenv(mixedEnv) != "" {
+			mixedNode(ctx, p, n, interval)
+			return
+		}
 		// The computers change one after another, not all in the same instant.
 		select {
 		case <-time.After(interval * time.Duration(hostNumber(host)%10) / 10):
@@ -168,4 +206,44 @@ func runFakeNode(host string) int {
 	_ = p.Serve(ctx, os.Stdin) // until the manager closes the pipe
 	cancel()
 	return 0
+}
+
+// historyPage supplies both newest reads and after_seq catch-ups. The generation
+// and range let the real manager persist each delta and reject duplicate writes.
+func (n *fakeNode) historyPage(q durablehistory.Params) durablehistory.Page {
+	n.mu.Lock()
+	tail := 0
+	for _, row := range n.rotating {
+		if row.SessionID == q.SessionID && row.PaneID == "" {
+			tail = 978 + int((row.Rev-978)/512)*26
+			break
+		}
+	}
+	n.mu.Unlock()
+	if tail == 0 {
+		return durablehistory.Page{}
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	to := tail
+	if q.Before != nil {
+		to = max(0, min(to, *q.Before-1))
+	}
+	from := max(0, to-limit)
+	if q.After != nil {
+		from = max(0, min(*q.After, to))
+		to = min(to, from+limit)
+	}
+	more := from > 0
+	page := durablehistory.Page{History: "history", FromSeq: &from, ToSeq: &to, HasMore: &more, MoreAfter: to < tail, Items: make([]proto.Item, 0, to-from)}
+	for j := from + 1; j <= to; j++ {
+		size := 90
+		if j%10 == 0 {
+			size = 1500
+		}
+		page.Items = append(page.Items, proto.Item{ID: fmt.Sprintf("item-%d", j), Seq: j, Role: "assistant", Kind: "text", Text: strings.Repeat("sample ", size), TS: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
+	}
+	return page
 }

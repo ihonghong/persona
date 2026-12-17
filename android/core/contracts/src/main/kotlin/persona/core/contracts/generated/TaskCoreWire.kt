@@ -192,6 +192,39 @@ data class TaskSummary(
      * The collaboration-role pipeline projection while that Labs switch is on; absent while it is off.
      */
     @SerialName("role_pipeline") val rolePipeline: RolePipelineSummary? = null,
+    /**
+     * When the task was created. Absent when the stored row does not carry a creation time.
+     */
+    @SerialName("created_at") val createdAt: String? = null,
+    /**
+     * When the task was completed; absent while it is open or its completion time is not stored.
+     */
+    @SerialName("done_at") val doneAt: String? = null,
+    /**
+     * When the task was cancelled; absent unless it was cancelled.
+     */
+    @SerialName("cancelled_at") val cancelledAt: String? = null,
+    /**
+     * The task's due time; absent when no due time is set.
+     */
+    @SerialName("due_at") val dueAt: String? = null,
+    /**
+     * The slug of the project the task belongs to; absent when it belongs to no project.
+     */
+    val project: String? = null,
+    /**
+     * The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the
+     * To-dos board; absent when the task resolves to no direction.
+     */
+    @SerialName("effective_direction_id") val effectiveDirectionId: String? = null,
+    /**
+     * The label of effective_direction_id from the owner's direction settings; absent when no label is known.
+     */
+    @SerialName("effective_direction_name") val effectiveDirectionName: String? = null,
+    /**
+     * Whether the task currently has an open ask awaiting the owner.
+     */
+    @SerialName("ask_pending") val askPending: Boolean? = null,
 )
 
 /**

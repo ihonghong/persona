@@ -73,6 +73,28 @@ func (d *DB) PutSessionWork(ctx context.Context, w SessionWork) error {
 	return err
 }
 
+// PutSessionWorkIfWakeDue updates a session's work state only while the same
+// turn still has a pending, active (non-deferred, non-retired) wake. A losing
+// retry attempt cannot re-arm a wake another manager or goroutine already settled.
+func (d *DB) PutSessionWorkIfWakeDue(ctx context.Context, w SessionWork) (bool, error) {
+	b, err := json.Marshal(sessionWorkJSON{
+		WorkState: w.Work, RateLimitRetries: w.RateLimitRetries, RateLimitLauncher: w.RateLimitLauncher,
+	})
+	if err != nil {
+		return false, err
+	}
+	tag, err := d.pool.Exec(ctx, `UPDATE session_work
+		SET work = $4, wake_at = $5, retries = $6, wakes = $7, interaction_id = $8, updated_at = $9
+		WHERE machine_id = $1 AND session_id = $2 AND turn_at = $3 AND wake_at IS NOT NULL
+			AND NOT COALESCE((work->>'deferred')::boolean, false)
+			AND COALESCE(work->>'retired_at', '') = ''`,
+		w.MachineID, w.SessionID, w.TurnAt, b, w.WakeAt, w.Retries, w.Wakes, w.InteractionID, w.UpdatedAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // SessionWorks are recent states, all pending wakes, and recently retired turns.
 // A pending wake or recent retirement of an old turn must survive the manager restarting.
 func (d *DB) SessionWorks(ctx context.Context, since time.Time) ([]SessionWork, error) {

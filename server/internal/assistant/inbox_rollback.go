@@ -22,6 +22,7 @@ type inboxWrite struct {
 	applied []byte // the stored form the change left (settle); nil while a round's step is changing it (roundWrite)
 	gen     uint64 // the mutation stamp settle took
 	undone  bool   // its row failed and the change was undone (saveWrites)
+	paced   func() // what the Inbox's pacing learns from the change (triagepace.Book), run only once its row is saved
 }
 
 // itemState is an item's stored form, leaving out the arrival stamp the save itself sets (arrived). Under b.mu.
@@ -202,6 +203,8 @@ func (s *Service) undoWrites(ws []*inboxWrite, what string) func(failed map[stri
 				b.restore(w)
 				w.undone = true
 				s.logf("inbox: %s: %s could not be saved; it is undone and comes again on the next pass", w.it.ID, what)
+			} else if w.paced != nil && !failed[w.it.ID] && b.items[w.it.ID] == w.it { // its row was written
+				w.paced()
 			}
 		}
 	}

@@ -99,4 +99,7 @@ type DirectionClearResponse struct {
 	History           string                    `json:"history,omitempty"`
 	ClearFloorAt      time.Time                 `json:"clear_floor_at,omitzero"`
 	ClearFloorSeq     *int                      `json:"clear_floor_seq,omitempty"`
+	// Launcher is the connection a refusal is about: the one whose new-conversation profile is signed out
+	// (segment_clear_not_logged_in).
+	Launcher string `json:"launcher,omitempty"`
 }

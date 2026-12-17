@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // A session is encoded on every list and push the hub sends, and the reflect encoder spent most of that time walking
@@ -44,7 +46,7 @@ const (
 
 // hierarchyWireLayout is the layout hash of SessionHierarchy and SessionChildren, whose members appendSession writes
 // on the row: while either differs, appendSession leaves every session to the reflect encoder, as for sessionWireLayout.
-const hierarchyWireLayout = 0xe427c1233e4560ed
+const hierarchyWireLayout = 0xaa004dd6d282336b
 
 // hierarchyLayout hashes SessionHierarchy's fields, then SessionChildren's.
 func hierarchyLayout() uint64 {
@@ -347,6 +349,7 @@ func appendSession(b []byte, s *Session) ([]byte, bool) {
 		if len(h.QueuedUnconfirmed) > 0 {
 			w.value(`"queued_unconfirmed":`, &h.QueuedUnconfirmed)
 		}
+		w.clientMsgIDs(`"withdrawn_queued_ids":`, h.WithdrawnQueuedIDs)
 		if h.View != nil {
 			w.value(`"view":`, h.View)
 		}
@@ -437,6 +440,22 @@ func (w *wireWriter) strs(k string, v []string) {
 			w.b = append(w.b, ',')
 		}
 		w.b = appendWireString(w.b, s)
+	}
+	w.b = append(w.b, ']')
+}
+
+// clientMsgIDs writes a []wireids.ClientMsgID under omitempty: nothing for an empty one.
+func (w *wireWriter) clientMsgIDs(k string, v []wireids.ClientMsgID) {
+	if len(v) == 0 {
+		return
+	}
+	w.key(k)
+	w.b = append(w.b, '[')
+	for i, id := range v {
+		if i > 0 {
+			w.b = append(w.b, ',')
+		}
+		w.b = appendWireString(w.b, string(id))
 	}
 	w.b = append(w.b, ']')
 }

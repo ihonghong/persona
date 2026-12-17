@@ -13,6 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -21,7 +23,7 @@ import (
 // Automatic cross-machine failover (#15119, docs/assistant/agent-work.md "Offline computer: automatic machine failover"):
 // when the computer hosting the main conversation, an active direction leader, or unbound default scheduled routines
 // stays offline past assistant.machine_fallback_minutes, Persona moves them to the first eligible backup computer in
-// assistant.machine_fallbacks (online, non-work, with a healthy compatible launcher supporting SupervisionPolicy).
+// assistant.machine_fallbacks (reachable, with a healthy compatible launcher supporting SupervisionPolicy).
 // Empty assistant.machine_fallbacks (the default) disables failover completely.
 
 const (
@@ -58,6 +60,17 @@ func machineFallbackThreshold(v Settings) time.Duration {
 	return time.Duration(machineFallbackMinutesOf(v)) * time.Minute
 }
 
+// A logical root may look online through its active segment. Only the physical
+// link is evidence of an outage. Reachable can lead Online on reconnect.
+func (s *Service) machineLink(ctx context.Context, machine string) (online, reachable, known bool) {
+	if pd := s.physicalDevices(); pd != nil {
+		m, ok := pd.Summary(machine)
+		return m.Online, m.Reachable, ok
+	}
+	d, ok := s.device(ctx, machine)
+	return d.Online, d.Reachable, ok
+}
+
 func (s *Service) machinePhysicallyOnline(ctx context.Context, machine string) bool {
 	if machine == "" {
 		return false
@@ -88,46 +101,91 @@ func (s *Service) machinePhysicallyOffline(ctx context.Context, machine string) 
 	return false
 }
 
-// isFailoverEligibleOffline reports whether (machine, sid) is a protected assistant conversation
-// (main, an active leader, or an already adopted logical conversation) allowed to switch while its
-// source machine is physically offline.
 func (s *Service) isFailoverEligibleOffline(ctx context.Context, machine, sid string) bool {
-	if machine == "" || sid == "" {
-		return false
-	}
-	cfg := s.settings(ctx)
-	if sid == cfg.Main && (machine == cfg.mainRouteMachine() || machine == cfg.MachineID) {
-		return true
-	}
-	if s.supervisionRoleOf(ctx, sid).IsLeader() && (s.sameMachine(machine, s.directionMachine(ctx, cfg, sid)) || s.sameMachine(machine, cfg.MachineID)) {
-		return true
-	}
-	if st, ok := s.store().(logicalConversationStore); ok {
-		if c, err := st.LogicalConversation(ctx, machine, sid); err == nil && c != nil && !c.Deleted {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.machineFallbackConversations(ctx), func(pair [2]string) bool {
+		return pair[1] == sid && s.physicalSameMachine(pair[0], machine)
+	})
 }
 
-// offlineHistoryTailSeq returns the last persisted sequence number in Postgres ConversationHistory
-// for (machine, sid) when the source machine is offline.
-func (s *Service) offlineHistoryTailSeq(ctx context.Context, machine, sid string) (int, bool) {
+// A covered page alone says nothing about the end of the transcript.
+// Bind the outage to the physical segment's generation and proven tail.
+func (s *Service) machineFallbackEvidence(ctx context.Context, machine, id string, c *db.LogicalConversation, now time.Time) (convswitch.ConversationSwitchMachineFallback, bool) {
+	var mf convswitch.ConversationSwitchMachineFallback
+	source := logwire.Segment{MachineID: machine, SessionID: id}
+	if c != nil {
+		active, ok := c.Active()
+		if !ok || c.Deleted || active.MachineID == "" || active.SessionID == "" {
+			return mf, false
+		}
+		source = active
+	}
+	online, reachable, known := s.machineLink(ctx, source.MachineID)
+	if !known {
+		return mf, false
+	}
+	if online || reachable {
+		s.noteNodeOnline(source.MachineID, now)
+		return mf, false
+	}
+	since, tracked := s.nodeOfflineSince(source.MachineID)
+	if !tracked {
+		s.noteNodeOffline(source.MachineID, now)
+		return mf, false
+	}
 	hs, ok := s.store().(conversationHistoryStore)
-	if !ok {
-		return 0, false
+	if !ok || now.Sub(since) < machineFallbackThreshold(s.settings(ctx)) {
+		return mf, false
 	}
-	h, err := hs.ConversationHistory(ctx, machine, sid)
-	if err != nil || h == nil || h.History == "" {
-		return 0, false
+	mf.SourceMachine, mf.OfflineSince = source.MachineID, since.UTC()
+	h, err := hs.ConversationHistory(ctx, source.MachineID, source.SessionID)
+	if err != nil {
+		return mf, false
 	}
-	if h.TailSeq != nil {
-		return *h.TailSeq, true
+	if h == nil {
+		return mf, s.isZeroTurnPreparedSegment(ctx, c, source)
 	}
-	if len(h.Coverage) > 0 {
-		return h.Coverage[len(h.Coverage)-1].Through, true
+	if h.History == "" || source.SourceHistory != "" && source.SourceHistory != h.History || h.Revision < source.SourceRevision {
+		return mf, false
 	}
-	return 0, true
+	if h.TailSeq == nil || *h.TailSeq != 0 && !logread.Covers(h.Coverage, 0, *h.TailSeq) {
+		return mf, false
+	}
+	mf.History, mf.TailSeq = h.History, *h.TailSeq
+	return mf, true
+}
+
+func (s *Service) machineFallbackValid(ctx context.Context, machine, id string, c *db.LogicalConversation, p logicalSwitchRequest) bool {
+	mf := p.MachineFallback
+	onTarget := func(name string) bool { return s.physicalSameMachine(name, p.MachineID) }
+	if mf == nil || mf.TargetMachine != p.MachineID || !s.isFailoverEligibleOffline(ctx, machine, id) ||
+		!slices.ContainsFunc(machineFallbacksOf(s.settings(ctx)), onTarget) || onTarget(mf.SourceMachine) {
+		return false
+	}
+	_, reachable, ok := s.machineLink(ctx, p.MachineID)
+	if !ok || !reachable {
+		return false
+	}
+	current, ok := s.machineFallbackEvidence(ctx, machine, id, c, time.Now())
+	return ok && current.SourceMachine == mf.SourceMachine && current.OfflineSince.Equal(mf.OfflineSince) &&
+		current.History == mf.History && current.TailSeq == mf.TailSeq
+}
+
+func (s *Service) machineFallbackReady(ctx context.Context, c *db.LogicalConversation, p logicalSwitchRequest) bool {
+	target, err := s.logicalTarget(ctx, p.MachineID, p.Launcher)
+	if err != nil || !target.SupervisionPolicy {
+		return false
+	}
+	_, bad := s.models().LauncherUnusable(ctx, p.MachineID, p.Launcher)
+	return !bad && s.machineFallbackValid(ctx, c.MachineID, c.SessionID, c, p)
+}
+
+func (s *Service) cancelMachineFallback(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) error {
+	op := c.Switch
+	cancelled, err := st.CancelConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, op.ExpectedEpoch, "machine failover conditions changed")
+	if cancelled {
+		s.afterLogicalSwitchCancel(ctx, st, c.MachineID, c.SessionID)
+	}
+	return err
 }
 
 // machineFallbackConversations returns the logical (machine, session) pairs protected by automatic
@@ -136,17 +194,12 @@ func (s *Service) machineFallbackConversations(ctx context.Context) [][2]string 
 	cfg := s.settings(ctx)
 	var out [][2]string
 	add := func(machine, sid string) {
-		if machine == "" || sid == "" {
-			return
-		}
 		pair := [2]string{machine, sid}
-		if !slices.Contains(out, pair) {
+		if machine != "" && sid != "" && !slices.Contains(out, pair) {
 			out = append(out, pair)
 		}
 	}
-	if cfg.Main != "" {
-		add(cfg.mainRouteMachine(), cfg.Main)
-	}
+	add(cfg.mainRouteMachine(), cfg.Main)
 	for _, leader := range s.supervisors(ctx).ActiveIDs(ctx) {
 		if d := s.directionOf(leader); d != nil && d.Outside != nil {
 			continue
@@ -156,34 +209,7 @@ func (s *Service) machineFallbackConversations(ctx context.Context) [][2]string 
 	return out
 }
 
-// machineFallbackCandidate picks the first backup computer and healthy launcher from
-// assistant.machine_fallbacks that is physically online, not the current computer, not a work
-// computer, and supports SupervisionPolicy.
-func (s *Service) machineFallbackCandidate(ctx context.Context, current models.ConversationExecution) (targetMachine, targetLauncher, passed string) {
-	cfg := s.settings(ctx)
-	fallbacks := machineFallbacksOf(cfg)
-	if len(fallbacks) == 0 || proto.IsAgyAccountLauncher(current.Launcher) {
-		return "", "", "no eligible backup computer"
-	}
-	var skipped []string
-	for _, cand := range fallbacks {
-		if cand == "" || cand == current.Machine {
-			continue
-		}
-		if !s.machinePhysicallyOnline(ctx, cand) {
-			skipped = append(skipped, cand+": offline")
-			continue
-		}
-		launcher, reason := s.machineFallbackLauncher(ctx, cand, current.Launcher, cfg)
-		if launcher == "" {
-			skipped = append(skipped, cand+": "+cmp.Or(reason, "no compatible launcher"))
-			continue
-		}
-		return cand, launcher, strings.Join(skipped, "; ")
-	}
-	return "", "", strings.Join(skipped, "; ")
-}
-
+// Prefer the current launcher, then the configured and discovered alternatives.
 func (s *Service) machineFallbackLauncher(ctx context.Context, machine, preferred string, cfg Settings) (launcher, passed string) {
 	var candidates []string
 	add := func(name string) {
@@ -240,177 +266,85 @@ func (s *Service) machineFallbackLauncher(ctx context.Context, machine, preferre
 	return "", strings.Join(skipped, "; ")
 }
 
-// machineFallbackSweep checks whether the main conversation or any active direction leader is
-// hosted on a computer that has been physically offline past assistant.machine_fallback_minutes,
-// and starts a durable cross-machine switch batch to the first eligible backup computer.
+// Only the main conversation and internal leaders can authorize automatic failover.
 func (s *Service) machineFallbackSweep(ctx context.Context, now time.Time) {
 	cfg := s.settings(ctx)
-	if len(machineFallbacksOf(cfg)) == 0 || s.store() == nil {
-		return
-	}
+	backups := machineFallbacksOf(cfg)
 	st, ok := s.store().(logicalSwitchStore)
-	if !ok {
+	if !ok || len(backups) == 0 || !s.segmentsEnabled(ctx) {
 		return
 	}
-	if !s.segmentsEnabled(ctx) {
-		return
-	}
-	targets := s.machineFallbackConversations(ctx)
-	if len(targets) == 0 {
-		return
-	}
-	threshold := machineFallbackThreshold(cfg)
-	sweepCtx, cancel := context.WithTimeout(ctx, machineFallbackSweepTimeout)
+	ctx, cancel := context.WithTimeout(ctx, machineFallbackSweepTimeout)
 	defer cancel()
-
-	for _, pair := range targets {
-		logicalMachine, sid := pair[0], pair[1]
-		c, err := st.LogicalConversation(sweepCtx, logicalMachine, sid)
-		if err != nil {
+	for _, pair := range s.machineFallbackConversations(ctx) {
+		machine, id := pair[0], pair[1]
+		c, err := s.physicalLogicalConversation(ctx, st, machine, id)
+		if err != nil || c != nil && (c.Switch != nil || c.SessionID != id || !s.physicalSameMachine(c.MachineID, machine)) {
 			continue
 		}
-		if c != nil && (c.Deleted || c.Switch != nil) {
+		// An absorbed machine name can authorize a root, but the batch and wakes need its durable key.
+		epoch := int64(1)
+		if c != nil {
+			machine, epoch = c.MachineID, c.Epoch
+		}
+		evidence, ok := s.machineFallbackEvidence(ctx, machine, id, c, now)
+		if !ok {
 			continue
 		}
-		row, known := s.session(sweepCtx, logicalMachine, sid)
-		if known && row.IsDeleted() {
+		row, known := s.session(ctx, machine, id)
+		if row.IsDeleted() || known && (!row.Assistant || row.PaneID != "") {
 			continue
 		}
 		if !known {
-			row = proto.Session{
-				MachineID:      logicalMachine,
-				SessionID:      sid,
-				Assistant:      true,
-				Launcher:       cfg.Launcher,
-				PermissionMode: cmp.Or(cfg.DefaultPermissionMode, "default"),
+			row = proto.Session{MachineID: machine, SessionID: id, Assistant: true, Launcher: cfg.Launcher, PermissionMode: cmp.Or(cfg.DefaultPermissionMode, "default")}
+		}
+		before := models.ExecutionNow(machine, row, c)
+		if before.Machine != evidence.SourceMachine || proto.IsAgyAccountLauncher(before.Launcher) {
+			continue
+		}
+		source := convswitch.ConversationSwitchItem{Machine: machine, ConversationID: id, Before: before, ExpectedEpoch: epoch}
+		sw := s.convswitch()
+		state, err := sw.Refresh(ctx)
+		if err != nil {
+			s.logf("machine fallback %s/%s: %v", machine, short(id), err)
+			continue
+		}
+		intent := convswitch.MachineIntent(source, backups, now, evidence)
+		err = sw.SubmitIntent(ctx, &state, intent, func(to *models.ConversationExecution) error {
+			_, reachable, ok := s.machineLink(ctx, to.Machine)
+			if !ok || !reachable || s.physicalSameMachine(to.Machine, before.Machine) {
+				return errors.New("unreachable backup")
 			}
-		}
-		current := conversationExecutionNow(logicalMachine, row, c)
-		if s.machinePhysicallyOnline(sweepCtx, current.Machine) {
-			s.noteNodeOnline(current.Machine, now)
-			continue
-		}
-		if !s.machinePhysicallyOffline(sweepCtx, current.Machine) {
-			continue
-		}
-		offlineAt, tracked := s.nodeOfflineSince(current.Machine)
-		if !tracked {
-			s.noteNodeOffline(current.Machine, now)
-			continue
-		}
-		if now.Sub(offlineAt) < threshold {
-			continue
-		}
-		s.machineFallbackStart(sweepCtx, st, logicalMachine, sid, current, c, now)
-	}
-}
-
-func (s *Service) machineFallbackStart(ctx context.Context, st logicalSwitchStore, logicalMachine, sid string, current models.ConversationExecution, c *db.LogicalConversation, now time.Time) {
-	targetMachine, targetLauncher, passed := s.machineFallbackCandidate(ctx, current)
-	if targetMachine == "" {
-		s.logf("machine fallback %s/%s: no backup computer available (%s)", logicalMachine, short(sid), cmp.Or(passed, "none eligible"))
-		return
-	}
-
-	s.convswitch().Lock()
-	defer s.convswitch().Unlock()
-	state, _, err := s.convswitch().Load(ctx)
-	if err != nil {
-		s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
-		return
-	}
-	if s.convswitch().RunLocked(ctx, &state) {
-		if err := s.convswitch().Save(ctx, state); err != nil {
-			s.logf("machine fallback %s/%s: switch state: %v", logicalMachine, short(sid), err)
-			return
-		}
-	}
-	defer func() { s.convswitch().Settle(state) }()
-
-	if convswitch.Pending(state, logicalMachine, sid) {
-		return
-	}
-	// Re-read the logical conversation with the book held so epoch fencing reflects the latest state.
-	c, err = st.LogicalConversation(ctx, logicalMachine, sid)
-	if err != nil || (c != nil && (c.Deleted || c.Switch != nil)) {
-		return
-	}
-	epoch := int64(1)
-	if c != nil {
-		epoch = c.Epoch
-		if active, ok := c.Active(); ok && active.MachineID != current.Machine {
-			return
-		}
-	}
-	item := convswitch.ConversationSwitchItem{
-		Machine:        logicalMachine,
-		ConversationID: sid,
-		ExpectedEpoch:  epoch,
-		Before:         current,
-		Target: models.ConversationExecution{
-			Machine:        targetMachine,
-			Launcher:       targetLauncher,
-			PermissionMode: cmp.Or(current.PermissionMode, "default"),
-		},
-		OperationID: randomHex(16),
-		Outcome:     convswitch.Queued,
-	}
-	batch := convswitch.ConversationSwitchBatch{
-		ID:        randomHex(16),
-		CreatedAt: now.UTC(),
-		Items:     []convswitch.ConversationSwitchItem{item},
-		FirstTurn: false,
-		MachineFallback: &convswitch.ConversationSwitchMachineFallback{
-			SourceMachine: current.Machine,
-			TargetMachine: targetMachine,
-		},
-	}
-	state.Batches = append(state.Batches, batch)
-	if err := s.convswitch().Save(ctx, state); err != nil {
-		s.logf("machine fallback %s/%s: save batch: %v", logicalMachine, short(sid), err)
-		return
-	}
-	s.logf("machine fallback %s/%s: %s offline past threshold → %s/%s (batch %s)",
-		logicalMachine, short(sid), current.Machine, targetMachine, targetLauncher, batch.ID)
-	if s.convswitch().RunLocked(ctx, &state) {
-		if err := s.convswitch().Save(ctx, state); err != nil {
-			s.logf("machine fallback %s/%s: save batch progress: %v", logicalMachine, short(sid), err)
+			launcher, why := s.machineFallbackLauncher(ctx, to.Machine, before.Launcher, cfg)
+			if launcher == "" {
+				return errors.New(cmp.Or(why, "no compatible launcher"))
+			}
+			to.Launcher = launcher
+			return nil
+		})
+		if err != nil {
+			s.logf("machine fallback %s/%s: %v", machine, short(id), err)
 		}
 	}
 }
 
-// machineFallbacksLocked wakes queued undelivered and relay messages once a failover batch
+// settleMachineFallbacks wakes queued undelivered and relay messages once a failover batch
 // finishes switching, and prunes old settled failover batches.
-func (s *Service) machineFallbacksLocked(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
+func (s *Service) settleMachineFallbacks(ctx context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	changed := false
 	for i := range state.Batches {
 		b := &state.Batches[i]
 		mf := b.MachineFallback
-		if mf == nil || mf.Drained {
+		if mf == nil || mf.Drained || !convswitch.ItemsSettled(b.Items) {
 			continue
 		}
-		allSettled := true
-		anySwitched := false
 		for _, item := range b.Items {
-			switch item.Outcome {
-			case convswitch.Switched:
-				anySwitched = true
-			case convswitch.Refused:
-			default:
-				allSettled = false
+			if item.Outcome == convswitch.Switched {
+				s.keptMessages().WakeFor(item.Machine, item.ConversationID)
+				s.wakeRelaysFor(item.Machine, item.ConversationID)
 			}
 		}
-		if !allSettled {
-			continue
-		}
-		if anySwitched {
-			for _, item := range b.Items {
-				if item.Outcome == convswitch.Switched {
-					s.keptMessages().WakeFor(item.Machine, item.ConversationID)
-					s.wakeRelaysFor(item.Machine, item.ConversationID)
-				}
-			}
-		}
+
 		mf.Drained = true
 		changed = true
 	}
@@ -423,15 +357,7 @@ func (s *Service) machineFallbacksLocked(ctx context.Context, state *convswitch.
 func pruneMachineFallbacks(state *convswitch.ConversationSwitchState, now time.Time) bool {
 	before := len(state.Batches)
 	state.Batches = slices.DeleteFunc(state.Batches, func(b convswitch.ConversationSwitchBatch) bool {
-		if b.MachineFallback == nil || !b.MachineFallback.Drained || now.Sub(b.CreatedAt) <= machineFallbackKeep {
-			return false
-		}
-		for _, item := range b.Items {
-			if item.Outcome != convswitch.Switched && item.Outcome != convswitch.Refused {
-				return false
-			}
-		}
-		return true
+		return b.MachineFallback != nil && b.MachineFallback.Drained && now.Sub(b.CreatedAt) > machineFallbackKeep && convswitch.ItemsSettled(b.Items)
 	})
 	return len(state.Batches) != before
 }
@@ -450,22 +376,17 @@ func (s *Service) wakeRelaysFor(machine, sid string) {
 	delete(b.stuck, sid)
 	delete(b.roleChange, sid)
 	b.mu.Unlock()
-	var list []proto.Session
+	row := proto.Session{MachineID: machine, SessionID: sid, Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle}
 	if s.devs != nil {
-		if rows, ok := s.devs.Sessions(machine); ok {
-			list = rows
+		rows, _ := s.devs.Sessions(machine)
+		for _, r := range rows {
+			if r.SessionID == sid {
+				row = r
+				break
+			}
 		}
 	}
-	if !slices.ContainsFunc(list, func(c proto.Session) bool { return c.SessionID == sid }) {
-		list = append(list, proto.Session{
-			MachineID: machine,
-			SessionID: sid,
-			Assistant: true,
-			Status:    proto.StatusIdle,
-			State:     proto.StateIdle,
-		})
-	}
-	s.drainRelays(machine, list)
+	s.drainRelays(machine, []proto.Session{row})
 }
 
 // machineFallbackScheduleMachine returns a backup computer for an unbound default scheduled

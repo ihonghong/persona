@@ -24,7 +24,7 @@ func TestWindowsHerdrPromptPastesEveryRuntimeAsOneMessage(t *testing.T) {
 			f.reply("agent.get", map[string]any{"agent": agentOf(kind, startThread, proto.StatusIdle, "w1:p2", "w1:t2", "w1", home, "")})
 			prompt := "方向 · 合成测试 · 说明\n\nContext body\nLast line: 中文 and tabs\tremain"
 			h := n.defaultHost().(*herdrHost)
-			if err := h.prompt(context.Background(), host.ParsePane("w1:p2"), prompt, true); err != nil {
+			if err := h.PromptPlatform(context.Background(), host.ParsePane("w1:p2"), prompt, true); err != nil {
 				t.Fatal(err)
 			}
 			var writes []string
@@ -62,7 +62,7 @@ func TestWindowsHerdrPromptDoesNotSubmitIntoADialog(t *testing.T) {
 					f.reply("agent.get", map[string]any{"agent": agentOf("claude", startThread, proto.StatusBlocked, "w1:p2", "w1:t2", "w1", home, "")})
 				}
 			})
-			err := n.defaultHost().(*herdrHost).prompt(context.Background(), host.ParsePane("w1:p2"), "title\nbody", true)
+			err := n.defaultHost().(*herdrHost).PromptPlatform(context.Background(), host.ParsePane("w1:p2"), "title\nbody", true)
 			if err == nil || len(f.trace("pane.send_keys")) != 0 {
 				t.Fatalf("dialog received a submit: %v", err)
 			}

@@ -86,7 +86,7 @@ func IsFullSHA(s string) bool {
 // WaitIntent reports whether text reads as a wait/until report. It mirrors taskapp.ReportedWaitIntent
 // (parkwatch cannot import the application-layer taskapp without an import-direction breach).
 func WaitIntent(text string) bool {
-	return containsAny(strings.ToLower(text), []string{"wait", "until", "after", "等", "待", "需主对话", "まで", "以降"})
+	return containsAny(strings.ToLower(text), []string{"wait", "until", "after", "等", "待", "需主对话", "まで", "以降"}) // i18n-ignore: multilingual wait-intent report keywords
 }
 
 func containsAny(text string, words []string) bool {

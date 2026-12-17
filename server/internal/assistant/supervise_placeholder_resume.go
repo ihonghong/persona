@@ -234,7 +234,6 @@ func (s *Service) placeholderTargetState(ctx context.Context, t Todo, last proto
 	if !reached {
 		return proto.Session{}, placeholderDefer
 	}
-	fresh = s.rowsProven(fresh)
 	gone := supersededAgents(t, fresh)
 	expected := 0
 	for _, a := range t.Agents {
@@ -242,7 +241,7 @@ func (s *Service) placeholderTargetState(ctx context.Context, t Todo, last proto
 			expected++
 		}
 	}
-	active := currentTaskAgents(fresh, gone)
+	active := s.proveStoppedAgents(ctx, currentTaskAgents(fresh, gone))
 	if expected == 0 || len(active) != expected {
 		return proto.Session{}, placeholderDefer
 	}

@@ -17,10 +17,12 @@ import (
 )
 
 // The previous turn ended leaving its closing words, and the queued message still never showed up
-// past QueuedMost: the channel gets a neutral "please resend" note, never the previous turn's text.
-func TestCheckChannelRunQueuedPastMostAsksToResend(t *testing.T) {
+// past QueuedMost: keep checking the original message without suggesting a resend.
+func TestCheckChannelRunQueuedPastMostChecksOriginalRequest(t *testing.T) {
 	s, sent, r := queuedRunHub(t, "")
 	s.checkChannelRun(r.ID)
+	s.channelProgressTick(r.ID)
+	s.channelProgressTick(r.ID)
 	if len(*sent) != 1 {
 		t.Fatalf("got %d messages sent, want 1: %v", len(*sent), *sent)
 	}
@@ -28,11 +30,11 @@ func TestCheckChannelRunQueuedPastMostAsksToResend(t *testing.T) {
 	if strings.Contains(text, "上一轮的收尾话") {
 		t.Fatalf("the previous turn's words were answered with: %q", text)
 	}
-	if !strings.Contains(text, i18n.T("", "assistant-channels_runs.not_delivered")) {
-		t.Fatalf("the channel got %q, want the resend note", text)
+	if !strings.Contains(text, i18n.T("", "assistant-channels_runs.checking")) || (*sent)[0]["kind"] != channel.OutNote {
+		t.Fatalf("want one pending notice, got %v", *sent)
 	}
-	if n := len(s.channelRuns("examplechat")); n != 0 {
-		t.Fatalf("%d runs left after the give-up; want 0", n)
+	if n := len(s.channelRuns("examplechat")); n != 1 {
+		t.Fatalf("%d runs left while waiting for the original receipt, want 1", n)
 	}
 }
 
@@ -381,5 +383,36 @@ func TestHeldToolImageAnswerRetriesFailedDelivery(t *testing.T) {
 	}
 	if runs := s.channelRuns("examplechat"); len(runs) != 0 {
 		t.Fatalf("delivered run retained: %+v", runs)
+	}
+}
+
+func TestChannelReceiptSurvivesRestart(t *testing.T) {
+	needsLarkLayer(t)
+	s, f, r, posts := newCardHub(t)
+	r.MsgIDs = []string{channel.ClientMsgID(channel.Feishu, r.ReplyTo)}
+	r.Started = time.Now().Add(-16 * time.Minute)
+	r.Seen = true
+	f.setSessions("server", proto.Session{MachineID: r.MachineID, SessionID: r.SessionID, Status: proto.StatusIdle})
+	s.checkChannelRun(r.ID)
+	s = newServiceOn(t, f, s.store())
+	runs := s.channelRuns(channel.Feishu)
+	if len(runs) != 1 || !runs[0].ReceiptPending || runs[0].Ext["card"] != r.Ext["card"] {
+		t.Fatalf("lost pending receipt across restart: %+v", runs)
+	}
+	s.chans.live = map[string]*chanLive{r.ID: {mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}}
+	if v := s.ixRoute(t.Context(), proto.Interaction{MachineID: r.MachineID, SessionID: r.SessionID}); v.Driven || v.Private != nil {
+		t.Fatal("a passive receipt watch captured a new approval")
+	}
+	next := &channel.Run{ID: "next", Channel: r.Channel, MachineID: r.MachineID, SessionID: r.SessionID, MsgIDs: []string{"next"}}
+	if _, folded := s.chans.foldChannelRun(next); len(folded) != 0 {
+		t.Fatal("a later send took ownership of an uncertain request")
+	}
+	f.setItems(proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: r.MsgIDs[0]}, proto.Item{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "restored answer"})
+	s.checkChannelRun(r.ID)
+	s.checkChannelRun(r.ID)
+	if len(*posts) != 2 || (*posts)[0]["reply_to"] != r.ReplyTo || (*posts)[0]["uuid"] == "" ||
+		!strings.Contains((*posts)[0]["card"].(string), "restored answer") || (*posts)[1]["message_id"] != r.Ext["card"] ||
+		len(s.channelRuns(r.Channel)) != 0 || sendOnceText(f) != "" {
+		t.Fatalf("restored delivery: %v", *posts)
 	}
 }

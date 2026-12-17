@@ -82,7 +82,9 @@ func TestRestoredScheduledRetryRearmsOnWorkReadError(t *testing.T) {
 				return err == nil && len(doc.Waits) == 1 && doc.Waits[0].Dispatch != nil && doc.Waits[0].Dispatch.RunID != ""
 			})
 			node.answerNode(DeviceSessionGet, nil)
-			node.setItems(proto.Item{ID: "work-retry-reply", Role: "assistant", Kind: proto.KindText, Text: "Done"})
+			retryPrompt, _ := node.lastSend(t)["text"].(string)
+			node.setItems(proto.Item{ID: "work-retry-prompt", Role: "user", Kind: proto.KindText, Text: retryPrompt},
+				proto.Item{ID: "work-retry-reply", Role: "assistant", Kind: proto.KindText, Text: "Done"}, turnDurationItem())
 			node.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Cwd: "/assistant",
 				Status: proto.StatusDone, State: proto.StateIdle, LastText: "Done", UpdatedAt: time.Now()})
 			waitFor(t, "the recovered retry to complete", func() bool {

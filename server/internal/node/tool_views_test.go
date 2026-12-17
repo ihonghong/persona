@@ -504,18 +504,15 @@ func TestToolViewsRuntimeEventsCallsAndAgyPane(t *testing.T) {
 	var agyTV toolViewTracker
 	agyRes := proto.ToolResult{ToolViews: []wire.View{testMapView("v-agy", "Agy Route")}}
 	agyTV.stripResult("agy-sess", "amap_route", &agyRes)
-	h := agyHistory{
-		token: "agy-pane:conv1",
-		seq:   5,
-		items: []proto.Item{
-			{ID: "s1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "go"},
-			{ID: "s2#0", Seq: 2, Role: "assistant", Kind: proto.KindThinking, Text: "Planning route"},
-			{ID: "s3#0", Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "agy-tu", ToolName: "mcp_persona_deadbeef_amap_route"},
-			{ID: "s4#0", Seq: 4, Role: "user", Kind: proto.KindToolResult, ToolUseID: "agy-tu", Text: "12km"},
-			{ID: "s5#0", Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "Done"},
-		},
-	}
-	pageEnc, _ := json.Marshal(h.pageWith(agyPageParams{Turns: 1, FoldWork: true}, "agy-sess", &agyTV))
+	h := *newAgyHistory().SetToken("agy-pane:conv1").SetSeq(5).SetItems([]proto.Item{
+		{ID: "s1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "go"},
+		{ID: "s2#0", Seq: 2, Role: "assistant", Kind: proto.KindThinking, Text: "Planning route"},
+		{ID: "s3#0", Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "agy-tu", ToolName: "mcp_persona_deadbeef_amap_route"},
+		{ID: "s4#0", Seq: 4, Role: "user", Kind: proto.KindToolResult, ToolUseID: "agy-tu", Text: "12km"},
+		{ID: "s5#0", Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "Done"},
+	})
+
+	pageEnc, _ := json.Marshal(agyHistoryPageWith(h, agyPageParams{Turns: 1, FoldWork: true}, "agy-sess", &agyTV))
 	var agyFolded struct {
 		Items []proto.Item `json:"items"`
 	}
@@ -525,7 +522,7 @@ func TestToolViewsRuntimeEventsCallsAndAgyPane(t *testing.T) {
 	if len(agyFolded.Items) != 3 || agyFolded.Items[1].Fold == nil || len(agyFolded.Items[1].Fold.ToolViews) != 1 || viewKey(agyFolded.Items[1].Fold.ToolViews[0].View) != "v-agy" {
 		t.Fatalf("agypane Fold.ToolViews missing: %+v", agyFolded.Items)
 	}
-	reopenEnc, _ := json.Marshal(h.pageWith(agyPageParams{FromSeq: 2, ThroughSeq: 4}, "agy-sess", &agyTV))
+	reopenEnc, _ := json.Marshal(agyHistoryPageWith(h, agyPageParams{FromSeq: 2, ThroughSeq: 4}, "agy-sess", &agyTV))
 	if !strings.Contains(string(reopenEnc), `"v-agy"`) {
 		t.Fatalf("agypane ThroughSeq lost bound tool_views: %s", reopenEnc)
 	}

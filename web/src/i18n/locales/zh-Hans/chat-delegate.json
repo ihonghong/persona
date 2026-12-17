@@ -7,6 +7,8 @@
   "looking_reviewer_supervisor": "督办对话",
   "review_turn_live": "正在后台审核卡片（{source}）…",
   "review_turn_done": "已后台审核卡片（{source}）",
+  "review_group_same": "已后台审核 {count} 张卡片（{source}）",
+  "review_group_mixed": "已后台审核 {count} 张卡片",
   "context_title": "助手了解到的情况",
   "field_what": "事项",
   "field_why_now": "为何此时询问",

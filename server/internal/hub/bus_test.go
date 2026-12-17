@@ -224,7 +224,7 @@ func TestBusHello(t *testing.T) {
 	want := busHelloReply{Name: "助手", Role: bus.RoleManager,
 		Managers:           []busManagerBrief{{ID: "assistant", Name: "助手", Role: bus.RoleManager, Online: true}, {ID: "desk", Name: "工作", Role: bus.RoleManager}},
 		ManagerStatusHello: assistantwire.ManagerStatusHello{LiveManagerStatus: true},
-		Hello: assistantwire.Hello{DoneDelayMS: taskSettleDelay(h.cfg.Notify).Milliseconds(), Locale: "zh-Hans", // the user's language
+		Hello: assistantwire.Hello{UIPlacementsOwner: h.publicUIPlacementOwner(), DoneDelayMS: taskSettleDelay(h.cfg.Notify).Milliseconds(), Locale: "zh-Hans", // the user's language
 			Mutes: &assistantwire.Mutes{Spaces: []string{}, Sessions: []string{}}, // the hub's mutes (none)
 			Pins:  &assistantwire.Pins{Spaces: []string{}, Sessions: []string{}},  // the hub's pins (none)
 			// the hub's session deletion notes of this manager's machines (none): an empty set, not nil, which is an older hub's (#21216)
@@ -305,7 +305,7 @@ func TestBusRejectsTokens(t *testing.T) {
 	}
 	tok := busToken(t, h, "assistant", "")
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/machines", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("a bus token on the apps' API: %v %v", resp, err)
 	}

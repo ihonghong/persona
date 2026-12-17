@@ -17,16 +17,52 @@ export const URGENT_RETRY_DEFAULT = 3;
 export const URGENT_RULES_MAX = 20;
 export const URGENT_RULE_TEXT_MAX = 200;
 export const URGENT_RULE_ID_MAX = 40;
+export const URGENT_TRIGGER_ONCALL = 'oncall';
+export const URGENT_ONCALL_PUSH_WINDOW_MIN = 2;
+export const URGENT_ONCALL_PUSH_WINDOW_DEFAULT = 3;
+export const URGENT_ONCALL_PUSH_WINDOW_MAX = 5;
+export const URGENT_TRUSTED_LIST_MAX = 32;
+export const URGENT_TRUSTED_ENTRY_MAX = 80;
+export const URGENT_CALL_UNDO_TIGHTEN_PATH = '/api/v1/assistant/urgent-call/undo-tighten';
 
 export interface UrgentCallRule {
   readonly id: string;
   readonly text?: string;
   readonly builtin?: boolean;
+  readonly disabled?: boolean;
 }
 
 export interface UrgentQuietHours {
   readonly start: string;
   readonly end: string;
+}
+
+export interface UrgentCallTriggerConfig {
+  readonly enabled: boolean;
+  readonly push_window_minutes: number;
+  readonly min_severity: string;
+  readonly trusted_senders: string[];
+  readonly trusted_chats: string[];
+  readonly rawUnknown?: Record<string, Object>;
+}
+
+export interface UrgentCallAutoTighten {
+  readonly id: string;
+  readonly rule_id: string;
+  readonly change: string;
+  readonly applied_at: string;
+  readonly previous_min_severity?: string;
+  readonly current_min_severity?: string;
+  readonly previous_push_window_minutes?: number;
+  readonly current_push_window_minutes?: number;
+}
+
+export interface OncallSourceCandidate {
+  readonly app_id: string;
+  readonly name: string;
+  readonly chat_id?: string;
+  readonly chat_name?: string;
+  readonly last_seen?: string;
 }
 
 export interface UrgentCallSettings {
@@ -37,6 +73,11 @@ export interface UrgentCallSettings {
   readonly retry_minutes: number;
   /** Present only when hub exposes `ring_computers`; omitted on older hubs so server keeps prior value. */
   readonly ring_computers?: boolean;
+  /** Present only when hub exposes per-trigger config; preserved across saves (S8 preserves unknown keys). */
+  readonly triggers?: Record<string, UrgentCallTriggerConfig>;
+  readonly oncall_p0_break_quiet?: boolean;
+  /** Read-only server-managed records of automatic rule tightenings (S7: never emitted in PUT payload). */
+  readonly auto_tightenings?: UrgentCallAutoTighten[];
 }
 
 export interface UrgentCallSettingsAnswer {
@@ -44,6 +85,7 @@ export interface UrgentCallSettingsAnswer {
   readonly builtin: string[];
   readonly today?: number;
   readonly can_write: boolean;
+  readonly oncall_candidates?: OncallSourceCandidate[];
 }
 
 export interface UrgentCallValidation {
@@ -128,12 +170,102 @@ export function minutesToClock(totalMinutes: number): string {
   return hour + ':' + minute;
 }
 
+function parseStringList(rawList: Object | undefined): string[] {
+  if (!Array.isArray(rawList)) return [];
+  const entries: string[] = [];
+  for (const item of rawList as Object[]) {
+    if (typeof item === 'string') {
+      const clean = (item as string).trim();
+      if (clean && !entries.includes(clean)) entries.push(clean);
+    }
+  }
+  return entries;
+}
+
+function parseTriggerConfig(key: string, rawCfg: Object | undefined): UrgentCallTriggerConfig | undefined {
+  if (!rawCfg || typeof rawCfg !== 'object' || Array.isArray(rawCfg)) return undefined;
+  const rec = asRecord(rawCfg);
+  if (key !== URGENT_TRIGGER_ONCALL) {
+    return {
+      enabled: rec['enabled'] === true,
+      push_window_minutes: readInt(rec, 'push_window_minutes') ?? URGENT_ONCALL_PUSH_WINDOW_DEFAULT,
+      min_severity: readString(rec, 'min_severity').trim(),
+      trusted_senders: parseStringList(rec['trusted_senders']),
+      trusted_chats: parseStringList(rec['trusted_chats']),
+      rawUnknown: rec
+    };
+  }
+  const rawWin = readInt(rec, 'push_window_minutes');
+  const win = rawWin !== undefined && rawWin >= URGENT_ONCALL_PUSH_WINDOW_MIN && rawWin <= URGENT_ONCALL_PUSH_WINDOW_MAX
+    ? rawWin
+    : URGENT_ONCALL_PUSH_WINDOW_DEFAULT;
+  const rawSev = readString(rec, 'min_severity').trim().toUpperCase();
+  const sev = rawSev === 'P0' || rawSev === 'P1' ? rawSev : 'P1';
+  return {
+    enabled: rec['enabled'] === true,
+    push_window_minutes: win,
+    min_severity: sev,
+    trusted_senders: parseStringList(rec['trusted_senders']),
+    trusted_chats: parseStringList(rec['trusted_chats'])
+  };
+}
+
+function parseAutoTightenList(rawList: Object | undefined): UrgentCallAutoTighten[] {
+  if (!Array.isArray(rawList)) return [];
+  const entries: UrgentCallAutoTighten[] = [];
+  for (const item of rawList as Object[]) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = asRecord(item);
+    const ruleId = readString(rec, 'rule_id').trim();
+    const change = readString(rec, 'change').trim();
+    if (!ruleId && !change) continue;
+    entries.push({
+      id: readString(rec, 'id').trim(),
+      rule_id: ruleId,
+      change: change,
+      applied_at: readString(rec, 'applied_at').trim(),
+      previous_min_severity: readString(rec, 'previous_min_severity').trim() || undefined,
+      current_min_severity: readString(rec, 'current_min_severity').trim() || undefined,
+      previous_push_window_minutes: readInt(rec, 'previous_push_window_minutes'),
+      current_push_window_minutes: readInt(rec, 'current_push_window_minutes')
+    });
+  }
+  return entries;
+}
+
+function parseOncallCandidates(rawList: Object | undefined): OncallSourceCandidate[] {
+  if (!Array.isArray(rawList)) return [];
+  const entries: OncallSourceCandidate[] = [];
+  for (const item of rawList as Object[]) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = asRecord(item);
+    const appId = readString(rec, 'app_id').trim() || readString(rec, 'sender_app').trim() || readString(rec, 'id').trim();
+    const name = readString(rec, 'name').trim() || readString(rec, 'sender_name').trim() || appId;
+    if (!appId && !name) continue;
+    entries.push({
+      app_id: appId,
+      name: name,
+      chat_id: readString(rec, 'chat_id').trim() || undefined,
+      chat_name: readString(rec, 'chat_name').trim() || undefined,
+      last_seen: readString(rec, 'last_seen').trim() || undefined
+    });
+  }
+  return entries;
+}
+
 function parseRule(rawRule: Object | undefined | null): UrgentCallRule | undefined {
   const rec = asRecord(rawRule);
   const id = readString(rec, 'id').trim();
   if (!id) return undefined;
   const text = normalizeRuleText(readString(rec, 'text'));
   const builtin = BUILTIN_URGENT_RULE_IDS.includes(id) || rec['builtin'] === true;
+  const disabled = rec['disabled'] === true;
+  if (disabled) {
+    if (text && builtin) return { id, text, builtin: true, disabled: true };
+    if (text) return { id, text, builtin: false, disabled: true };
+    if (builtin) return { id, builtin: true, disabled: true };
+    return { id, builtin: false, disabled: true };
+  }
   if (text && builtin) return { id, text, builtin: true };
   if (text) return { id, text, builtin: false };
   if (builtin) return { id, builtin: true };
@@ -181,22 +313,38 @@ export function parseUrgentCallSettingsAnswer(raw: Object | undefined | null): U
   }
 
   const hasRingComputers = hasOwn(setRec, 'ring_computers') && typeof setRec['ring_computers'] === 'boolean';
-  const settings: UrgentCallSettings = hasRingComputers
-    ? {
-      enabled: setRec['enabled'] === true,
-      rules,
-      daily_cap: dailyCap,
-      quiet,
-      retry_minutes: retryMinutes,
-      ring_computers: setRec['ring_computers'] === true
+  const rawTriggers = setRec['triggers'];
+  let triggers: Record<string, UrgentCallTriggerConfig> | undefined = undefined;
+  if (rawTriggers && typeof rawTriggers === 'object' && !Array.isArray(rawTriggers)) {
+    const trigRec = asRecord(rawTriggers);
+    const parsedTriggers: Record<string, UrgentCallTriggerConfig> = {};
+    let hasAnyTrigger = false;
+    for (const key of Object.keys(trigRec)) {
+      const cfg = parseTriggerConfig(key, trigRec[key]);
+      if (cfg) {
+        parsedTriggers[key] = cfg;
+        hasAnyTrigger = true;
+      }
     }
-    : {
-      enabled: setRec['enabled'] === true,
-      rules,
-      daily_cap: dailyCap,
-      quiet,
-      retry_minutes: retryMinutes
-    };
+    if (hasAnyTrigger) triggers = parsedTriggers;
+  }
+  const p0BreakQuiet = hasOwn(setRec, 'oncall_p0_break_quiet') && typeof setRec['oncall_p0_break_quiet'] === 'boolean'
+    ? (setRec['oncall_p0_break_quiet'] === true)
+    : undefined;
+  const hasAutoTightenings = hasOwn(setRec, 'auto_tightenings') && Array.isArray(setRec['auto_tightenings']);
+  const autoTightenings = hasAutoTightenings ? parseAutoTightenList(setRec['auto_tightenings']) : undefined;
+
+  const settings: UrgentCallSettings = {
+    enabled: setRec['enabled'] === true,
+    rules,
+    daily_cap: dailyCap,
+    quiet,
+    retry_minutes: retryMinutes,
+    ring_computers: hasRingComputers ? (setRec['ring_computers'] === true) : undefined,
+    triggers: triggers,
+    oncall_p0_break_quiet: p0BreakQuiet,
+    auto_tightenings: autoTightenings
+  };
 
   const builtin: string[] = [];
   if (Array.isArray(rec['builtin'])) {
@@ -209,18 +357,22 @@ export function parseUrgentCallSettingsAnswer(raw: Object | undefined | null): U
   const rawToday = readInt(rec, 'today');
   const today = rawToday !== undefined ? Math.max(0, rawToday) : undefined;
   const canWrite = hasOwn(rec, 'can_write') ? rec['can_write'] !== false : true;
+  const hasCandidates = hasOwn(rec, 'oncall_candidates') && Array.isArray(rec['oncall_candidates']);
+  const oncallCandidates = hasCandidates ? parseOncallCandidates(rec['oncall_candidates']) : undefined;
 
   return {
     settings,
     builtin: finalBuiltin,
     today,
-    can_write: canWrite
+    can_write: canWrite,
+    oncall_candidates: oncallCandidates
   };
 }
 
 /**
  * Serializes `UrgentCallSettings` for `PUT /api/v1/assistant/urgent-call`,
- * preserving `retry_minutes` and preserving `ring_computers` only when known.
+ * preserving `retry_minutes`, `ring_computers`, `rule.disabled`, `triggers` (including unknown keys S8),
+ * and `oncall_p0_break_quiet`, while omitting read-only `auto_tightenings` (server S7).
  */
 export function serializeUrgentCallSettings(settings: UrgentCallSettings): Record<string, Object> {
   const serializedRules: Record<string, Object>[] = settings.rules.map((rule: UrgentCallRule): Record<string, Object> => {
@@ -228,6 +380,7 @@ export function serializeUrgentCallSettings(settings: UrgentCallSettings): Recor
     row['id'] = rule.id;
     if (rule.text) row['text'] = rule.text;
     if (rule.builtin !== undefined) row['builtin'] = rule.builtin;
+    if (rule.disabled === true) row['disabled'] = true;
     return row;
   });
 
@@ -248,6 +401,28 @@ export function serializeUrgentCallSettings(settings: UrgentCallSettings): Recor
   if (typeof settings.ring_computers === 'boolean') {
     payload['ring_computers'] = settings.ring_computers;
   }
+  if (settings.triggers) {
+    const trigPayload: Record<string, Object> = {};
+    for (const key of Object.keys(settings.triggers)) {
+      const cfg = settings.triggers[key];
+      if (!cfg) continue;
+      if (key !== URGENT_TRIGGER_ONCALL && cfg.rawUnknown) {
+        trigPayload[key] = cfg.rawUnknown;
+      } else {
+        const entry: Record<string, Object> = {};
+        entry['enabled'] = cfg.enabled === true;
+        entry['push_window_minutes'] = cfg.push_window_minutes;
+        entry['min_severity'] = cfg.min_severity;
+        entry['trusted_senders'] = cfg.trusted_senders.slice();
+        entry['trusted_chats'] = cfg.trusted_chats.slice();
+        trigPayload[key] = entry;
+      }
+    }
+    payload['triggers'] = trigPayload;
+  }
+  if (typeof settings.oncall_p0_break_quiet === 'boolean') {
+    payload['oncall_p0_break_quiet'] = settings.oncall_p0_break_quiet;
+  }
   return payload;
 }
 
@@ -256,22 +431,16 @@ export function missingBuiltinRuleIds(rules: readonly UrgentCallRule[]): string[
 }
 
 function copyWithRules(settings: UrgentCallSettings, rules: UrgentCallRule[]): UrgentCallSettings {
-  if (typeof settings.ring_computers === 'boolean') {
-    return {
-      enabled: settings.enabled,
-      rules,
-      daily_cap: settings.daily_cap,
-      quiet: settings.quiet,
-      retry_minutes: settings.retry_minutes,
-      ring_computers: settings.ring_computers
-    };
-  }
   return {
     enabled: settings.enabled,
     rules,
     daily_cap: settings.daily_cap,
     quiet: settings.quiet,
-    retry_minutes: settings.retry_minutes
+    retry_minutes: settings.retry_minutes,
+    ring_computers: settings.ring_computers,
+    triggers: settings.triggers,
+    oncall_p0_break_quiet: settings.oncall_p0_break_quiet,
+    auto_tightenings: settings.auto_tightenings
   };
 }
 
@@ -323,6 +492,9 @@ export function updateUrgentRule(
     if (rule.id !== id) return rule;
     changed = true;
     const builtin = BUILTIN_URGENT_RULE_IDS.includes(rule.id) || rule.builtin === true;
+    if (rule.disabled === true) {
+      return { id: rule.id, text, builtin, disabled: true };
+    }
     return { id: rule.id, text, builtin };
   });
   return changed ? copyWithRules(settings, next) : settings;
@@ -362,5 +534,54 @@ export function validateUrgentCallSettings(settings: UrgentCallSettings): Urgent
       return { valid: false, errorKey: 'urgent_call_error_rule' };
     }
   }
+  const oncall = settings.triggers ? settings.triggers[URGENT_TRIGGER_ONCALL] : undefined;
+  if (oncall) {
+    if (!Number.isInteger(oncall.push_window_minutes) ||
+      oncall.push_window_minutes < URGENT_ONCALL_PUSH_WINDOW_MIN ||
+      oncall.push_window_minutes > URGENT_ONCALL_PUSH_WINDOW_MAX) {
+      return { valid: false, errorKey: 'urgent_call_error_oncall_window' };
+    }
+    if (oncall.min_severity !== 'P0' && oncall.min_severity !== 'P1') {
+      return { valid: false, errorKey: 'urgent_call_error_oncall_severity' };
+    }
+    if (oncall.trusted_senders.length > URGENT_TRUSTED_LIST_MAX ||
+      oncall.trusted_chats.length > URGENT_TRUSTED_LIST_MAX) {
+      return { valid: false, errorKey: 'urgent_call_error_oncall_list' };
+    }
+    for (const sender of oncall.trusted_senders) {
+      const clean = sender.trim();
+      if (!clean || runeLength(clean) > URGENT_TRUSTED_ENTRY_MAX || clean.startsWith('ou_')) {
+        return { valid: false, errorKey: 'urgent_call_error_oncall_sender' };
+      }
+    }
+    for (const chat of oncall.trusted_chats) {
+      const clean = chat.trim();
+      if (!clean || runeLength(clean) > URGENT_TRUSTED_ENTRY_MAX) {
+        return { valid: false, errorKey: 'urgent_call_error_oncall_list' };
+      }
+    }
+  }
   return { valid: true, errorKey: '' };
+}
+
+export function oncallTriggerOf(settings: UrgentCallSettings | undefined): UrgentCallTriggerConfig | undefined {
+  if (!settings || !settings.triggers) return undefined;
+  return settings.triggers[URGENT_TRIGGER_ONCALL];
+}
+
+export function oncallInactiveReasonKey(settings: UrgentCallSettings | undefined): string {
+  const oncall = oncallTriggerOf(settings);
+  if (!oncall) return '';
+  if (!oncall.enabled) return 'urgent_call_oncall_inactive_disabled';
+  if (oncall.trusted_senders.length === 0) return 'urgent_call_oncall_inactive_no_senders';
+  return '';
+}
+
+export function buildUndoTightenBody(entryId: string = '', ruleId: string = ''): Record<string, Object> {
+  const payload: Record<string, Object> = {};
+  const cleanId = entryId.trim();
+  const cleanRule = ruleId.trim();
+  if (cleanId) payload['id'] = cleanId;
+  if (cleanRule) payload['rule_id'] = cleanRule;
+  return payload;
 }

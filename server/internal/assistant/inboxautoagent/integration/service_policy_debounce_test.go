@@ -142,7 +142,7 @@ func TestServicePerChatAndPerSenderAutoAgentPolicies(t *testing.T) {
 		st := newAutoAgentMemStore()
 		seedGroupItemForPolicy(t, st, "lark:f1:501", "feed-auto", "sender-normal", nil)
 		seedGroupItemForPolicy(t, st, "lark:f1:502", "feed-auto", "sender-manual", func(row map[string]any) {
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s2", "processing_turn": "turn-1"}
+			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s2", "of": "msg-100", "processing_turn": "turn-1"}
 		})
 		hub := newAutoAgentHub(assistantwire.InboxConfig{
 			Agent: assistantwire.InboxAgentConfig{

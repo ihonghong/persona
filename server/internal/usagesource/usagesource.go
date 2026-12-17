@@ -16,6 +16,7 @@ package usagesource
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -87,6 +88,9 @@ type Result struct {
 	// Seen counts what the gateway reported, for the "test the connection" button: accounts that have windows we can
 	// draw, those windows, and how many accounts each provider has.
 	Seen Seen
+	// Quota is the quota document an extension sent with its accounts (ExtensionAnswer.Quota), unchecked; nil when it
+	// sent none. Only the extension type has one.
+	Quota json.RawMessage
 }
 
 type Seen struct {

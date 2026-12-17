@@ -52,8 +52,14 @@ func newFakeAccounts(t *testing.T, polls ...string) *fakeAccounts {
 // registerWorld is a manager with no app yet, the fake accounts site and the fake open platform the new app lives on.
 func registerWorld(t *testing.T, polls ...string) (*botWorld, *fakeAccounts, *[]string) {
 	t.Helper()
+	return registerWorldWith(t, newBotStore(), polls...)
+}
+
+// registerWorldWith is registerWorld over store.
+func registerWorldWith(t *testing.T, store Store, polls ...string) (*botWorld, *fakeAccounts, *[]string) {
+	t.Helper()
 	h := newTestManager(t)
-	h.store = newBotStore()
+	h.store = store
 	a := withAssistant(h)
 	var mu sync.Mutex
 	var told []string

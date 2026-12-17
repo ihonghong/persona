@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -233,7 +234,7 @@ func TestAgyTaskThatIsNotRunningIsNoCard(t *testing.T) {
 	})
 	t.Run("left by an earlier agy", func(t *testing.T) {
 		fx := newAgyInputFixture(t, agyTestSignIn)
-		started, ok := agyProcessStart(os.Getpid())
+		started, ok := procinfo.StartTime(os.Getpid())
 		if !ok {
 			t.Skip("this system does not tell when a process started")
 		}
@@ -827,52 +828,6 @@ func TestAgyInputMessagesRetriesIncompleteAndUnreadableFiles(t *testing.T) {
 	inputs.mu.Unlock()
 	if !cached {
 		t.Fatalf("settled.json should be cached in read map after complete read")
-	}
-}
-
-func TestAgyLinuxProcessStartAvoidsInt64Overflow(t *testing.T) {
-	boot := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
-
-	if _, ok := agyLinuxProcessStart(boot, -1); ok {
-		t.Fatalf("negative ticks should fail")
-	}
-
-	for _, tc := range []struct {
-		name  string
-		ticks int64
-		want  time.Time
-	}{
-		{
-			name:  "zero_ticks",
-			ticks: 0,
-			want:  boot,
-		},
-		{
-			name:  "fractional_seconds",
-			ticks: 12345, // 123.45s
-			want:  boot.Add(123*time.Second + 450*time.Millisecond),
-		},
-		{
-			// Exceeds math.MaxInt64 / time.Second (9,223,372,036), which previously overflowed int64 nanoseconds.
-			name:  "over_1067_days_uptime",
-			ticks: 10_000_000_057, // 100,000,000.57s (~1,157.4 days)
-			want:  time.Unix(boot.Unix()+100_000_000, 570_000_000).UTC(),
-		},
-		{
-			name:  "ten_years_uptime",
-			ticks: 31_536_000_099, // 315,360,000.99s
-			want:  time.Unix(boot.Unix()+315_360_000, 990_000_000).UTC(),
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := agyLinuxProcessStart(boot, tc.ticks)
-			if !ok {
-				t.Fatalf("agyLinuxProcessStart(%d) returned ok=false", tc.ticks)
-			}
-			if !got.Equal(tc.want) {
-				t.Fatalf("agyLinuxProcessStart(%d) = %v, want %v", tc.ticks, got, tc.want)
-			}
-		})
 	}
 }
 

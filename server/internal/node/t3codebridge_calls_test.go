@@ -11,11 +11,12 @@ func TestT3CodeHistoryAcrossReadBudget(t *testing.T) {
 	// Two pages cover four of the five positions. Position 4 (one-based) is a hidden checkpoint.
 	old := t3codeReadPages
 	t3codeReadPages = 2
-	t.Cleanup(func() { t3codeReadPages = old })
+	syncT3Knobs()
+	t.Cleanup(func() { t3codeReadPages = old; syncT3Knobs() })
 	b := t3codeTestBridge(t, newFakeT3Code(t))
 	check := func(before, after *int, to int, more bool, want ...int) {
 		t.Helper()
-		raw, err := b.sessionItems(t.Context(), "thr-1", 50, before, after)
+		raw, err := b.SessionItemsForTest(t.Context(), "thr-1", 50, before, after)
 		if err != nil {
 			t.Fatal(err)
 		}

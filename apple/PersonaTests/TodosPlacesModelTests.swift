@@ -347,6 +347,26 @@ struct TodosPlacesModelTests {
 
     @Test func aHubWithPlacesListsThem() async throws {
         let hub = FakeHub()
+        hub.taskRouteFeatures = [TaskRouteCapabilities.taskWorkspaceFeature]
+        hub.on("GET", "/api/v1/todos", json: Self.list)
+        hub.on("GET", "/api/v1/modules/task-workspace/places", json: Self.placesJSON)
+        let store = store(hub)
+        defer { store.forget() }
+        let places = placesModel(store, TodoWorkspace(active: { true }))
+        await store.refresh(api: hub.client)
+        try await waitForPlacesTest { !places.entries.isEmpty }
+        #expect(hub.sent("GET", "/api/v1/modules/task-workspace/places").count == 1,
+                "a single-manager hub reads the task-workspace module route")
+        #expect(hub.sent("GET", "/api/v1/todos/places").isEmpty)
+        #expect(places.entries.projects.map(\.title) == ["Kyoto trip", "Weather App"])
+        #expect(places.entries.projects.map(\.needsYou) == [1, 1])
+        #expect(places.title(.project("weather")) == "Weather App")
+    }
+
+    /// Advertised module capability with a missing places alias: the GET falls back to the legacy merged places read.
+    @Test func aMissingPlacesModuleRouteFallsBackToTheLegacyRead() async throws {
+        let hub = FakeHub()
+        hub.taskRouteFeatures = [TaskRouteCapabilities.taskWorkspaceFeature]
         hub.on("GET", "/api/v1/todos", json: Self.list)
         hub.on("GET", "/api/v1/todos/places", json: Self.placesJSON)
         let store = store(hub)
@@ -354,9 +374,8 @@ struct TodosPlacesModelTests {
         let places = placesModel(store, TodoWorkspace(active: { true }))
         await store.refresh(api: hub.client)
         try await waitForPlacesTest { !places.entries.isEmpty }
-        #expect(places.entries.projects.map(\.title) == ["Kyoto trip", "Weather App"])
-        #expect(places.entries.projects.map(\.needsYou) == [1, 1])
-        #expect(places.title(.project("weather")) == "Weather App")
+        #expect(hub.sent("GET", "/api/v1/modules/task-workspace/places").count == 1)
+        #expect(hub.sent("GET", "/api/v1/todos/places").count == 1)
     }
 
     /// A hub whose hello does not list `todo_places`, and one that answers the route 405: All To-dos only.
@@ -699,6 +718,7 @@ struct TodosPlacesModelTests {
         "counts":{}}
         """#)
         let scope = AssistantScope(group: "", current: "work", defaultID: "home", installed: ["home", "work"])
+        hub.taskRouteFeatures = [TaskRouteCapabilities.taskWorkspaceFeature]
         let store = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}, managers: .init(scope: { scope }, naming: { $0 }),
                               v1: .on(api: hub.client))
         defer { store.forget() }
@@ -707,6 +727,8 @@ struct TodosPlacesModelTests {
         try await waitForPlacesTest { !places.entries.isEmpty }
         #expect(places.entries.projects.map(\.id) == ["project:weather"])
         #expect(places.entries.projects.first?.needsYou == 2)
+        #expect(hub.sent("GET", "/api/v1/todos/places").count == 1, "a multi-manager hub keeps the hub's merged places read")
+        #expect(hub.sent("GET", "/api/v1/modules/task-workspace/places").isEmpty)
     }
 }
 

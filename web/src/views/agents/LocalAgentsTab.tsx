@@ -64,9 +64,9 @@ import { DeleteSessionDialog, RenameDialog, RenameSpaceDialog } from "../chat/Se
 import { lazyDialog } from "../LazyOverlay";
 import type { LinkTargetSpace } from "../LinkTodoDialog";
 import { reloadPage } from "../PageBoundary";
-import { HerdrNotices } from "../Sidebar";
+import { HerdrNotices } from "./HerdrNotices";
 import { type GoFn, GroupCount, holdsRow, type NodeMenuFn, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup, TITLE_ICON_TOUCH, TITLE_ROW_TOUCH, useGroupFoldItem } from "../SidebarParts";
-import { InGroupFill, NavRow, SessionRow } from "../SidebarRows";
+import { useSidebarRows } from "../sidebar-rows-surface";
 import { SnapshotMenu, SnapshotNote } from "../SidebarSnapshot";
 import { AtsSidebarSessions, groupFill, LooseSection, MachineSection, RepoMachineSection, SessionTally, ShellSpaceSection, SpaceSection, type SpaceMenuFn, type WorkspaceTreeActions } from "../SidebarTree";
 import { WindowedRows } from "../WindowedRows";
@@ -478,6 +478,7 @@ function HighlightsAgentsBlock({
 }
 
 function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, add = true, grouping, todosUnread = false, chooseGrouping, dimFilters, chatList, displayValue, agentsPlacement = DEFAULT_SIDEBAR_AGENTS }: InternalBlockProps & AgentsDisplayProps & { grouping: Exclude<OrdinaryAgentGrouping, "repo">; todosUnread?: boolean }) {
+  const { NavRow, SessionRow } = useSidebarRows();
   const locateCtx = useSidebarLocateContext();
   const locateReq = locateCtx.request;
   const folded = false;
@@ -853,6 +854,7 @@ function retainedActiveSpaces(): ReadonlySet<string> | undefined {
 }
 
 function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, workspaceActions, add = true, grouping, hubUnreachable, chooseGrouping, dimFilters, chatList, displayValue, snapshot, localOnly, agentsPlacement = DEFAULT_SIDEBAR_AGENTS }: InternalBlockProps & AgentsDisplayProps & { grouping: OrdinaryAgentGrouping; snapshot?: AgentsSnapshot }) {
+  const { InGroupFill, NavRow, SessionRow } = useSidebarRows();
   const locateCtx = useSidebarLocateContext();
   const locateReq = locateCtx.request;
   const scope = useScope();
@@ -1466,6 +1468,7 @@ const MarkSeenButton = memo(function MarkSeenButton({ unreadCount, onMarkAllSeen
 });
 
 function AgentSection({ group, byTodo, showHost, reg, hover, activeKey, go, onRowMenu, onNavigate, onClearSeen }: { group: AgentGroup; byTodo?: boolean; showHost?: boolean; reg: RegFn; hover: (k: string | null) => void; activeKey: string; go: GoFn; onRowMenu: RowMenuFn; onNavigate?: () => void; onClearSeen?: (keys: string[]) => void }) {
+  const { SessionRow } = useSidebarRows();
   const [folded, toggle] = useFolded(group.key, group.folded, { follow: true, holds: holdsRow(group.sessions, activeKey) });
   const row = (s: Session) => {
     const key = `s:${s.machine_id}/${s.session_id}`;

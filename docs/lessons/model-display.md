@@ -58,6 +58,12 @@ Session metadata has two encoders: adding a field to `proto.Session` also requir
 - On the Codex terminal route, a successful `/model` changed the running model while the picker kept the launch
   choice (#30397). Record the pick when Codex confirms it. After a node restart, recover a change from
   `thread_settings_applied` in the current launch. A turn alone or a change of effort does not establish a new pick.
+- On Claude's terminal route, a `/model <id>` typed into the terminal changed neither `requested_model` nor the stored
+  start model, and a live switch from the app was only noted in memory. The pill kept the launch model and the next
+  resume started on it again (#34074). Take the latest main-thread `/model <id>` that Claude Code confirmed ("Set model
+  to …") as the session's pick and store it as a stopped-session pick is stored, but only when it is newer than the
+  running claude process: a switch from an earlier run must not undo an app pick made after that run stopped. A bare
+  `/model` (a menu pick) names no id and is not taken.
 - Claude Code describes a tier alias by its tier ("Custom Opus model"), whatever model the launcher sets it to. Folding
   aliases into the model's row carried that text onto a model that is not Opus. Describe an alias by what it runs
   before folding (`tierDescriptions`).

@@ -13,9 +13,8 @@ import (
 	"github.com/nwverse/persona/server/internal/collabwire"
 )
 
-// The Feishu liaison (collab_lark.go, #24839): the owner's explicit "@bot /roundtable" opens a roundtable in the collab
-// group bound to the topic, and the Agents' words come back into the topic from the same bot, 【name】 first. All ids
-// and names are placeholders.
+// Test the liaison through the product's event and settings routes on a local
+// fake platform. All ids and names are placeholders.
 
 const (
 	larkPlainChat = "oc_plain"
@@ -50,7 +49,7 @@ func (f *fakeCollabTransport) DispatchTurn(ctx context.Context, req collabwire.T
 			return collabwire.TurnDispatchOutput{}, ctx.Err()
 		}
 	}
-	if strings.HasPrefix(string(req.Permit.TurnID), "summary_") {
+	if req.Member.Role == collabwire.GroupMemberRoleChair {
 		return collabwire.TurnDispatchOutput{Text: "summary by " + req.Member.DisplayName, Tokens: 10}, nil
 	}
 	return collabwire.TurnDispatchOutput{Text: "view of " + req.Member.DisplayName, Tokens: 10}, nil
@@ -122,9 +121,9 @@ func newLarkWorld(t *testing.T, liaison bool) *larkWorld {
 		{"participant_id":"host","display_name":"Host","kind":"persona_agent","role":"chair",
 		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-host"}},
 		{"participant_id":"claude","display_name":"Claude","kind":"coding_agent","role":"member",
-		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-claude"}},
+		 "binding":{"endpoint_kind":"coding_a2a","agent_ref":{"machine":"mac-1","session":"sess-claude"}}},
 		{"participant_id":"codex","display_name":"Codex","kind":"coding_agent","role":"member",
-		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-codex"}}]}`)
+		 "binding":{"endpoint_kind":"coding_a2a","agent_ref":{"machine":"mac-1","session":"sess-codex"}}}]}`)
 	if code != http.StatusCreated {
 		t.Fatalf("template: %d %v", code, created)
 	}
@@ -184,47 +183,89 @@ func (lw *larkWorld) bound(t *testing.T) collabLarkBinding {
 	return lw.h.collabLark.state.Bindings[0]
 }
 
-// The owner's explicit @bot /圆桌 opens a roundtable; the Agents' statements come back into the topic, in its thread,
-// from the same bot, 【name】 first; a second trigger in the same topic uses the same group.
+const larkSettings = "/api/v1/settings/collab/lark"
+
+func (lw *larkWorld) settings(t *testing.T) map[string]any {
+	t.Helper()
+	code, out := call(t, lw.mux, http.MethodGet, larkSettings, lw.tok, "")
+	if code != 200 {
+		t.Fatalf("settings: %d %v", code, out)
+	}
+	return out
+}
+
+func (lw *larkWorld) decision(t *testing.T, action, id string, want int) map[string]any {
+	t.Helper()
+	code, out := call(t, lw.mux, http.MethodPut, larkSettings, lw.tok, fmt.Sprintf(`{%q:%q}`, action, id))
+	if code != want {
+		t.Fatalf("%s: %d %v, want %d", action, code, out, want)
+	}
+	return out
+}
+
+func (lw *larkWorld) request(t *testing.T) map[string]any {
+	t.Helper()
+	var req map[string]any
+	eventually(t, 5*time.Second, "one pending request", func() bool {
+		list := lw.settings(t)["requests"].([]any)
+		if len(list) != 1 {
+			return false
+		}
+		req = list[0].(map[string]any)
+		return true
+	})
+	return req
+}
+
+func (lw *larkWorld) approve(t *testing.T) {
+	t.Helper()
+	lw.decision(t, "approve_request", lw.request(t)["id"].(string), 200)
+}
+
+func (lw *larkWorld) barrier(t *testing.T, id string) {
+	t.Helper()
+	marker := id + "_marker"
+	lw.send(t, roundtableEvent(marker, "ou_me", "@_user_1 /ai marker", atBot))
+	eventually(t, 5*time.Second, "the next event", func() bool { return slices.Contains(lw.handed(), marker) })
+}
+
+// The first command receives no answer and runs no Agent before approval. The
+// same topic reuses the group but has a new grant and a new receipt cursor.
 func TestCollabLarkOwnerOpensARoundtableInTheTopicsGroup(t *testing.T) {
 	lw := newLarkWorld(t, true)
 	before := lw.groups(t)
 	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /圆桌 下季度的发布节奏", atBot))
-	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "Claude", "Codex", `"reply_in_thread":true`)
+	req := lw.request(t)
+	if req["chat_id"] != larkRoundChat || req["root_id"] != larkTopicRoot || req["mode"] != "topic" || lw.groups(t) != before || lw.api.count("/reply") != 0 || lw.tr.turnsOf("codex") != 0 {
+		t.Fatalf("unapproved request: %v", req)
+	}
+	id := req["id"].(string)
+	lw.approve(t)
 	lw.settle(t)
+	lw.decision(t, "approve_request", id, 409)
 	b := lw.bound(t)
-	if b.ChatID != larkRoundChat || b.RootID != larkTopicRoot || lw.groups(t) != before+1 {
-		t.Fatalf("binding %+v, groups %d → %d", b, before, lw.groups(t))
+	if b.ChatID != larkRoundChat || b.RootID != larkTopicRoot || lw.groups(t) != before+1 || lw.tr.turnsOf("codex") != 1 || lw.tr.turnsOf("claude") != 1 {
+		t.Fatalf("binding: %+v", b)
 	}
-	for _, name := range []string{"Claude", "Codex"} {
-		call := lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "【"+name+"】view of "+name)
-		if !strings.Contains(call, `"reply_in_thread":true`) {
-			t.Fatalf("%s's statement is not in the topic's thread: %s", name, call)
-		}
-	}
-	if n := lw.api.count("【Claude】view of Claude"); n != 1 {
-		t.Fatalf("Claude's statement was posted %d times", n)
+	path := "/open-apis/im/v1/messages/" + larkTopicRoot + "/reply"
+	lw.api.find(t, path, "圆桌已启动", `"reply_in_thread":true`)
+	lw.api.find(t, path, "成员已发言", `"reply_in_thread":true`)
+	if lw.api.count(path) != 2 || lw.api.count("view of") != 0 || lw.api.count("下季度") != 0 || lw.api.count("Codex") != 0 {
+		t.Fatal("unexpected relay")
 	}
 	if n := lw.api.count("GET /open-apis/im/v1/chats/" + larkRoundChat); n != 1 {
-		t.Fatalf("the topic group chat's kind was read %d times, want once", n)
+		t.Fatalf("chat lookup count=%d", n)
 	}
-	// The run's own group, not the template, holds the statements.
-	_, detail := call(t, lw.mux, http.MethodGet, "/api/v1/collab/groups/"+string(b.GroupID), lw.tok, "")
-	if run, _ := detail["runs"].([]any); len(run) != 1 {
-		t.Fatalf("runs in the bound group: %v", detail["runs"])
-	}
-
-	// The same topic, later: the same group, never a second one.
 	_, _ = call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups/"+string(b.GroupID)+"/takeover", lw.tok, `{"reason":"next"}`)
-	lw.send(t, roundtableEvent("om_again", "ou_me", "@_user_1 /roundtable second pass", atBot))
-	lw.api.find(t, "/open-apis/im/v1/messages/om_again/reply")
 	lw.settle(t)
-	if again := lw.bound(t); again != b || lw.groups(t) != before+1 {
-		t.Fatalf("the topic moved to %+v (was %+v), groups %d", again, b, lw.groups(t))
+	lw.send(t, roundtableEvent("om_again", "ou_me", "@_user_1 /roundtable second pass", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	if again := lw.bound(t); again.GroupID != b.GroupID || again.ID == b.ID || again.RunID == b.RunID || lw.groups(t) != before+1 {
+		t.Fatalf("second binding: %+v (was %+v)", again, b)
 	}
-	_, detail = call(t, lw.mux, http.MethodGet, "/api/v1/collab/groups/"+string(b.GroupID), lw.tok, "")
-	if runs, _ := detail["runs"].([]any); len(runs) != 2 {
-		t.Fatalf("the second roundtable did not open in the bound group: %v", detail["runs"])
+	if runs := lw.detail(t, b.GroupID)["runs"].([]any); len(runs) != 2 {
+		t.Fatalf("runs: %v", runs)
 	}
 }
 
@@ -277,7 +318,7 @@ func TestCollabLarkChatterDoesNotTrigger(t *testing.T) {
 			t.Fatalf("%s: the bot answered", c.name)
 		}
 	}
-	if lw.api.count("【") != 0 {
+	if lw.api.count("[Host]") != 0 {
 		t.Fatal("something was relayed into Feishu")
 	}
 }
@@ -294,15 +335,15 @@ func TestCollabLarkRelaysNothingUnauthorized(t *testing.T) {
 	if len(lw.tr.turns) == 0 {
 		t.Fatal("the template's roundtable never ran")
 	}
-	if n := lw.api.count("【"); n != 0 {
+	if n := lw.api.count("/reply"); n != 0 {
 		t.Fatalf("an unbound group's statements went to Feishu (%d)", n)
 	}
 
 	// Bind a topic, then turn the liaison off: the next roundtable there stays in the hub.
 	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable first", atBot))
-	lw.api.find(t, "【Claude】view of Claude")
+	lw.approve(t)
 	lw.settle(t)
-	sent := lw.api.count("【")
+	sent := lw.api.count("/reply")
 	b := lw.bound(t)
 	lw.liaison(t, false)
 	_, _ = call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups/"+string(b.GroupID)+"/takeover", lw.tok, `{}`)
@@ -314,7 +355,7 @@ func TestCollabLarkRelaysNothingUnauthorized(t *testing.T) {
 	if len(lw.tr.turns) == turns {
 		t.Fatal("the second roundtable never ran")
 	}
-	if n := lw.api.count("【"); n != sent {
+	if n := lw.api.count("/reply"); n != sent {
 		t.Fatalf("%d statement(s) went to Feishu with the liaison off", n-sent)
 	}
 
@@ -339,7 +380,7 @@ func TestCollabLarkSettingChecksTheTemplate(t *testing.T) {
 	}
 	code, created := call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups", lw.tok, `{"name":"No chair","members":[
 		{"participant_id":"claude","display_name":"Claude","kind":"coding_agent","role":"member",
-		 "binding":{"endpoint_kind":"persona_conversation","conversation_id":"conv-claude"}}]}`)
+		 "binding":{"endpoint_kind":"coding_a2a","agent_ref":{"machine":"mac-1","session":"sess-claude"}}}]}`)
 	if code != http.StatusCreated {
 		t.Fatalf("group: %d %v", code, created)
 	}
@@ -392,26 +433,35 @@ func ownerMessages(d map[string]any) []string {
 func (lw *larkWorld) inTopic(t *testing.T, id, words string) {
 	t.Helper()
 	lw.send(t, roundtableEvent(id, "ou_me", "@_user_1 "+words, atBot))
-	lw.api.find(t, "/open-apis/im/v1/messages/"+id+"/reply")
+	lw.barrier(t, id)
 	lw.settle(t)
 }
 
-// The owner's words in a bound topic: summary closes the roundtable through its chair, and the Messages link follows
-// it; stop ends the round in flight; /ask and 让…再看一下 hand the next turn to one member; anything else takes over
+// The owner's words in a bound topic: summary closes the roundtable through its chair,
+// stop ends the round in flight, /ask and 让…再看一下 hand the next turn to one member, anything else takes over
 // (epoch + 1) and is kept as the owner's message. Someone else's words, and the owner's without the @, change nothing.
 func TestCollabLarkOwnerInterjectsInTheTopic(t *testing.T) {
 	lw := newLarkWorld(t, true)
 	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /圆桌 发布节奏", atBot))
-	lw.api.find(t, "【Codex】view of Codex")
+	lw.approve(t)
 	lw.settle(t)
 	b := lw.bound(t)
 
-	// 总结: every statement is in, so the chair closes the roundtable; the summary and then the link come back.
+	// The terminal receipt is fixed. The exact reviewed text may be shared once.
 	lw.inTopic(t, "om_sum", "总结")
-	sum := lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "【Host】summary by Host", `"reply_in_thread":true`)
-	link := lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "https://persona.example.com/messages/source/collab/"+string(b.GroupID))
-	if sum == link || lw.api.count("https://persona.example.com/messages/source/collab/") != 1 {
-		t.Fatalf("the link is not one line of its own after the summary:\n%s\n%s", sum, link)
+	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "圆桌已完成", `"reply_in_thread":true`)
+	if lw.api.count("summary by Host") != 0 || lw.api.count("https://persona.example.com") != 0 || lw.api.count("om_sum/reply") != 0 {
+		t.Fatal("unexpected summary, link or destination")
+	}
+	preview := lw.settings(t)["bindings"].([]any)[0].(map[string]any)["summary"].(map[string]any)
+	if preview["text"] != "[Host] summary by Host" {
+		t.Fatalf("preview: %v", preview)
+	}
+	lw.decision(t, "share_summary", preview["id"].(string), 200)
+	lw.decision(t, "share_summary", preview["id"].(string), 409)
+	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", preview["text"].(string), `"reply_in_thread":true`)
+	if lw.api.count("summary by Host") != 1 {
+		t.Fatal("duplicate summary")
 	}
 	if p := lw.tr.lastPrompt("host"); !strings.Contains(p, "Claude: view of Claude") || !strings.Contains(p, "Codex: view of Codex") || !strings.Contains(p, "简体中文") {
 		t.Fatalf("the chair's summary prompt lacks the statements or the owner's language:\n%s", p)
@@ -426,19 +476,21 @@ func TestCollabLarkOwnerInterjectsInTheTopic(t *testing.T) {
 	release := lw.tr.holdTurns()
 	defer release()
 	lw.send(t, roundtableEvent("om_rt2", "ou_me", "@_user_1 /roundtable second pass", atBot))
+	lw.approve(t)
 	eventually(t, 5*time.Second, "a turn in flight", func() bool { return activeRunStatus(lw.detail(t, b.GroupID)) == "running" })
 	epochBefore := groupEpoch(lw.detail(t, b.GroupID))
-	// Someone else's 停 and the owner's words without the @ change nothing.
+	// Premature summaries, someone else's stop and messages without the mention change nothing.
+	lw.send(t, roundtableEvent("om_too_early", "ou_me", "@_user_1 /summary", atBot))
 	lw.send(t, roundtableEvent("om_x_stop", "ou_stranger", "@_user_1 停", atBot))
 	lw.send(t, roundtableEvent("om_no_at", "ou_me", "停", nil))
 	// A marker that changes nothing: once it is answered, the two before it have been through.
 	lw.send(t, roundtableEvent("om_mark", "ou_me", "@_user_1 /ask Nobody", atBot))
-	lw.api.find(t, "/open-apis/im/v1/messages/om_mark/reply", "Nobody")
+	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "请选择")
 	if d := lw.detail(t, b.GroupID); activeRunStatus(d) != "running" || groupEpoch(d) != epochBefore {
 		t.Fatalf("someone else's 停 or the owner's without the @ changed the round: %v, epoch %v → %v", activeRunStatus(d), epochBefore, groupEpoch(d))
 	}
 	lw.send(t, roundtableEvent("om_stop", "ou_me", "@_user_1 停", atBot))
-	lw.api.find(t, "/open-apis/im/v1/messages/om_stop/reply")
+	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "已停止")
 	release()
 	lw.settle(t)
 	if lw.api.count("/open-apis/im/v1/messages/om_x_stop/reply") != 0 || lw.api.count("/open-apis/im/v1/messages/om_no_at/reply") != 0 {
@@ -448,21 +500,21 @@ func TestCollabLarkOwnerInterjectsInTheTopic(t *testing.T) {
 	if activeRunStatus(d) != "" {
 		t.Fatalf("the round is still active after 停: %v", d["active_run"])
 	}
-	if n := lw.api.count("view of"); n != 2 {
-		t.Fatalf("%d statements relayed, want the first round's 2 only (the held turn was stopped)", n)
+	if n := lw.api.count("view of"); n != 0 {
+		t.Fatal("raw answer went out")
 	}
 
 	// /ask Codex <what to add>: Codex alone takes the next turn and sees the owner's words.
 	before := lw.tr.turnsOf("claude")
-	lw.inTopic(t, "om_ask", "/ask codex 补充一下回滚方案")
+	lw.inTopic(t, "om_ask", "/ask codex 补充一下回滚方案 @claude")
 	if p := lw.tr.lastPrompt("codex"); !strings.Contains(p, "@codex 补充一下回滚方案") {
 		t.Fatalf("Codex's turn lacks the owner's ask:\n%s", p)
 	}
 	if lw.tr.turnsOf("claude") != before {
 		t.Fatal("/ask Codex woke Claude too")
 	}
-	if n := lw.api.count("【Codex】view of Codex"); n != 2 {
-		t.Fatalf("Codex's second answer was relayed %d times in all, want 2", n)
+	if n := lw.api.count("view of"); n != 0 {
+		t.Fatal("raw answer went out")
 	}
 	// 让 Claude 再看一下: the same, in words.
 	lw.inTopic(t, "om_ask2", "让 Claude 再看一下")
@@ -472,19 +524,21 @@ func TestCollabLarkOwnerInterjectsInTheTopic(t *testing.T) {
 	// An unknown name: a hint, nobody woken.
 	turns := len(lw.tr.turns)
 	lw.inTopic(t, "om_ask3", "/ask Nobody 看看")
-	lw.api.find(t, "/open-apis/im/v1/messages/om_ask3/reply", "Nobody", "Claude")
+	if lw.api.count("Nobody") != 0 {
+		t.Fatal("unknown name echoed")
+	}
 	if len(lw.tr.turns) != turns {
 		t.Fatal("an unknown name woke someone")
 	}
 
-	// Anything else takes over: epoch + 1, the words kept as the owner's, never sent back out.
+	// On an idle group no epoch changes. A quoted name is data, not a handoff.
 	epoch := groupEpoch(lw.detail(t, b.GroupID))
-	lw.inTopic(t, "om_take", "我觉得应该先发安卓")
+	lw.inTopic(t, "om_take", "我觉得应该先发安卓 @codex")
 	d = lw.detail(t, b.GroupID)
-	if groupEpoch(d) != epoch+1 || !slices.Contains(ownerMessages(d), "我觉得应该先发安卓") {
+	if groupEpoch(d) != epoch || !slices.Contains(ownerMessages(d), "我觉得应该先发安卓 @codex") {
 		t.Fatalf("takeover: epoch %v → %v, owner messages %q", epoch, groupEpoch(d), ownerMessages(d))
 	}
-	if lw.api.count("【Owner】") != 0 || lw.api.count("先发安卓") != 0 {
+	if lw.api.count("[Owner]") != 0 || lw.api.count("先发安卓") != 0 {
 		t.Fatal("the owner's own words went back out")
 	}
 	if len(lw.tr.turns) != turns {
@@ -493,12 +547,12 @@ func TestCollabLarkOwnerInterjectsInTheTopic(t *testing.T) {
 }
 
 // "/圆桌 <topic> 成员：…" seats only the named members of the template, with its chair; a name that matches nobody
-// gets a hint and opens nothing.
+// opens nothing and discloses no template details.
 func TestCollabLarkNamedMembers(t *testing.T) {
 	lw := newLarkWorld(t, true)
 	before := lw.groups(t)
 	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /圆桌 发布节奏 成员：Fable、Carbon", atBot))
-	lw.api.find(t, "/open-apis/im/v1/messages/"+larkTopicRoot+"/reply", "Fable", "Carbon", "Claude")
+	lw.barrier(t, "om_unknown")
 	lw.settle(t)
 	lw.h.collabLark.mu.Lock()
 	n := len(lw.h.collabLark.state.Bindings)
@@ -508,16 +562,17 @@ func TestCollabLarkNamedMembers(t *testing.T) {
 	}
 
 	lw.send(t, roundtableEvent("om_named", "ou_me", "@_user_1 /圆桌 发布节奏 成员：codex", atBot))
-	opened := lw.api.find(t, "/open-apis/im/v1/messages/om_named/reply", "Codex")
-	lw.settle(t)
-	if strings.Contains(opened, "Claude") || !strings.Contains(opened, "Host") {
-		t.Fatalf("the opening note seats the wrong members: %s", opened)
+	req := lw.request(t)
+	if got := fmt.Sprint(req["members"]); strings.Contains(got, "Claude") || !strings.Contains(got, "Host") || !strings.Contains(got, "Codex") {
+		t.Fatalf("wrong seats: %v", got)
 	}
+	lw.approve(t)
+	lw.settle(t)
 	if lw.tr.turnsOf("codex") != 1 || lw.tr.turnsOf("claude") != 0 {
 		t.Fatalf("turns %v, want Codex alone", lw.tr.turns)
 	}
-	if lw.api.count("【Codex】view of Codex") != 1 || lw.api.count("【Claude】") != 0 {
-		t.Fatal("the relayed statements are not Codex's alone")
+	if lw.api.count("view of") != 0 || lw.api.count("Fable") != 0 {
+		t.Fatal("private answer or unknown member sent")
 	}
 }
 
@@ -557,23 +612,6 @@ func TestCollabLarkParsesCommands(t *testing.T) {
 	}
 }
 
-// The link is built from the hub's public address only: none configured, no link.
-func TestCollabLarkGroupLinkUsesThePublicAddress(t *testing.T) {
-	h := newTestManager(t)
-	for _, c := range []struct{ base, want string }{
-		{"https://persona.example.com", "https://persona.example.com/messages/source/collab/grp_1"},
-		{"https://example.com/persona/", "https://example.com/persona/messages/source/collab/grp_1"},
-		{"", ""},
-		{"not a url", ""},
-	} {
-		h.cfg.PublicURL = c.base
-		got, ok := h.collabLarkGroupLink("grp_1")
-		if got != c.want || ok != (c.want != "") {
-			t.Errorf("%q → %q %v, want %q", c.base, got, ok, c.want)
-		}
-	}
-}
-
 // plainEvent is the owner's message in an ordinary group chat's main stream (no topic, no thread).
 func plainEvent(id, chat, text string, mentions []map[string]any) []byte {
 	extra := map[string]any{"chat_type": "group", "chat_id": chat}
@@ -583,15 +621,6 @@ func plainEvent(id, chat, text string, mentions []map[string]any) []byte {
 	return botMessageEvent(id, "ou_me", "text", textContent(text), extra)
 }
 
-// inPlain is the owner's @bot message in larkPlainChat, once the bot has answered it, with the turns it started run.
-func (lw *larkWorld) inPlain(t *testing.T, id, words string) string {
-	t.Helper()
-	lw.send(t, plainEvent(id, larkPlainChat, "@_user_1 "+words, atBot))
-	got := lw.api.find(t, "/open-apis/im/v1/messages/"+id+"/reply")
-	lw.settle(t)
-	return got
-}
-
 func notInThread(t *testing.T, call string) {
 	t.Helper()
 	if strings.Contains(call, `"reply_in_thread":true`) {
@@ -599,92 +628,338 @@ func notInThread(t *testing.T, call string) {
 	}
 }
 
-// An ordinary group chat (#24839): every line goes into the chat's main stream as a reply quoting the message that
-// opened the table, never into a thread; the chat has one table at a time, and a new /圆桌 ends the one in flight with
-// a closing line, then opens the next in the same group; stop, summary and ask act on the current table from anywhere
-// in the chat; the owner's other @s go on as before while no round is in flight. The chat's kind is read once.
+// The current ordinary-chat table quotes its own opening message. Approval of
+// the next round moves the anchor and invalidates outstanding work on the old one.
 func TestCollabLarkOrdinaryGroupChat(t *testing.T) {
 	lw := newLarkWorld(t, true)
 	lw.api.chatMode(larkPlainChat, "group")
 	groups := lw.groups(t)
-
-	opened := lw.inPlain(t, "om_p1", "/圆桌 发布节奏")
-	notInThread(t, opened)
-	if !strings.Contains(opened, "Claude") {
-		t.Fatalf("opening note: %s", opened)
-	}
-	for _, name := range []string{"Claude", "Codex"} {
-		notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p1/reply", "【"+name+"】view of "+name))
-	}
+	lw.send(t, plainEvent("om_p1", larkPlainChat, "@_user_1 /圆桌 发布节奏", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p1/reply", "圆桌已启动"))
 	b := lw.bound(t)
 	if b.ChatID != larkPlainChat || b.Mode != collabLarkChat || b.RootID != "om_p1" || lw.groups(t) != groups+1 {
-		t.Fatalf("binding %+v, groups %d → %d", b, groups, lw.groups(t))
+		t.Fatalf("binding %+v", b)
 	}
-
-	// The second table while the first is still open (waiting for its chair): the first ends with a closing line under
-	// the message that opened it, the second opens in the same group, anchored at its own message.
 	release := lw.tr.holdTurns()
 	defer release()
-	lw.send(t, plainEvent("om_p2", larkPlainChat, "@_user_1 /roundtable second pass", atBot)) // a turn is held: no settle
-	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply"))
-	closing := lw.api.find(t, "/open-apis/im/v1/messages/om_p1/reply", "发布节奏", "这一桌已结束")
-	notInThread(t, closing)
+	lw.send(t, plainEvent("om_p2", larkPlainChat, "@_user_1 /roundtable second pass", atBot))
+	lw.approve(t)
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "圆桌已启动"))
 	b2 := lw.bound(t)
 	if b2.GroupID != b.GroupID || b2.RootID != "om_p2" || lw.groups(t) != groups+1 {
-		t.Fatalf("the second table: %+v (first %+v), groups %d", b2, b, lw.groups(t))
+		t.Fatalf("second table: %+v (first %+v)", b2, b)
 	}
 	d := lw.detail(t, b.GroupID)
 	runs := d["runs"].([]any)
 	if len(runs) != 2 || runs[0].(map[string]any)["status"] != "stopped" || activeRunStatus(d) != "running" {
-		t.Fatalf("runs after the second /roundtable: %v, active %q", runs, activeRunStatus(d))
+		t.Fatalf("runs: %v", runs)
 	}
-
-	// 停 from the main stream, replying to nothing: the current table's round stops.
 	lw.send(t, plainEvent("om_p3", larkPlainChat, "@_user_1 停", atBot))
-	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p3/reply"))
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "已停止"))
 	release()
 	lw.settle(t)
-	if activeRunStatus(lw.detail(t, b.GroupID)) != "" {
-		t.Fatal("停 in the chat did not stop the current table")
+	if activeRunStatus(lw.detail(t, b.GroupID)) != "" || lw.api.count("view of") != 0 {
+		t.Fatal("stop failed or answer leaked")
 	}
-	if n := lw.api.count("view of"); n != 2 {
-		t.Fatalf("%d statements relayed, want the first table's 2 (the second's held turn was stopped)", n)
-	}
-
-	// With no round in flight, the owner's other @ of the bot is not a takeover: it goes on as before.
 	epoch := groupEpoch(lw.detail(t, b.GroupID))
 	lw.send(t, plainEvent("om_p4", larkPlainChat, "@_user_1 你好", atBot))
-	lw.send(t, plainEvent("om_p5", larkPlainChat, "@_user_1 /ai marker", atBot))
-	eventually(t, 5*time.Second, "the /ai handed to the assistant", func() bool { return slices.Contains(lw.handed(), "om_p5") })
-	if groupEpoch(lw.detail(t, b.GroupID)) != epoch || lw.api.count("/open-apis/im/v1/messages/om_p4/reply") != 0 {
-		t.Fatal("the owner's @ with no round in flight was taken as a takeover")
+	lw.barrier(t, "om_p5")
+	if groupEpoch(lw.detail(t, b.GroupID)) != epoch || lw.api.count("om_p4/reply") != 0 {
+		t.Fatal("unexpected takeover")
 	}
-
-	// /ask from the main stream hands the current table's next turn; its answer quotes the table's message.
-	lw.inPlain(t, "om_p6", "/ask codex 补充一下回滚方案")
-	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "【Codex】view of Codex"))
-
-	// 总结: the chair's summary and the link quote the current table's message, in the main stream.
-	lw.inPlain(t, "om_p7", "总结")
-	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "【Host】summary by Host"))
-	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "/messages/source/collab/"+string(b.GroupID)))
-
+	lw.send(t, plainEvent("om_p6", larkPlainChat, "@_user_1 /ask codex 补充一下回滚方案", atBot))
+	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_p2/reply", "已请指定"))
+	lw.settle(t)
 	if n := lw.api.count("GET /open-apis/im/v1/chats/" + larkPlainChat); n != 1 {
-		t.Fatalf("the chat's kind was read %d times, want once (cached)", n)
-	}
-	if lw.api.count("GET /open-apis/im/v1/chats/"+larkRoundChat) != 0 {
-		t.Fatal("a chat the owner never opened a table in was looked up")
+		t.Fatalf("chat lookup count=%d", n)
 	}
 }
 
-// A chat whose kind cannot be read is an ordinary group chat.
-func TestCollabLarkUnknownChatKindIsOrdinary(t *testing.T) {
+func TestCollabLarkUnknownChatKindStaysSilent(t *testing.T) {
 	lw := newLarkWorld(t, true)
 	lw.send(t, plainEvent("om_u1", "oc_unknown", "@_user_1 /圆桌 发布节奏", atBot))
-	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_u1/reply"))
-	lw.settle(t)
-	if b := lw.bound(t); b.Mode != collabLarkChat {
-		t.Fatalf("binding %+v, want an ordinary group chat's", b)
+	lw.barrier(t, "om_after_unknown")
+	if lw.api.count("/reply") != 0 || len(lw.settings(t)["requests"].([]any)) != 0 {
+		t.Fatal("unknown audience reached")
 	}
-	notInThread(t, lw.api.find(t, "/open-apis/im/v1/messages/om_u1/reply", "【Claude】view of Claude"))
+}
+
+// The receipt cursor, one-use decisions and event IDs are in the saved
+// snapshot. Drop the in-memory copies before redelivery on the same fake bot.
+func TestCollabLarkReplayAndRevocation(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	trigger := roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable private", atBot)
+	lw.send(t, trigger)
+	id := lw.request(t)["id"].(string)
+	denied := deviceToken("answer-lark", roleAnswer)
+	if code, _ := call(t, lw.mux, http.MethodPut, larkSettings, denied, fmt.Sprintf(`{"approve_request":%q}`, id)); code != 403 {
+		t.Fatalf("answer-only approval: %d", code)
+	}
+	if code, _ := call(t, lw.mux, http.MethodPut, larkSettings, lw.tok, fmt.Sprintf(`{"approve_request":%q,"enabled":true}`, id)); code != 400 {
+		t.Fatalf("mixed action: %d", code)
+	}
+	lw.approve(t)
+	lw.settle(t)
+	b := lw.bound(t)
+	replies := lw.api.count("/reply")
+	lw.h.collabLark.mu.Lock()
+	lw.h.collabLark.state = collabLarkState{}
+	lw.h.collabLark.known = false
+	lw.h.collabLark.mu.Unlock()
+	lw.h.bots.mu.Lock()
+	lw.h.bots.seen = nil
+	lw.h.bots.mu.Unlock()
+	lw.send(t, trigger)
+	lw.barrier(t, "om_replay")
+	if len(lw.settings(t)["requests"].([]any)) != 0 {
+		t.Fatal("redelivery created another request")
+	}
+	lw.decision(t, "approve_request", id, 409)
+	eng, _, _, err := lw.h.collabEngine(lw.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lw.h.collabLarkReconcile(eng, []collabLarkBinding{lw.bound(t)})
+	lw.h.collabLarkEvent(collabwire.CollabEvent{Kind: collabwire.CollabEventKindPhaseChanged, GroupID: b.GroupID, RunID: b.RunID, Detail: string(collabwire.RoundtablePhaseConfirmed)})
+	lw.settle(t)
+	if lw.tr.turnsOf("codex") != 1 || lw.api.count("/reply") != replies {
+		t.Fatal("replayed execution or receipt")
+	}
+	lw.decision(t, "revoke_binding", id, 200)
+	lw.h.collabLarkRelay(collabLarkOut{binding: b, status: collabLarkFinished})
+	lw.settle(t)
+	if lw.api.count("/reply") != replies || activeRunStatus(lw.detail(t, b.GroupID)) != "" {
+		t.Fatal("message or active run after revocation")
+	}
+	lw.decision(t, "revoke_binding", id, 409)
+}
+
+func TestCollabLarkRevocationDoesNotEndUnrelatedRun(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable initial", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	b := lw.bound(t)
+	lw.inTopic(t, "om_end", "/stop")
+	replies := lw.api.count("/reply")
+	if code, out := call(t, lw.mux, http.MethodPost, "/api/v1/collab/groups/"+string(b.GroupID)+"/roundtable", lw.tok, `{"topic":"private new round"}`); code != 200 {
+		t.Fatalf("start: %d %v", code, out)
+	}
+	lw.settle(t)
+	lw.decision(t, "revoke_binding", b.ID, 200)
+	if lw.api.count("/reply") != replies || activeRunStatus(lw.detail(t, b.GroupID)) != "running" {
+		t.Fatal("private run was relayed or interrupted")
+	}
+}
+
+func TestCollabLarkActiveTopicRejectsChangedRoster(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable first", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	b := lw.bound(t)
+	groups, replies := lw.groups(t), lw.api.count("/reply")
+	lw.send(t, roundtableEvent("om_replace", "ou_me", "@_user_1 /roundtable second members: Codex", atBot))
+	lw.decision(t, "approve_request", lw.request(t)["id"].(string), 409)
+	lw.settle(t)
+	if lw.bound(t).ID != b.ID || activeRunStatus(lw.detail(t, b.GroupID)) != "running" || lw.groups(t) != groups || lw.api.count("/reply") != replies {
+		t.Fatal("changed roster displaced an active topic or opened a second group")
+	}
+}
+
+func TestCollabLarkOrdinaryReplacementStopsChangedRoster(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.api.chatMode(larkPlainChat, "group")
+	release := lw.tr.holdTurns()
+	defer release()
+	lw.send(t, plainEvent("om_first", larkPlainChat, "@_user_1 /roundtable first", atBot))
+	lw.approve(t)
+	b := lw.bound(t)
+	eventually(t, 5*time.Second, "first turn in flight", func() bool {
+		return lw.tr.turnsOf("codex")+lw.tr.turnsOf("claude") == 1
+	})
+	lw.send(t, plainEvent("om_replace", larkPlainChat, "@_user_1 /roundtable second members: Codex", atBot))
+	lw.approve(t)
+	next := lw.bound(t)
+	if next.GroupID == b.GroupID || activeRunStatus(lw.detail(t, b.GroupID)) != "" || activeRunStatus(lw.detail(t, next.GroupID)) != "running" {
+		t.Fatal("ordinary chat did not replace exactly the displaced run")
+	}
+	replies := lw.api.count("om_first/reply")
+	release()
+	lw.settle(t)
+	if lw.api.count("om_first/reply") != replies {
+		t.Fatal("late response relayed to the old root")
+	}
+}
+
+func TestCollabLarkBindingLimitStopsEvictedRun(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable first", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	b := lw.bound(t)
+	// Fill the remaining slots without opening hundreds of actual tables.
+	l := &lw.h.collabLark
+	l.mu.Lock()
+	for i := 1; i < collabLarkMaxBindings; i++ {
+		id := fmt.Sprint(i)
+		l.state.Bindings = append(l.state.Bindings, collabLarkBinding{ID: id, ChatID: id, Mode: collabLarkChat, RootID: id, RunID: collabwire.GroupRunID(id), Pair: b.Pair})
+	}
+	l.mu.Unlock()
+	lw.api.chatMode(larkPlainChat, "group")
+	lw.send(t, plainEvent("om_overflow", larkPlainChat, "@_user_1 /roundtable new", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	if _, ok := lw.h.collabLarkBindingFor(b.ChatID, b.RootID, b.Mode); ok || activeRunStatus(lw.detail(t, b.GroupID)) != "" {
+		t.Fatal("evicted destination retained a grant or active run")
+	}
+}
+
+func TestCollabLarkNoRerouteOrRetryAfterAmbiguousShare(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable release", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	lw.inTopic(t, "om_summary", "/summary")
+	b := lw.bound(t)
+	id := lw.settings(t)["bindings"].([]any)[0].(map[string]any)["summary"].(map[string]any)["id"].(string)
+	lw.api.mu.Lock()
+	lw.api.rejectReply = 230011
+	lw.api.mu.Unlock()
+	lw.decision(t, "share_summary", id, 409)
+	lw.decision(t, "share_summary", id, 409)
+	lw.h.collabLarkEvent(collabwire.CollabEvent{Kind: collabwire.CollabEventKindMessageAppended, GroupID: b.GroupID, RunID: b.RunID, MessageID: b.Candidate})
+	lw.settle(t)
+	view := lw.settings(t)["bindings"].([]any)[0].(map[string]any)
+	if view["summary"] != nil || view["delivery_failed"] != true || lw.api.count("summary by Host") != 1 || lw.api.count("POST /open-apis/im/v1/messages ") != 0 {
+		t.Fatalf("replay or detour: %v", view)
+	}
+}
+
+func TestCollabLarkRequestBoundToPairAndTemplate(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable review", atBot))
+	req := lw.request(t)
+	lw.h.bots.mu.Lock()
+	lw.h.bots.set.Owner.At = lw.h.bots.set.Owner.At.Add(time.Second)
+	lw.h.bots.mu.Unlock()
+	lw.decision(t, "approve_request", req["id"].(string), 409)
+	lw.send(t, roundtableEvent("om_forget", "ou_me", "@_user_1 /roundtable forget", atBot))
+	req = lw.request(t)
+	lw.decision(t, "reject_request", req["id"].(string), 200)
+	lw.decision(t, "approve_request", req["id"].(string), 409)
+	lw.send(t, roundtableEvent("om_disable", "ou_me", "@_user_1 /roundtable disable", atBot))
+	req = lw.request(t)
+	lw.liaison(t, false)
+	lw.liaison(t, true)
+	lw.decision(t, "approve_request", req["id"].(string), 409)
+	if lw.api.count("/reply") != 0 || lw.groups(t) != 1 || lw.tr.turnsOf("codex") != 0 {
+		t.Fatal("ran an unapproved request")
+	}
+}
+
+func TestCollabLarkReviewIsRevisionPinned(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable next", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	lw.inTopic(t, "om_summary", "/summary")
+	b := lw.bound(t)
+	preview := func() string {
+		return lw.settings(t)["bindings"].([]any)[0].(map[string]any)["summary"].(map[string]any)["id"].(string)
+	}
+	old := preview()
+	eng, _, _, err := lw.h.collabEngine(lw.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = eng.EditMessage(lw.ctx, collabwire.EditMessageRequest{GroupID: b.GroupID, MessageID: b.Candidate, ActorID: "host", NewText: "changed after review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lw.settle(t)
+	lw.decision(t, "share_summary", old, 409)
+	updated := preview()
+	if updated == old {
+		t.Fatal("approval survived a content change")
+	}
+	lw.decision(t, "discard_summary", updated, 200)
+	lw.decision(t, "share_summary", updated, 409)
+	if lw.api.count("changed after review") != 0 || lw.api.count("summary by Host") != 0 {
+		t.Fatal("stale or discarded text sent")
+	}
+}
+
+func TestCollabLarkRevokeCancelsPendingChair(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable next", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	release := lw.tr.holdTurns()
+	defer release()
+	lw.send(t, roundtableEvent("om_chair", "ou_me", "@_user_1 /summary", atBot))
+	eventually(t, 5*time.Second, "chair in flight", func() bool { return lw.tr.turnsOf("host") == 1 })
+	b := lw.bound(t)
+	posts := lw.api.count("/reply")
+	lw.decision(t, "revoke_binding", b.ID, 200)
+	release()
+	lw.settle(t)
+	if lw.api.count("/reply") != posts || activeRunStatus(lw.detail(t, b.GroupID)) != "" || len(lw.settings(t)["bindings"].([]any)) != 0 {
+		t.Fatal("revoked chair turn remained active or posted")
+	}
+}
+
+func TestCollabLarkBlockedGroupCannotShare(t *testing.T) {
+	lw := newLarkWorld(t, true)
+	lw.send(t, roundtableEvent(larkTopicRoot, "ou_me", "@_user_1 /roundtable next", atBot))
+	lw.approve(t)
+	lw.settle(t)
+	lw.inTopic(t, "om_summary", "/summary")
+	id := lw.settings(t)["bindings"].([]any)[0].(map[string]any)["summary"].(map[string]any)["id"].(string)
+	lw.h.bots.mu.Lock()
+	lw.h.bots.set.GroupAccess = &botGroupAccess{BlockedChats: []botGroupMember{{ID: larkRoundChat}}}
+	lw.h.bots.mu.Unlock()
+	posts := lw.api.count("/reply")
+	lw.decision(t, "share_summary", id, 409)
+	lw.send(t, roundtableEvent("om_blocked", "ou_me", "@_user_1 /roundtable blocked", atBot))
+	lw.send(t, plainEvent("om_allowed", "oc_elsewhere", "@_user_1 /ai marker", atBot))
+	eventually(t, 5*time.Second, "group gate", func() bool { return slices.Contains(lw.handed(), "om_allowed") })
+	if len(lw.settings(t)["requests"].([]any)) != 0 || lw.api.count("/reply") != posts {
+		t.Fatal("blocked group received a message or started a request")
+	}
+}
+
+func TestCollabLarkSkipsBotInfoForOffAndUnboundOrdinaryMessages(t *testing.T) {
+	lw := newLarkWorld(t, false)
+	lw.h.bots.mu.Lock()
+	lw.h.bots.set.TopicChats = []BotChat{{ChatID: larkRoundChat}}
+	lw.h.bots.info.OpenID = ""
+	lw.h.bots.mu.Unlock()
+	infos := lw.api.count("/open-apis/bot/v3/info")
+
+	// With the liaison off, @bot /roundtable in an opted-in topic group reads no bot id
+	// and goes on as an ordinary topic message without opening a roundtable request.
+	lw.send(t, roundtableEvent("om_off_topic", "ou_me", "@_user_1 /roundtable release", atBot))
+	eventually(t, 5*time.Second, "off-liaison topic message handed", func() bool {
+		return slices.Contains(lw.handed(), "om_off_topic")
+	})
+	if got := lw.api.count("/open-apis/bot/v3/info") - infos; got != 0 {
+		t.Fatalf("%d bot info read(s) while liaison is off", got)
+	}
+	if len(lw.settings(t)["requests"].([]any)) != 0 {
+		t.Fatal("liaison off created a roundtable request")
+	}
+
+	// With the liaison on, an ordinary @bot message in an unbound group also skips bot info.
+	lw.liaison(t, true)
+	lw.send(t, plainEvent("om_ordinary", larkPlainChat, "@_user_1 hello", atBot))
+	lw.send(t, roundtableEvent("om_after_ordinary", "ou_me", "plain topic marker", nil))
+	eventually(t, 5*time.Second, "plain topic marker handed", func() bool {
+		return slices.Contains(lw.handed(), "om_after_ordinary")
+	})
+	if got := lw.api.count("/open-apis/bot/v3/info") - infos; got != 0 {
+		t.Fatalf("%d bot info read(s) for ordinary message in unbound group", got)
+	}
 }

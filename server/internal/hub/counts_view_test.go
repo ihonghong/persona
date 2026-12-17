@@ -240,7 +240,7 @@ func connectFrames(t *testing.T, h *Hub, srv *httptest.Server, features string) 
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
-	conn, _, err := websocket.Dial(ctx, srv.URL+"/api/v1/ws?token="+h.cfg.Token+"&features="+features, nil)
+	conn, _, err := websocket.Dial(ctx, srv.URL+"/api/v1/ws?token="+h.cfg.Token+"&features="+features, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

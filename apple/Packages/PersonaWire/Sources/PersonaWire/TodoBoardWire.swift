@@ -1041,12 +1041,16 @@ public nonisolated struct TodoDecisionOption: Codable, Hashable, Sendable {
     public var label: String
     public var leadsTo: String
     public var grantsExecute: Bool?
+    /// The owner's explicit option confirms an external deployment or release is live; used as an owner-attested
+    /// deployment proof for the delivery gate.
+    public var attestsDelivery: Bool?
 
-    public init(id: TodoDecisionOptionID? = nil, label: String = "", leadsTo: String = "", grantsExecute: Bool? = nil) {
+    public init(id: TodoDecisionOptionID? = nil, label: String = "", leadsTo: String = "", grantsExecute: Bool? = nil, attestsDelivery: Bool? = nil) {
         self.id = id
         self.label = label
         self.leadsTo = leadsTo
         self.grantsExecute = grantsExecute
+        self.attestsDelivery = attestsDelivery
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1054,6 +1058,7 @@ public nonisolated struct TodoDecisionOption: Codable, Hashable, Sendable {
         case label
         case leadsTo = "leads_to"
         case grantsExecute = "grants_execute"
+        case attestsDelivery = "attests_delivery"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1062,6 +1067,7 @@ public nonisolated struct TodoDecisionOption: Codable, Hashable, Sendable {
         self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
         self.leadsTo = (try? c.decodeIfPresent(String.self, forKey: .leadsTo)) ?? ""
         self.grantsExecute = try? c.decodeIfPresent(Bool.self, forKey: .grantsExecute)
+        self.attestsDelivery = try? c.decodeIfPresent(Bool.self, forKey: .attestsDelivery)
     }
 }
 
@@ -1858,5 +1864,64 @@ public nonisolated struct TodoWriteDelta: Codable, Hashable, Sendable {
         self.baseCountRevision = try? c.decodeIfPresent(String.self, forKey: .baseCountRevision)
         self.countRevision = try? c.decodeIfPresent(String.self, forKey: .countRevision)
         self.stillRunning = try? c.decodeIfPresent(TodoStillRunning.self, forKey: .stillRunning)
+    }
+}
+
+/// The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live.
+/// Written only from an owner card answer.
+public nonisolated struct TodoOwnerAttestation: Codable, Hashable, Sendable {
+    public var decisionId: String?
+    public var askId: String
+    public var optionLabel: String
+    public var whyOwner: String?
+    public var completionMode: String
+    public var gate: String
+    public var deliveryPrs: [String]?
+    public var deliveryIssues: [String]?
+    public var prHeads: [String: String]?
+    public var repoRevision: Int?
+    public var attestedAt: String?
+
+    public init(decisionId: String? = nil, askId: String = "", optionLabel: String = "", whyOwner: String? = nil, completionMode: String = "", gate: String = "", deliveryPrs: [String]? = nil, deliveryIssues: [String]? = nil, prHeads: [String: String]? = nil, repoRevision: Int? = nil, attestedAt: String? = nil) {
+        self.decisionId = decisionId
+        self.askId = askId
+        self.optionLabel = optionLabel
+        self.whyOwner = whyOwner
+        self.completionMode = completionMode
+        self.gate = gate
+        self.deliveryPrs = deliveryPrs
+        self.deliveryIssues = deliveryIssues
+        self.prHeads = prHeads
+        self.repoRevision = repoRevision
+        self.attestedAt = attestedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case decisionId = "decision_id"
+        case askId = "ask_id"
+        case optionLabel = "option_label"
+        case whyOwner = "why_owner"
+        case completionMode = "completion_mode"
+        case gate
+        case deliveryPrs = "delivery_prs"
+        case deliveryIssues = "delivery_issues"
+        case prHeads = "pr_heads"
+        case repoRevision = "repo_revision"
+        case attestedAt = "attested_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.decisionId = try? c.decodeIfPresent(String.self, forKey: .decisionId)
+        self.askId = (try? c.decodeIfPresent(String.self, forKey: .askId)) ?? ""
+        self.optionLabel = (try? c.decodeIfPresent(String.self, forKey: .optionLabel)) ?? ""
+        self.whyOwner = try? c.decodeIfPresent(String.self, forKey: .whyOwner)
+        self.completionMode = (try? c.decodeIfPresent(String.self, forKey: .completionMode)) ?? ""
+        self.gate = (try? c.decodeIfPresent(String.self, forKey: .gate)) ?? ""
+        self.deliveryPrs = try? c.decodeIfPresent([String].self, forKey: .deliveryPrs)
+        self.deliveryIssues = try? c.decodeIfPresent([String].self, forKey: .deliveryIssues)
+        self.prHeads = try? c.decodeIfPresent([String: String].self, forKey: .prHeads)
+        self.repoRevision = try? c.decodeIfPresent(Int.self, forKey: .repoRevision)
+        self.attestedAt = try? c.decodeIfPresent(String.self, forKey: .attestedAt)
     }
 }

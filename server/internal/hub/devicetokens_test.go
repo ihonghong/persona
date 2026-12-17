@@ -240,12 +240,22 @@ func call(t *testing.T, h http.Handler, method, path, token, body string) (int, 
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	out := map[string]any{}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out
+}
+
+// withProtocol2 makes shared in-process fixtures speak the current client
+// protocol pair so authenticated requests pass the post-B4 admission floor.
+func withProtocol2(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Persona-Client-Protocol", "2")
+		r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
+		h.ServeHTTP(w, r)
+	})
 }
 
 func TestDeviceTokens(t *testing.T) {

@@ -30,8 +30,10 @@ func TestTodosV2SettingsBroadcastOnlyAfterEffectiveChanges(t *testing.T) {
 		code  int
 		event bool
 	}{
-		{`{"todos_v2":false,"expected_todos_v2":false}`, http.StatusConflict, false},
-		{`{"todos_v2":false,"expected_todos_v2":true}`, http.StatusConflict, false},
+		// The retired boolean shells are accepted as ignored no-ops: 200 and no
+		// settings broadcast because no effective preference changes.
+		{`{"todos_v2":false,"expected_todos_v2":false}`, http.StatusOK, false},
+		{`{"todos_v2":false,"expected_todos_v2":true}`, http.StatusOK, false},
 		{`{"todos_v2_fold_children":true,"todos_v2_can_wait_sla_hours":48}`, http.StatusOK, false},
 		{`{"todos_v2":true,"expected_todos_v2":true}`, http.StatusOK, false},
 		{`{"todos_v2_pending_review_sla_hours":12,"todos_v2_can_wait_sla_hours":72}`, http.StatusOK, true},

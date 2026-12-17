@@ -107,7 +107,9 @@ func (q *Queue) Attach(ctx context.Context, id, tool string, out any, owns func(
 	if reply.Block == "" {
 		return out, nil
 	}
-	return result{contextText{"PostToolUse", text + reply.Block}}, func() {
+	receipt.Output.Event = "PostToolUse"
+	receipt.Output.Text = text + reply.Block
+	return receipt, func() {
 		req.Receipt = reply.Receipt
 		for range 2 {
 			ack, stop := context.WithTimeout(context.Background(), time.Second)

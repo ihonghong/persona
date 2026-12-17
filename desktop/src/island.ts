@@ -1,4 +1,5 @@
 import type { EntryPreferences } from "./entry-preferences.js";
+import { ISLAND, LIVE } from "./shell-actions.js";
 import { join } from "node:path";
 import { BrowserWindow, ipcMain, net, protocol, screen } from "electron";
 import { notificationRoute } from "./contract.cjs";
@@ -7,6 +8,7 @@ import { EMPTY_ISLAND, ISLAND_WINDOW, islandDisplay, islandLiveRows, islandRect,
 import type { IslandLive, IslandLiveAction, IslandLiveRow, IslandLiveWords, IslandState, IslandStatus } from "./island-model.js";
 import type { DesktopLive, DesktopRing } from "../../spec/desktop-bridge.js";
 
+// Explicit IPC bindings for the island. The shell boundary test checks both directions.
 const LIVE_ACTIONS: readonly IslandLiveAction[] = ["answer", "decline", "mute", "unmute", "hang-up", "pause-recording", "resume-recording", "stop-recording", "open"];
 
 /** How long the pointer may be away before the open list closes: crossing the pill's edge does not close it. */
@@ -74,7 +76,7 @@ export class NotchIsland {
 
   // Apply the same choice at startup and after a successful Settings write.
   applyPreference(entries: EntryPreferences): IslandStatus {
-    if (entries.enabled("island") && this.supported) this.create();
+    if (entries.enabled(ISLAND) && this.supported) this.create();
     else if (this.window) this.destroy();
     return this.status();
   }
@@ -183,7 +185,7 @@ export class NotchIsland {
         if (this.live.ring) this.onLive(action, this.live.ring.id);
         return;
       }
-      if (action !== "open" && !rows.some(r => r.buttons.some(b => b.action === action))) return; // not offered now
+      if (LIVE[action].island !== "row" && !rows.some(r => r.buttons.some(b => b.action === action))) return; // not offered now
       if (this.closing) clearTimeout(this.closing);
       this.closing = undefined;
       this.open = false;

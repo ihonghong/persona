@@ -32,8 +32,8 @@ var (
 // larkPreviewVerdictEligible reports whether v is exactly one gated call and nothing else, so the whole command is
 // that one message and no other command can ride along unseen. It only gates a display; it decides nothing.
 func larkPreviewVerdictEligible(v larkVerdict) bool {
-	return len(v.calls) == 1 && v.deny == "" && !v.other && !v.unsure && !v.unparsed && !v.unknown && !v.dynamic &&
-		len(v.unread) == 0 && !v.nonCallMentionsGateOrCLI && !v.executableEnv
+	return len(v.Calls) == 1 && v.Deny == "" && !v.Other && !v.Unsure && !v.Unparsed && !v.Unknown && !v.Dynamic &&
+		len(v.Unread) == 0 && !v.NonCallMentionsGateOrCLI && !v.ExecutableEnv
 }
 
 func larkPreviewEnabled(cfg proto.AssistantLark) bool {
@@ -71,15 +71,15 @@ func larkMessagePreviewForCalls(cfg proto.AssistantLark, calls []larkCall, conte
 // when inline preview is enabled and the command is one clean send/reply call. The metadata lookup is the same
 // bounded, read-only one the summary uses.
 func (n *Node) larkMessagePreviewForVerdict(ctx context.Context, cfg proto.AssistantLark, v larkVerdict) *proto.ApprovalMessagePreview {
-	if !larkPreviewEnabled(cfg) || !larkPreviewVerdictEligible(v) || !larkPreviewCallStatic(v.calls[0]) {
+	if !larkPreviewEnabled(cfg) || !larkPreviewVerdictEligible(v) || !larkPreviewCallStatic(v.Calls[0]) {
 		return nil
 	}
-	return larkMessagePreviewForCalls(cfg, v.calls, n.larkCardContexts(ctx, cfg, v.calls))
+	return larkMessagePreviewForCalls(cfg, v.Calls, n.larkCardContexts(ctx, cfg, v.Calls))
 }
 
 // larkPreviewCallStatic rejects calls whose text could differ between the card and the send.
 func larkPreviewCallStatic(c larkCall) bool {
-	return !c.fileBody && !c.opaqueBody && !c.queryUnknown && !c.dataInQuery && !c.unverified && !c.relFile
+	return !c.FileBody && !c.OpaqueBody && !c.QueryUnknown && !c.DataInQuery && !c.Unverified && !c.RelFile
 }
 
 // larkMessagePreview extracts what one message call would send using the default body rune cap.

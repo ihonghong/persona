@@ -121,7 +121,7 @@ func executeRoutineCheck(ctx context.Context, raw json.RawMessage, watch bool) (
 			return proto.RoutineCheckResult{}, errors.New("watch match_regex output exceeded 1 MiB")
 		}
 		if output.regex != nil {
-			output.matched = output.regex.Match(output.regexOutput)
+			output.matched = proto.WatchRegexMatch(output.regex, output.regexOutput)
 		}
 		result.Matched = output.matched
 		result.OutputHash = hex.EncodeToString(output.digest.Sum(nil))

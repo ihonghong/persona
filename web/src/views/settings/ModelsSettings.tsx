@@ -3,7 +3,8 @@
 // what is typed on a page stays while another is looked at. Optional feature modules contribute extra pages
 // (`modelsPages`) and Computer rows (`settingsRows: ["models.computers"]`) through the module host.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { enabledModelsPages, useModuleStates } from "../../core/module-host";
+import { enabledModelsPages } from "../../core/module-settings";
+import { useModuleStates } from "../../core/module-host";
 import { ModuleModelsPage } from "../../core/ModuleModelsPage";
 import { SettingsRows } from "../../core/SettingsRows";
 import { t } from "../../i18n";

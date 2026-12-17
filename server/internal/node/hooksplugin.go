@@ -73,7 +73,7 @@ func (n *Node) setLiveReplies(on bool) {
 		return
 	}
 	h, ok := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !ok || h.c == nil {
+	if !ok || h.Client() == nil {
 		return
 	}
 	type todo struct {

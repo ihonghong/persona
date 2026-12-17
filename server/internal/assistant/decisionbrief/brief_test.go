@@ -165,3 +165,32 @@ func TestCheckAskUserRejectsARecommendationThatIsNotAnOptionLabel(t *testing.T) 
 		t.Fatalf("error = %v, want an exact-label refusal", err)
 	}
 }
+
+// CheckAskUserFindings returns the grouped missing-field refusal and every non-label recommendation together, so the
+// ask_user aggregator can present them in one retry instead of returning one gate at a time.
+func TestCheckAskUserFindingsAggregatesMissingAndBadLabels(t *testing.T) {
+	raw := []byte(`{"questions":[` +
+		`{"recommend":"","options":[{"label":"Yes"}]},` +
+		`{"recommend":"Maybe later","options":[{"label":"Yes"},{"label":"No"}]}]}`)
+	errs := Policy{}.CheckAskUserFindings(raw, "owner", "")
+	if len(errs) != 2 {
+		t.Fatalf("findings = %d (%v), want the missing-brief group and the bad label", len(errs), errs)
+	}
+	joined := errs[0].Error() + "\n" + errs[1].Error()
+	for _, want := range []string{"prior_decision", "new_context", "questions[0].recommend", "exact label", "questions[1].recommend"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("aggregated findings missing %q: %s", want, joined)
+		}
+	}
+	// The single-error entry point keeps the original first refusal verbatim.
+	if err := CheckAskUser(raw, "owner", ""); err == nil || !strings.Contains(err.Error(), "owner decision is missing required context") {
+		t.Fatalf("CheckAskUser = %v, want the grouped missing-context error first", err)
+	}
+	// Exempt modes report nothing even with empty brief fields.
+	if got := (Policy{}).CheckAskUserFindings(raw, "internal", ""); len(got) != 0 {
+		t.Fatalf("internal call not exempt: %v", got)
+	}
+	if got := (Policy{}).CheckAskUserFindings(raw, "owner", "login"); len(got) != 0 {
+		t.Fatalf("personal-action call not exempt: %v", got)
+	}
+}

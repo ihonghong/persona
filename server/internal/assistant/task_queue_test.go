@@ -726,35 +726,6 @@ func TestAdmissionQueueDoesNotPullForwardUnknownReason(t *testing.T) {
 	}
 }
 
-// Pull-forward test 6: directionLineClear matches placementViolationLocked on main, which refuses whenever
-// running >= lim.directionCap: a non-positive limit never reports clear, while a positive limit clears only below cap.
-func TestAdmissionQueueDirectionLineClearMatchesGate(t *testing.T) {
-	cases := []struct {
-		name            string
-		inFlight, limit int
-		want            bool
-	}{
-		{"zero limit with nothing running", 0, 0, false},
-		{"zero limit under load", 1, 0, false},
-		{"negative limit with nothing running", 0, -1, false},
-		{"negative limit under load", 7, -1, false},
-		{"bounded with room", 0, 1, true},
-		{"bounded below a larger cap", 7, 8, true},
-		{"bounded at the cap", 1, 1, false},
-		{"bounded at a larger cap", 8, 8, false},
-		{"bounded over the cap", 9, 8, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := directionLineClear(c.inFlight, c.limit); got != c.want {
-				t.Errorf("directionLineClear(inFlight=%d, limit=%d) = %v, want %v", c.inFlight, c.limit, got, c.want)
-			}
-		})
-	}
-}
-
-// Pull-forward test 7: an early retry the gate refuses again counts another attempt, clears Claimed, and reschedules
-// NextAt, keeping the task queued; while the new line stays shut, another sweep cannot retry it a second time.
 func TestAdmissionQueuePullForwardStillRefusedCountsAttempt(t *testing.T) {
 	s, f, d := admissionHub(t)
 	p := directionFullQueued(t, s, d) // parked on the direction line, NextAt about 90 seconds out

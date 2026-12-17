@@ -63,14 +63,14 @@ func TestTaskConversationSeedDoesNotOverwritePick(t *testing.T) {
 		t.Fatalf("startTaskConversation: %v", err)
 	}
 	f.setSessions("server", proto.Session{SessionID: sess.SessionID, Assistant: true, Launcher: "gw", Model: "m1"})
-	if r := putPick(t, s, sess.SessionID, `{"launcher":"claude","model":"opus"}`); r.Code != 200 {
+	if r := putPick(t, s, sess.SessionID, `{"launcher":"gw","model":"opus"}`); r.Code != 200 { // native claude would leave gw's profile
 		t.Fatalf("PUT owner pick: %d %s", r.Code, r.Body.String())
 	}
 	// A second seed attempt (e.g. a re-adopted start) must leave the owner's pick alone.
 	setModel(t, s, "task."+task.ID, ModelBinding{Provider: "launcher.gw", Model: "m1"})
 	s.seedTaskConversationPick(ctx, sess, task, ex)
 	stored, ok, err := s.models().ReadModelPick(ctx, "server", sess.SessionID)
-	if err != nil || !ok || stored.Launcher != "claude" || stored.Model != "opus" {
+	if err != nil || !ok || stored.Launcher != "gw" || stored.Model != "opus" {
 		t.Fatalf("owner pick after seeding: %+v ok=%t err=%v", stored, ok, err)
 	}
 }

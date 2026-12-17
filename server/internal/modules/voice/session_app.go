@@ -39,6 +39,7 @@ func (c *conversation) readApp() {
 			c.heardOwn(now, voiced, len(b), held, ready)
 			if !held {
 				c.cutIn(now, voiced, len(b))
+				c.listenHeardLocked(now, b, voiced) // the call's listener, when it has one (avatar_listen.go)
 			}
 			c.mu.Unlock()
 			if !held && ready && len(b) > 0 {

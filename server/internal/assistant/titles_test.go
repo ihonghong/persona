@@ -4,48 +4,16 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// titleTopic takes markdown only for syntax at the start of a line and a paired inline wrap; the same characters
-// mid-line are text (#3869). Tag blocks keep coming out whole.
-func TestTitleTopic(t *testing.T) {
-	for in, want := range map[string]string{
-		"修复 C# 编译错误":                     "修复 C# 编译错误",
-		"A* 寻路":                          "A* 寻路",
-		"跟进 #3471":                       "跟进 #3471",
-		"a>b":                            "a>b",
-		"### 修复 C#":                      "修复 C#",
-		"> 引用风格标题":                       "引用风格标题",
-		"- 待办":                           "待办",
-		"+ 加号列表":                         "加号列表",
-		">x 无空格引用":                       "x 无空格引用",
-		"`code` 包裹":                      "code 包裹",
-		"**加粗**标题":                       "加粗标题",
-		"**没闭合的加粗":                       "**没闭合的加粗", // a lone marker is not a wrap
-		"`只有左反引号":                        "`只有左反引号",
-		"⏰ 定时任务":                         "定时任务",
-		"提醒 ⏰ 开会":                        "提醒 ⏰ 开会", // the clock only goes at the start of a line
-		`<at id="u1">某人</at> 跟进`:         "跟进",
-		`<at>某人 跟进`:                      `<at>某人 跟进`, // a tag without its closing pair is not a block, and the > stays
-		"# A\n- B\n* C#":                 "A B C#",
-		"> - 嵌套的引用列表":                    "嵌套的引用列表",
-		"- # 修复 #3471":                   "修复 #3471",
-		">>>> 多层引用":                      "多层引用",
-		"####### 七级井号":                   "####### 七级井号", // seven hashes are not a heading
-		"##no-space":                     "##no-space",
-		strings.Repeat(">", 20000) + "x": "x", // a long quote chain is one anchored, linear match
-		strings.Repeat("修", 20):          strings.Repeat("修", maxTitleTopic),
-	} {
-		if got := titleTopic(in); got != want {
-			t.Errorf("titleTopic(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
 
 func TestParseTitle(t *testing.T) {
 	for _, c := range []struct {
@@ -74,10 +42,7 @@ func TestMakeTitle(t *testing.T) {
 	ctx := context.Background()
 	first, reply := "搜索的时候搜索框和顶栏叠在一起了，帮我看看", "是 safeAreaBar 和搜索框抽屉一起用导致的……"
 	model := func(replies ...string) (*Service, *fakeHub) {
-		f := newFakeHub()
-		f.settings = &Settings{Timezone: "Asia/Shanghai"}
-		f.replies = replies
-		return newTestService(t, f), f
+		return titleService(t, replies)
 	}
 
 	s, f := model("修复 | 搜索框和顶栏重叠")
@@ -360,5 +325,39 @@ func TestStandInTitleFallsBackOnTheHint(t *testing.T) {
 	started := time.Date(2026, 11, 1, 16, 30, 0, 0, time.UTC)
 	if got, final, _ := s.makeTitle(context.Background(), started, titleInputForTest("", "", "部署进度  \n 示例群")); got != "1102 | 探索 | 部署进度 示例群" || final {
 		t.Fatalf("%q final=%v", got, final)
+	}
+}
+
+func TestCodexConversationTitles(t *testing.T) {
+	s, f := titleService(t, []string{searchTitle})
+	f.assistantAnswer = func(map[string]any) map[string]any { return map[string]any{"codex_title": true} }
+	var names []string
+	f.answerNode(assistantwire.DeviceAssistantCodexTitle, func(_ string, raw json.RawMessage) (any, error) {
+		var p struct{ Title string }
+		err := json.Unmarshal(raw, &p)
+		names = append(names, p.Title)
+		return nil, err
+	})
+	sess, err := s.Start(t.Context(), StartParams{Text: searchAsk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.agentNaming().NamingPasses().Wait()
+	f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: "<persona-context>live snapshot</persona-context>\n" + searchAsk},
+		proto.Item{Role: "assistant", Kind: proto.KindText, Text: searchReply})
+	s.titleAfterTurn(t.Context(), sess.MachineID, sess.SessionID)
+	task := schedule.Task{ID: "daily", Title: "Morning brief / daily news"}
+	s.titleSet("server", "historical", "Existing conversation", titleByUser)
+	for _, cwd := range []string{"", "/home/test/.persona/health/reports"} {
+		s.agentNaming().NamingPasses().Wait()
+		ex := schedule.TaskExecution{MachineID: "server", Launcher: "codex", LegacyCompatible: true, Cwd: cwd}
+		if _, err := s.startTaskConversation(t.Context(), task, "", ex, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.agentNaming().NamingPasses().Wait()
+	titles, _ := s.conversationTitles()
+	if !slices.Equal(names, []string{titleTopic(searchAsk), titles[sess.SessionID].title, task.Title, "Persona"}) || !strings.HasSuffix(names[1], searchTitle) {
+		t.Fatalf("unexpected names: %q", names)
 	}
 }

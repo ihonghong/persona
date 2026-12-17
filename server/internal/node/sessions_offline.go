@@ -56,9 +56,9 @@ var offlineCache struct {
 	home    string        // whose scan it is: another node's (tests run many in one process) scans its own
 	list    []proto.Session
 	// parents: the desktop app's side sessions and the sessions that started them, read with the scan
-	// (claudeDesktopIndex.parents, linkSideSessions); replaced whole, never changed in place.
+	// (claudeDesktopIndex.Parents, linkSideSessions); replaced whole, never changed in place.
 	parents map[string]string
-	// origins: the folders the desktop app's sessions were started in (claudeDesktopIndex.origins, placeClaudeDesktop),
+	// origins: the folders the desktop app's sessions were started in (claudeDesktopIndex.Origins, placeClaudeDesktop),
 	// read and replaced the same way.
 	origins map[string]string
 	// folds: the transcripts the desktop app's sessions went on from (foldDesktopEarlier, #14394), read and replaced
@@ -77,16 +77,16 @@ func (n *Node) appendOffline(dst []proto.Session, live map[string]bool) []proto.
 		started := time.Now()
 		offlineCache.list = n.scanOffline()
 		desktop := readClaudeDesktopIndex(n.home) // its files were just read: unchanged ones are not parsed again
-		offlineCache.parents, offlineCache.origins = desktop.parents, desktop.origins
-		offlineCache.folds = desktopFolds{earlier: desktop.earlier, before: desktop.before}
+		offlineCache.parents, offlineCache.origins = desktop.Parents, desktop.Origins
+		offlineCache.folds = desktopFolds{earlier: desktop.Earlier, before: desktop.Before}
 		archived := map[string]bool{}
-		for id, visible := range desktop.visible {
+		for id, visible := range desktop.Visible {
 			if !visible {
 				archived[id] = true
 			}
 		}
-		for id := range desktop.earlier {
-			if _, has := desktop.visible[id]; !has && wentOn(desktop.earlier[id], nil) {
+		for id := range desktop.Earlier {
+			if _, has := desktop.Visible[id]; !has && wentOn(desktop.Earlier[id], nil) {
 				archived[id] = true
 			}
 		}
@@ -147,7 +147,7 @@ func (n *Node) keptSessionList() []string {
 }
 
 // offlineDesktop is what the last offline scan of this node's home read of the desktop app's index: the side sessions'
-// parents and the sessions' start folders (offlineCache.parents, .origins); nil when another home's scan is cached.
+// parents and the sessions' start folders (offlineCache.parents, .Origins); nil when another home's scan is cached.
 func (n *Node) offlineDesktop() (parents, origins map[string]string) {
 	offlineCache.Lock()
 	defer offlineCache.Unlock()
@@ -258,7 +258,7 @@ func (n *Node) scanOffline() []proto.Session {
 			continue
 		}
 		// In the desktop app's sidebar: listed however long it has been quiet, and however little it says yet.
-		inDesktop := desktop.listed(id)
+		inDesktop := desktop.Listed(id)
 		age := time.Since(st.ModTime())
 		if !inDesktop && (age > spaceOfflineWindow ||
 			(st.Size() < 2048 && !forked[id] && (!ownedOnly || !n.state.ownsLaunch(id)))) {
@@ -288,7 +288,7 @@ func (n *Node) scanOffline() []proto.Session {
 		}
 		if inDesktop { // counted on their own: they neither take the others' 80 nor are pushed out by them
 			count := desktopOnes
-			if desktop.parents[id] != "" {
+			if desktop.Parents[id] != "" {
 				count = desktopFolded
 			}
 			cands = append(cands, cand{p, st, count})
@@ -344,7 +344,7 @@ func (n *Node) scanOffline() []proto.Session {
 			continue // an older copy in another config directory (newest first): it used to win, and list the session twice
 		}
 		listed[id] = true
-		if !keep[id] && !forked[id] && desktop.hidden(id, shown) {
+		if !keep[id] && !forked[id] && desktop.Hidden(id, shown) {
 			continue // an archived session of the desktop app, or a transcript its session went on from
 		}
 		owned := ownedOnly && n.state.ownsLaunch(id)

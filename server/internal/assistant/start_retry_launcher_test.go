@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -240,6 +241,83 @@ func TestToolTaskRetryWithLauncher(t *testing.T) {
 	defer f.mu.Unlock()
 	if last := f.starts[len(f.starts)-1]; last["launcher"] != "claude" {
 		t.Fatalf("started %v", last)
+	}
+}
+
+func TestRetryOnSwitchClearsStaleLauncherChoices(t *testing.T) {
+	s, _ := launcherRetryHub(t)
+	m := Device{ID: "box", Name: "box", Reachable: true, ClaudeVersion: "2.1.300"}
+	stale := func() PlanTask {
+		return PlanTask{Machine: "box", Cwd: "/code/app", Launcher: "agy", Model: "gemini-4-neon-xhigh", Effort: "xhigh", Speed: "fast", Runtime: "agy", Channel: "native", Host: "agy", TodoID: "todo_x", Resolved: &assistantwire.ResolvedLaunchWire{Runtime: "agy", Effort: "xhigh"}}
+	}
+	t.Run("switch drops the old engine binding", func(t *testing.T) {
+		task := stale()
+		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "claude"}); err != nil {
+			t.Fatal(err)
+		}
+		if task.Effort != "" || task.Speed != "" || task.Runtime != "" || task.Channel != "" || task.Host != "" || task.Resolved != nil {
+			t.Fatalf("a launcher switch kept the stale binding: %+v", task)
+		}
+		if task.Launcher != "claude" || task.Model != "" || task.Tier != "" || !task.LauncherDefaultModel {
+			t.Fatalf("the switch did not pin the replacement default: %+v", task)
+		}
+	})
+	t.Run("same launcher keeps the choices", func(t *testing.T) {
+		task := stale()
+		task.Model = ""
+		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "agy"}); err != nil {
+			t.Fatal(err)
+		}
+		if task.Effort != "xhigh" || task.Speed != "fast" || task.Runtime != "agy" || task.Host != "agy" || task.Resolved == nil {
+			t.Fatalf("a same-launcher retry must keep the choices: %+v", task)
+		}
+		task.ErrorArgs = map[string]string{"launcher": "work"}
+		if err := s.retryOn(context.Background(), &task, m, retryWith{launcher: "agy"}); err != nil || task.Effort != "" || task.Resolved != nil {
+			t.Fatalf("early return kept the snapshot after an implicit switch: %v %+v", err, task)
+		}
+	})
+}
+
+// The retry's actual session.start must omit the old effort/host so the replacement launcher starts by default.
+func TestTaskRetrySwitchStartOmitsStaleEffortAndHost(t *testing.T) {
+	s, f := launcherRetryHub(t)
+	f.mu.Lock()
+	f.launcherList = []proto.Launcher{
+		{Name: "agy", Agent: "agy"},
+		{Name: "claude-kuka", Agent: "claude"},
+	}
+	f.mu.Unlock()
+	f.setFailStart(terminalRefusal(proto.CodeLauncherMissing, "agy"))
+	task := map[string]any{"title": "Inspect", "prompt": "Inspect the logs", "machine": "box", "cwd": "/code/app",
+		"launcher": "agy", "model": "gemini-4-neon-xhigh", "effort": "xhigh", "host": "agy",
+		"readonly": false, "permission": "bypassPermissions"}
+	args, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
+	res, err := s.toolTaskPlan(context.Background(), "conv1", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.startPlan(ownerStart(context.Background()), planID(t, res), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agy start to fail", func() bool { return onlyTodo(s).StartError != "" && s.taskStarting.Load() == 0 })
+	f.setFailStart(nil)
+	todo := onlyTodo(s)
+	status, body := serveJSON(t, s, "POST", "/api/v1/todos/"+todo.ID+"/retry", "en", `{"launcher":"claude-kuka"}`)
+	if status != 200 {
+		t.Fatalf("retry status %d: %v", status, body)
+	}
+	waitFor(t, "the replacement start", func() bool { return len(f.starts) >= 2 })
+	f.mu.Lock()
+	last := f.starts[len(f.starts)-1]
+	f.mu.Unlock()
+	if last["launcher"] != "claude-kuka" {
+		t.Fatalf("retry started %v", last)
+	}
+	if e, ok := last["effort"].(string); ok && e != "" {
+		t.Fatalf("the old effort reached the replacement start: %q", e)
+	}
+	if h, ok := last["host"].(string); ok && h != "" {
+		t.Fatalf("the agy companion host reached the claude start: %q", h)
 	}
 }
 

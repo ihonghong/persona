@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node"
-	"github.com/nwverse/persona/server/internal/node/agyprofile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -82,7 +82,7 @@ func TestAgyProfilesRPCConflictAndNotFoundCodes(t *testing.T) {
 	}
 
 	// CLI purge on a completely absent profile returns ErrNotFound without creating a lock file.
-	if err := node.RemoveAgyProfile(home, "never", true); !errors.Is(err, agyprofile.ErrNotFound) {
+	if err := node.RemoveAgyProfile(home, "never", true); !errors.Is(err, profile.ErrNotFound) {
 		t.Fatalf("CLI purge of absent profile = %v, want ErrNotFound", err)
 	}
 	if _, err := os.Stat(neverLock); !os.IsNotExist(err) {

@@ -17,5 +17,7 @@
   "background": "已在此打开，后续步骤将在后台完成。等待期间你可以先查看其他会话。",
   "uncertain_title": "要重试吗？",
   "resend_action": "重新发送",
-  "restart_action": "重新启动"
+  "restart_action": "重新启动",
+  "discard": "丢弃",
+  "discard_hint": "丢弃会从本设备移除这次失败的启动，以及尚未发送的消息和附件。"
 }

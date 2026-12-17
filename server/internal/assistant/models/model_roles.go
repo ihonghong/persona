@@ -549,6 +549,9 @@ func (c *Component) editRole(ctx context.Context, catalog *liveRoleCatalog, id s
 		if !input.readonlySent {
 			tier.Readonly = previous.Readonly
 		}
+		if tier.QuotaClass == "" { // the role editor does not show the quota class
+			tier.QuotaClass = previous.QuotaClass
+		}
 		if !input.pipelineKindSent {
 			tier.PipelineKind = previous.PipelineKind
 		}

@@ -419,15 +419,18 @@ const (
 	RunStopReasonTimeoutGuardrail      RunStopReason = "timeout_guardrail"
 	RunStopReasonOwnerTakeover         RunStopReason = "owner_takeover"
 	RunStopReasonWaitingOwnerDecision  RunStopReason = "waiting_owner_decision"
+	RunStopReasonDispatchFailed        RunStopReason = "dispatch_failed"
+	RunStopReasonDispatchDenied        RunStopReason = "dispatch_denied"
+	RunStopReasonDispatchInterrupted   RunStopReason = "dispatch_interrupted"
 )
 
 // RunStopReasons are the values of RunStopReason, in order.
-var RunStopReasons = []RunStopReason{RunStopReasonCompleted, RunStopReasonConverged, RunStopReasonMaxRoundsReached, RunStopReasonNoNewEvidence, RunStopReasonCausalBudgetExhausted, RunStopReasonPingPongGuardrail, RunStopReasonTimeoutGuardrail, RunStopReasonOwnerTakeover, RunStopReasonWaitingOwnerDecision}
+var RunStopReasons = []RunStopReason{RunStopReasonCompleted, RunStopReasonConverged, RunStopReasonMaxRoundsReached, RunStopReasonNoNewEvidence, RunStopReasonCausalBudgetExhausted, RunStopReasonPingPongGuardrail, RunStopReasonTimeoutGuardrail, RunStopReasonOwnerTakeover, RunStopReasonWaitingOwnerDecision, RunStopReasonDispatchFailed, RunStopReasonDispatchDenied, RunStopReasonDispatchInterrupted}
 
 // Valid reports whether v is one of RunStopReasons.
 func (v RunStopReason) Valid() bool {
 	switch v {
-	case RunStopReasonCompleted, RunStopReasonConverged, RunStopReasonMaxRoundsReached, RunStopReasonNoNewEvidence, RunStopReasonCausalBudgetExhausted, RunStopReasonPingPongGuardrail, RunStopReasonTimeoutGuardrail, RunStopReasonOwnerTakeover, RunStopReasonWaitingOwnerDecision:
+	case RunStopReasonCompleted, RunStopReasonConverged, RunStopReasonMaxRoundsReached, RunStopReasonNoNewEvidence, RunStopReasonCausalBudgetExhausted, RunStopReasonPingPongGuardrail, RunStopReasonTimeoutGuardrail, RunStopReasonOwnerTakeover, RunStopReasonWaitingOwnerDecision, RunStopReasonDispatchFailed, RunStopReasonDispatchDenied, RunStopReasonDispatchInterrupted:
 		return true
 	}
 	return false

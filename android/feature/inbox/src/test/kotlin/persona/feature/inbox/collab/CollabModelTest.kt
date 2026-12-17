@@ -787,6 +787,16 @@ class CollabModelTest {
         assertEquals("Work plan", page.state.value.topic)
     }
 
+    @Test fun interruptedDeliveryKeepsTheRetryWarningButAnOwnerDenialDoesNot() {
+        fun unanswered(reason: RunStopReason): Set<GroupRunID> {
+            val run = feedback.copy(status = GroupRunStatus.Stopped, stopReason = reason, activeTurn = null)
+            return detail.copy(runs = listOf(run), messages = emptyList()).stoppedWithoutVisibleReply()
+        }
+        assertEquals(setOf(feedback.id), unanswered(RunStopReason.DispatchFailed))
+        assertEquals(setOf(feedback.id), unanswered(RunStopReason.DispatchInterrupted))
+        assertTrue(unanswered(RunStopReason.DispatchDenied).isEmpty())
+    }
+
     @Test fun aHandoffIsAReplyButALateReturnOrAnOwnerMessageIsNot() {
         val run = feedback.copy(status = GroupRunStatus.Stopped, stopReason = RunStopReason.Completed)
         val handoff = echo("handoff").copy(kind = GroupMessageKind.Handoff, runId = run.id,

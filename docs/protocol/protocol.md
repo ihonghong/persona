@@ -321,6 +321,7 @@ its name; a later native rename or `POST …/rename` wins again.
 | 403 | `forbidden` | The device is not a full device (an answer-only device, an extension's token) | false |
 | 404 | `not_found` | No such computer, or its node lists no such session | false |
 | 409 | `model_not_configured` | No model is set up for **Sorting** | false |
+| 409 | `model_switched_off` | The owner switched Agent session naming (`agent.naming`) off in the model configuration (`disabled`); nothing was read or asked | false |
 | 409 | `no_dialogue` | The session has no user or assistant text to name it from yet | false |
 | 409 | `renamed_meanwhile` | A rename in the app or the Agent finished while the model was working; the later hand-written name is kept | false |
 | 501 | `agent_autoname_unsupported` | The computer's manager is older than the feature (the hub answers; nothing was asked) | false |
@@ -403,6 +404,14 @@ For trusted sources the health check also returns `channel` (`release` / `docker
 When a hub is a **member** of a linked-hub group ([mesh.md](../server/mesh.md)), `GET /api/v1/health` also reports its primary hub on both public and trusted sources: `"center": {"hub_id": "<primary hub UUID>"}` (the same `center.hub_id` shape used by `503 center_unreachable`, without `name`). Primary hubs and standalone hubs omit `center`. `center.hub_id` is only a routing hint during pairing: identity is still established by exchanging the pairing token and the authenticated WebSocket `hello`, whose `hub_id` must match the link's `hub`.
 
 The authenticated WS `hello.features` lists server capabilities. Trusted `/health` returns the shared capabilities from `features()` (`server/internal/hub/extensions_link.go`): `proto.Features` (`server/internal/proto/proto.go`), then the flags the hub adds from its own state, then those the manager reports for the extensions. A full app socket also receives `device_prefs_v1` in its authenticated hello (see "Live device preferences").
+
+`external_action_batch_v1` lets the Assistant offer one owner review for up to eight exact personal Lark text sends or replies.
+The selected computer must independently announce this capability. The manager asks it to inspect the exact requests,
+waits for the owner's one-time app decision, and delivers the same list over that authenticated connection.
+The node checks delivery with the manager before arming an item and consumes it at the HTTP proxy, even if the upstream
+subsequently fails. Each successful send reports the original interaction and a one-based `batch_item` in its audit record.
+The ten-minute window starts at proposal time. Restart, connection loss or a policy change invalidates the in-memory
+approval. Older nodes keep their ordinary per-command confirmations. No approval credential goes to the model.
 
 - `ws_snapshot_pages_v1`: clients request this feature in the WebSocket upgrade URL. The hub caps each outgoing text frame at 4 MiB of UTF-8 and directs clients to HTTP pages for oversized item and session snapshots.
 
@@ -489,7 +498,7 @@ The authenticated WS `hello.features` lists server capabilities. Trusted `/healt
   - The assistant's cards, always listed since #5509 (an older hub lists them only with its `assistant.persona_view` / `assistant.html_views` switches on): `assistant_views` (declarative actions carry `expected_version`, live cards, and the APIs registered by in-body cards are available), `assistant_html_bridge` (`…/html-actions` is available; whether a client runs HTML still depends on its own security sign-off, and it does not run JS based on this flag). See the card APIs in the REST table and [assistant-views.md](../assistant/assistant-views.md).
   - `preview_origin` only when `preview.domain` is validly configured in `hub.json` (an extension's report cannot add it; #17857): `POST /api/v1/machines/{mid}/preview/grant` issues a short-lived one-time redemption URL on an isolated wildcard preview origin `https://<label>.<preview.domain>[:port]` that proxies HTTP and WebSocket (HMR) over the existing `port.dial` + `streams.Mux` tunnel ([preview.md](../web/preview.md) "Isolated preview origin"). Without it web clients use the headless browser stream (`GET …/preview/connect`).
   - `sandbox_origin` only when `sandbox.origin` is validly configured in `hub.json` (cross-origin HTTPS with no credentials, path, query, or fragment; an extension's report cannot add it): advertises the optional isolated sandbox origin (`hello.sandbox_origin`) for Lane 2C non-sensitive HTML/MCP views ([assistant-views.md](../assistant/assistant-views.md) "Context sensitivity, sandbox origin, and MCP `ui://`"). Zero-config single-domain hubs omit both the feature and `hello.sandbox_origin`.
-- Reported by the manager for the extensions (its `extensions.report`, [extensions.md](../extensions/extensions.md) "Who owns what"): `extension_ui_stream_v1` (whenever the manager runs extensions: extension pages streamed on the app WebSocket once a client negotiates `context.stream`, [extensions.md](../extensions/extensions.md) "Source runtime"), `messaging` (while an extension has a message source, [extension-messaging.md](../extensions/extension-messaging.md)), `error_reports` (while an extension takes error reports, see "Error reports"), `source_subscriptions` (source subscriptions deliver to the Inbox and the knowledge base, #2039: the apps show their entry rows only with it; a manager from before that answers `/api/v1/subscriptions…` and sends `subscription` events without it, [subscriptions.md](../extensions/subscriptions.md) "API"), `subscription_push` (beside it: a device can hand in its own items with `POST /api/v1/subscriptions/-/push`, #3848; the iOS Shortcuts action tells an older hub apart by it, [subscriptions.md](../extensions/subscriptions.md) "Push sources"), `inbox_sources` (beside them: the pages are Inbox Sources, with the built-in sources, recommended subscriptions, Set Up with the assistant and the preview, #5278; the apps show Settings' Inbox Sources row only with it, [subscriptions.md](../extensions/subscriptions.md) "Pages"), `inbox_sources_graph` (beside them: `GET /api/v1/subscriptions/-/graph` answers with Inbox Sources as relations, #5741; the apps offer the relationship view only with it, the same "Pages"), `lark_docs` (while the manager's machine has lark-cli and the lark module is on: `GET /api/v1/lark/raw/documents/read` reads a Feishu document through that lark-cli, whether or not it is signed in, see "Lark API (Lark gateway)"; iOS and Android open Feishu docx and wiki links in their native readers with it, #22873), `lark_meeting_join` (while the Feishu bot is paired with Join online meetings turned on, on the owner's own hub: the apps offer to send the meeting bot into a meeting the owner picks, see "Joining a Feishu meeting the owner picks"; a hub without it shows no such option, #32149), and the `features` that the `api` contributions of enabled, running extensions declare ([extensions.md](../extensions/extensions.md) "App endpoints"). The report's features never carry `modules` or a `module.<id>` flag (the manager and the hub both drop them); an approved installed extension supplies its module's flag only through the report's `modules` ([core-and-modules.md](../architecture/core-and-modules.md) "Modules from extensions"). The report cannot add `agent_session_archives`, `agent_session_archive_close`, `agent_session_idle_archive`, `meeting_attendance`, `meeting_conversation`, `meeting_photos`, `meeting_live_view`, `meeting_highlights`, `meeting_notes`, `meeting_echo`, `meeting_transcription` or `meeting_speakers` or add `assistant_start_service_tier`, `direction_sessions`, `quiet_external_messages`, `todo_view`, `todo_revision`, `todo_places`, `todo_asks`, `todo_timeline` or `todo_images`: only the managers' hellos decide those.
+- Reported by the manager for the extensions (its `extensions.report`, [extensions.md](../extensions/extensions.md) "Who owns what"): `extension_ui_stream_v1` (whenever the manager runs extensions: extension pages streamed on the app WebSocket once a client negotiates `context.stream`, [extensions.md](../extensions/extensions.md) "Source runtime"), `messaging` (while an extension has a message source, [extension-messaging.md](../extensions/extension-messaging.md)), `error_reports` (while an extension takes error reports, see "Error reports"), `source_subscriptions` (source subscriptions deliver to the Inbox and the knowledge base, #2039: the apps show their entry rows only with it; a manager from before that answers `/api/v1/subscriptions…` and sends `subscription` events without it, [subscriptions.md](../extensions/subscriptions.md) "API"), `subscription_push` (beside it: a device can hand in its own items with `POST /api/v1/subscriptions/-/push`, #3848; the iOS Shortcuts action tells an older hub apart by it, [subscriptions.md](../extensions/subscriptions.md) "Push sources"), `inbox_sources` (beside them: the pages are Inbox Sources, with the built-in sources, recommended subscriptions, Set Up with the assistant and the preview, #5278; the apps show Settings' Inbox Sources row only with it, [subscriptions.md](../extensions/subscriptions.md) "Pages"), `inbox_sources_graph` (beside them: `GET /api/v1/subscriptions/-/graph` answers with Inbox Sources as relations, #5741; the apps offer the relationship view only with it, the same "Pages"), `lark_docs` (while the manager's machine has lark-cli and the lark module is on: `GET /api/v1/lark/raw/documents/read` reads a Feishu document through that lark-cli, whether or not it is signed in, see "Lark API (Lark gateway)"; iOS and Android open Feishu docx and wiki links in their native readers with it, #22873), `lark_meeting_join` (while the Feishu bot is paired with Join online meetings turned on, on the owner's own hub: the apps offer to send the meeting bot into a meeting the owner picks, see "Joining a Feishu meeting the owner picks"; a hub without it shows no such option, #32149), `meetings_join` (while some meeting provider can join meetings here, on the owner's own hub: the apps offer the upcoming meetings, joining now and booking ahead, see "Meetings: joining and booking ahead", #33037), and the `features` that the `api` contributions of enabled, running extensions declare ([extensions.md](../extensions/extensions.md) "App endpoints"). The report's features never carry `modules` or a `module.<id>` flag (the manager and the hub both drop them); an approved installed extension supplies its module's flag only through the report's `modules` ([core-and-modules.md](../architecture/core-and-modules.md) "Modules from extensions"). The report cannot add `agent_session_archives`, `agent_session_archive_close`, `agent_session_idle_archive`, `meeting_attendance`, `meeting_conversation`, `meeting_photos`, `meeting_live_view`, `meeting_highlights`, `meeting_notes`, `meeting_echo`, `meeting_transcription` or `meeting_speakers` or add `assistant_start_service_tier`, `direction_sessions`, `quiet_external_messages`, `todo_view`, `todo_revision`, `todo_places`, `todo_asks`, `todo_timeline` or `todo_images`: only the managers' hellos decide those.
 
 A feature flag means the implementation supports it; `tls` does not mean the listener is on, so also check `tls_port` / `fp`. A new client talking to an old hub falls back to the old behavior based on the flags. `node_version` / `node_mismatch` in the machine list flag whether the hub offers to redeploy the node: it runs another build than the one its platform gets (the hub's, or, with no build of the hub's version for that platform, the newest release its manager drives: `docs/operations/node-update.md` ("Node packages")) (the personad on that computer was not deployed by this hub deployment, i.e. `deploy.sh` deployed only part of it, or it was installed on its own; the hub also logs a line when it connects), or its manager cannot drive it. Optional `node_pinned` is `true` while an online node's resolved target comes from a manually pinned local `.version` sidecar differing from the hub's version (without a matching `package-manifest.json`), and is omitted for hub builds, release fallbacks, downgrade-protected newer nodes, and offline machines; a node already running that pinned build keeps `node_mismatch` false while resource health checks leave its outdated status unknown rather than asserting it is up to date. Another build alone is an upgrade offer, not a fault: whether a node can be used is decided by the node handshake (`node_protocol`, `node_incompatible`; see "Node handshake"). New fields are all optional, and the App currently checks whether a field is present. When a future request would be "misunderstood by an old hub", check here first.
 
@@ -1356,9 +1365,9 @@ request names, when that Manager announces `model_switch_all_v1` (an older one a
 The original `/api/v1/launchers` stays compatible. Providers gain `kind` (`launcher` / `api`) and `api` (`messages` / `responses`). An API connection using the Messages protocol can also serve as a launcher for the main chat and Agents (the node starts claude with its URL and Key, #2455); Responses ones can't.
 
 - `GET /api/v1/model-config` → `{purposes, providers}`. `purposes` include the six legacy model categories, the AI twin (`inbox.agent`), Lark /agent (`lark.agent`), the background supervisor (`assistant.supervise`, #5806: `kind` `launcher`, `launch` `headless`, `parent` and `category_id` `assistant`, its own `override`, `revision` and `fields`, the same object its single-item GET answers) and then the extensions' purposes, in that order. A hub before #5806 leaves `assistant.supervise` out and answers it by its ID only, so a client that reads it by ID must draw it once when the list has it; clients must take a purpose ID they do not know as a row named by `name` (`docs/assistant/model-config.md` “The background supervisor in the catalog”).
-  A listed purpose with calls in the last 7 UTC days (today included) carries `usage` `{calls, failures, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens}` (#10498): its own calls and those of the unlisted uses under it, added up; absent without calls, from an older hub and on the single-item GET (`docs/assistant/model-config.md` “Counting”).
+  A listed purpose with calls in the last 7 UTC days (today included) carries `usage` `{calls, failures, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens}` (#10498): its own calls and those of the unlisted uses under it, added up; absent without calls, from an older hub and on the single-item GET (`docs/assistant/model-config.md` “Counting”). Sorting's operations (`inbox.triage.item`, `inbox.triage.group`, `inbox.triage.recheck`, `inbox.triage.promise`, `inbox.triage.title`, `inbox.triage.route`, `agent.naming`) are not listed here, so their calls are added to `inbox.triage`'s row; `?view=inheritance` lists each of them with its own `usage` (`docs/assistant/model-config.md` “Sorting's operations”). A purpose the owner may switch off on its own carries `can_disable: true`, and one switched off `disabled: true` (both absent otherwise and from an older hub).
 - `GET /api/v1/model-config/purposes/{id}` → `{purpose, providers}`. Each listed purpose carries optional additive `effective_resolved` (`ResolvedModelBinding`: `{provider?, provider_name?, model?, model_name?, effort?, origin_kind?, origin_label?, origin_file?, jump_target?, warning?, warning_target?, ignored_model?, suggested_model?, model_efforts?, orchestrator?}`) computed on the server. A built-in purpose carries `description` (#5086): what it is for, one sentence in the request's language; optional, absent from an older hub and for a task's, an extension's or a plugin's purpose.
-- `PUT /api/v1/model-config/purposes/{id}` and compatible `PATCH` take `{revision, provider?, model?, effort?, config_dir?, permission_mode?, orchestrator?}`; missing fields are unchanged, `null` clears the override (including `"orchestrator": null`), and a revision conflict returns 409. For Antigravity (`agy`) Orchestrator models, `orchestrator` (`{planner?, executor?}`) selects sub-model variant IDs while top-level `effort` must be omitted or empty (`orchestrator` is refused on non-`agy` providers, non-Orchestrator explicit models, or recursive Orchestrator role IDs, and empty `orchestrator` objects are omitted on the wire for rolling-upgrade compatibility). On success they return the same as the single-item GET. `inbox.agent` (the AI twin) and `lark.agent` are editable children of `agent.new`, each with its own revision and override; empty selections follow Agents. Their retired records are not consulted. Other legacy children with empty `fields` remain read-only (`docs/assistant/model-config.md`, “Lark /agent override”, “AI twin override”).
+- `PUT /api/v1/model-config/purposes/{id}` and compatible `PATCH` take `{revision, provider?, model?, effort?, config_dir?, permission_mode?, orchestrator?, disabled?}`; missing fields are unchanged, `null` clears the override (including `"orchestrator": null`), and a revision conflict returns 409. For Antigravity (`agy`) Orchestrator models, `orchestrator` (`{planner?, executor?}`) selects sub-model variant IDs while top-level `effort` must be omitted or empty (`orchestrator` is refused on non-`agy` providers, non-Orchestrator explicit models, or recursive Orchestrator role IDs, and empty `orchestrator` objects are omitted on the wire for rolling-upgrade compatibility). On success they return the same as the single-item GET. `inbox.agent` (the AI twin) and `lark.agent` are editable children of `agent.new`, each with its own revision and override; empty selections follow Agents. Their retired records are not consulted. Other legacy children with empty `fields` remain read-only (`docs/assistant/model-config.md`, “Lark /agent override”, “AI twin override”). `disabled` (`true`, `false` or `null`) switches a purpose with `can_disable` off or back on under the same revision check, saved in one write with the record's next revision; on any other purpose `disabled: true` returns 400. A request that changes nothing but `disabled` is not validated, so a removed connection never keeps a purpose from being switched off. While plugins need Inbox screening, saving, resetting or restoring `inbox.triage.item` or `inbox.triage.route` onto a model that can't be called returns 422 `triage_model_in_use`, as for `inbox.triage`. An older manager refuses the unknown field with 400, so clients send it only when the purpose carries `can_disable`.
   Every assistant conversation on Claude Code runs on its CLI, and no purpose has a runtime: a `runtime` an older client sends (any value, `null` included, on any purpose) is accepted and ignored, the `assistant` entry has no `runtimes` and no `fields` lists `runtime`, and a binding an older hub stored with `runtime` reads as the CLI. The node's `assistant.send` / `assistant.start` / `assistant.warm` (params the manager fills in from the model configuration) carry no `runtime`, and the node ignores one an older hub still sends (`docs/assistant/model-config.md`, "How the main chat runs (#9799)").
   `assistant.send` to the background supervisor may carry `supervise_round: true` (#7315, `docs/assistant/unified-entry.md` "Each round starts clean"): the message is a round that resumes at the end of the conversation's first turn. A node that can (Claude Code on the CLI, 2.1.322 or later, an idle process with no background tasks, an anchor on the transcript's latest chain) restarts the process with `--resume <id> --resume-session-at <uuid>` and the round's tools, and answers `{session_id, context: "fresh", transcript_bytes}`; one that cannot sends as before and answers `context: "kept"` with `why` (`busy`, `unsupported`, `no_anchor`, `start_failed`) and, once it read the transcript, `transcript_bytes`. An older node ignores the field and answers `{session_id}` only, which the manager takes as the context kept; so does any node to the same message asked again under its `once_id`. The field is also how a send says which tool set it needs: with it, the round's (when the round starts from the first turn); without it (any other message, the background supervisor with `background_supervisor_keeps_context` on, a manager from before #7315), every tool. A node whose process was started for a round restarts it as a plain `--resume` with every tool before such a message goes in, once the process settled (not working, and silent for a second). Until then the process's row in `sessions.changed` says `working` (a turn, one Claude Code started, background tasks, a compaction, a message Claude Code queued, or that second), so the manager keeps supervision messages for it in its relay queue. A message that needs every tool and is sent anyway while the process runs a turn waits for that turn, up to 30 s, before the node answers, and then goes into a plain `--resume` with every tool; a `session.interrupt` meanwhile ends the process at once and the message goes in. Past 30 s, or with only background tasks running, it goes into the working process as Claude Code queues it, and the node lets the process go once it settled. A round goes in as before (`why: "busy"`) under the same conditions. `assistant.send` has no separate tool-set field; the round's `personad mcp` asks `mcp.tools` with `tool_set: "supervise"` (below).
   Claude assistant creation also accepts `config_dir` (absolute / `~/…`, `"legacy"` or `"default"`); a nonempty selection requires the node capability `assistant_config_dir`. A resumed conversation retains its saved directory, or discovers its old transcript profile before falling back to the old launch resolution. A later `session.send` cannot relocate it. Details and downgrade procedure: `docs/assistant/assistant.md` ("Claude assistant profile compatibility (#3345)").
@@ -1597,6 +1606,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "view":{"phase":"needs_you","reason":{"kind":"cards","n":2},"counted":true,"rank":0}, // the five-phase view the manager computes (agent_view feature, #15397): phase needs_you|working|done|error|idle, reason tagged by kind, counted in the Agents list's Needs you (fleetcount's decision), rank (lower first); state and status stay as they are. Absent from older hubs and managers (docs/protocol/agent-states.md "Five phases")
  // Session hierarchy (#5120, #5180, see "Session hierarchy" below), each omitted when empty:
  "completed_todo":{"id":"todo_…","title":"…"},  // display-only completed ownership, never active `todo` or supervision (#5929)
+ "withdrawn_queued_ids":["<client_msg_id>"],    // Persona-sent client_msg_ids removed from a native runtime queue (for example deleted inside Codex App or via session.queue.edit) before ever entering the transcript (#32509); clients settle matching local outbox bubbles and send receipts without hiding real transcript items. Omitted when empty
  "started_at":"...",                    // when the session began (a Codex rollout's first line, a runtime's created time); set by the node where it knows it
  "creation_id":"<id>",                  // start-call identity, used to bind a pre-created task to a session that appears later; omitted when unknown (#5732)
  "asking_parent_session_id":"<sid>",    // a runtime child that waits for the user (status blocked, its parent fields cleared): the parent it asks for. Set by the node
@@ -3065,7 +3075,7 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 | GET / PUT | `/api/v1/assistant/routines` | For old Apps (before 2026-10-31): `daily` tasks, same shape as `Task`; PUT replaces all `daily` ones wholesale, leaving other tasks and each task's launcher / permission mode untouched |
 | GET / DELETE | `/api/v1/assistant/followups[/{id}]` | For old Apps: enabled `once` and `interval` tasks (`at` = next run); DELETE deletes the task |
 | POST | `/api/v1/assistant/routines/{id}/run`, `/api/v1/assistant/followups/{id}/run` | For old Apps, same as `tasks/{id}/run` |
-| GET | `/api/v1/assistant/runs[?ref=<id>]` | Newest first. Read `run_states` instead of `runs` when present. It contains the complete filtered list when a record has no legacy terminal representation. Old readers see only the remaining rows in `runs`. Optional `phase` values are `accepted`, `running`, `succeeded`, `failed`, `skipped` and `unconfirmed`. Only `succeeded` confirms success. A legacy `ok` without a phase records a send. Unknown phases and `delivery_unknown` are inconclusive. Use `machine_id` and `session_id` for the actual chat, or the optional pair `origin_machine_id` and `origin_session_id` for a separate source link. A deadline never authorizes another send. An identified late end updates the same row. Task summaries provide `last_phase` and use `last_phase_at` instead of the legacy timestamp during an unresolved run. The `assistant_schedule` event invalidates both lists. Legacy shape: `{"runs":[{id,kind:"routine"\|"followup" (one-offs are followup),ref_id (task id),title,due,at,status,error,manual,machine_id,session_id,not_ready?,owner_skipped?,delivery_unknown?,quiet?,summary?,quiet_rev?,quiet_at?}]}`. `delivery_unknown: true` means a send may have been accepted despite a lost receipt; it suppresses automatic resend, including an older pending retry. `not_ready: true` marks a readiness skip, excluded from failure-streak notifications even after restart; false is omitted. `owner_skipped: true` belongs to the exact occurrence the owner marked and is excluded from missed and failed run alerts. `quiet: true` (status stays `ok`) is a run that ended as nothing to report with `schedule_run_quiet`, `summary` its one line; `quiet_rev` / `quiet_at` are its conversation's revision and time at that turn, for the unread mark (`docs/assistant/assistant.md`, "Nothing to report (#20495)"). Older clients can ignore the optional flags |
+| GET | `/api/v1/assistant/runs[?ref=<id>]` | Newest first. Read `run_states` instead of `runs` when present. It contains the complete filtered list when a record has no legacy terminal representation. Old readers see only the remaining rows in `runs`. Optional `phase` values are `accepted`, `running`, `succeeded`, `failed`, `skipped` and `unconfirmed`. Only `succeeded` confirms success. A legacy `ok` without a phase records a send. Unknown phases and `delivery_unknown` are inconclusive. Use `machine_id` and `session_id` for the actual chat, or the optional pair `origin_machine_id` and `origin_session_id` for a separate source link. A deadline never authorizes another send. An identified late end updates the same row. If another input has arrived, the manager checks the existing four-turn history window. A prior result needs a unique scheduled input, a final answer and a matching native end. Codex identifies the opening input. Claude identifies the final message by its parent UUID. Antigravity names both the input and the reply line. The three items must share a conversation segment. In projected history the input reference is scoped, and the native parent names the physical reply. A trailing system compaction notice can follow the end. Its proof is independent of a later turn still working or awaiting approval. A reconnect also checks recent unconfirmed rows from that machine, up to eight conversations within one minute. Retries and uncertain deliveries do not use this history fallback. Task summaries provide `last_phase` and use `last_phase_at` instead of the legacy timestamp during an unresolved run. The `assistant_schedule` event invalidates both lists. Legacy shape: `{"runs":[{id,kind:"routine"\|"followup" (one-offs are followup),ref_id (task id),title,due,at,status,error,manual,machine_id,session_id,not_ready?,owner_skipped?,delivery_unknown?,quiet?,summary?,quiet_rev?,quiet_at?}]}`. `delivery_unknown: true` means a send may have been accepted despite a lost receipt; it suppresses automatic resend, including an older pending retry. `not_ready: true` marks a readiness skip, excluded from failure-streak notifications even after restart; false is omitted. `owner_skipped: true` belongs to the exact occurrence the owner marked and is excluded from missed and failed run alerts. `quiet: true` (status stays `ok`) is a run that ended as nothing to report with `schedule_run_quiet`, `summary` its one line; `quiet_rev` / `quiet_at` are its conversation's revision and time at that turn, for the unread mark (`docs/assistant/assistant.md`, "Nothing to report (#20495)"). Older clients can ignore the optional flags |
 | GET | `/api/v1/assistant/memory` | `{"files":[{name,content,updated_at}],"dir"}`; `?space=health` selects the health space for every memory method. With `view=cards`, a current node omits the index and returns each file's `card` with `title`, `body`, optional `category`, `description`, `revision` and `edit_metadata`. A missing revision means the card is read-only. Older nodes still return the raw files. See `docs/assistant/assistant.md`, "One memory" |
 | PATCH | `/api/v1/assistant/memory/{name}` | Full access. Send the opened card's `revision` and any changed `title`, `category` or `body`. The response is the updated file's card and timestamp. A stale revision returns 409 `memory_edit_conflict`. Title and category require `edit_metadata`; the node preserves the other metadata and updates existing index links when a title changes |
 | PUT / DELETE | `/api/v1/assistant/memory/{name}` | Legacy PUT takes the whole `{"content"}`. Delete removes the note and its index line |
@@ -3521,8 +3531,9 @@ Registration without a session ID yields schemas without a reusable call decisio
 Before replacing the stored policy the manager sends `mcp.visibility.invalidate {}` to connected nodes. Each reply
 acknowledges that the local discovery epoch has advanced. Responses started in an earlier epoch are discarded.
 The manager holds discovery closed during invalidation and publication. A resumed node transport also drops its
-cached decisions. Manager hello and `manager.updated` refresh policy behind the same invalidation boundary, and
-the extension manager's hello omits the policy document.
+cached decisions. Manager hello always fences discovery. On
+`manager.updated` the manager checks the stored policy under the writer lock and fences discovery before replacing
+a changed policy. The extension manager's hello omits the policy document.
 
 ## MCP tool folding
 
@@ -3555,7 +3566,9 @@ and discoverable; `fold` makes high-sensitivity tools fold-only everywhere. The 
 `server/internal/toolfold/sensitivity.go` (no name heuristics); extensions declare the class through
 `contributes.mcp_tools[].sensitivity` (`normal` default / `outward` / `high`, validated at install).
 
-Compact Assistant discovery uses `with_sota_surface` and the optional `sota_client` limits on `mcp.tools`. Updated
+Compact Assistant discovery uses `with_sota_surface` and the optional `sota_client` limits on `mcp.tools`. Full compact
+replies may also carry `sota_budgets` (`startup_bytes`, `discovery_bytes`), the manager's saved tool budgets for the MCP
+process; an older peer ignores it and keeps the shipped defaults. Updated
 MCP servers also send `with_sota_surface_scene: true` through the node to accept compact declarations in direction
 chats. Full compact replies carry `sota_surface: true` and `sota_scene: "main"` or `"leader"`. A compact reply with
 no scene uses the Main selector. A request without the scene capability keeps the previous Main-only rollout and
@@ -3612,7 +3625,11 @@ boolean only when it is absent. An unreadable policy leaves both fields absent, 
 For a compact Main or Leader loading projection, `budget_projection` identifies the byte unit (`weighted_bytes`), the client
 profiles, and whether they use a recent session's negotiation (`session`) or reference limits (`reference`). The server
 adds 256 bytes per portable tool declaration, including the search and compatibility tools, and uses the MCP selector
-for each scene's own core. Startup uses at most 20,000 weighted bytes. The full client limit applies to discovery. `loading_reason`
+for each scene's own core. Startup uses at most 20,000 weighted bytes. The full client limit applies to discovery. Both limits and the default
+for clients that declare none (40,000 for Claude Code; 20,000 for other undeclared clients; the Antigravity proxy
+declares 26,000) can be adjusted with `assistant.tool_startup_budget_bytes` (1024–128000, default 20000) and
+`assistant.tool_discovery_budget_bytes` (1024–128000, default 40000); a saved startup budget caps startup, and a
+saved discovery budget caps any client declaration and supplies the Claude Code default. Unset keeps the values above. `loading_reason`
 explains the effective loading state, including when a tool cannot load due to budget, required-tool policy, visibility,
 or the high-sensitivity lock. A pin that exceeds the startup budget remains available through search. Legacy mode
 retains the original scene byte measurements and loading states.
@@ -3740,7 +3757,7 @@ inherited filter.
 | `action_role` | `owner` or `fyi` (default) |
 | `delivery_route` | `auto` (default) permits direct delivery for code entities with a live Agent on an active task. `supervisor_first` sends actionable updates to supervision. `agent_if_live` explicitly permits direct delivery within the same code and liveness limits. |
 | `new_item_policy` | `ask_owner` (default) or `auto_todo` |
-| `pre_filter` | Optional `keywords`, `mentions` and `senders` lists with at most 32 entries each. Entries are trimmed, deduplicated and ordered, with a 256-byte UTF-8 limit per entry. Keywords are lowercased. The default is an empty filter. "Inbox routing" says which text each list is matched against. |
+| `pre_filter` | Optional `keywords`, `mentions` and `senders` lists with at most 32 entries each. Entries are trimmed, deduplicated and ordered, with a 256-byte UTF-8 limit per entry. Keywords are lowercased. A mention is `me` (the owner is @-mentioned, from the built-in Lark source or a connector's `mentioned`), `all`, `dm` (a direct chat with a person) or a handle. The default is an empty filter. "Inbox routing" says which text each list is matched against. |
 
 Each resolved field has a matching provenance entry with a `source` of `default`, `channel`, `container`,
 `item` or `binding`. A configured source also includes its canonical `external_ref`. A binding source additionally
@@ -3807,7 +3824,8 @@ Each watch item (`assistantwire.ExternalWatchView`) carries plain-language label
 (falling back to the assistant's language) so clients never assemble `external_ref` or expose engineering terms:
 `id`, `title`, `source` (`mail`, `lark`, `github`, `subscription`, …), `source_label`, optional `source_detail`
 (human-readable repository/PR/issue, friendly account/mailbox, or feed host; opaque provider identifiers such as
-`oc_…`, `omt_…`, `acc_…`, `sub_…`, UUIDs, and long numeric/hex tokens are omitted), `senders`, `keywords`, `mentions`,
+`oc_…`, `omt_…`, `acc_…`, `sub_…`, UUIDs, and long numeric/hex tokens are omitted), `senders`, `keywords`, `mentions`
+(display strings shown as given: `@handle`, or the localized label for the `dm` term),
 `match_summary`, `on_match` (`notify` or `wake`), `on_match_label`, optional `instruction`, optional `ack_text` (the
 fixed sentence a Lark rule sends back, as the owner, into the chat or topic it matched), `one_shot`,
 `lifecycle_label`, `status` (`active`, `paused`, or `completed`), `status_label`, `trigger_count`,
@@ -3860,7 +3878,10 @@ even if the same to-do has an explicit owner binding. Each populated pre-filter 
 entry. Keywords and `@name` tokens are looked for, without regard to case, in the title plus the newest message's
 full text when the source sends it (a connector's `last_text`, cut to 4000 characters), otherwise in the title plus
 the item's preview; older messages of the conversation are not matched. Senders match the reported name or sender
-ID. Mentions match whole `@name` tokens and the reported `me` or `all` flags when available. Watch rules match the
+ID. Mentions match whole `@name` tokens and the reported `me` or `all` flags when available: `me` is reported for
+the built-in Lark source's unread @me and for a connector thing that sets `mentioned`, never from its `kind` alone.
+The reserved term `dm` matches only the reported `dm` flag, which an item of kind `dm` (a direct chat with a person)
+carries, never a `@dm` token in the text, so `["me", "dm"]` means "@me or a direct message". Watch rules match the
 same way.
 
 A single eligible target goes directly to its activity or existing owner. A GitHub issue or pull request with one
@@ -5692,8 +5713,13 @@ Now the node recognizes that line and tags each of its items with `client_msg_id
   user text of a line tied to a send is served without it; the transcript keeps it ([engines.md](../integrations/engines.md), "T3 Code").
 - **Didn't land as a user line**: apart from `/compact`, sends with no corresponding line (other commands, discarded input) aren't matched, the items carry no field, and the App falls back as before; with two identical messages
   where the first didn't land as a user line, the second one's line gets claimed by the first (the bubble just collapses early).
-- **Node restart**: the node tells the hub what it recorded and matched (event `session.echo`), and the hub stores it with the send in `sent_messages.echo`; on reconnect, it returns only the last day's echoes;
-  when the node connects, the hub first hands back this machine's entries from the last day (`session.echoes`), then lists sessions and resumes pushing. So after a node restart (an ssh node restarts with the hub),
+- **Node restart**: the node reports the expected and matched input in `session.echo`. The hub keeps send receipts in `sent_messages.echo`.
+  For an input recorded by a successful `session.start`, the node sets the optional `session_start` flag. The hub keeps that correlation
+  in `session_start_echoes`, scoped to the machine, session and client message. The flag does not create a send claim or authorize a retry.
+  A late expectation cannot clear a withdrawal. A confirmed user line can supersede an unmatched queue withdrawal.
+  Older hubs and nodes can still use ordinary send echoes. Recovery of a start requires both peers to support the flag.
+  The hub returns only the last day's echoes and removes expired start records during its client operation cleanup.
+  When the node connects, the hub first hands back this machine's entries from the last day (`session.echoes`), then lists sessions and resumes pushing. So after a node restart (an ssh node restarts with the hub),
   lines already matched still carry the field, and ones not yet matched before the restart keep being matched. Without a database on the hub, it's only in the node process's memory.
 - **How the App uses it**: an item with `client_msg_id` collapses the pending message with the same id (regardless of role or kind) and won't match another one by text;
   items without it are matched by text as before (old hubs, ones the node didn't recognize). iOS `PendingMessage.tied`, Android `MessageEcho.tag`, web `lib/echo.ts`.
@@ -6006,6 +6032,7 @@ A turn-end record can produce a metadata item with `role: system`, `kind: turn_d
 | Source | Original record | Association fields |
 | --- | --- | --- |
 | `claude_turn_duration` | `durationMs` in a Claude Code line with `type: system`, `subtype: turn_duration` | `parent_uuid` preserves `parentUuid` as is, pointing to the UUID of the message that ends the turn (the part before `#` in the item id) |
+| `agy_turn_end` | Antigravity emits a completed reply with `duration_ms` of zero | `parent_uuid` is the reply line before `#`. When known, `user_item_id` identifies the opening input. Scheduled history recovery requires both. |
 | `codex_task_complete` | `duration_ms` in a Codex / compatible rollout's `event_msg` with `payload.type: task_complete` | `turn_id` preserves the native turn ID as is; if user input for the same turn has already been parsed, also carries `user_item_id`, pointing to that input's normalized item id |
 
 Only explicitly recorded non-negative integer milliseconds with a valid association identifier are accepted. Missing, negative, non-integer, overflowing values or mismatched known turn IDs produce no duration item. `0` is a valid recorded value. No value is filled from timestamps, the difference between `started_at` / `completed_at`, or a timeout, and durations of compaction, thinking, tools or subtasks are never treated as whole-turn duration.
@@ -6641,7 +6668,7 @@ hub → node requests:
 | `session.ultracode` | `{session_id, ultracode?:bool, dismiss_lost?:bool}`: the independent toggle for ordinary Claude Code Agent sessions; queued while busy or while a draft / dialog is in the way (success, `ultracode_pending`); refused with `ultracode_unsupported` where it cannot be made (botmux, main chat, old CLI). `dismiss_lost:true` dismisses the resume notice. An old node's `unknown method` becomes `409 node_outdated` at HTTP `/modes`; see "Claude Code ultracode" |
 | `session.send` | `{session_id, text, images?, steer?, client_msg_id?, task_id?, workspace_id?, workspace_label?, public?}` (`steer`: optional boolean, see "Follow-up delivery" above. `client_msg_id`: see "Matching pending messages"; the task fields carry classic herdr or Orca task placement through a resume, with `task_workspace` in the answer when a new tab opened). For an assistant conversation, `public: true` marks one public-mention input and suppresses the owner's live snapshot for that input only; it is manager-derived, never a conversation-wide origin or a saved execution setting (#11130). `owner_input: true` is set only by the devices manager, from the hub's human-input mark on the owner's own message or its consumed one-time proof for an approval clarification (any a caller sends is dropped, in any letter case, and a node honours only that exact key, once; #9607): a Claude outside Persona's terminals in a tmux pane then takes it as typed terminal input through the ordinary pane checks and transcript confirmation, with or without an inbox; one with no pane takes it through Persona's plugin as the person's input, at rest, and with a `busy_input` plugin also queued behind a running turn or a dialog other than a question (`queued`, and `waits_on_computer` behind a dialog). The answer adds `delivered_as` (`user_input` / `relayed`) and, when a no-pane message is relayed through the inbox, `relay_reason` (`no_plugin`, `busy`, `plugin_outdated`: the session works and its plugin is one from before `busy_input`, `plugin_unavailable`, `plugin_refused`, `plugin_unconfirmed`); a relayed message that ends in a coded error (`peer_unconfirmed`, `peer_held`) carries both in the error's data too; an older node ignores the field. Anyone else's message to a tmux Claude keeps its peer inbox and is refused without one, never typed (`docs/integrations/claude-integration.md` "Owner input in a tmux pane" and "Owner input through the Persona plugin"). `compact_if_full: true` (the assistant's `agent_send`, #11137): a Claude Code or Codex Agent whose context is nearly full when the message would go in is compacted with its own `/compact` first; the answer adds `compacted`, or `queued` with `compact_after_turn` when it is mid-turn (the node holds the message and decides again when the turn ends); a failed compaction is refused `compact_failed` with the reason and nothing sent (`docs/assistant/todos.md` "A nearly full context is compacted, not replaced"); an older node ignores the field. A stopped Agent of a terminal engine is read-only (#4754): refused `agent_stopped` (`delivered: none`), nothing typed; only a branch nothing has started yet is started by its first message, which is refused `fork_resume_failed` (`delivered: none`, the reason as `detail`) when that start fails (#22976). `apply_switch:true` (the user's message from the chat) carries a pending switch (`session.modes` `launcher`) out first: the agent quit in its terminal and resumed through the new launcher there, or the switch dropped and the message refused with a `switch_*` code and nothing typed; while the agent is busy the message goes as always and the switch waits. `switch_now:true` (the assistant's `agent_switch`, capability `launcher_switch_now`) implies `apply_switch` and carries the switch out now or not at all: where the message would go on the old launcher or leave the switch waiting it is refused (`switch_busy`, `input_draft`, `dialog_open`, `switch_stale`, `switch_unsupported`, `switch_other_agent`) with nothing typed and the switch dropped. A switch to the other engine (`pending_switch.agent`, `engine_switch`) starts that engine in the same terminal with the message behind its handoff, or resumes the conversation's earlier session of it; the message is consumed by that start |
 | `session.switch` | `{session_id, launcher?, from?, model?}` → `{}`: the switch `session.modes` just picked (`pending_switch`), carried out now with no message (the assistant's batch switch, #6008, capability `launcher_switch_idle`): the agent is quit and resumed on the new launcher in the same terminal and waits there, idle. Refused with nothing done and the switch dropped as `switch_now` is (`switch_busy`, `input_draft`, `dialog_open`, `switch_stale`, `switch_unsupported`, `switch_other_agent`); a failed switch as for a message (`switch_failed`, `switch_failed_stopped`, `switch_not_stopped`). For a session that is not running, with `launcher`: nothing starts; Persona's record of it is pointed at that launcher and `model` (else the launcher's default), so its next Resume, or the message that resumes it, comes up there. The same launcher checks as a switch (`switch_launcher_missing`, `switch_other_agent`, `switch_config_dir`, `switch_model_locked`, `switch_pick_model`); `from` must name the launcher it is on (`switch_stale`); a session Persona keeps no record of is `switch_unsupported` |
-| `session.echoes` | `{echoes: [{session_id, client_msg_id, text, images, sent_at, after_seq, line?, in?, history?, accepted?}]}` → `{ok}`. The hub hands back sends recorded for this machine within the last day, before `sessions.list`. The node merges evidence for records it already knows. `history` identifies the transcript version and `accepted` records an acknowledged send, including queued input. Old nodes return unknown method and the hub ignores it |
+| `session.echoes` | `{echoes: [{session_id, client_msg_id, text, images, sent_at, after_seq, line?, in?, history?, accepted?, session_start?}]}` → `{ok}`. The hub hands back sends and start inputs recorded for this machine within the last day, before `sessions.list`. The node merges evidence for records it already knows. `history` identifies the transcript version and `accepted` records an acknowledged send, including queued input. Old nodes return unknown method and the hub ignores it |
 | `watch.check` | `{command, timeout_s, match?}` → `{exit_code, output_hash, summary, matched}`. Requires `park_watch_v1`; timeout 1–120 seconds, eight concurrent checks per node, complete-output SHA-256, summary at most 2 KB, literal matching over all output. Reuses routine-check process-group cleanup. A missing capability never falls back to `routine.check`. |
 | `session.echo_status` | `{session_id, client_msg_id}` → `{state}`. Capability `session_echo_status` (#10790). `seen` means the node recorded a matching line. `known_unseen` requires the node's record, an unacknowledged attempt within the echo-matching window, a live idle agent, and a complete read from the original transcript position through a turn that ended after the send. `unknown` covers missing evidence, including a turn that may still be holding queued input |
 | `session.send_unseen` | Same params and success reply as `session.send`. The devices manager calls it only after the owner selects Retry and the node reports `known_unseen`. The node rechecks after taking the session's input lock. A match answers success without sending, an unseen attempt can replace its ambiguous cached receipt, and missing evidence returns `echo_unconfirmed` |
@@ -7103,7 +7130,11 @@ The answer is `{name,role,managers:[{id,name,role,online}],owner,owner_notes,ass
 - `quiet_push` (bool, left out when off and by older hubs): the hub's push tiering switch (`docs/server/server.md`, push levels) is on; the manager then holds back what is its own to send by the same levels (`server/internal/assistant/push_quiet.go`). Turning the switch on or off sends `manager.updated`.
 - `push_grading` (object, left out when off and by older hubs): the manager's resolved `effective` and owner-only `base` grading rules (`enabled`, level `actions`, `notify_user` levels, and field provenance in `by`). Local `phone_notify` uses this snapshot with the same shared level/action functions as hub delivery; `base` keeps an extension layer from weakening an active owner attention mode. Changes arrive in the same `manager.updated` as `quiet_push` and `push_grading_cards`.
 - The assistant keeps this answer. Where it might have changed (the linked group changed center, the machine list changed), the hub coalesces for 200 milliseconds and recomputes; if it differs from what it last gave, it sends
-  `manager.updated` with the new answer as params (as above, without `name`, `role`, `managers`). On receiving it the assistant rereads its settings and its `manager.json` and reports a snapshot.
+  `manager.updated` with the new answer as params (as above, without `name`, `role`, `managers`). The assistant rereads its settings and
+  `manager.json` on the current connection. It resolves the same saved choices with the previous and new defaults.
+  A change in the source alone triggers an `assistant_settings` notification. A change to the profile the hub uses,
+  such as a different default computer or launcher, also sends a full snapshot. Reconnect and explicit resync
+  still send the full snapshot even when defaults match. `partial` continues to indicate an incomplete read.
 
 The same connection can shake hands again (to update its roster info); that doesn't count as a replacement.
 
@@ -8178,6 +8209,255 @@ An `aged_out` entry has `now: "done_aged_out"` and can be reopened through the u
 
 When the list changes, WebSocket pushes `{"type":"inbox"}` (no content; the App fetches it).
 
+## Meetings: joining and booking ahead
+
+The assistant joins online meetings for the owner at any meeting provider the hub has (#33037): now, from the owner's
+calendar or a pasted link or number, or booked ahead, one meeting or every occurrence of a repeating one. It joins a
+meeting only when the owner picked or booked it, or one of the owner's auto-join rules matched it ("Auto-join rules"
+below, #34154; every rule is off until the owner turns it on): never one because the owner is in it. The apps offer it
+while hello's features carry `meetings_join` (above): while some provider can join, or cannot tell yet.
+
+**Layers.** The manager answers the routes (`server/internal/extmgr/meetings_api.go`). The provider-neutral meetings
+layer (`server/internal/meetings`) keeps the bookings and hands them over. Providers sit behind the core's seam,
+`meetingwire.Provider` (`server/internal/meetingwire/provider.go`): their binding, calendar reads (the view, one event by
+its id, a series' occurrences), the calendar authorization, reading a link or number, joining, a join's state and hold,
+stopping a wait, and telling the owner on the provider's own channel. The Feishu meeting bot is the first provider
+(`server/internal/modules/lark/meetingbot/meeting_provider.go`, through `botport.MeetingService.MeetingProvider`). A build
+without the lark module lists no provider and the routes answer `meetings_off`. Its join refusals and their words, its
+calendar authorization, the shape of its meeting numbers and links, and what a passcode may be stay inside the provider.
+The Feishu-only routes below ("Joining a Feishu meeting the owner picks") stay for older clients, their answers
+unchanged; both share the provider's joins and waits, and a join through them holds the assistant as a join now does.
+The Feishu provider cannot tell (binding and holds unknown) until the bot has read the waits it kept before a restart
+and listed the meetings it was in: a read that fails is made again, at once when a join waits for it, and is never
+taken for nothing kept.
+
+**Contract.** `schema/wire/meetings.schema.json` (samples in `spec/fixtures/meetings`), generated for Go
+(`meetingwire`) and Swift. Kotlin, TypeScript and ArkTS are not generated yet: the change that adds an Android, web or
+HarmonyOS reader adds its language to the schema's `x-out` (dropping it from `x-guard`) and runs
+`scripts/gen/extension_schema.py`.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/api/v1/meetings/upcoming?days=&from=` | 200 `MeetingsUpcoming {providers, events, until}` |
+| POST | `/api/v1/meetings/calendar-grant` | `MeetingCalendarGrantRequest {provider}` → 200 `MeetingCalendarGrant {link}` |
+| POST | `/api/v1/meetings/join` | `MeetingJoinRequest {provider?, event_id?, input?, passcode?}` → 200 `MeetingJoin` |
+| GET | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin` |
+| DELETE | `/api/v1/meetings/joins/{id}` | 200 `MeetingJoin`: where the join is then (`cancelled`, or `joined` when the meeting began first) |
+| GET | `/api/v1/meetings/bookings` | 200 `MeetingBookings {bookings}` |
+| POST | `/api/v1/meetings/bookings` | `MeetingBookingRequest {provider?, event_id?, repeat?, input?, start?, passcode?}` → 200 `MeetingBooking` |
+| DELETE | `/api/v1/meetings/bookings/{id}?repeat=once\|series` | 200 `MeetingBookings`: what is left |
+| POST | `/api/v1/meetings/bookings/{id}/skip` | `MeetingBookingSkip {event_id?}` → 200 `MeetingBooking` |
+| GET | `/api/v1/meetings/rules` | 200 `MeetingRuleSets {sets}`: the auto-join rules of each provider that can join now |
+| PUT | `/api/v1/meetings/rules` | `MeetingRuleSet {provider, rules, exclude_keywords?, include_private?, include_unanswered?}` → 200 `MeetingRuleSet` as kept |
+
+**Refusals.** `MeetingsError {error, code}`:
+- `forbidden` (403): not one of the owner's own signed-in devices.
+- `meetings_off` (409): no provider can join meetings here now.
+- `invalid_request` (400): also a rule set that is not valid (a kind listed twice or unknown, a title rule on without a
+  keyword, more than 20 keywords in a list or one longer than 40 characters); and `not_found` (404): no such join,
+  booking or calendar event.
+- `calendar_failed` (502), `calendar_grant_unavailable` (503).
+- `unavailable` (503): the bookings cannot be read or kept now, or a provider cannot tell yet or its account is
+  changing. Nothing was changed; try again.
+- `booking_changed` (409): a cancel's `repeat` is not what the booking covers.
+- `limit_reached` (409): 100 bookings, or 200 skipped occurrences ahead of one series, are kept.
+
+A client hides the option on `forbidden` and `meetings_off`, and shows `unavailable` as a failure with a retry, never
+as an empty list. A join's `reason` is the provider's own code (`busy` is the layer's: the assistant waits for or is in
+another meeting): a client shows `message` (in the request's `Accept-Language`) and offers what `retryable` and `action`
+(`passcode`, `provider_settings`, `none`) say.
+
+**Upcoming.** Every online meeting of each provider whose calendar is `ready` that overlaps `from`..`from + days`
+(`days` 1 to 38, default 14; `from` default now, with the meetings going on then included), by start, at most 300.
+`until` is the end of the window read; ask again with `from=until` for more. Each meeting carries:
+- `repeating`;
+- the `booking_id` that covers it and what that booking covers (`booking_repeat`: a client cancels exactly that);
+- the other bookings it `overlaps`, and `overlap_first` (this one is joined over them);
+- `join_state`, where the assistant's join of it is (waiting, joined). A client says where the assistant is from
+  `join_state`, never from `in_progress`.
+
+`providers` gives each provider's calendar state. On `needs_grant` the owner allows it in one tap (`calendar-grant`, a
+link the owner taps), and `grant_link` is given while `grant_pending`.
+
+**Booking.** A booking is `once` (a calendar occurrence, or `input` with its `start`) or `series` (every occurrence of
+the picked occurrence's repeating event). Booking what the same account booked already answers that booking (a typed
+meeting by its number and start as booked, even after its hand-over), with the passcode given now. A series booking
+folds in the once bookings of its occurrences; one whose meeting holds the assistant goes on, and the series goes on
+from the occurrence after that one (the same meeting is never an overlap with itself). Each booking has a `source`:
+`owner` from these routes; the assistant's chat tool (`chat`) and the owner's auto-join rules (`rule`, with the `rule`
+that booked it) book through the same layer (`meetings.Booking`). Booking a meeting a rule booked makes that booking the
+owner's (`source` `owner`, no `rule`): a rule never drops it, and it beats the rules' in an overlap.
+
+- **The account and the generation.** Everything is for one account of a provider, under one joining generation:
+  the booking, the calendar read for it, its hand-over and its notices carry the account and the generation, and the
+  provider refuses one meant for another (`ErrAccountChanged`). A provider's binding is `ready` (with its account),
+  `off`, or `unknown`: its settings cannot be read, it restores its waits and meetings after a start, or its bot is not
+  connected yet. Unknown pauses everything of that provider, and is never taken as off. The binding's generation
+  (`meetingwire.Binding.Gen`) changes every time joining there is turned on or off or its account changes, and the
+  provider keeps it in the same write as that change (Feishu: in the bot's settings, `meeting_join_gen`). Only the
+  bookings of the account and generation bound now are listed, ranked and joined; a hold another account or
+  generation left is let go.
+- **Checked at the moment of every action.** The binding is read when something is done, never once for a whole
+  sweep or request. Asking a provider to join, telling the owner and stopping the hold's wait each check it right
+  then, and do nothing for another account or generation, or while the provider cannot tell. Every change to the
+  bookings, the hold or the notices, and every view of them, sees only what the bindings allow when it is made:
+  anything of another generation or account, of a provider that is off, or of one left out of the build is never
+  decided on, changed or shown, and is written back as it was. What a provider that cannot tell yet holds is kept as
+  it is, and nothing of it acts or is shown until it can. Only a revocation, and keeping track of the waits to stop
+  and the notices told, see the rest. A sweep whose write fails stops there, also in the middle of a step, and starts
+  over next time, so nothing is decided on what was not kept.
+- **Revocation.** Turning joining off (Feishu: Join online meetings, or the bot), the owner leaving (unpairing) or
+  changing moves the provider's generation, and that revokes its bookings, its hold and its notices at once and for
+  good: whatever carries an older generation is never handed over, joined, told or shown. The manager drops them at
+  once (`Revoke`), and every sweep drops whatever that could not (a failed write, or a restart in between): the
+  generation, kept by the provider, is what revokes, never a write here or a clock. Their waits are stopped, a provider
+  that is off now is still asked to stop them, and turning joining on again revives none. A meeting the assistant is
+  in goes on. A revocation not written yet stays pending: nothing of that provider is booked, handed over, joined now
+  or told until it is, and what it revokes (the hold, the notices) only it drops: a join now that finds such a hold
+  holding the assistant answers `busy` and writes nothing. A sweep tries it again after 30
+  seconds and writes nothing else of that provider meanwhile, so a store that cannot be written is not written to over
+  and over. Of two revocations of one provider at once, only the last one begun ends its pending. A provider
+  left out of the build keeps its bookings untouched until it returns.
+- **What is kept.** The manager's settings key `meetings.bookings` holds one list of records, each with its `kind`:
+  - `meta`: the format and the bookings' order;
+  - `booking`: one booking, its generation, its `passcode_enc` sealed with the manager's key, which a key rotation
+    re-seals in place;
+  - `hold`: the one meeting that holds the assistant, with the generation it was asked under;
+  - `stop`: a join to stop, with when its wait gives up by itself;
+  - `notice`: something to tell the owner, with its booking's generation;
+  - `rules`: the owner's auto-join rules at one provider for one account, and the meetings and series the rules pass
+    ("Auto-join rules" below).
+
+  Every change is made on a copy, sealed and written whole, and becomes the state, and the route's answer, only once
+  the write succeeded. A seal or a write that fails changes nothing and is refused (`unavailable`). Nothing is decided
+  before the first read of the list succeeded (or found none). Fields and records a newer build added are written back
+  as they were, and a list written by a newer format is never written over.
+- **Hand-over.** Nothing happens until 5 minutes before a meeting starts. Then the calendar is asked about that meeting
+  again (by its id, wherever it moved) unless it said it in the last 2 minutes. A moved meeting is joined at its new
+  time with the number the calendar gives then. One moved into the past, declined or cancelled is not joined: a
+  cancelled once meeting ends its booking, and the owner is told. The hold is kept first, with the join's id, and only
+  then is the provider's join asked: joined at once, or waiting until the meeting ends (2 hours for a typed meeting). An
+  answer a restart cut off is asked again with the same id, which finds the same join. A booking's `next.join_id` and
+  `join_state` are that join; a failure in the background is told to the owner on the provider's channel, and so is
+  a booked meeting whose link or number is not one the provider can join, or whose join got no answer before it
+  ended. A join that got no answer is given up when its meeting ends, never held past it waiting for its next try, so
+  the meeting after it is joined on time.
+- **Letting the hold go.** Every release of the hold (its join ended or failed, its meeting changed or was taken over,
+  it was revoked, or the owner's join now found its provider off) keeps its join to stop in the same write: the
+  provider is asked to stop it, and the stop is kept until the provider says the join let go (a meeting the assistant
+  is in goes on), across a restart. One whose provider still cannot tell an hour past the join's own give-up is no
+  longer asked. The owner's join now is never let go while its provider is still being asked (it may not know that
+  join before it answers): a second join now is told the assistant is busy, and nothing is handed over meanwhile. One
+  whose provider failed, or whose answer a restart cut off, is asked where its join is at once, by the next join now
+  or sweep, so a retry is never refused as busy behind a join that holds nothing.
+- **The calendar.** It is read every 15 minutes while calendar bookings are kept. A once meeting missing from the
+  38-day view is asked by its id: moved anywhere, it is followed; gone, its booking ends and the owner is told; a read
+  that fails is asked again later.
+- **Series.** A series booking joins every occurrence not handed over or skipped. A moved occurrence keeps its id and
+  is joined at its new time; a cancelled or declined one is passed (declining one is not leaving the series). While a
+  wait for an occurrence goes on, a move, a new number, a decline or a cancel of it stops that wait, and a moved one is
+  joined at its new time once the provider says the wait let go (nothing else is handed over until then, and it stays
+  the booking's next whatever the calendar reads meanwhile). An old wait that got into its meeting before it let go
+  stays in it, and that occurrence counts as handed over. With none in the view, the series' own occurrences (up to
+  two years ahead, read page after page to one ahead or to the last page) say whether one is further ahead. None
+  left, or the series deleted or no longer the owner's (they left it), ends the booking and tells the owner. Skipped
+  occurrences ahead are never forgotten; past 200, a skip is refused.
+- **One meeting at a time.** The assistant is in one meeting at a time, at any provider: one hold. A meeting the owner
+  (or the chat, or a join now) asked for is joined over an overlapping one a rule booked, whichever starts first: the
+  rule's is skipped when its turn comes (told once), and a rule's wait that has not started gives way to it (the wait
+  is stopped first and must have let go). A rule's meeting the assistant is in already is never left. Otherwise, and
+  between two rule bookings, the order is the meeting's start, then the order bookings were made (kept, so a restart
+  keeps it; a booking of the first format, which has none, takes its place by when it was made):
+  - Of overlapping booked meetings, the first in that order is joined. A later one whose turn comes while the first
+    holds the assistant is skipped.
+  - An earlier one booked later takes over a wait that has not started: the wait is stopped first, and must have let
+    go. When the two overlap, the later one is skipped; when they do not, the later one goes back to wait its turn
+    and is joined once the earlier one lets the assistant go. A meeting the assistant is in is never taken over.
+  - A meeting right after another (they touch, not overlap) waits until the first lets the assistant go, and is then
+    joined late rather than skipped. When the first goes on past its end, it is skipped, and the owner is told why.
+  - The hold lasts as long as the provider says the join waits or is in its meeting, never an estimated length.
+  - Each skip is told to the owner once, on the provider's channel. So is every meeting that went by while another
+    held the assistant: each one whose turn came behind it, also while the hold's provider could not tell where it
+    was or its wait would not stop, and also when that is noticed only after a restart or the calendar says it ended,
+    at its new time when it was moved (one moved earlier that is over already went by too). A moved or renumbered
+    meeting is never told as missed behind its own wait. The owner's join now is refused
+    (`busy`) while another holds the assistant, unless that hold's provider is off.
+- **Cancel and skip.** Cancelling names what the client showed the booking covers (`repeat`): a booking that is not
+  that is refused (`booking_changed`), never cancelled wider than asked. Cancelling or skipping keeps the wait to stop
+  before stopping it, so a restart stops it too. A meeting the assistant is in goes on until its recording is stopped.
+  A rule's booking is one meeting: `skip` ends it (the answer is the booking without `next`), as does a cancel with
+  `repeat=once`. Whatever the owner cancels or skips, no rule books again: that meeting, or every meeting of a series
+  whose booking they cancelled.
+- **Pace.** A provider that fails is asked again after a minute, then later and later, up to 15 minutes. A calendar the
+  owner has not allowed is asked again after 15 minutes. One sweep makes at most 8 calendar, event and series reads,
+  and holds no lock while it asks a provider, so a cancel never waits for a slow read. The loop looks at the clock at
+  least every minute, and asks a provider nothing unless something is due.
+- **Privacy.** A private event's title may name its recording, never a notice: the owner is told of it by the
+  meeting's number, as for a typed one. The logs name a booking by its id and never carry a title, a rule's keyword, a
+  meeting number, a link or a passcode.
+- **Keys during a rollback.** A build older than this layer does not know `meetings.bookings`, so its key rotation
+  leaves the passcodes there sealed with the old key. Do not rotate the manager's key while such a build may still run
+  against the same database, or keep the old key until the newer build has run again and re-sealed them. A passcode
+  that can no longer be opened is never silently dropped: the booking says so (`passcode_unreadable`), its meeting is
+  not joined without it (the owner is told), and booking it again with its passcode mends it.
+
+**Polling.** No event pushes these states: a client reads `joins/{id}` every 15 seconds while a join is on screen, and
+`upcoming`, `bookings` and `rules` when the page shows and again when it comes back to the foreground.
+
+### Auto-join rules
+
+The owner's own rules make the assistant join meetings they did not pick one by one (#34154). Every rule is off until
+the owner turns it on; with none on, the assistant joins only the meetings the owner picked or booked. The rules are
+kept per provider, for the account the provider joins meetings for (`server/internal/meetings/rules.go`), and read and
+set with `GET` and `PUT /api/v1/meetings/rules` (`MeetingRuleSet`, `schema/wire/meetings.schema.json`). The web sets
+them under the Feishu bot's **Join online meetings** ([web.md](../web/web.md) "Auto-join rules").
+
+- **The rules.** One of each kind: `organizer`, the meetings the owner organizes; `title`, the meetings whose title
+  contains one of its keywords (any case; on only with at least one); `accepted`, every meeting the owner accepted. A
+  meeting counts only with an online meeting the provider can join (Feishu: a Feishu video meeting with a number).
+- **Exclusions**, for every rule: a title containing one of `exclude_keywords`; a private event unless
+  `include_private`; a meeting the owner has not answered unless `include_unanswered` (the organizer's own meeting and
+  a tentative answer count as answered; the `accepted` rule never joins a meeting not answered). A meeting the owner
+  declined is never joined by a rule. Both switches are off by default.
+- **Ahead of time.** While a rule is on, the hub reads the calendar every 15 minutes, and at once when the rules change,
+  and books each meeting a rule matches that has not started and starts in the next 7 days: a `once` booking with
+  `source` `rule` and the `rule` that matched (the first of organizer, title, accepted). They show in the booking list
+  and the calendar's `booking_id` like any booking, and are handed over 5 minutes before they start the same way. At
+  most 50 rule bookings are kept per account, the earliest at the time each is made; they never take the room of the
+  owner's 100.
+- **Judged again.** A rule's meeting is matched again on the calendar as it is right before its hand-over (read again
+  by its id unless the calendar was read in the last 2 minutes) and each time its wait is checked (with each calendar
+  read, at least every 15 minutes), also when it was moved or renumbered meanwhile: one made private, given an excluded
+  word, no longer matching, or whose answer the owner changed is dropped quietly, and its wait stopped (a meeting the
+  assistant is in goes on). What such a read says replaces the meeting in the calendar view the rules decide on, so a
+  dropped meeting is not booked again from what was read before; the next calendar read decides again. A change made
+  after the last of these reads is seen at the next one: until then the wait goes on, and a meeting that begins
+  meanwhile is joined.
+- **Never twice.** A rule does not book a meeting that a booking covers already (the owner's or the chat's: that
+  meeting, its series whether that occurrence is joined, skipped or handed over, or the same number at that time) or
+  that the assistant is at; one the owner skipped or cancelled; one of a series whose booking the owner cancelled; or one
+  the assistant was handed already (a join that failed is not tried again by its rule). A rule booking whose meeting no
+  rule matches any more (the meeting changed, was declined, or the rule's keywords or exclusions changed) or that left
+  the calendar goes, quietly, unless it was handed over.
+- **Changing the rules.** Turning a rule off takes its bookings with it in the same write, and so does any other change
+  (keywords, exclusions) for the meetings no rule joins any more: judged on the calendar view when it is recent, else on
+  the meetings as last read, and the calendar is read at once. A wait one was handed is stopped (a meeting the
+  assistant is in goes on).
+- **Overlaps.** What the owner asked for beats what a rule booked ("One meeting at a time" above): a rule's wait that has
+  not begun, or a rule's hand-over the provider has not answered yet (asked again later), gives way as soon as the owner
+  books an overlapping meeting, before either starts. A rule's meeting the owner books (that meeting, or its whole
+  series) is theirs from then on, its wait included, and never gives way as a rule's. The owner is told once in
+  the provider's chat (Feishu: the bot's chat) when a rule's meeting is skipped for it (`booking_skipped_rule`), and as
+  for any booking when one rule's meeting is skipped for another; a skipped match is passed, never booked again.
+- **Joining off, another owner, unpairing.** Rule bookings carry the provider's joining generation like every booking,
+  so turning joining off (Feishu: Join online meetings), another account or unpairing revokes them at once, and none is
+  joined or told. The rules themselves are the account's: kept while joining is off, so turned on again for the same
+  account they book from the calendar as it is then (a meeting skipped or cancelled stays so); dropped once another
+  account joins meetings at that provider. `GET` answers `meetings_off` while no provider can join.
+- **What is kept.** The `rules` record of `meetings.bookings` (above): the rules as set (a kind this build does not know
+  is kept as it was), the exclusions, and the meetings (by event, for two days past their start, at most 200) and
+  series (at most 100) the rules pass. A restart reads them back; nothing is booked twice.
+
 ## Lark bot
 
 `/api/v1/bots/feishu` (read status / change credentials, toggles and features), `…/identity` (the paired bot's public identity, scope `bots.feishu.identity`), `…/handoffs` (hand a group question to the bot, scope `bots.feishu.handoff`), `…/group-access` (GET/PUT the group-access policy, full credentials only), `…/pair` (pairing code), `…/owner` (DELETE unpairs), `…/test` (test message); fields in `docs/extensions/bots.md` ("Configuration and endpoints").
@@ -8185,10 +8465,18 @@ When the list changes, WebSocket pushes `{"type":"inbox"}` (no content; the App 
 ### Joining a Feishu meeting the owner picks
 
 Besides answering an invite from inside a Feishu / Lark meeting, the meeting bot joins one meeting the owner picks in
-Persona (#32149): by its number, typed or pasted, or from their Feishu calendar. It joins that meeting only; it never
-joins a meeting because the owner is in it. The apps offer it while hello's features carry `lark_meeting_join` (above).
+Persona (#32149): by its number, typed or pasted, or from their Feishu calendar. It joins a meeting only when the owner
+picked or booked it, or one of the owner's auto-join rules matched it ("Auto-join rules" above, through the
+provider-neutral layer): it never joins a meeting because the owner is in it. The apps offer it while hello's features carry `lark_meeting_join` (above).
 The extension manager answers the routes (`server/internal/extmgr/bots_meeting_join.go`, the bot's side in
 `server/internal/modules/lark/meetingbot/meeting_join.go`).
+
+This Feishu-only API stays for older clients. New clients use the provider-neutral routes ("Meetings: joining and
+booking ahead" above), whose first provider is this same meeting bot: both share its joins and waits. The assistant
+is in one meeting at a time across both and the bookings: a join here holds it as a join now does (its wait too),
+until the bot lets that meeting go. While another meeting holds it, the join answers `failed`, reason `bot_busy`
+(`retryable`), and Feishu is not asked. A join asked while the bot still restores what it kept before a restart waits
+for that.
 
 **Contract.** The shapes are `schema/wire/lark-meeting-join.schema.json` (samples in `spec/fixtures/lark-meeting-join`),
 generated for Go (`larkmeetingwire`) and the web (`web/src/lib/lark-meeting-join-wire.ts`). Swift, Kotlin and ArkTS are
@@ -8283,8 +8571,42 @@ password sealed with the manager's key, which a key rotation re-seals), with the
 restart. It is dropped without a word to anyone:
 
 - when the owner unpairs, or another account pairs;
-- when a restart finds Join online meetings off;
+- when Join online meetings is turned off, or a restart finds it off (a meeting the bot is in goes on). A pick still
+  being asked of Feishu then keeps nothing, and the waits kept in the manager's settings go too;
 - when its give-up passed more than an hour before a restart found it.
+
+Every pick and wait carries the bot's joining generation (`meeting_join_gen` in the bot's settings), which changes in
+the same write that turns Join online meetings on or off or pairs another owner (a write that fails leaves it as it
+was). Every action of a pick or a wait checks that joining is on, for its owner, under its generation, at the moment
+it acts: before asking Feishu, once Feishu lets the bot in, again right before its recording begins, before the
+owner's card is posted and before its line in the meeting chat, when a wait or a password is kept, when a restart
+restores a wait, and before the owner is told anything. One of an older generation does nothing, leaves a meeting it
+got into at once (a recording it began is completed as it is, with no card) and tells nobody. So a switch-off holds even when
+dropping the kept waits fails, the request that asked for it is cut off, a restart comes in between, or the clock is
+set back. Dropping waits takes only what the joining at that moment revokes: a wait asked for after joining was
+turned on again, or the owner paired again, is never ended or dropped, however late a switch-off's clean-up runs. A
+restart that cannot read the bot's settings yet neither drops nor revives the waits: it restores them once it can,
+none of them if Join online meetings was turned off meanwhile. So does a restart that finds the bot paired, with Join
+online meetings on, but not connected yet (its app secret cannot be opened): whose the waits are cannot be told, so
+none is read, dropped or resumed until it connects. The meetings the bot was in before a restart are joined again
+only once the kept waits are read, as a meeting's password is kept with them. The kept waits are read once, one read
+at a time: a pick made while they are read waits for that read, and one that fails is made again the next time they
+are needed.
+Nothing is written over them until a read succeeded. While Feishu is still asked to let the bot in, its join counts
+as waiting, so the meetings layer never takes the bot for free meanwhile.
+
+A meeting the bot records is for one owner: the one paired when the bot joined it. The recording's capture keeps them
+(`capture.owner`, never changed after) once the meeting is theirs for good: an invite's at once, a pick's once Feishu
+let the bot in for it. A meeting the bot joins again after a restart, or a recording a later join goes on with, stays
+that owner's: every upload's answer and the live snapshot say whose it is, and a session going on with a recording
+begun for another owner becomes theirs. A join that cannot list the recordings going on leaves the meeting rather than
+take one for new. Everything the bot tells about the meeting (its card, the minutes card, an answer to a caption, the
+card asking to authorize its audio, the card a press on its attendance buttons answers with) and every use of the
+owner's authorization for it (its live audio, a document shared in it, one a meeting room reads with `meeting_read_doc`)
+goes to that owner only while they are the one paired, Join online meetings is on and the pick that joined it still
+holds, asked right before each. The owner's token and authorization page are given only for that owner. While Join
+online meetings is off, or on a member hub, a meeting room reads no document through the bot. A recording whose owner
+is not known (kept by a version before this one, or a pick revoked before the bot was let in) is told to nobody.
 
 A wait that ends `failed` in the background is also told to the owner in the bot's chat.
 
@@ -8336,7 +8658,8 @@ iOS, so render it as a link or button.
 The calendar is read with the owner's user access token for the bot's app (`POST
 /open-apis/calendar/v4/calendars/primary`, then `GET …/calendars/{id}/events/instance_view`, repeating events
 expanded). This is the grant the daily sync uses, under its one refresh lock (`larksync` `OwnerToken`), never
-lark-cli's. A grant holding `calendar:calendar:readonly`, or `calendar:calendar:read` with
+lark-cli's. A token Feishu refused is refreshed only for the owner the read began for, while they are still the one
+paired with Join online meetings on; otherwise the read fails and nobody's token is used. A grant holding `calendar:calendar:readonly`, or `calendar:calendar:read` with
 `calendar:calendar.event:read` or `calendar:calendar`, reads it. An authorization under way is shared only by callers
 whose scope it asks for. A newer one that covers an older one replaces it: the older one's callers wait for the newer
 one, and its page no longer completes anything.
@@ -9552,6 +9875,15 @@ With tab naming enabled, automatic naming calls the node's
 `expected_tab_name` and `tab_name`. The node checks the live slot and its current
 host label before changing it and replies with `{ok: true}` on success.
 
+A node can include `codex_title: true` in its `assistant.send` reply while the original Codex
+connection holds a newly created Assistant thread (#33602). On a successful start, the manager
+can then call `session.name_codex_assistant` with `{session_id, title}` in the background.
+The node uses the admitted session's native thread ID for `thread/read` without turns and
+`thread/name/set`. After the read it rechecks the creating connection and any supplied route lease before writing.
+A reply of `{ok: true}` includes a skipped update when the creating connection
+is gone or the current name differs from the last name it wrote (initially empty). The manager
+skips the call when the flag is absent. Neither side needs an upgrade in lockstep.
+
 ### Logical assistant conversation segments
 
 Feature `assistant_segments` advertises an explicit manager-owned operation. A full-access client sends
@@ -9670,6 +10002,11 @@ original ID and epoch. Repeat the POST to read the current phase of an operation
   Pending questions and approvals block clearing. The other turn refusals above are relayed to the client.
   `segment_clear_unsupported` means the active node needs an update. `segment_clear_ineligible` means this action
   is unavailable for that conversation. `segment_clear_epoch_changed` means the client should refresh the conversation.
+  `segment_clear_not_logged_in` means Claude Code is not signed in for new conversations on the connection named in
+  `launcher` on the conversation's computer; the localized `message` says to sign in there or pick another connection.
+- When the conversation was moved in place to a Claude Code connection it never ran on (a pick saved before such a move
+  needed a handoff) and the node says that connection's new-conversation profile is signed out (`claude.auth_status`),
+  the new segment starts on the connection the conversation last ran on instead, and a notice in the conversation says so.
 
 The transcript generation changes when a clear commits. HTTP item pages, user-input indexes, and WebSocket `items`
 frames then include `clear_floor_seq`. The boundary is an exclusive lower bound for default item reads. A cleared,

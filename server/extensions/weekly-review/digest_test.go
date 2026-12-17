@@ -1,10 +1,12 @@
 package weeklyreview
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,41 +19,74 @@ func modelAnswer(text string) wire.ModelCompleteResult {
 	return wire.ModelCompleteResult{Text: text, Model: "fixture", StopReason: "end_turn", Usage: wire.ModelUsage{Requests: 1}}
 }
 
-func TestTruncatedActivityIsNotACompleteDay(test *testing.T) {
+func TestTruncatedActivityKeepsTheDayAndNamesWhatIsMissing(test *testing.T) {
+	cases := map[wire.ActivityReadParamsSelector]struct {
+		part   string
+		source reviewSource
+		fill   func(*wire.ActivityReadResult, time.Time)
+	}{
+		wire.ActivityReadParamsOwnerWords: {"owner_wrote", reviewSourceConversations, func(result *wire.ActivityReadResult, at time.Time) {
+			result.Words = []wire.ActivityOwnerWord{{At: at, Conversation: "Plans", Text: "Partial evidence"}}
+		}},
+		wire.ActivityReadParamsOwnerAgentWords: {"owner_told_agents", reviewSourceAgents, func(result *wire.ActivityReadResult, at time.Time) {
+			result.AgentWords = []wire.ActivityAgentWord{{At: at, Agent: "Design", Text: "Partial evidence"}}
+		}},
+		wire.ActivityReadParamsAgentConclusions: {"agents_concluded", reviewSourceAgents, func(result *wire.ActivityReadResult, at time.Time) {
+			result.Conclusions = []wire.ActivityConclusion{{At: at, Agent: "Design", Line: "Partial evidence"}}
+		}},
+		wire.ActivityReadParamsChatDays: {"chats", reviewSourceChats, func(result *wire.ActivityReadResult, at time.Time) {
+			result.Days = []wire.ActivityChatDay{{Date: at.Format(time.DateOnly), Chat: "Design", Kind: "chat", Lines: []string{"Partial evidence"}}}
+		}},
+		wire.ActivityReadParamsProjectActivity: {"project_timelines", reviewSourceKnowledge, func(result *wire.ActivityReadResult, _ time.Time) {
+			result.Projects = []wire.ActivityProjectLine{{Project: "app", Line: "Partial evidence"}}
+		}},
+		wire.ActivityReadParamsMeetingMinutes: {"meetings", reviewSourceKnowledge, func(result *wire.ActivityReadResult, at time.Time) {
+			result.Meetings = []wire.ActivityMinutes{{Title: "Partial evidence", At: at}}
+		}},
+	}
 	for _, selector := range wire.ActivityReadParamsSelectors {
 		test.Run(string(selector), func(test *testing.T) {
 			fixture := testService(test, friday)
 			ctx := test.Context()
 			day := friday.Truncate(24*time.Hour).AddDate(0, 0, -1)
+			want, read := cases[selector]
 			answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
 				result := activityResult(query)
-				result.Truncated = query.Selector == selector
+				if query.Selector == selector {
+					result.Truncated = true
+					if read {
+						want.fill(&result, day.Add(10*time.Hour))
+					}
+				}
 				return result, nil
 			})
-			if selector == wire.ActivityReadParamsOwnerActivity {
+			if !read {
 				if fixture.gather(ctx, reviewSettingsSources{Assistant: true}, day, friday).messagesRead() {
 					test.Fatal("counted partial hours as complete")
 				}
 				return
 			}
+			var prompt string
+			answer(fixture.host, "model.complete", func(input wire.ModelCompleteParams) (wire.ModelCompleteResult, error) {
+				prompt = input.Messages[0].Content
+				return modelAnswer("- Partial evidence\n- The record leaves part of the day out"), nil
+			})
 			on := contentOn{true, true, true, true}
-			if _, err := fixture.digestFor(ctx, on, "en", time.UTC, day, friday); err == nil {
-				test.Fatal("truncated day reported complete")
+			entry, err := fixture.digestFor(ctx, on, "en", time.UTC, day, friday)
+			if err != nil {
+				test.Fatalf("a cut-short source failed the day: %v", err)
+			}
+			if entry.Text == "" || !slices.Equal(entry.Missing, []reviewSource{want.source}) {
+				test.Fatalf("lost the day's evidence or its missing source: %+v", entry)
+			}
+			if !strings.Contains(prompt, "Partial evidence") || !strings.Contains(prompt, `"incomplete":["`+want.part+`"]`) {
+				test.Fatalf("the model was not told what is missing: %s", prompt)
 			}
 			raw, _, err := fixture.load(ctx, digestKey+day.Format(time.DateOnly))
 			must(test, err)
-			if len(raw) != 0 {
-				test.Fatal("cached a partial day")
-			}
-			answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
-				return activityResult(query), nil
-			})
-			_, err = fixture.digestFor(ctx, on, "en", time.UTC, day, friday)
-			must(test, err)
-			raw, _, err = fixture.load(ctx, digestKey+day.Format(time.DateOnly))
-			must(test, err)
-			if len(raw) == 0 {
-				test.Fatal("did not cache the complete retry")
+			var kept digest
+			if json.Unmarshal(raw, &kept) != nil || kept.Text != entry.Text || !slices.Equal(kept.Missing, entry.Missing) {
+				test.Fatalf("did not keep the partial day with what it misses: %s", raw)
 			}
 		})
 	}
@@ -70,14 +105,17 @@ func TestPartialWeekShowsIncompleteCoverage(test *testing.T) {
 		}
 		return result, nil
 	})
+	answer(fixture.host, "model.complete", func(wire.ModelCompleteParams) (wire.ModelCompleteResult, error) {
+		return modelAnswer("- Partial evidence"), nil
+	})
 	inputs := fixture.gather(ctx, reviewSettingsSources{Conversations: true}, start, end)
-	if !errors.Is(inputs.digestErr, errIncompleteActivity) || len(inputs.digests) != 1 || inputs.digests[0].Date != start.AddDate(0, 0, 1).Format(time.DateOnly) {
-		test.Fatalf("lost the complete day or counted partial evidence: %+v", inputs)
+	if inputs.digestErr != nil || len(inputs.digests) != 2 || !slices.Equal(inputs.digests[0].Missing, []reviewSource{reviewSourceConversations}) || len(inputs.digests[1].Missing) != 0 {
+		test.Fatalf("dropped the partial day or lost what it misses: %+v", inputs)
 	}
 	for _, lang := range []string{"en", "ja", "zh-Hans"} {
 		pages, uses := pagesOf(lang, time.UTC, start, end, inputs)
 		note := textFor(lang, "source_incomplete")
-		if note == "" || !uses[2].Used || uses[2].Count != 0 || uses[2].Note != note || pages[len(pages)-1].Items[2].Detail != note {
+		if note == "" || !uses[2].Used || uses[2].Count != 1 || uses[2].Note != note || pages[len(pages)-1].Items[2].Detail != note {
 			test.Errorf("%s: missing coverage note: %+v", lang, uses[2])
 		}
 	}

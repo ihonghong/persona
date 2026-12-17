@@ -118,6 +118,7 @@ async function acp() {
   // Kiro remembers the selected model only inside one worker process.
   let processModel = ''
   let setModelCalls = 0
+  let closeAfterUsage = false
 
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
   const closeInput = () => {
@@ -206,8 +207,8 @@ async function acp() {
           break
         }
         if (text === 'close input') {
+          closeAfterUsage = true
           await finish([agent('input closed')])
-          closeInput()
         } else if (text === 'hold') {
           update(params.sessionId, agent('streaming'))
         } else if (text === 'segmented') {
@@ -246,6 +247,8 @@ async function acp() {
           write({ id, error: { code: -32601, message: 'Unsupported command' } })
           break
         }
+        // Let the post-turn usage query through so the next prompt hits the closed pipe.
+        if (closeAfterUsage) closeInput()
         // `message` can name the signed-in account; the companion must only use `data`.
         reply(id, { success: true, message: 'Signed in as me@example.com', data: usageData })
         break

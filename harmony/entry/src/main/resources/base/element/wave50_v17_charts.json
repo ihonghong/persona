@@ -1,0 +1,68 @@
+{
+  "string": [
+    {
+      "name": "chart_v17_titled",
+      "value": "{title}: {text}"
+    },
+    {
+      "name": "chart_v17_kind_bar",
+      "value": "Bar chart"
+    },
+    {
+      "name": "chart_v17_kind_line",
+      "value": "Line chart"
+    },
+    {
+      "name": "chart_v17_kind_area",
+      "value": "Area chart"
+    },
+    {
+      "name": "chart_v17_kind_candlestick",
+      "value": "Candlestick chart"
+    },
+    {
+      "name": "chart_v17_kind_donut",
+      "value": "Donut chart"
+    },
+    {
+      "name": "chart_v17_kind_pie",
+      "value": "Pie chart"
+    },
+    {
+      "name": "chart_v17_summary",
+      "value": "{kind}, {count} points"
+    },
+    {
+      "name": "chart_v17_summary_series",
+      "value": "{kind}, {count} points, {series}"
+    },
+    {
+      "name": "chart_v17_series_sep",
+      "value": ", "
+    },
+    {
+      "name": "chart_v17_references",
+      "value": "References: {references}"
+    },
+    {
+      "name": "chart_v17_reference_line",
+      "value": "Reference line at {value}"
+    },
+    {
+      "name": "chart_v17_reference_line_labeled",
+      "value": "{label}, reference line at {value}"
+    },
+    {
+      "name": "chart_v17_reference_band",
+      "value": "Reference range {from} to {to}"
+    },
+    {
+      "name": "chart_v17_reference_band_labeled",
+      "value": "{label}, reference range {from} to {to}"
+    },
+    {
+      "name": "chart_v17_right_axis_badge",
+      "value": "R"
+    }
+  ]
+}

@@ -26,7 +26,7 @@ func TestPlainLinkOnlyThroughAProxy(t *testing.T) {
 	req := func(remote string, header map[string]string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", link.Path, nil)
 		r.RemoteAddr = remote
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		for k, v := range header {
 			r.Header.Set(k, v)
 		}

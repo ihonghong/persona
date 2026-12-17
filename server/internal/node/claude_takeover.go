@@ -127,7 +127,7 @@ func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {
 	}
 	var indexed bool
 	if n.sessionScope == nil {
-		_, indexed = readClaudeDesktopIndex(n.home).about[id]
+		_, indexed = readClaudeDesktopIndex(n.home).About[id]
 	}
 	launcher, execution := n.resumeLauncher(st, id, sendOpts{})
 	execution.Model = firstNonEmpty(execution.Model, m.model)

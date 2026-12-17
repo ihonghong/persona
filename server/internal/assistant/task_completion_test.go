@@ -163,7 +163,7 @@ func TestTaskCompletionSideTurnNeedsFreshTaskReport(t *testing.T) {
 				text = "Parser question answered"
 				evidence = []string{"Another session received the message"}
 			}
-			args, _ := json.Marshal(map[string]any{"kind": "done", "text": text, "evidence": evidence})
+			args, _ := json.Marshal(map[string]any{"kind": "done", "text": text, "evidence": evidence, "findings": []any{}})
 			if !tc.failed {
 				if _, err := s.reportToSupervisor(ctx, "box", "s1", args, reportAt); err != nil {
 					t.Fatal(err)

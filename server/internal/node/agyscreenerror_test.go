@@ -76,37 +76,33 @@ func TestParseAgyScreenError(t *testing.T) {
 func agySilentTurn(inputAt time.Time) agyTurnEvidence {
 	created := inputAt.UTC().Format(time.RFC3339Nano)
 	zero, one, two := 0, 1, 2
-	return summarizeAgyTurn([]agyStep{
-		{Index: &zero, seq: 1, Type: "USER_INPUT", Source: "USER_EXPLICIT", Content: "hello", CreatedAt: created},
-		{Index: &one, seq: 2, Type: "PLANNER_RESPONSE", Status: "DONE", Content: "Hi.", CreatedAt: created},
-		{Index: &two, seq: 3, Type: "USER_INPUT", Source: "USER_EXPLICIT", Content: "what is next?", CreatedAt: created},
-	})
+	return summarizeAgyTurn([]agyStep{*newAgyStep().SetIndex(&zero).SetSeq(1).SetType("USER_INPUT").SetSource("USER_EXPLICIT").SetContent("hello").SetCreatedAt(created), *newAgyStep().SetIndex(&one).SetSeq(2).SetType("PLANNER_RESPONSE").SetStatus("DONE").SetContent("Hi.").SetCreatedAt(created), *newAgyStep().SetIndex(&two).SetSeq(3).SetType("USER_INPUT").SetSource("USER_EXPLICIT").SetContent("what is next?").SetCreatedAt(created)})
 }
 
 // The error read off the screen ends the turn as an exported error step would: a usage limit, with no work before it.
 func TestAgyTurnWithScreenError(t *testing.T) {
 	at := time.Date(2026, 12, 9, 5, 49, 22, 0, time.UTC)
 	turn := agySilentTurn(at)
-	if turn.inputSeq != 3 || turn.lastSeq != 3 || turn.turnError != "" {
+	if turn.InputSeq() != 3 || turn.LastSeq() != 3 || turn.TurnError() != "" {
 		t.Fatalf("silent turn = %+v", turn)
 	}
 	step := agyScreenErrorStep(agyTestID, 3, agyScreenQuota, at)
-	got := turn.withScreenError(step)
-	if got.turnError != agyScreenQuota || got.turnErrorKind != proto.TurnErrorUsageLimit || got.turnErrorAfterWork ||
-		got.lastSeq != 4 || got.lastText != "" {
+	got := turn.WithScreenError(step)
+	if got.TurnError() != agyScreenQuota || got.TurnErrorKind() != proto.TurnErrorUsageLimit || got.TurnErrorAfterWork() ||
+		got.LastSeq() != 4 || got.LastText() != "" {
 		t.Fatalf("with screen error = %+v", got)
 	}
-	third := turn.withScreenError(agyScreenErrorStep(agyTestID, 3, agyScreenThirdParty, at))
-	if third.turnErrorKind != proto.TurnErrorUsageLimit {
-		t.Fatalf("third-party quota kind = %q", third.turnErrorKind)
+	third := turn.WithScreenError(agyScreenErrorStep(agyTestID, 3, agyScreenThirdParty, at))
+	if third.TurnErrorKind() != proto.TurnErrorUsageLimit {
+		t.Fatalf("third-party quota kind = %q", third.TurnErrorKind())
 	}
 	// a turn that went on past its input, or an error from before the input, is left as it is
 	answered := turn
-	answered.lastSeq = 4
-	if again := answered.withScreenError(agyScreenErrorStep(agyTestID, 4, agyScreenQuota, at)); again.turnError != "" {
+	answered.SetLastSeq(4)
+	if again := answered.WithScreenError(agyScreenErrorStep(agyTestID, 4, agyScreenQuota, at)); again.TurnError() != "" {
 		t.Fatalf("a turn with steps after its input took a screen error: %+v", again)
 	}
-	if early := turn.withScreenError(agyScreenErrorStep(agyTestID, 1, agyScreenQuota, at)); early.turnError != "" {
+	if early := turn.WithScreenError(agyScreenErrorStep(agyTestID, 1, agyScreenQuota, at)); early.TurnError() != "" {
 		t.Fatalf("an earlier turn's screen error was taken: %+v", early)
 	}
 }
@@ -135,7 +131,7 @@ func TestAgyScreenErrorReadOnce(t *testing.T) {
 
 	recent := agySilentTurn(now.Add(-time.Second))
 	answered := turn
-	answered.lastSeq = 4
+	answered.SetLastSeq(4)
 	for name, skip := range map[string]func() bool{
 		"working":          func() bool { return read(proto.StatusWorking, turn, true, bound) },
 		"blocked":          func() bool { return read(proto.StatusBlocked, turn, true, bound) },
@@ -156,7 +152,7 @@ func TestAgyScreenErrorReadOnce(t *testing.T) {
 		t.Fatalf("the screen was read again for a turn whose error is kept: reads %v", reads)
 	}
 	got, count := n.agyTurnScreenError(agyTestID, turn)
-	if count != 1 || got.turnErrorKind != proto.TurnErrorUsageLimit || got.turnError != agyScreenQuota {
+	if count != 1 || got.TurnErrorKind() != proto.TurnErrorUsageLimit || got.TurnError() != agyScreenQuota {
 		t.Fatalf("turn with the kept error = %+v (%d kept)", got, count)
 	}
 	if _, others := n.agyTurnScreenError(agyOtherTestID, turn); others != 0 {
@@ -165,18 +161,20 @@ func TestAgyScreenErrorReadOnce(t *testing.T) {
 
 	// the next input: a screen without its error is read once, and the turn stays as it was
 	next := turn
-	next.inputSeq, next.lastSeq = 5, 5
+	next.SetInputSeq(5)
+	next.SetLastSeq(5)
 	screenText = agyErrorScreen(agyTestID, 3) + "\n> again"
 	if read(proto.StatusIdle, next, true, bound) || read(proto.StatusIdle, next, true, bound) || len(reads) != 2 {
 		t.Fatalf("a screen without the turn's error: reads %v", reads)
 	}
-	if got, _ := n.agyTurnScreenError(agyTestID, next); got.turnError != "" {
+	if got, _ := n.agyTurnScreenError(agyTestID, next); got.TurnError() != "" {
 		t.Fatalf("a turn without a screen error took one: %+v", got)
 	}
 
 	// a failed read is tried agyScreenErrorTries times; herdr's cut answer is read again with fewer rows
 	failing := turn
-	failing.inputSeq, failing.lastSeq = 7, 7
+	failing.SetInputSeq(7)
+	failing.SetLastSeq(7)
 	readErr = errors.New("unreadable screen")
 	for range agyScreenErrorTries + 2 {
 		read(proto.StatusIdle, failing, true, bound)
@@ -185,7 +183,8 @@ func TestAgyScreenErrorReadOnce(t *testing.T) {
 		t.Fatalf("failed reads: %v", reads)
 	}
 	cut := turn
-	cut.inputSeq, cut.lastSeq = 9, 9
+	cut.SetInputSeq(9)
+	cut.SetLastSeq(9)
 	readErr = herdr.ErrTruncated
 	read(proto.StatusIdle, cut, true, bound)
 	if tail := reads[len(reads)-2:]; tail[0] != agyScreenErrorRows || tail[1] != agyScreenErrorFew {
@@ -194,7 +193,8 @@ func TestAgyScreenErrorReadOnce(t *testing.T) {
 
 	// the pane moved on to another conversation while its screen was read: read again on a later pass
 	moved := turn
-	moved.inputSeq, moved.lastSeq = 11, 11
+	moved.SetInputSeq(11)
+	moved.SetLastSeq(11)
 	readErr, screenText = nil, agyErrorScreen(agyTestID, 11)
 	calls := 0
 	movesOn := func() bool { calls++; return calls == 1 }
@@ -216,8 +216,8 @@ func TestAgyReadShowsScreenError(t *testing.T) {
 	file := writeAgyTranscript(t, dir, agyTestID, agyTranscriptPath, body)
 	n := &Node{}
 	before := agyReadNow(t, n, dir)
-	if before.seq != 3 || agyAPIErrorItems(before.items) != 0 {
-		t.Fatalf("before: seq %d, %d error items", before.seq, agyAPIErrorItems(before.items))
+	if before.Seq() != 3 || agyAPIErrorItems(before.Items()) != 0 {
+		t.Fatalf("before: seq %d, %d error items", before.Seq(), agyAPIErrorItems(before.Items()))
 	}
 
 	inputAt, _ := time.Parse(time.RFC3339, at)
@@ -227,27 +227,27 @@ func TestAgyReadShowsScreenError(t *testing.T) {
 		t.Fatal("the screen error was not kept")
 	}
 	first, second := agyReadNow(t, n, dir), agyReadNow(t, n, dir)
-	item := first.items[len(first.items)-1]
-	if first.seq != 4 || item.Seq != 4 || item.Role != "assistant" || item.Kind != proto.KindText ||
+	item := first.Items()[len(first.Items())-1]
+	if first.Seq() != 4 || item.Seq != 4 || item.Role != "assistant" || item.Kind != proto.KindText ||
 		item.Text != "API Error: "+agyScreenQuota || !item.TS.Equal(inputAt) {
-		t.Fatalf("after: seq %d, last item %+v", first.seq, item)
+		t.Fatalf("after: seq %d, last item %+v", first.Seq(), item)
 	}
-	if again := second.items[len(second.items)-1]; again.ID != item.ID || first.token != second.token {
-		t.Fatalf("the error item changed between reads: %q %q, tokens %q %q", item.ID, again.ID, first.token, second.token)
+	if again := second.Items()[len(second.Items())-1]; again.ID != item.ID || first.Token() != second.Token() {
+		t.Fatalf("the error item changed between reads: %q %q, tokens %q %q", item.ID, again.ID, first.Token(), second.Token())
 	}
-	if first.token != before.token {
-		t.Fatalf("the error rewrote the history: %q -> %q", before.token, first.token)
+	if first.Token() != before.Token() {
+		t.Fatalf("the error rewrote the history: %q -> %q", before.Token(), first.Token())
 	}
 
 	// agy goes on at the index after the one it skipped: the error stays in its turn
 	agyTestAppend(t, file, agyParseLine(4, "USER_INPUT", "DONE", at, "try again"))
 	later := agyReadNow(t, n, dir)
 	var seqs []int
-	for _, it := range later.items {
+	for _, it := range later.Items() {
 		seqs = append(seqs, it.Seq)
 	}
-	if later.seq != 5 || agyAPIErrorItems(later.items) != 1 || later.items[len(later.items)-2].ID != item.ID {
-		t.Fatalf("later: seq %d, item seqs %v", later.seq, seqs)
+	if later.Seq() != 5 || agyAPIErrorItems(later.Items()) != 1 || later.Items()[len(later.Items())-2].ID != item.ID {
+		t.Fatalf("later: seq %d, item seqs %v", later.Seq(), seqs)
 	}
 
 	// a step the transcript holds at the error's index wins over it
@@ -255,8 +255,8 @@ func TestAgyReadShowsScreenError(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.agyForgetSnapshot(filepath.Join(dir, agyTestID))
-	if real := agyReadNow(t, n, dir); agyAPIErrorItems(real.items) != 0 || real.seq != 4 {
-		t.Fatalf("a real step at the error's index: seq %d, %d error items", real.seq, agyAPIErrorItems(real.items))
+	if real := agyReadNow(t, n, dir); agyAPIErrorItems(real.Items()) != 0 || real.Seq() != 4 {
+		t.Fatalf("a real step at the error's index: seq %d, %d error items", real.Seq(), agyAPIErrorItems(real.Items()))
 	}
 }
 
@@ -300,13 +300,13 @@ func TestAgyTurnScreenErrorVersionAdvancesPastRetentionCap(t *testing.T) {
 		agyScreenErrorReadFn = func(*Node, context.Context, string, int) (string, error) {
 			return agyErrorScreen(agyTestID, errIndex), nil
 		}
-		turn := agyTurnEvidence{inputSeq: inputSeq, lastSeq: inputSeq, inputAt: now}
+		turn := *newAgyTurnEvidence().SetInputSeq(inputSeq).SetLastSeq(inputSeq).SetInputAt(now)
 		if !n.agyScreenErrorOf("wJ:p1", agyTestID, proto.StatusIdle, turn, true, now.Add(time.Minute), bound) {
 			t.Fatalf("error %d was not kept", i+1)
 		}
 		got, rev := n.agyTurnScreenError(agyTestID, turn)
-		if got.turnErrorKind != proto.TurnErrorUsageLimit {
-			t.Fatalf("error %d: turnErrorKind = %q", i+1, got.turnErrorKind)
+		if got.TurnErrorKind() != proto.TurnErrorUsageLimit {
+			t.Fatalf("error %d: turnErrorKind = %q", i+1, got.TurnErrorKind())
 		}
 		if rev <= prevRev || rev != int64(i+1) {
 			t.Fatalf("error %d: screen-error rev = %d (prev %d), want %d", i+1, rev, prevRev, i+1)
@@ -324,13 +324,13 @@ func TestAgyTurnWithScreenErrorGapAndSystemWakeActivity(t *testing.T) {
 	t.Run("gap_bound", func(t *testing.T) {
 		turn := agySilentTurn(at) // inputSeq = 3, lastSeq = 3
 		// Exactly at the gap limit (seq = 3 + agyScreenErrorGap) still attaches.
-		atLimit := turn.withScreenError(agyScreenErrorStep(agyTestID, turn.inputSeq+agyScreenErrorGap-1, agyScreenQuota, at))
-		if atLimit.turnErrorKind != proto.TurnErrorUsageLimit {
+		atLimit := turn.WithScreenError(agyScreenErrorStep(agyTestID, turn.InputSeq()+agyScreenErrorGap-1, agyScreenQuota, at))
+		if atLimit.TurnErrorKind() != proto.TurnErrorUsageLimit {
 			t.Fatalf("error at gap limit was ignored: %+v", atLimit)
 		}
 		// Beyond the gap limit (e.g. retained error from before a rewind) must not attach.
-		tooFar := turn.withScreenError(agyScreenErrorStep(agyTestID, turn.inputSeq+agyScreenErrorGap, agyScreenQuota, at))
-		if tooFar.turnError != "" {
+		tooFar := turn.WithScreenError(agyScreenErrorStep(agyTestID, turn.InputSeq()+agyScreenErrorGap, agyScreenQuota, at))
+		if tooFar.TurnError() != "" {
 			t.Fatalf("error beyond agyScreenErrorGap attached to earlier turn: %+v", tooFar)
 		}
 	})
@@ -339,16 +339,9 @@ func TestAgyTurnWithScreenErrorGapAndSystemWakeActivity(t *testing.T) {
 		// Non-explicit USER_INPUT (e.g. SYSTEM_WAKE) starts a new turn and must clear previous turn's activity.
 		created := at.UTC().Format(time.RFC3339Nano)
 		zero, one, two := 0, 1, 2
-		ev := summarizeAgyTurn([]agyStep{
-			{Index: &zero, seq: 1, Type: "USER_INPUT", Source: "USER_EXPLICIT", Content: "check repo", CreatedAt: created},
-			{
-				Index: &one, seq: 2, Type: "PLANNER_RESPONSE", Status: "DONE", CreatedAt: created,
-				ToolCalls: []*agyToolCall{{Name: "run_command", Args: []byte(`{"CommandLine":"git status"}`)}},
-			},
-			{Index: &two, seq: 3, Type: "USER_INPUT", Source: "SYSTEM_WAKE", Content: "timer fired", CreatedAt: created},
-		})
-		if ev.activity != "" || ev.activityWords != "" {
-			t.Fatalf("SYSTEM_WAKE leaked previous turn activity: activity=%q words=%q", ev.activity, ev.activityWords)
+		ev := summarizeAgyTurn([]agyStep{*newAgyStep().SetIndex(&zero).SetSeq(1).SetType("USER_INPUT").SetSource("USER_EXPLICIT").SetContent("check repo").SetCreatedAt(created), *newAgyStep().SetIndex(&one).SetSeq(2).SetType("PLANNER_RESPONSE").SetStatus("DONE").SetCreatedAt(created).SetToolCalls([]*agyToolCall{newAgyToolCall().SetName("run_command").SetArgs([]byte(`{"CommandLine":"git status"}`))}), *newAgyStep().SetIndex(&two).SetSeq(3).SetType("USER_INPUT").SetSource("SYSTEM_WAKE").SetContent("timer fired").SetCreatedAt(created)})
+		if ev.Activity() != "" || ev.ActivityWords() != "" {
+			t.Fatalf("SYSTEM_WAKE leaked previous turn activity: activity=%q words=%q", ev.Activity(), ev.ActivityWords())
 		}
 	})
 }
@@ -365,7 +358,7 @@ func TestAgyScreenErrorDueAfterRewindIgnoresDistantError(t *testing.T) {
 	agyScreenErrorReadFn = func(*Node, context.Context, string, int) (string, error) {
 		return agyErrorScreen(agyTestID, laterInput), nil
 	}
-	laterTurn := agyTurnEvidence{inputSeq: laterInput, lastSeq: laterInput, inputAt: now}
+	laterTurn := *newAgyTurnEvidence().SetInputSeq(laterInput).SetLastSeq(laterInput).SetInputAt(now)
 	if !n.agyScreenErrorOf("wJ:p1", agyTestID, proto.StatusIdle, laterTurn, true, now.Add(time.Minute), bound) {
 		t.Fatal("initial later screen error was not kept")
 	}
@@ -385,7 +378,7 @@ func TestAgyScreenErrorDueAfterRewindIgnoresDistantError(t *testing.T) {
 		t.Fatalf("agyScreenErrorOf did not read screen after rewind (reads=%d)", reads)
 	}
 	got, _ := n.agyTurnScreenError(agyTestID, rewoundTurn)
-	if got.turnError != agyScreenThirdParty || got.turnErrorKind != proto.TurnErrorUsageLimit {
+	if got.TurnError() != agyScreenThirdParty || got.TurnErrorKind() != proto.TurnErrorUsageLimit {
 		t.Fatalf("rewound turn did not attach newly read error: %+v", got)
 	}
 	if n.agyScreenErrorDue("wJ:p1", agyTestID, proto.StatusIdle, rewoundTurn, true, now.Add(time.Minute)) {

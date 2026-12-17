@@ -191,6 +191,7 @@ type Component struct {
 	poolPort           PurposePoolPort
 	refPrices          referencePrices
 	tierRank           tierRanker
+	quotaRouting       quotaRoutingState // the quota routing setting as last read and the quality holds (quota_routing.go)
 	// cursorPushMu sends one Cursor CLI history switch to the computers at a time (discovered_cursor_history.go).
 	cursorPushMu sync.Mutex
 }

@@ -43,10 +43,16 @@ jobs:
             /android/settings.gradle.kts
             /server/internal/db/
             /server/internal/archguard/
+            /server/go.mod
             /server/go.sum
             /CLAUDE.md
             /docs/lessons/common.md
             *go.mod
+      # The formatting step below calls the bare `gofmt`; pin it to the module's
+      # Go so runner-image default drift cannot reject gofmt 1.27-canonical files.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
       - name: Select checks from the synthetic merge
         id: paths
         env:

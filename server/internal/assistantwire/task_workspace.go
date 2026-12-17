@@ -3,6 +3,9 @@ package assistantwire
 // TaskWorkspacePath is the module's manager-local route prefix.
 const TaskWorkspacePath = "/api/v1/modules/task-workspace"
 
+// TaskWorkspaceModule is the built-in module id that owns TaskWorkspacePath.
+const TaskWorkspaceModule = "task-workspace"
+
 func init() {
 	Routes = append(Routes,
 		"GET "+TaskWorkspacePath+"/board",

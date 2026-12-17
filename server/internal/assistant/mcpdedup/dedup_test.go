@@ -842,3 +842,20 @@ func TestLaneRolesCannotCross(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateReadReceipt(t *testing.T) {
+	d := New()
+	req := sampleReq("worker", "read", "example_find", "{}")
+	run := func(ctx context.Context) Outcome {
+		PrivateReceipt(ctx)
+		return Done(proto.TextResult("visible once", false))
+	}
+	first, err := d.Do(t.Context(), nil, "node", req, run)
+	if err != nil || first.IsError || first.Content[0].Text != "visible once" {
+		t.Fatal(first, err)
+	}
+	again, err := d.Do(t.Context(), nil, "node", req, run)
+	if err != nil || !again.IsError || again.Content[0].Text == "visible once" {
+		t.Fatal(again, err)
+	}
+}

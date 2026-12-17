@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 func TestAgyPaneTranscriptMapping(t *testing.T) {
@@ -87,11 +86,11 @@ func TestAgyPaneTranscriptMapping(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if history.seq != tc.toSeq || len(history.items) != len(tc.want) {
-				t.Fatalf("to_seq %d, items %+v", history.seq, history.items)
+			if history.Seq() != tc.toSeq || len(history.Items()) != len(tc.want) {
+				t.Fatalf("to_seq %d, items %+v", history.Seq(), history.Items())
 			}
 			calls := map[string]int{}
-			for i, it := range history.items {
+			for i, it := range history.Items() {
 				if it.Kind == "tool_use" {
 					if it.ToolUseID == "" || calls[it.ToolUseID] != 0 {
 						t.Fatalf("missing or duplicate tool-use ID: %+v", it)
@@ -160,108 +159,14 @@ func TestAgyContextResourceHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(history.items) != 1 || history.items[0].Role != "user" || history.items[0].Text != tc.want {
-				t.Fatalf("history = %+v, want user text %q", history.items, tc.want)
+			if len(history.Items()) != 1 || history.Items()[0].Role != "user" || history.Items()[0].Text != tc.want {
+				t.Fatalf("history = %+v, want user text %q", history.Items(), tc.want)
 			}
 		})
 	}
 }
 
 // Array tool arguments are bounded like any other tool input (review on #10364).
-func TestAgyToolArrayArgsAreClipped(t *testing.T) {
-	big := `["` + strings.Repeat("x", 1<<20) + `"]`
-	_, input := agyTool("view_file", json.RawMessage(big))
-	if len(input) >= len(big) {
-		t.Fatalf("array input not clipped: %d bytes", len(input))
-	}
-	if _, small := agyTool("view_file", json.RawMessage(`[1,2]`)); string(small) != `[1,2]` {
-		t.Fatalf("small array changed: %s", small)
-	}
-}
-
-func TestAgyToolInput(t *testing.T) {
-	const path = "/example/file.go"
-	const content = "line1\nline2\nline3\n"
-	encode := func(value string) string {
-		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	written := func(path, content string) map[string]string {
-		return map[string]string{"TargetFile": path, "CodeContent": content}
-	}
-	wantWrite := func(path, content string) map[string]string {
-		return map[string]string{"file_path": path, "content": content}
-	}
-	for _, tc := range []struct {
-		name, tool, wantTool string
-		args, want           map[string]string
-		truncated            bool
-	}{
-		{"encoded write", "write_to_file", "Write", written(encode(path), encode(content)), wantWrite(path, content), false},
-		{"plain quoted query", "grep_search", "Grep", map[string]string{"Query": `"exact phrase"`, "SearchPath": "/example"},
-			map[string]string{"pattern": `"exact phrase"`, "path": "/example"}, false},
-		{"plain JSON file", "write_to_file", "Write", written("/example/file.json", `"hello"`), wantWrite("/example/file.json", `"hello"`), false},
-		{"encoded tail cut", "write_to_file", "Write", written(encode(path), "\"line1\\nline2\\nli\n<truncated 41 bytes>"),
-			wantWrite(path, "line1\nline2\nli"+transcript.ApproximateClipNote(55)), true},
-		{"middle cut", "write_to_file", "Write", written(path, "HEAD-PART\n<truncated 40 bytes>\nTAIL-PART"),
-			wantWrite(path, "HEAD-PART"+transcript.ClipNote(58)), true},
-		{"encoded middle cut", "write_to_file", "Write", written(encode(path), "\"head\\n\n<truncated 10 bytes>\ntail\""),
-			wantWrite(path, "head\n"+transcript.ApproximateClipNote(20)), true},
-		{"tail cut after dangling backslash", "write_to_file", "Write", written(encode(path), "\"line1\\n\\\n<truncated 8 bytes>"),
-			wantWrite(path, "line1\n"+transcript.ApproximateClipNote(14)), true},
-		{"tail cut inside Unicode escape", "write_to_file", "Write", written(encode(path), "\"line1\\n\\u00\n<truncated 8 bytes>"),
-			wantWrite(path, "line1\n"+transcript.ApproximateClipNote(14)), true},
-		{"tail cut after escaped backslash", "write_to_file", "Write", written(encode(path), "\"line1\\n\\\\\n<truncated 8 bytes>"),
-			wantWrite(path, "line1\n\\"+transcript.ApproximateClipNote(15)), true},
-		{"encoded read", "read_file", "Read", map[string]string{"Path": encode(path)},
-			map[string]string{"file_path": path}, false},
-		{"encoded command", "run_command", "Bash", map[string]string{"CommandLine": encode("go test ./..."), "toolSummary": encode("Run tests")},
-			map[string]string{"command": "go test ./...", "description": "Run tests", "toolSummary": "Run tests"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(tc.args)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, err := json.Marshal(tc.want)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tool, input := agyToolInput(tc.tool, raw, tc.truncated)
-			if tool != tc.wantTool || string(input) != string(want) {
-				t.Fatalf("tool input = %s %s, want %s %s", tool, input, tc.wantTool, want)
-			}
-		})
-	}
-}
-
-func TestAgyToolInputRetainsActivityDetails(t *testing.T) {
-	for _, tc := range []struct{ test, tool, raw, name, want string }{
-		{"encoded command", "run_command", `{"CommandLine":"\"gh issue list\"","Cwd":"\"/project\"","toolSummary":"\"List open issues\"","WaitMsBeforeAsync":"250","IsDaemon":"false"}`,
-			"Bash", `{"IsDaemon":false,"WaitMsBeforeAsync":250,"command":"gh issue list","cwd":"/project","description":"List open issues","toolSummary":"List open issues"}`},
-		{"command with legacy cwd description", "run_command", `{"CommandLine":"pwd","Cwd":"/project"}`,
-			"Bash", `{"command":"pwd","cwd":"/project","description":"/project"}`},
-		{"subagent", "invoke_subagent", `{"Role":"research","Subagents":[{"Prompt":"Find examples"}],"toolSummary":"Gather references"}`,
-			"Agent", `{"Role":"research","description":"Gather references","prompt":"[{\"Prompt\":\"Find examples\"}]","toolSummary":"Gather references"}`},
-		{"source search", "grep_search", `{"Query":"ready","SearchPath":"/project","MatchPerLine":true,"toolSummary":"Find readiness checks"}`,
-			"Grep", `{"MatchPerLine":true,"path":"/project","pattern":"ready","toolSummary":"Find readiness checks"}`},
-		{"MCP lookup", "mcp__example__lookup", `{"query":"example","toolSummary":"Find examples"}`,
-			"mcp__example__lookup", `{"query":"example","toolSummary":"Find examples"}`},
-		{"numeric line bounds", "read_file", `{"Path":"\"/example/file.go\"","StartLine":"1","EndLine":"260"}`,
-			"Read", `{"EndLine":260,"StartLine":1,"file_path":"/example/file.go"}`},
-	} {
-		t.Run(tc.test, func(t *testing.T) {
-			name, input := agyTool(tc.tool, json.RawMessage(tc.raw))
-			if name != tc.name || string(input) != tc.want {
-				t.Fatalf("tool input = %s %s, want %s %s", name, input, tc.name, tc.want)
-			}
-		})
-	}
-}
-
 // The pane reader follows the companion's rules (integrations/antigravity/lib/map.js): a parallel call that fails at
 // once is exported before its sibling's result, and a call that never got a result must not take a later one.
 func TestAgyParallelResultsOutOfOrderPairWithTheirOwnCalls(t *testing.T) {
@@ -280,28 +185,28 @@ func TestAgyParallelResultsOutOfOrderPairWithTheirOwnCalls(t *testing.T) {
 	steps, after := parseAgySteps([]byte(early+late), agyTestID)
 	var order []int
 	for _, s := range steps {
-		order = append(order, s.seq)
+		order = append(order, s.Seq())
 	}
 	if want := []int{1, 2, 3, 4, 5, 6}; !slices.Equal(order, want) {
 		t.Fatalf("step order = %v, want %v: a late step keeps its place and nothing is dropped", order, want)
 	}
-	if after.branch != before.branch {
-		t.Errorf("a late arrival is not a rewind, but the branch went from %q to %q", before.branch, after.branch)
+	if after.Branch() != before.Branch() {
+		t.Errorf("a late arrival is not a rewind, but the branch went from %q to %q", before.Branch(), after.Branch())
 	}
-	if after.native == before.native {
-		t.Errorf("watchers must learn that earlier items changed: native stayed %q", after.native)
+	if after.Native() == before.Native() {
+		t.Errorf("watchers must learn that earlier items changed: native stayed %q", after.Native())
 	}
 	history := mapAgySteps(steps, time.Time{}, nil)
 	results := map[string]string{}
 	failed := map[string]bool{}
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_result" {
 			results[it.ToolUseID], failed[it.ToolUseID] = it.Text, it.IsError
 		}
 	}
 	var got []string
 	var uses []string
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_use" {
 			uses = append(uses, it.ToolUseID)
 			got = append(got, results[it.ToolUseID])
@@ -339,13 +244,13 @@ func TestAgyCallWithoutResultDoesNotShiftLaterResults(t *testing.T) {
 	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
 	history := mapAgySteps(steps, time.Time{}, nil)
 	results := map[string]string{}
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_result" {
 			results[it.ToolUseID] = it.Text
 		}
 	}
 	var got []string
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_use" {
 			got = append(got, results[it.ToolUseID])
 		}
@@ -362,7 +267,7 @@ func TestAgyParallelEarlyResultPairsByStepIndex(t *testing.T) {
 		results := map[string]string{}
 		failed = map[string]bool{}
 		mediaCallIDs = map[string]string{}
-		for _, it := range history.items {
+		for _, it := range history.Items() {
 			switch it.Kind {
 			case "tool_result":
 				results[it.ToolUseID], failed[it.ToolUseID] = it.Text, it.IsError
@@ -370,7 +275,7 @@ func TestAgyParallelEarlyResultPairsByStepIndex(t *testing.T) {
 				mediaCallIDs[it.ID] = it.ToolUseID
 			}
 		}
-		for _, it := range history.items {
+		for _, it := range history.Items() {
 			if it.Kind == "tool_use" {
 				uses = append(uses, it.ToolUseID)
 				got = append(got, results[it.ToolUseID])
@@ -480,20 +385,20 @@ func TestAgyAssistantTextNormalizesLocalFileLinks(t *testing.T) {
 `
 	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
 	history := mapAgySteps(steps, time.Time{}, nil)
-	if len(history.items) != 5 {
-		t.Fatalf("items = %+v", history.items)
+	if len(history.Items()) != 5 {
+		t.Fatalf("items = %+v", history.Items())
 	}
-	if history.items[0].Text != "Open [u](file:///work/u.md)" {
-		t.Errorf("user text = %q", history.items[0].Text)
+	if history.Items()[0].Text != "Open [u](file:///work/u.md)" {
+		t.Errorf("user text = %q", history.Items()[0].Text)
 	}
-	if history.items[1].Text != "Check [t](file:///work/t.md)" {
-		t.Errorf("thinking text = %q", history.items[1].Text)
+	if history.Items()[1].Text != "Check [t](file:///work/t.md)" {
+		t.Errorf("thinking text = %q", history.Items()[1].Text)
 	}
-	if history.items[2].Text != "Opened [notes.md](/work/notes.md#L12) and ![img](/work/img.png)." {
-		t.Errorf("assistant text = %q", history.items[2].Text)
+	if history.Items()[2].Text != "Opened [notes.md](/work/notes.md#L12) and ![img](/work/img.png)." {
+		t.Errorf("assistant text = %q", history.Items()[2].Text)
 	}
-	if history.items[4].Text != "[out](file:///work/out.md)" {
-		t.Errorf("tool output = %q", history.items[4].Text)
+	if history.Items()[4].Text != "[out](file:///work/out.md)" {
+		t.Errorf("tool output = %q", history.Items()[4].Text)
 	}
 }
 
@@ -505,11 +410,11 @@ func TestAgyInterruptedErrorNoteIsDropped(t *testing.T) {
 `
 	steps, _ := parseAgySteps([]byte(afterSystem), agyTestID)
 	stopped := mapAgySteps(steps, time.Time{}, nil)
-	if stopped.seq != 4 {
-		t.Fatalf("stopped seq = %d, want 4", stopped.seq)
+	if stopped.Seq() != 4 {
+		t.Fatalf("stopped seq = %d, want 4", stopped.Seq())
 	}
 	var stoppedTexts []string
-	for _, it := range stopped.items {
+	for _, it := range stopped.Items() {
 		if it.Wake {
 			t.Fatalf("interrupted stop note must not trigger a wake notice: %+v", it)
 		}
@@ -529,13 +434,13 @@ func TestAgyInterruptedErrorNoteIsDropped(t *testing.T) {
 `
 	steps, _ = parseAgySteps([]byte(fixture), agyTestID)
 	history := mapAgySteps(steps, time.Time{}, nil)
-	if history.seq != 7 {
-		t.Fatalf("seq = %d, want 7", history.seq)
+	if history.Seq() != 7 {
+		t.Fatalf("seq = %d, want 7", history.Seq())
 	}
 	var texts []string
 	var uses []string
 	results := map[string]string{}
-	for _, it := range history.items {
+	for _, it := range history.Items() {
 		if it.Kind == "tool_use" {
 			uses = append(uses, it.ToolUseID)
 		}
@@ -552,71 +457,6 @@ func TestAgyInterruptedErrorNoteIsDropped(t *testing.T) {
 	}
 	if len(uses) != 2 || results[uses[0]] != "" || results[uses[1]] != "file body" {
 		t.Fatalf("tool call pairing after interrupt = uses:%v results:%v", uses, results)
-	}
-}
-
-func TestAgyToolOutputStripsTimestampHeadersWithoutAlteringPlainText(t *testing.T) {
-	const receipt = `{"level":"triage","summary":"All checks quiet.","visibility":"silent"}`
-	for _, tc := range []struct {
-		name, input, want string
-	}{
-		{
-			"duplicate_rfc3339_pairs_mcp_json",
-			"Created At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\n" + receipt,
-			receipt,
-		},
-		{
-			"single_rfc3339_pair_crlf_fractional",
-			"Created At: 2026-11-23T09:10:40.25Z\r\nCompleted At: 2026-11-23T09:10:44.50Z\r\n" + receipt,
-			receipt,
-		},
-		{
-			"rfc3339_pair_with_immediate_output_marker",
-			"Created At: 2026-11-23T09:10:40Z\nCompleted At: 2026-11-23T09:10:44Z\nOutput:\ntotal 0\n",
-			"total 0\n",
-		},
-		{
-			"rfc3339_pair_preserves_later_output_marker_in_body",
-			"Created At: 2026-11-23T09:10:40Z\nCompleted At: 2026-11-23T09:10:44Z\nShowing lines 1-3\nOutput:\nkeep me",
-			"Showing lines 1-3\nOutput:\nkeep me",
-		},
-		{
-			"legacy_created_at_output",
-			"Created At: 2026-11-01\nOutput:\nsample.txt\n",
-			"sample.txt\n",
-		},
-		{
-			"plain_text_date_only_untouched",
-			"Created At: 2026-11-23\nCompleted At: 2026-11-23\nHello",
-			"Created At: 2026-11-23\nCompleted At: 2026-11-23\nHello",
-		},
-		{
-			"plain_text_single_created_at_untouched",
-			"Created At: 2026-11-23T16:10:40+08:00\nTitle: Notes",
-			"Created At: 2026-11-23T16:10:40+08:00\nTitle: Notes",
-		},
-		{
-			"non_leading_timestamps_untouched",
-			"Prefix\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nBody",
-			"Prefix\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nBody",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := agyToolOutput(tc.input); got != tc.want {
-				t.Fatalf("agyToolOutput(%q) = %q, want %q", tc.input, got, tc.want)
-			}
-		})
-	}
-
-	const fixture = `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-11-23T08:10:39Z","content":"Supervision check"}
-{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-23T08:10:40Z","tool_calls":[{"name":"mcp_persona_supervision_finish","args":{"visibility":"silent","summary":"All checks quiet."}}]}
-{"step_index":2,"type":"GENERIC","source":"MODEL","status":"DONE","created_at":"2026-11-23T08:10:44Z","content":"Created At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\n{\"level\":\"triage\",\"summary\":\"All checks quiet.\",\"visibility\":\"silent\"}"}
-{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-23T08:10:45Z","content":"OK"}
-`
-	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
-	history := mapAgySteps(steps, time.Time{}, nil)
-	if len(history.items) != 4 || history.items[2].Kind != "tool_result" || history.items[2].Text != receipt {
-		t.Fatalf("mapped items = %+v, want stripped receipt %q", history.items, receipt)
 	}
 }
 
@@ -668,5 +508,19 @@ func TestAgyLocalFileURLToPathParityWithFileLinks(t *testing.T) {
 		if got := agyLocalFileURLToPath(tc.raw); got != tc.want {
 			t.Errorf("agyLocalFileURLToPath(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
+	}
+}
+
+func TestAgyToolOutputStripFeedsTranscript(t *testing.T) {
+	const receipt = `{"level":"triage","summary":"All checks quiet.","visibility":"silent"}`
+	const fixture = `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":"2026-11-23T08:10:39Z","content":"Supervision check"}
+{"step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-23T08:10:40Z","tool_calls":[{"name":"mcp_persona_supervision_finish","args":{"visibility":"silent","summary":"All checks quiet."}}]}
+{"step_index":2,"type":"GENERIC","source":"MODEL","status":"DONE","created_at":"2026-11-23T08:10:44Z","content":"Created At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nCreated At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\n{\"level\":\"triage\",\"summary\":\"All checks quiet.\",\"visibility\":\"silent\"}"}
+{"step_index":3,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-23T08:10:45Z","content":"OK"}
+`
+	steps, _ := parseAgySteps([]byte(fixture), agyTestID)
+	history := mapAgySteps(steps, time.Time{}, nil)
+	if len(history.Items()) != 4 || history.Items()[2].Kind != "tool_result" || history.Items()[2].Text != receipt {
+		t.Fatalf("mapped items = %+v, want stripped receipt %q", history.Items(), receipt)
 	}
 }

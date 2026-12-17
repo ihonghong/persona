@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   connectModuleHub,
+  loadedModule,
   MODULES_FEATURE,
   registerModule,
   resetModulesForTest,
@@ -108,8 +109,8 @@ describe("TasksSlots outlets", () => {
     }));
     const loadStrings = vi.fn(async () => ({ default: { "demo.ok": "OK" }, fallbacks: {} }));
     const desc: ModuleDescriptor = {
-      id: "demo-tasks",
-      feature: "module.demo-tasks",
+      id: "task-workspace",
+      feature: "module.task-workspace",
       title: () => "Demo",
       description: () => "Demo",
       tasksSlots: ["tasks.page", "tasks.detail"],
@@ -136,8 +137,8 @@ describe("TasksSlots outlets", () => {
     expect(loadStrings).not.toHaveBeenCalled();
 
     // Even when hub advertises the feature, browser switch OFF keeps zero loads
-    setModuleSwitchedOff("demo-tasks", true);
-    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.demo-tasks"] });
+    setModuleSwitchedOff("task-workspace", true);
+    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.task-workspace"] });
     await flush();
     expect(host.querySelector('[data-testid="core-fallback"]')).not.toBeNull();
     expect(loadChunk).not.toHaveBeenCalled();
@@ -161,15 +162,15 @@ describe("TasksSlots outlets", () => {
     }));
     const loadStrings = vi.fn(async () => ({ default: {}, fallbacks: {} }));
     registerModule({
-      id: "demo-tasks",
-      feature: "module.demo-tasks",
+      id: "task-workspace",
+      feature: "module.task-workspace",
       title: () => "Demo",
       description: () => "Demo",
       tasksSlots: ["tasks.page", "tasks.detail"],
       locales: { "zh-Hans": loadStrings, en: loadStrings },
       load: loadChunk,
     });
-    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.demo-tasks"] });
+    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.task-workspace"] });
 
     act(() =>
       root.render(
@@ -179,7 +180,9 @@ describe("TasksSlots outlets", () => {
         </>,
       ),
     );
-    await flush();
+    await act(async () => {
+      await vi.waitFor(() => expect(loadedModule("task-workspace")).toBeDefined());
+    });
 
     expect(loadStrings).toHaveBeenCalledTimes(1);
     expect(loadChunk).toHaveBeenCalledTimes(1);
@@ -192,14 +195,14 @@ describe("TasksSlots outlets", () => {
       throw new Error("boom");
     };
     registerModule({
-      id: "broken-tasks",
-      feature: "module.broken-tasks",
+      id: "task-workspace",
+      feature: "module.task-workspace",
       title: () => "Broken",
       description: () => "Broken",
       tasksSlots: ["tasks.page"],
       load: async () => ({ tasks: { "tasks.page": Boom } }),
     });
-    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.broken-tasks"] });
+    Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.task-workspace"] });
 
     act(() =>
       root.render(

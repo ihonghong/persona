@@ -511,14 +511,20 @@ it("a turn starting or ending leaves earlier engine stretches untouched while ke
   expect(await measure("s2", switched, earlierItems)).toEqual(baseline);
   const earlierSections = [...host.querySelectorAll<HTMLElement>('[data-engine-stretch="prev"] section[data-segment]')];
   expect(earlierSections).toHaveLength(2);
-  expect(earlierSections.every((s) => s.classList.contains("seg-cv"))).toBe(true);
+  // Earlier stretches ride the same bidirectional virtualizer: their sections are real mounted rows (no
+  // content-visibility fallback), each with a stable segment identity for the height cache and anchors.
+  expect(earlierSections.every((s) => !s.classList.contains("seg-cv"))).toBe(true);
+  expect(earlierSections.every((s) => Boolean(s.dataset.segmentIdentity))).toBe(true);
 });
 
-it("finished exchanges before the last two skip drawing while off screen, from a guessed height", async () => {
-  serve(5);
+it("finished exchanges are mounted as virtual rows with a stable estimate, without content-visibility", async () => {
+  // Past VIRTUAL_TRANSCRIPT_MIN_ROWS exchanges the on-demand virtualizer takes over (short chats draw in flow).
+  serve(30);
   await open(<ChatView mid="mac" sid="s1" inPage />, row({ status: "idle", state: "idle" }));
+  await vi.waitFor(() => expect(host.querySelector("[data-virtual-transcript]")).not.toBeNull());
   const sections = [...host.querySelectorAll<HTMLElement>("section[data-segment]")];
-  expect(sections.map((s) => s.classList.contains("seg-cv"))).toEqual([true, true, true, false, false]);
+  expect(sections.length).toBeGreaterThan(0);
+  expect(sections.every((s) => !s.classList.contains("seg-cv"))).toBe(true);
   expect(sections[0].style.getPropertyValue("--seg-est")).toMatch(/^[1-9]\d*px$/);
 });
 

@@ -38,3 +38,52 @@ func TestCodexMainToolOutputBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareScheduledCodex(t *testing.T) {
+	list := errors.New("list_turns is not supported yet")
+	for _, tc := range []struct {
+		name                string
+		saved, writes       bool
+		readErr, updateErr  error
+		wantUpdate, wantErr bool
+	}{
+		{name: "existing rollout including a manually named thread", saved: true},
+		{name: "paginated", writes: true},
+		{name: "read acknowledged without a rollout", wantErr: true},
+		{name: "legacy read refused", readErr: errors.New("not materialized"), wantErr: true},
+		{name: "listing unavailable after save", writes: true, readErr: list, wantUpdate: true},
+		{name: "listing unavailable without save", readErr: list, wantErr: true},
+		{name: "settings refused", writes: true, readErr: list, wantUpdate: true, updateErr: errors.New("refused"), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saved, read, updated := tc.saved, false, false
+			call := func(ctx context.Context, method string, params, out any) error {
+				p := params.(map[string]any)
+				if _, bounded := ctx.Deadline(); !bounded || p["threadId"] != "native" {
+					t.Fatalf("unexpected target or deadline: %v", p)
+				}
+				switch method {
+				case "thread/read":
+					if saved || read || p["includeTurns"] != true {
+						t.Fatalf("unexpected read: %v", p)
+					}
+					read, saved = true, tc.writes
+					return tc.readErr
+				case "thread/settings/update":
+					if !saved || updated || len(p) != 2 || p["model"] != "active" {
+						t.Fatalf("unexpected settings: %v", p)
+					}
+					updated = true
+					return tc.updateErr
+				default:
+					t.Fatalf("unexpected request: %s", method)
+					return nil
+				}
+			}
+			err := PrepareScheduledCodex(t.Context(), "native", "active", call, func(err error) bool { return err == list }, func() bool { return saved })
+			if (err != nil) != tc.wantErr || updated != tc.wantUpdate || read == tc.saved {
+				t.Fatalf("read=%v updated=%v error=%v", read, updated, err)
+			}
+		})
+	}
+}

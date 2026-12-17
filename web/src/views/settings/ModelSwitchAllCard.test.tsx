@@ -18,6 +18,7 @@ import { MANAGER_HEADER } from "../../lib/manager-choice";
 import type { ModelConfigurationBody } from "../../lib/model-config";
 import { getState, reset as resetStore } from "../../lib/store";
 import { ModelConfiguration } from "./ModelConfiguration";
+import { ModelSwitchAllCard } from "./ModelSwitchAllCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,12 +50,18 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
 
   interface Answers {
     switchAll?: (sent: { dry_run: boolean; expected_revision: string }) => Response | undefined;
+    switchAllAsync?: (sent: { dry_run: boolean; expected_revision: string }) => Promise<Response | undefined>;
     restore?: () => Response | undefined;
     catalog?: () => ModelConfigurationBody;
     other?: (url: string, method: string, sent: unknown) => Response | undefined;
   }
 
-  async function render(body: ModelConfigurationBody, calls: { url: string; body?: unknown; method?: string; headers?: Headers }[], answers: Answers = {}) {
+  async function render(
+    body: ModelConfigurationBody,
+    calls: { url: string; body?: unknown; method?: string; headers?: Headers }[],
+    answers: Answers = {},
+    options: { directCard?: boolean } = {},
+  ) {
     const preview = structuredClone(switchAll.ModelSwitchAllResult[0]) as { dry_run: boolean; applied: boolean; undo_receipt?: string };
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -64,6 +71,8 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
       if (other) return other;
       if (url.includes("/model-config/switch-sources")) return json(switchAll.ModelSwitchSources[0]);
       if (url.includes("/model-config/switch-all")) {
+        const asyncAnswer = await answers.switchAllAsync?.(sent);
+        if (asyncAnswer) return asyncAnswer;
         const answer = answers.switchAll?.(sent);
         if (answer) return answer;
         return json(sent.dry_run ? { ...preview, dry_run: true, applied: false, undo_receipt: undefined } : { ...preview, dry_run: false, applied: true, undo_receipt: "receipt-1" });
@@ -73,7 +82,14 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
       return json({ error: "not found" }, 404);
     }));
     function Harness() {
+      const [manager, setManager] = useState("assistant");
       const [open, onOpen] = useState<string | null>(null);
+      if (options.directCard) {
+        return <>
+          <button data-testid="change-switch-all-manager" onClick={() => setManager("work")}>Change manager</button>
+          <ModelSwitchAllCard manager={manager} revision={body.overrides_revision ?? ""} onChanged={() => {}} />
+        </>;
+      }
       return <ModelConfiguration open={open} onOpen={onOpen} onProviders={() => {}} />;
     }
     await act(async () => root.render(<Harness />));
@@ -675,7 +691,7 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     );
   });
 
-  it("keeps background processing off by default, shows the kept-by-default preview section, and sends include_background when opted in", async () => {
+  it("keeps background processing off by default, omits include_background when false, shows the kept-by-default preview section, and sends include_background: true when opted in", async () => {
     const calls: { url: string; body?: unknown }[] = [];
     const base = structuredClone(switchAll.ModelSwitchAllResult[0]) as {
       skipped: { kind: string; id: string; name: string; code: string; reason: string }[];
@@ -694,15 +710,24 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
 
     await pick("switch-all-source", "launcher.claude");
     await click("switch-all-preview");
-    expect(calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body).toMatchObject({
-      include_background: false,
-      dry_run: true,
-    });
+    const defaultBody = calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body as Record<string, unknown>;
+    expect(defaultBody).toMatchObject({ dry_run: true });
+    expect(Object.prototype.hasOwnProperty.call(defaultBody, "include_background")).toBe(false);
     expect(q("switch-all-background-skipped")?.textContent).toContain("Background processing kept unchanged (1)");
     expect(q("switch-all-background-skip-kb")?.textContent).toContain("Kept by default");
     expect(q("switch-all-background-skip-kb")?.textContent).toContain("rate limits or risk controls");
 
-    // Turning on includeBackground clears the preview and sends include_background: true.
+    // Balanced mode with includeBackground off also omits include_background.
+    await click("switch-all-mode-balanced");
+    await click("switch-all-balanced-source-launcher.claude");
+    await click("switch-all-balanced-source-launcher.channel");
+    await click("switch-all-preview");
+    const defaultBalancedBody = calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body as Record<string, unknown>;
+    expect(defaultBalancedBody).toMatchObject({ dry_run: true });
+    expect(Object.prototype.hasOwnProperty.call(defaultBalancedBody, "include_background")).toBe(false);
+
+    // Turning on includeBackground clears the preview and sends include_background: true in both modes.
+    await click("switch-all-mode-single");
     await click("switch-all-includeBackground");
     expect(box.checked).toBe(true);
     expect(q("switch-all-preview-list")).toBeNull();
@@ -713,14 +738,79 @@ describe("Switch all models on the Everyday models card (#30020)", () => {
     });
     expect(q("switch-all-background-skipped")).toBeNull();
 
-    // Balanced mode carries include_background as well.
     await click("switch-all-mode-balanced");
-    await click("switch-all-balanced-source-launcher.claude");
-    await click("switch-all-balanced-source-launcher.channel");
     await click("switch-all-preview");
     expect(calls.filter((c) => c.url.includes("/switch-all")).at(-1)?.body).toMatchObject({
       include_background: true,
       dry_run: true,
     });
+  });
+
+  it("requires explicit legacy background-switch confirmation and omits include_background", async () => {
+    const calls: { url: string; body?: unknown }[] = [];
+    const older = structuredClone(switchAll.ModelSwitchSources[0]) as { background_opt_in?: boolean; balanced?: boolean; sources: unknown[] };
+    delete older.background_opt_in;
+    await render(catalog(true), calls, {
+      other: (url) => (url.includes("/switch-sources") ? json(older) : undefined),
+    }, { directCard: true });
+    await click("switch-all-open");
+    expect(q("switch-all-includeBackground")).toBeNull();
+    expect(q("switch-all-legacy-background-warning")?.textContent).toContain("Applying will switch them too");
+    const confirm = q<HTMLInputElement>("switch-all-legacy-background-confirm")!;
+    expect(confirm.checked).toBe(false);
+
+    await pick("switch-all-source", "launcher.claude");
+    await click("switch-all-preview");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+    await click("switch-all-apply");
+    expect(calls.filter((c) => c.url.includes("/switch-all"))).toHaveLength(1);
+    const firstPreview = calls.filter((c) => c.url.includes("/switch-all"))[0].body as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(firstPreview, "include_background")).toBe(false);
+
+    await click("switch-all-legacy-background-confirm");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true); // Confirmation invalidates the old preview.
+    await click("switch-all-preview");
+    expect(q("switch-all-apply")).toHaveProperty("disabled", false);
+    await click("switch-all-apply");
+    const writes = calls.filter((c) => c.url.includes("/switch-all"));
+    expect(writes).toHaveLength(3);
+    expect(writes[1].body).toMatchObject({ dry_run: true });
+    expect(writes[2].body).toMatchObject({ dry_run: false });
+    expect(writes.every((c) => !Object.prototype.hasOwnProperty.call(c.body, "include_background"))).toBe(true);
+
+    // Closing/reopening and changing Managers both clear the legacy acknowledgment.
+    await click("switch-all-open");
+    expect(q<HTMLInputElement>("switch-all-legacy-background-confirm")?.checked).toBe(false);
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+    await click("change-switch-all-manager");
+    expect(q<HTMLInputElement>("switch-all-legacy-background-confirm")?.checked).toBe(false);
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+  });
+
+  it("discards a preview response after closing and reopening with no source selected", async () => {
+    const calls: { url: string; body?: unknown }[] = [];
+    const result = structuredClone(switchAll.ModelSwitchAllResult[0]) as Record<string, unknown>;
+    let releasePreview!: (response: Response) => void;
+    const delayedPreview = new Promise<Response>((resolve) => { releasePreview = resolve; });
+    await render(catalog(true), calls, {
+      switchAllAsync: async (sent) => sent.dry_run ? delayedPreview : undefined,
+    }, { directCard: true });
+    await click("switch-all-open");
+    await pick("switch-all-source", "launcher.claude");
+    await click("switch-all-preview");
+    expect(calls.filter((c) => c.url.includes("/switch-all"))).toHaveLength(1);
+
+    const close = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.trim() === "Close");
+    await act(async () => close!.click());
+    await flush();
+    await click("switch-all-open");
+    expect(q("switch-all-preview-list")).toBeNull();
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+
+    releasePreview(json({ ...result, dry_run: true, applied: false, undo_receipt: undefined }));
+    await flush();
+    expect(q("switch-all-preview-list")).toBeNull();
+    expect(q("switch-all-apply")).toHaveProperty("disabled", true);
+    expect(calls.filter((c) => c.url.includes("/switch-all"))).toHaveLength(1);
   });
 });

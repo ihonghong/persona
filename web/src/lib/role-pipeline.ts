@@ -2,8 +2,8 @@
 // Only loaded when the Labs switch is on; a default install makes no request.
 import { api } from "./api";
 import { MANAGER_HEADER } from "./manager-choice";
-import type { RolePipelineState } from "./task-core-wire";
-export type { RolePipelineState };
+import type { RolePipelineSeatState, RolePipelineState } from "./task-core-wire";
+export type { RolePipelineSeatState, RolePipelineState };
 
 export type RoleStageKind = "investigate" | "design" | "implement" | "verify" | "review" | "custom";
 
@@ -20,8 +20,6 @@ export interface RolePersonalAgent {
   name: string;
   background?: boolean;
 }
-
-export type RolePipelineSeatState = "pending" | "running" | "passed" | "changes" | "failed";
 
 export interface RolePipelineVerifySeat {
   role: string;
@@ -104,6 +102,8 @@ export interface RolePipeline {
   reworks?: RolePipelineRework[];
   hot_swaps?: RolePipelineHotSwap[];
   stage_heads?: string[];
+  /** Terminal sessions recorded by the manager. They may be absent on older pipelines. */
+  stage_sessions?: { stage_index: number; machine_id: string; session_id: string }[];
   created_at: string;
   updated_at: string;
   revision?: number;

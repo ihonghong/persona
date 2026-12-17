@@ -270,3 +270,134 @@ func TestReceiptPreservesOnlyItsOpenEpisode(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestA2AObserveToolResultImageAndMultipartInputs(t *testing.T) {
+	idleSess := proto.Session{Status: proto.StatusDone}
+	attempted := time.Now().Add(-time.Minute)
+
+	t.Run("tool_result_image_does_not_truncate_turn_answer_or_observe", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "check the page"},
+			{ID: "t1", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tool-1", ToolName: "Read"},
+			{ID: "r1", Seq: 3, Role: "user", Kind: proto.KindToolResult, ToolUseID: "tool-1", Text: "image loaded"},
+			{ID: "img1", Seq: 3, Role: "user", Kind: proto.KindImage, ToolUseID: "tool-1"},
+			{ID: "a1", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "Screenshot inspected."},
+			{ID: "end1", Seq: 5, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{TurnID: "turn-1", UserItemID: "u1#0"}},
+		}
+		reply, ok := TurnAnswer(items, "input-1")
+		if !ok || reply != "Screenshot inspected." {
+			t.Fatalf("TurnAnswer = (%q, %v), want (%q, true)", reply, ok, "Screenshot inspected.")
+		}
+		state, text, _, _, _ := ObserveTask("working", "task-1", "input-1", items, idleSess, attempted, false, "", time.Time{}, false, nil, 10*time.Second)
+		if state != "completed" || text != "Screenshot inspected." {
+			t.Fatalf("ObserveTask = (%q, %q), want (completed, Screenshot inspected.)", state, text)
+		}
+	})
+
+	t.Run("tool_result_image_preserves_episode_and_auth_card_ids", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "check"},
+			{ID: "t1", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tool-1"},
+			{ID: "img1", Seq: 3, Role: "user", Kind: proto.KindImage, ToolUseID: "tool-1"},
+			{ID: "t2", Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tool-2"},
+		}
+		if !a2aEpisodeCurrent(items, "input-1") {
+			t.Fatal("tool-result image split current episode")
+		}
+		got := AuthCardIDs(items, "input-1", []proto.Interaction{{ID: "ix-2", ToolUseID: "tool-2"}})
+		if len(got) != 1 || got[0] != "ix-2" {
+			t.Fatalf("AuthCardIDs = %v, want [ix-2]", got)
+		}
+	})
+
+	t.Run("tool_result_image_in_legacy_approval_continuation", func(t *testing.T) {
+		approvalText := prompts.ApprovalResultMarker("ix-1", "applied", "approval", "Read") + "\nRetry the tool now."
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "run check"},
+			{ID: "ap1#0", Seq: 2, Role: "user", Kind: proto.KindText, Text: approvalText},
+			{ID: "t1", Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tool-1"},
+			{ID: "img1", Seq: 4, Role: "user", Kind: proto.KindImage, ToolUseID: "tool-1"},
+			{ID: "a1", Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "Approved work done."},
+			{ID: "end1", Seq: 6, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{TurnID: "turn-2"}},
+		}
+		turn, _, ok := approvalContinuation(items, "input-1", []string{"ix-1"})
+		if !ok || !turn.closed || turn.reply != "Approved work done." {
+			t.Fatalf("approvalContinuation = (%+v, %v), want closed Approved work done.", turn, ok)
+		}
+	})
+
+	t.Run("multipart_a2a_input_with_trailing_attached_image", func(t *testing.T) {
+		convSrc := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer"}
+		relayItems := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("inspect screenshot", convSrc, "relay-1"), Source: convSrc},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage},
+			{ID: "a1", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Looks good."},
+			{ID: "end1", Seq: 12, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{TurnID: "t1", UserItemID: "u1#0"}},
+		}
+		if reply, ok := TurnAnswer(relayItems, "relay-1"); !ok || reply != "Looks good." {
+			t.Fatalf("relay multipart TurnAnswer = (%q, %v), want (Looks good., true)", reply, ok)
+		}
+		taggedItems := []proto.Item{
+			{ID: "u2#0", Seq: 10, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "inspect"},
+			{ID: "u2#1", Seq: 10, Role: "user", Kind: proto.KindImage},
+			{ID: "a2", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Tagged multipart ok."},
+		}
+		if reply, ok := TurnAnswer(taggedItems, "input-1"); !ok || reply != "Tagged multipart ok." {
+			t.Fatalf("tagged multipart TurnAnswer = (%q, %v), want (Tagged multipart ok., true)", reply, ok)
+		}
+		propagatedSrc := &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer"}
+		propagatedRelay := []proto.Item{
+			{ID: "u3#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("inspect screenshot", convSrc, "relay-2")},
+			{ID: "u3#1", Seq: 10, Role: "user", Kind: proto.KindImage, Source: propagatedSrc},
+			{ID: "a3", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Propagated source ok."},
+			{ID: "end3", Seq: 12, Role: "system", Kind: "turn_duration", TurnDuration: &proto.TurnDuration{TurnID: "t3", UserItemID: "u3#0"}},
+		}
+		if reply, ok := TurnAnswer(propagatedRelay, "relay-2"); !ok || reply != "Propagated source ok." {
+			t.Fatalf("propagated source TurnAnswer = (%q, %v), want (Propagated source ok., true)", reply, ok)
+		}
+		if !a2aEpisodeCurrent(propagatedRelay, "relay-2") {
+			t.Fatal("same-record image with matching propagated Source must stay in episode")
+		}
+	})
+
+	t.Run("distinct_user_image_still_splits_boundary", func(t *testing.T) {
+		coalesced := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "first"},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, ClientMsgID: "other-send"},
+			{ID: "a1", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Unrelated reply."},
+		}
+		if a2aEpisodeCurrent(coalesced, "input-1") {
+			t.Fatal("distinct ClientMsgID image on coalesced line must end episode")
+		}
+		if _, ok := TurnAnswer(coalesced, "input-1"); ok {
+			t.Fatal("distinct ClientMsgID image on coalesced line must split turn")
+		}
+		laterTurn := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "first"},
+			{ID: "u2#0", Seq: 11, Role: "user", Kind: proto.KindImage},
+			{ID: "a1", Seq: 12, Role: "assistant", Kind: proto.KindText, Text: "Later reply."},
+		}
+		if a2aEpisodeCurrent(laterTurn, "input-1") {
+			t.Fatal("later human image without ToolUseID must end episode")
+		}
+		mismatchedSrc := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: prompts.RelayMessageText("first", &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer-a"}, "relay-a")},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer-b"}},
+			{ID: "a1", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Other peer reply."},
+		}
+		if a2aEpisodeCurrent(mismatchedSrc, "relay-a") {
+			t.Fatal("coalesced image with different Source must end episode")
+		}
+		if _, ok := TurnAnswer(mismatchedSrc, "relay-a"); ok {
+			t.Fatal("coalesced image with different Source must split turn")
+		}
+		openingNoSrc := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, ClientMsgID: "input-1", Text: "first"},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "peer-b"}},
+			{ID: "a1", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Other peer reply."},
+		}
+		if a2aEpisodeCurrent(openingNoSrc, "input-1") {
+			t.Fatal("coalesced image with Source when opening has none must end episode")
+		}
+	})
+}

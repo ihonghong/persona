@@ -706,7 +706,7 @@ func scanASCIIRunSegment(s string, fromBacktick bool) []string {
 			}
 		}
 
-		if tok != "" && (fromBacktick || isTechnicalASCIIToken(tok)) {
+		if tok != "" && (fromBacktick || (isTechnicalASCIIToken(tok) && !isListOrdinalMarker(s, i, j))) {
 			out = append(out, tok)
 		}
 		i = max(j, i+1)
@@ -832,6 +832,149 @@ func isAllDigits(s string) bool {
 }
 
 func isASCIIDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// isListOrdinalMarker reports whether s[start:end] is a structural numbered-list bullet marker
+// (e.g. line-start "1. ..." / "1) ..." / "1、..." or paired sequential "1) ... 2) ...") rather than
+// a factual numeric quantity, parenthetical value, sentence-ending count, or numeric enumeration.
+func isListOrdinalMarker(s string, start, end int) bool {
+	if end-start != 1 {
+		return false
+	}
+	digit, delim, atLineStart, ok := listOrdinalCandidate(s, start)
+	if !ok {
+		return false
+	}
+	if atLineStart && digit == '1' {
+		return true
+	}
+	return hasPairedListOrdinal(s, start, digit, delim)
+}
+
+func listOrdinalCandidate(s string, pos int) (digit byte, delim string, atLineStart bool, ok bool) {
+	if pos < 0 || pos >= len(s) || s[pos] < '1' || s[pos] > '9' || pos+1 >= len(s) {
+		return 0, "", false, false
+	}
+	// Reject digits attached to an identifier, number, or technical symbol on the left.
+	if pos > 0 {
+		lb := s[pos-1]
+		if isASCIIAlnum(lb) || lb == '_' || lb == '.' || lb == '-' || lb == '/' || lb == '+' || lb == '$' || lb == '%' || lb == '`' {
+			return 0, "", false, false
+		}
+	}
+	// Validate left boundary: line start (ignoring horizontal spaces/tabs) or sentence/clause delimiter.
+	left := strings.TrimRight(s[:pos], " \t")
+	if left == "" {
+		atLineStart = true
+	} else {
+		prev, _ := utf8.DecodeLastRuneInString(left)
+		switch prev {
+		case '\n', '\r':
+			atLineStart = true
+		case ':', '：', ';', '；', '?', '？', '。', '!', '！':
+			atLineStart = false
+		default:
+			return 0, "", false, false
+		}
+	}
+	// Validate right delimiter and prose immediately following on the same line.
+	rest := s[pos+1:]
+	var after string
+	switch {
+	case strings.HasPrefix(rest, ")"):
+		if hasUnclosedOpenParenOnLine(s, pos) {
+			return 0, "", false, false
+		}
+		delim, after = ")", rest[1:]
+	case strings.HasPrefix(rest, "）"):
+		if hasUnclosedOpenParenOnLine(s, pos) {
+			return 0, "", false, false
+		}
+		delim, after = "）", rest[len("）"):]
+	case strings.HasPrefix(rest, "、"):
+		delim, after = "、", rest[len("、"):]
+		trimmedAfter := strings.TrimLeft(after, " \t")
+		if trimmedAfter == "" {
+			return 0, "", false, false
+		}
+		nextR, _ := utf8.DecodeRuneInString(trimmedAfter)
+		if unicode.IsDigit(nextR) {
+			return 0, "", false, false
+		}
+	case strings.HasPrefix(rest, "."):
+		if len(rest) < 2 || (rest[1] != ' ' && rest[1] != '\t') {
+			return 0, "", false, false
+		}
+		delim, after = ".", rest[1:]
+	default:
+		return 0, "", false, false
+	}
+	if !hasSameLineListProse(after) {
+		return 0, "", false, false
+	}
+	return s[pos], delim, atLineStart, true
+}
+
+func hasUnclosedOpenParenOnLine(s string, pos int) bool {
+	lineStart := strings.LastIndexAny(s[:pos], "\n\r") + 1
+	depth := 0
+	for _, r := range s[lineStart:pos] {
+		switch r {
+		case '(', '（':
+			depth++
+		case ')', '）':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth > 0
+}
+
+func hasSameLineListProse(after string) bool {
+	trimmed := strings.TrimLeft(after, " \t")
+	if trimmed == "" {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(trimmed)
+	if r == '\n' || r == '\r' {
+		return false
+	}
+	switch r {
+	case ')', '）', ']', '】', '}', '"', '\'', '”', '’', '.', '。', ',', '，', ';', '；', '!', '！':
+		return false
+	}
+	return true
+}
+
+func hasPairedListOrdinal(s string, pos int, digit byte, delim string) bool {
+	foundAdjacent := false
+	foundEarlierOne := digit == '1'
+	for i := 0; i < len(s); i++ {
+		if i == pos || s[i] < '1' || s[i] > '9' {
+			continue
+		}
+		wantPrev := i < pos && digit > '1' && s[i] == digit-1
+		wantNext := i > pos && digit < '9' && s[i] == digit+1
+		wantOne := !foundEarlierOne && i < pos && s[i] == '1'
+		if !wantPrev && !wantNext && !wantOne {
+			continue
+		}
+		_, otherDelim, _, ok := listOrdinalCandidate(s, i)
+		if !ok || otherDelim != delim {
+			continue
+		}
+		if wantPrev || wantNext {
+			foundAdjacent = true
+		}
+		if wantOne {
+			foundEarlierOne = true
+		}
+		if foundAdjacent && foundEarlierOne {
+			return true
+		}
+	}
+	return false
+}
 
 func isPurePrintableASCII(s string) bool {
 	for i := 0; i < len(s); i++ {

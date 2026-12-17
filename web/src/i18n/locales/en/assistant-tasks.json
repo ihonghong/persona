@@ -247,6 +247,7 @@
   "start_cause_timed_out": "It took too long to start",
   "start_cause_not_allowed": "This computer didn't allow it",
   "start_cause_needs_update": "Persona on this computer needs an update",
+  "start_cause_incompatible": "The selected model and launcher can't be used together",
   "start_failed_short": "Didn't start.",
   "start_failed_details": "Didn't start. Open it for details.",
   "dispatch_reason_first": "Preset {tier}: candidate {candidate}",

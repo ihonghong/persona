@@ -70,3 +70,34 @@ func (d *DB) DueCodexWakeRecoveries(ctx context.Context, now time.Time, limit in
 	}
 	return out, rows.Err()
 }
+
+// GetCodexWakeFence returns the session's stored wake fence: the bare wait generation a confirmed resume consumed
+// and when it lapses. An empty generation is no fence.
+func (d *DB) GetCodexWakeFence(ctx context.Context, machineID, sessionID string) (string, time.Time, error) {
+	var generation string
+	var expires time.Time
+	err := d.pool.QueryRow(ctx, `SELECT fence_generation, fence_expires_at FROM codex_wake_recovery
+		WHERE machine_id=$1 AND session_id=$2`, machineID, sessionID).Scan(&generation, &expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", time.Time{}, nil
+	}
+	return generation, expires, err
+}
+
+// SetCodexWakeFence stores the session's wake fence, or clears it when generation is empty. The fence has its own
+// columns, so the recovery episode's writes (PutCodexWakeRecovery, an older manager's included) leave it alone. A
+// fence armed with no episode row yet starts a finished one for its wake, which no recovery scan picks up.
+func (d *DB) SetCodexWakeFence(ctx context.Context, machineID, sessionID, generation string, expires time.Time) error {
+	if generation == "" {
+		_, err := d.pool.Exec(ctx, `UPDATE codex_wake_recovery SET fence_generation='', fence_expires_at='epoch'
+			WHERE machine_id=$1 AND session_id=$2 AND fence_generation<>''`, machineID, sessionID)
+		return err
+	}
+	_, err := d.pool.Exec(ctx, `INSERT INTO codex_wake_recovery
+		 (machine_id,session_id,generation,done,alerted,fence_generation,fence_expires_at)
+		 VALUES ($1,$2,'wake:'||$3::text,true,true,$3::text,$4)
+		 ON CONFLICT (machine_id,session_id) DO UPDATE SET
+		  fence_generation=EXCLUDED.fence_generation, fence_expires_at=EXCLUDED.fence_expires_at`,
+		machineID, sessionID, generation, expires)
+	return err
+}

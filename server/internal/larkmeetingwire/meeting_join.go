@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/meetingwire"
 )
 
 // Joining a meeting the owner picks (docs/protocol/protocol.md "Joining a Feishu meeting the owner picks"): the wire
@@ -31,6 +33,12 @@ const SettingMeetingJoins = "bots.feishu.meeting_joins"
 
 // SealedMeetingJoinFields are the sealed fields of a kept join: the meeting's password.
 var SealedMeetingJoinFields = []string{"password_enc"}
+
+// LarkCalendarSeriesID is a repeating event in the owner's Feishu calendar, as Feishu names it: the event whose
+// occurrences a series booking joins (GET /open-apis/calendar/v4/calendars/:calendar_id/events/:event_id/instances,
+// the meetings layer's Series through the Feishu provider). Opaque outside the bot's client, which reads it from an
+// occurrence (feishubot CalendarMeetingsAsUser).
+type LarkCalendarSeriesID string
 
 // MeetingNoLength is how many digits a Feishu / Lark meeting number has.
 const MeetingNoLength = 9
@@ -134,4 +142,28 @@ type CalendarMeeting struct {
 	OrganizerName string
 	// Private: the event is private in the owner's calendar (visibility "private").
 	Private bool
+	// Series is the repeating event this is an occurrence of; empty for an event that does not repeat.
+	Series LarkCalendarSeriesID
+	// RSVP is the owner's answer to this occurrence as the calendar gives it (self_rsvp_status: "accept", "decline",
+	// "tentative"; anything else is not answered yet).
+	RSVP string
+}
+
+// Declined reports whether the owner declined this occurrence.
+func (m CalendarMeeting) Declined() bool { return m.answered("decline") }
+
+// Answer is the owner's answer to this occurrence for the meetings layer (a declined one is Declined): the organizer's
+// own event counts as accepted.
+func (m CalendarMeeting) Answer() meetingwire.Answer {
+	switch {
+	case m.OwnOrganized || m.answered("accept"):
+		return meetingwire.AnswerAccepted
+	case m.answered("tentative"):
+		return meetingwire.AnswerTentative
+	}
+	return meetingwire.AnswerNone
+}
+
+func (m CalendarMeeting) answered(rsvp string) bool {
+	return strings.EqualFold(strings.TrimSpace(m.RSVP), rsvp)
 }

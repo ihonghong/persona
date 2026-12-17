@@ -31,6 +31,8 @@ type Starts struct {
 	// id is not known until its start answers, so the node's first tool discovery under it arrives before the origin
 	// book has that id (aside_policy.go).
 	aside map[string]map[string]int
+	// pageRoutines correlates fresh page-routine starts with their first node discovery.
+	pageRoutines PageRoutineStartBook
 }
 
 // Begin records an in-flight assistant start on canonical machine (optional space and pre-assigned sessionID)
@@ -95,12 +97,18 @@ func (b *Starts) Begin(machine, space, sessionID string) func() {
 
 // Active reports whether canonical machine currently has an in-flight manager-initiated assistant start.
 func (b *Starts) Active(machine string) bool {
+	return b.Count(machine) > 0
+}
+
+// Count returns how many manager-initiated assistant starts are in flight on canonical machine.
+// A compatibility identity fallback may use it only when exactly one start can own a runtime-chosen session id.
+func (b *Starts) Count(machine string) int {
 	if machine == "" {
-		return false
+		return 0
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.machines[machine] > 0
+	return b.machines[machine]
 }
 
 // BeginAside records an in-flight manager-started side chat of parent on canonical machine and returns an idempotent

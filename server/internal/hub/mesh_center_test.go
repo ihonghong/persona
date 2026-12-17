@@ -1269,8 +1269,7 @@ func TestCenterBlockedClientPairsOnlyThroughMemberVia(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			exReq.Header.Set("Authorization", "Bearer "+pairTok)
-			exReq.Header.Set("Content-Type", "application/json")
+			exReq.Header = http.Header{"Authorization": {"Bearer " + pairTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 			exResp, err := blockedClient.Do(exReq)
 			if err != nil {
 				t.Fatalf("via token exchange: %v", err)
@@ -1307,7 +1306,7 @@ func TestCenterBlockedClientPairsOnlyThroughMemberVia(t *testing.T) {
 			conn, _, err := websocket.Dial(wsCtx, "wss"+strings.TrimPrefix(viaBase, "https")+"/api/v1/ws",
 				&websocket.DialOptions{
 					HTTPClient: blockedClient,
-					HTTPHeader: http.Header{"Authorization": {"Bearer " + issued.Token}},
+					HTTPHeader: http.Header{"Authorization": {"Bearer " + issued.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}},
 				})
 			if err != nil {
 				t.Fatalf("via ws dial: %v", err)
@@ -1333,7 +1332,7 @@ func TestCenterBlockedClientPairsOnlyThroughMemberVia(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mReq.Header.Set("Authorization", "Bearer "+issued.Token)
+			mReq.Header = http.Header{"Authorization": {"Bearer " + issued.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			mResp, err := blockedClient.Do(mReq)
 			if err != nil {
 				t.Fatalf("via machines: %v", err)

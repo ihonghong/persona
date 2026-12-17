@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // An assistant conversation's permission card names what "Always allow in this session" grants, for the hub to keep past the process
@@ -31,7 +32,7 @@ func TestPermissionHookAlwaysKeys(t *testing.T) {
 	n.mu.Unlock()
 	hook := func(session string) any {
 		t.Helper()
-		raw, _ := json.Marshal(hookInput{HookEventName: "PermissionRequest", SessionID: hookwire.SessionID(session), ToolName: "mcp__computer__click",
+		raw, _ := json.Marshal(hookInput{HookEventName: "PermissionRequest", SessionID: wireids.SessionID(session), ToolName: "mcp__computer__click",
 			ToolUseID: hookwire.ToolUseID("toolu_" + session[:4]), ToolInput: hookwire.Payload(`{"x":1}`)})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -164,7 +165,7 @@ func TestPermissionHookAlwaysFileScope(t *testing.T) {
 	n.mu.Unlock()
 	call := func(session, tool string) string {
 		t.Helper()
-		raw, _ := json.Marshal(hookInput{HookEventName: "PermissionRequest", SessionID: hookwire.SessionID(session), ToolName: tool,
+		raw, _ := json.Marshal(hookInput{HookEventName: "PermissionRequest", SessionID: wireids.SessionID(session), ToolName: tool,
 			ToolUseID: hookwire.ToolUseID("toolu_" + session[:4] + tool), ToolInput: hookwire.Payload(`{"file_path":"/home/me/work/report.md"}`)})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

@@ -673,8 +673,8 @@ func TestCodexStartAndTurns(t *testing.T) {
 	if err := c.start(ctx, "", cwd, false); err != nil {
 		t.Fatal(err)
 	}
-	if p.id != testThread || n.transcriptPath(testThread) != rollout {
-		t.Fatalf("thread not adopted: id %q path %q", p.id, n.transcriptPath(testThread))
+	if p.id != testThread || n.transcriptPath(testThread) != rollout || c.title == nil {
+		t.Fatalf("thread not adopted: id %q path %q naming %t", p.id, n.transcriptPath(testThread), c.title != nil)
 	}
 	var start struct {
 		Params struct {
@@ -1349,8 +1349,8 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 		}
 		f.mu.Unlock()
 
-		if err := c.start(t.Context(), testThread, cwd, true); err != nil {
-			t.Fatalf("resume after unarchive failed: %v", err)
+		if err := c.start(t.Context(), testThread, cwd, true); err != nil || c.title != nil {
+			t.Fatalf("resume after unarchive: %v, naming enabled = %t", err, c.title != nil)
 		}
 		if got := len(f.sent("thread/unarchive")); got != 1 {
 			t.Fatalf("thread/unarchive calls = %d, want 1", got)

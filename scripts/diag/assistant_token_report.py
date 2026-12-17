@@ -66,16 +66,17 @@ MANUAL_START = re.compile(r"(?m)^怎么处理")
 
 def default_paths():
     # Claude Code's config directory is not always ~/.claude (CLAUDE_CONFIG_DIR; launchers keep their own).
-    roots = set(glob.glob(os.path.expanduser("~/.claude*/projects")))
+    home = glob.escape(os.path.expanduser("~"))
+    roots = set(glob.glob(os.path.join(home, ".claude*", "projects")))
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         roots.add(os.path.join(os.path.expanduser(os.environ["CLAUDE_CONFIG_DIR"]), "projects"))
     # Claude Code names a project directory after its path with "/" and "." as "-": ~/.persona/assistant ends in
     # "-persona-assistant".
-    return sorted(d for r in roots for d in glob.glob(os.path.join(r, "*-persona-assistant")))
+    return sorted(d for r in roots for d in glob.glob(os.path.join(glob.escape(r), "*-persona-assistant")))
 
 
 def jsonl_files(root, pattern="*.jsonl"):
-    for path in glob.iglob(os.path.join(root, "**", pattern), recursive=True):
+    for path in glob.iglob(os.path.join(glob.escape(root), "**", pattern), recursive=True):
         if os.path.isfile(path):
             yield path
 

@@ -169,6 +169,7 @@ func TestRecoverScheduledDispatchWatchRestoresLiveRoundWithoutGrantBasis(t *test
 	host.items = append(host.items,
 		proto.Item{ID: "tr-1", Seq: 3, TS: now.Add(3 * time.Second), Role: "user", Kind: proto.KindToolResult, ToolUseID: "c1", Text: "ok"},
 		proto.Item{ID: "a-1", Seq: 4, TS: now.Add(4 * time.Second), Role: "assistant", Kind: proto.KindText, Text: "All clear."},
+		proto.Item{ID: "end-1", Seq: 5, TS: now.Add(5 * time.Second), Role: "system", Kind: TurnDurationKind, TurnDuration: &proto.TurnDuration{DurationMS: 100}},
 	)
 	host.session.Status = proto.StatusDone
 	host.session.State = proto.StateIdle
@@ -323,7 +324,10 @@ func TestWatchScheduledRunSurvivesTransientNeedsYouAndToolMedia(t *testing.T) {
 
 	// Emit the final assistant reply and confirm the watcher commits state and clears the round.
 	host.mu.Lock()
-	host.items = append(host.items, proto.Item{ID: "a-1", Seq: 4, TS: now.Add(10 * time.Second), Role: "assistant", Kind: proto.KindText, Text: "Summary done."})
+	host.items = append(host.items,
+		proto.Item{ID: "a-1", Seq: 4, TS: now.Add(10 * time.Second), Role: "assistant", Kind: proto.KindText, Text: "Summary done."},
+		proto.Item{ID: "end-1", Seq: 5, TS: now.Add(11 * time.Second), Role: "system", Kind: TurnDurationKind, TurnDuration: &proto.TurnDuration{DurationMS: 100}},
+	)
 	host.mu.Unlock()
 
 	select {

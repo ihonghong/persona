@@ -155,7 +155,7 @@ func ReconcileNodeStart(
 	finalize func(ctx context.Context, sess proto.Session) proto.Session,
 	buildResponse func(sess proto.Session) any,
 ) (Outcome, bool) {
-	if machine == "" {
+	if machine == "" || opID == "" {
 		return Outcome{}, false
 	}
 	var st proto.StartStatus

@@ -63,7 +63,7 @@ func TestShareManagementAdmissionReservesPoolCapacity(t *testing.T) {
 	results := make(chan int, 8)
 	call := func() {
 		r := httptest.NewRequest("GET", "http://app.example.test/api/v1/agent-shares", nil).WithContext(ctx)
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = map[string][]string{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		r.Header.Set(ManagerHeader, devicesOwner)
 		w := httptest.NewRecorder()
 		h.forwardShareManagement(w, r)

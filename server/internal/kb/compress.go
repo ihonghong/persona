@@ -312,6 +312,9 @@ func (e *Engine) Compress(ctx context.Context, c *Chat) error {
 		// so the next pass also reads those messages at minute precision.
 		settleCompression(cur, &started)
 		cur.CompressedAt = now
+		if strings.TrimSpace(d.Summary) != "" && !taggingFieldLocked(&cur.Tagging, "summary") {
+			cur.SummaryOrigin = OriginAgent
+		}
 		cur.CompressFailures, cur.CompressRetryAt, cur.CompressFailReason = 0, time.Time{}, ""
 		cur.CompressBackoffRev = compressBackoffRev
 	})

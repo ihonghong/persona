@@ -212,6 +212,9 @@ func Extract(parent string, steps []Step, readExternal func(stepSeq int) string,
 			plannerNum = 0
 			plannerHasIndex = false
 			sawOther = false
+			if strings.TrimSpace(step.errText) != "" || isFailedStepStatus(step.status) {
+				continue
+			}
 			if len(step.toolCalls) > 0 {
 				slots = make([]pendingCall, len(step.toolCalls))
 				plannerNum, plannerHasIndex = stepNum(step)
@@ -722,8 +725,12 @@ func resolveGenericOutput(step Step, curNum int, readExternal func(int) string) 
 	return out, !truncated
 }
 
+func normalizeStepStatus(status string) string {
+	return strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(status)), "CORTEX_STEP_STATUS_")
+}
+
 func isLiveStepStatus(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
+	switch normalizeStepStatus(status) {
 	case "RUNNING", "PENDING", "IN_PROGRESS", "QUEUED":
 		return true
 	}
@@ -731,7 +738,7 @@ func isLiveStepStatus(status string) bool {
 }
 
 func isFailedStepStatus(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
+	switch normalizeStepStatus(status) {
 	case "ERROR", "FAILED", "CANCELED", "CANCELLED", "KILLED", "STOPPED":
 		return true
 	}

@@ -45,7 +45,7 @@ func TestFleetOneCardScenario(t *testing.T) {
 			t.Helper()
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/fleet", nil)
 			req.RemoteAddr = "127.0.0.1:1234"
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			w := httptest.NewRecorder()
 			h.routes().ServeHTTP(w, req)
 			var body struct{ Fleet FleetState }
@@ -80,7 +80,7 @@ func TestFleetOneCardScenario(t *testing.T) {
 			t.Helper()
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/devices/phone/live-activity", strings.NewReader(body))
 			req.RemoteAddr = "127.0.0.1:1234"
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			w := httptest.NewRecorder()
 			h.routes().ServeHTTP(w, req)
 			if w.Code != 200 {

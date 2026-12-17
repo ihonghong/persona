@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
@@ -839,29 +840,7 @@ func (n *Node) tabLabels(ctx context.Context, launch host.Launcher, ws string) m
 	return taken
 }
 
-// tabLabel is the name a new tab gets: the given one (one line, at most 32 characters), else agent-<n>; a name the
-// workspace already has gets -2, -3….
-func tabLabel(name string, taken map[string]bool) string {
-	name = strings.Join(strings.Fields(name), " ")
-	if r := []rune(name); len(r) > 32 {
-		name = strings.TrimSpace(string(r[:32]))
-	}
-	if name == "" {
-		for i := 1; ; i++ {
-			if l := fmt.Sprintf("agent-%d", i); !taken[l] {
-				return l
-			}
-		}
-	}
-	if !taken[name] {
-		return name
-	}
-	for i := 2; ; i++ {
-		if l := fmt.Sprintf("%s-%d", name, i); !taken[l] {
-			return l
-		}
-	}
-}
+func tabLabel(name string, taken map[string]bool) string { return nodekit.TabLabel(name, taken) }
 
 // workspaceFor reuses the workspace named after the project directory (the user keeps one workspace per project).
 func (n *Node) workspaceFor(ctx context.Context, launch host.Launcher, cwd string) (string, error) {

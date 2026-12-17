@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,6 +163,81 @@ func TestLinkAdvertiseSeparatesPinnedLinksFromAppDiscovery(t *testing.T) {
 			}
 			if computer.URL != tc.pairURL || computer.FP != "test-pin" || computer.TLSPort != tc.pairPort || !slices.Equal(computer.Alt, tc.pairAlt) {
 				t.Fatalf("link pairing URL %q, pin %q, port %d, alternates %v", computer.URL, computer.FP, computer.TLSPort, computer.Alt)
+			}
+		})
+	}
+}
+
+func TestLinkAdvertisePreservesDirectLANHTTPSOnHostHub(t *testing.T) {
+	const web = "https://hub.example.test"
+	const direct = web + ":28443"
+	const second = "https://backup1.example.test:19443"
+	const third = "https://backup2.example.test:19443"
+	lanIP := netip.AddrFrom4([4]byte{192, 168, 1, 72}) // a private LAN address, built: the privacy scan refuses address literals
+	lanURL, lanAddrs := "https://"+net.JoinHostPort(lanIP.String(), "19443"), []localAddress{{Addr: lanIP, Interface: "en0", Flags: net.FlagUp}}
+
+	for _, tc := range []struct {
+		name         string
+		advertiseLAN string
+		inContainer  bool
+		wantLinkURLs []string
+		wantPairAlt  []string
+	}{
+		{
+			name:         "host preserves direct LAN HTTPS alongside link_advertise",
+			inContainer:  false,
+			wantLinkURLs: []string{direct, second, third, lanURL},
+			wantPairAlt:  []string{second, third, lanURL},
+		},
+		{
+			name:         "advertise_lan false suppresses LAN HTTPS",
+			advertiseLAN: `,"advertise_lan":false`,
+			inContainer:  false,
+			wantLinkURLs: []string{direct, second, third},
+			wantPairAlt:  []string{second, third},
+		},
+		{
+			name:         "container mode skips auto-discovered LAN HTTPS",
+			inContainer:  true,
+			wantLinkURLs: []string{direct, second, third},
+			wantPairAlt:  []string{second, third},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			body := `{"token":"test-token","public_url":"` + web + `","public":{"tls_listen":":19443","link_advertise":["` + direct + `","` + second + `","` + third + `"]` + tc.advertiseLAN + `}}`
+			if err := os.WriteFile(filepath.Join(dir, "hub.json"), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := readConfigFile(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := newTestHub(t)
+			h.cfg, h.store = cfg, newPairStore()
+			inContainer := tc.inContainer
+			h.admin.container = func() bool { return inContainer }
+			endpoints, pairLAN := collectEndpointLists(cfg, 19443, lanAddrs, time.Now())
+			h.public.mu.Lock()
+			h.public.port, h.public.fp = 19443, "test-pin"
+			h.public.endpoints, h.public.pairLAN = endpoints, pairLAN
+			h.public.mu.Unlock()
+
+			var linkURLs []string
+			for _, e := range h.devicesConfig().Endpoints {
+				linkURLs = append(linkURLs, e.URL)
+			}
+			if !slices.Equal(linkURLs, tc.wantLinkURLs) {
+				t.Fatalf("link endpoints = %v, want %v", linkURLs, tc.wantLinkURLs)
+			}
+
+			computer, err := h.newPairCode(t.Context(), "laptop")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if computer.URL != direct || computer.TLSPort != 28443 || !slices.Equal(computer.Alt, tc.wantPairAlt) {
+				t.Fatalf("computer pair URL=%q port=%d alt=%v, want URL=%q port=28443 alt=%v",
+					computer.URL, computer.TLSPort, computer.Alt, direct, tc.wantPairAlt)
 			}
 		})
 	}

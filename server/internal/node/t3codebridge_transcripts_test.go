@@ -271,7 +271,7 @@ func TestT3CodeClaudeSessionsFromTheStateDatabase(t *testing.T) {
 	t3codeProviderThread(t, db, "thr-7", "claudeAgent", "claudeAgent", "", 0, 0) // never ran: no session
 
 	var logs []string
-	br := &t3codeBridge{stateDB: db, logf: func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }}
+	br := newT3CodeBridgeForTest(db, func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) })
 	threads := []t3codeThreadListed{
 		{ThreadID: "thr-1", ProviderInstanceID: "claudeAgent", LatestRunID: "r2", Status: "completed"},
 		{ThreadID: "thr-2", ProviderInstanceID: "codex", LatestRunID: "r1", Status: "completed"},
@@ -291,47 +291,47 @@ func TestT3CodeClaudeSessionsFromTheStateDatabase(t *testing.T) {
 			t.Fatalf("%s: %+v, want %+v", step, got, w)
 		}
 	}
-	thr7 := t3codeClaude{session: z, earlier: []string{x, y}}
+	thr7 := newT3CodeClaude(z, []string{x, y}, "")
 	// The Codex threads: thr-2's, thr-3's latest (it moved from Claude), thr-8's.
-	codex := map[string]t3codeClaude{"thr-2": {codex: "019ae000-0000-7000-8000-000000000002"},
-		"thr-3": {codex: "019ae000-0000-7000-8000-000000000003"}, "thr-8": {codex: "019ae000-0000-7000-8000-000000000008"}}
+	codex := map[string]t3codeClaude{"thr-2": newT3CodeClaude("", nil, "019ae000-0000-7000-8000-000000000002"),
+		"thr-3": newT3CodeClaude("", nil, "019ae000-0000-7000-8000-000000000003"), "thr-8": newT3CodeClaude("", nil, "019ae000-0000-7000-8000-000000000008")}
 	with := func(m map[string]t3codeClaude) map[string]t3codeClaude {
 		maps.Copy(m, codex)
 		return m
 	}
-	want("first read", br.claudeSessions(ctx, threads), with(map[string]t3codeClaude{"thr-1": {session: a}, "thr-5": {session: e}, "thr-7": thr7}))
+	want("first read", br.ClaudeSessionsForTest(ctx, threads), with(map[string]t3codeClaude{"thr-1": newT3CodeClaude(a, nil, ""), "thr-5": newT3CodeClaude(e, nil, ""), "thr-7": thr7}))
 
 	// A new run of thr-1 on a new Claude session, and thr-4's session known: not read again while the list is the same…
 	t3codeProviderThread(t, db, "thr-1", "claudeAgent", "claudeAgent", b, 3, 3)
 	sqliteWrite(t, db, `UPDATE orchestration_v2_projection_provider_threads SET payload_json =
   json_set(payload_json, '$.nativeThreadRef.nativeId', '`+d+`') WHERE thread_id = 'thr-4';`)
-	want("the same list", br.claudeSessions(ctx, threads), with(map[string]t3codeClaude{"thr-1": {session: a}, "thr-5": {session: e}, "thr-7": thr7}))
+	want("the same list", br.ClaudeSessionsForTest(ctx, threads), with(map[string]t3codeClaude{"thr-1": newT3CodeClaude(a, nil, ""), "thr-5": newT3CodeClaude(e, nil, ""), "thr-7": thr7}))
 	// …and read again once it says so: thr-1's latest run (its earlier session now named), thr-4's status.
 	threads[0].LatestRunID, threads[0].Status = "r3", "running"
 	threads[3].Status = "running"
-	want("a new run", br.claudeSessions(ctx, threads), with(map[string]t3codeClaude{"thr-1": {session: b, earlier: []string{a}},
-		"thr-4": {session: d}, "thr-5": {session: e}, "thr-7": thr7}))
+	want("a new run", br.ClaudeSessionsForTest(ctx, threads), with(map[string]t3codeClaude{"thr-1": newT3CodeClaude(b, []string{a}, ""),
+		"thr-4": newT3CodeClaude(d, nil, ""), "thr-5": newT3CodeClaude(e, nil, ""), "thr-7": thr7}))
 
 	// No thread listed: nothing read, none named.
-	if got := br.claudeSessions(ctx, nil); got != nil {
+	if got := br.ClaudeSessionsForTest(ctx, nil); got != nil {
 		t.Fatalf("no thread: %v", got)
 	}
 
 	// A database it cannot read (gone, another schema): none named, and said once until a read works again.
-	gone := &t3codeBridge{stateDB: filepath.Join(dir, "missing", t3codeStateDB), logf: br.logf}
-	if got := gone.claudeSessions(ctx, threads); got != nil {
+	gone := newT3CodeBridgeForTest(filepath.Join(dir, "missing", t3codeStateDB), br.LogfForTest())
+	if got := gone.ClaudeSessionsForTest(ctx, threads); got != nil {
 		t.Fatalf("no database: %v", got)
 	}
 	threads[0].Status = "completed"
-	if got := gone.claudeSessions(ctx, threads); got != nil || len(logs) != 1 {
+	if got := gone.ClaudeSessionsForTest(ctx, threads); got != nil || len(logs) != 1 {
 		t.Fatalf("no database, again: %v, logs %q", got, logs)
 	}
 	other := filepath.Join(t.TempDir(), t3codeStateDB)
 	sqliteWrite(t, other, `CREATE TABLE something_else (a TEXT);`)
-	if got := (&t3codeBridge{stateDB: other, logf: br.logf}).claudeSessions(ctx, threads); got != nil || len(logs) != 2 {
+	if got := newT3CodeBridgeForTest(other, br.LogfForTest()).ClaudeSessionsForTest(ctx, threads); got != nil || len(logs) != 2 {
 		t.Fatalf("another schema: %v, logs %q", got, logs)
 	}
-	if got := (&t3codeBridge{logf: br.logf}).claudeSessions(ctx, threads); got != nil {
+	if got := newT3CodeBridgeForTest("", br.LogfForTest()).ClaudeSessionsForTest(ctx, threads); got != nil {
 		t.Fatalf("no database known: %v", got)
 	}
 }

@@ -45,7 +45,17 @@ func TestMain(m *testing.M) {
 	for _, name := range proxyEnv {
 		_ = os.Unsetenv(name)
 	}
-	os.Exit(m.Run())
+	// Resolve the synthetic RFC 6761 test host directly to 127.0.0.1 so proxy tests never depend on external DNS.
+	baseDial := (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+	restoreDial := UseDialerForTesting(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if host, port, err := net.SplitHostPort(addr); err == nil && host == proxyableTestHost {
+			addr = net.JoinHostPort("127.0.0.1", port)
+		}
+		return baseDial(ctx, network, addr)
+	})
+	code := m.Run()
+	restoreDial()
+	os.Exit(code)
 }
 
 type standInRun struct {

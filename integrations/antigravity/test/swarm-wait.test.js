@@ -113,6 +113,9 @@ test('an explicitly awaited Swarm keeps running and reports after the foreground
   const { n, received, start, row, has, workerStatus, workerStep, advance, exportStep } = await swarmRuntime(t)
   workerStatus('CASCADE_RUN_STATUS_RUNNING')
   const pid = await start()
+  // The prompt reaches ACP before the fake node necessarily sees the first
+  // session snapshot. Start the probe only after the coordinator is visible.
+  await until('working coordinator published', () => row(pid)?.status === 'working', SLOW)
   workerStep()
   advance(PROBE_MS)
   await until('the runtime sampled the advancing Swarm', () => has('"swarm":true') === 1, SLOW)

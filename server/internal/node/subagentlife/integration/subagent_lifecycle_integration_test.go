@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,6 +27,19 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 		os.Exit(0)
+	}
+	if os.Getenv("PERSONA_NODE_TEST_ENV_CLEAN") == "" {
+		_, legacyHome := compat.EnvNames("PERSONA_HOME")
+		for _, k := range []string{
+			"PERSONA_HOME", legacyHome, "PERSONA_AGENT", "PERSONA_ASSISTANT", "PERSONA_CURSOR_HOME",
+			"PERSONA_SKILLS_DIR", "PERSONA_PLUGIN_SKILLS_DIR",
+			"HERDR_SOCKET_PATH", "HERDR_SESSION", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_BASE_URL",
+			"PERSONA_MANAGED_LAUNCHER_SETTINGS", "PERSONA_MANAGED_LAUNCHER_CONFIG",
+			"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "ZDOTDIR",
+		} {
+			_ = os.Unsetenv(k)
+		}
+		_ = os.Setenv("PERSONA_NODE_TEST_ENV_CLEAN", "1")
 	}
 	os.Exit(m.Run())
 }

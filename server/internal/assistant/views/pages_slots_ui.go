@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -20,6 +19,22 @@ func (r *pageRequest) pageSlotAction(ctx context.Context, page *db.AssistantPage
 	}
 	if page.RoutineID == "" || page.Status != db.AssistantPageActive {
 		return extension.ActionResult{}, pagesRefusal(http.StatusForbidden, "no_grant", "bad_action")
+	}
+	if action != "persona.revoke" {
+		// A page kept before its components had keys gets them here, so the menu can name them.
+		if err := r.s.FillKeys(ctx, r.st, page.ID); err != nil {
+			return extension.ActionResult{}, err
+		}
+		current, err := r.st.AssistantPage(ctx, page.ID)
+		if err != nil {
+			return extension.ActionResult{}, err
+		}
+		// Only the keys are taken: the request still answers for the page it was made on, stale or not.
+		if current.Version == page.Version && pageBinding(current) == pageBinding(page) {
+			keyed := *page
+			keyed.View = current.View
+			page = &keyed
+		}
 	}
 	switch action {
 	case "persona.slots":
@@ -159,11 +174,7 @@ func pageSlotChoices(page *db.AssistantPageRow) []pageSlots {
 	if declared.Reading {
 		choices = append(choices, pageSlots{Reading: true})
 	}
-	var keys []string
-	for key := range declared.Items {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
+	keys, _ := pageFieldNames(page)
 	for _, key := range keys {
 		choices = append(choices, pageSlots{Items: map[string]string{key: declared.Items[key]}})
 	}
@@ -191,14 +202,15 @@ func slotRevokeButton(page *db.AssistantPageRow, lang i18n.Lang) wire.Component 
 func (r *pageRequest) pageSlotMenu(page *db.AssistantPageRow) (extension.ActionResult, error) {
 	items := []wire.Component{slotRevokeButton(page, r.l)}
 	if !page.Paused {
+		_, names := pageFieldNames(page)
 		for _, scope := range pageSlotChoices(page) {
 			title := watchWord(r.l, "all_slots")
 			if scope.Reading && len(scope.Items) == 0 {
 				title = watchWord(r.l, "only_reading")
 			}
 			if !scope.Reading && len(scope.Items) == 1 {
-				for key, kind := range scope.Items {
-					title = i18n.T(r.l, "assistant-page-watch.only_slot", i18n.Args{"key": key, "type": watchWord(r.l, "slot_kind_"+kind)})
+				for key := range scope.Items {
+					title = names[key].title(r.l)
 				}
 			}
 			id := slotChoiceID(page, scope)

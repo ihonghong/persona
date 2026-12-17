@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func (s *settingsStore) Settings(_ context.Context, keys ...string) (map[string]json.RawMessage, error) {
+func (s *settingsStore) Settings(_ context.Context, keys []string) (map[string]json.RawMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]json.RawMessage{}

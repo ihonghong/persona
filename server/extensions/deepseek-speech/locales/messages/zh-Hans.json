@@ -1,0 +1,21 @@
+{
+  "asr": "语音转写",
+  "failed": "未连通",
+  "failed_with": "{service}：{why}",
+  "footer": "测试只合成一个「好」字（计费 2 个字符，最便宜的检测方式）；语音转写共用同一把 Key 和同一个服务。",
+  "latency": "{ms} ms",
+  "need_key": "先在上方填写 DeepSeek API Key 并保存；保存时会测试一次连接。",
+  "ok": "已连通",
+  "section_connection": "连接状态",
+  "steps": "可在 https://platform.deepseek.com/api_keys 创建并复制 API Key。同一把 Key 负责会议转写、语音输入、朗读以及通话里的 DeepSeek 模型。",
+  "test": "测试连接",
+  "toast_failed": "测试未通过：{why}",
+  "toast_ok": "连接正常",
+  "tts": "语音合成",
+  "untested": "尚未测试",
+  "why_busy": "DeepSeek 当前繁忙或触发限流，请稍后再试。",
+  "why_failed": "DeepSeek 返回了错误，请检查设置后稍后再试。",
+  "why_forbidden": "DeepSeek 拒绝了这个 API Key。请到 DeepSeek 开放平台重新复制 Key 并保存。",
+  "why_network": "无法连接到 DeepSeek。请检查运行 Persona 服务器的电脑网络。",
+  "why_not_found": "未找到 DeepSeek 语音接口（HTTP 404），请稍后再试。"
+}

@@ -102,6 +102,7 @@ leader_progress
 decision_record
 decisions_query
 rulebook_read
+propose_external_actions
 kb_history_plan
 kb_history_status
 kb_history_stop

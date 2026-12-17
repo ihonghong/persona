@@ -13,8 +13,24 @@ describe("a failed start's reason", () => {
     expect(startFailureCause("dial tcp: connect: connection refused")).toBe("offline");
     expect(startFailureCause("ssh: handshake failed: permission denied (publickey)")).toBe("not_allowed");
     expect(startFailureCause("rpc: unknown method agent.start")).toBe("needs_update");
+    expect(startFailureCause("version mismatch: node protocol 12 vs hub 10")).toBe("needs_update");
+    expect(startFailureCause("rpc: protocol version mismatch")).toBe("needs_update");
+    expect(startFailureCause("method not found: protocol incompatible")).toBe("needs_update");
     expect(startFailureCause("exit status 1")).toBeUndefined();
     expect(startFailureCause("the geoff error")).toBeUndefined(); // "eof" inside a word is no end of file
+  });
+
+  it("does not call a model/launcher or channel mismatch an outdated Persona", () => {
+    const pair = "launch refused (channel_unavailable: incompatible)";
+    expect(startFailureCause(pair)).toBe("incompatible");
+    expect(startFailurePlain(pair)).toBe(t("assistant-tasks.start_cause_incompatible"));
+    expect(startFailureCardLine(pair, true)).toBe(t("assistant-tasks.start_failed", { error: t("assistant-tasks.start_cause_incompatible") }));
+    expect(startFailureRowLine(pair)).toBe(t("assistant-tasks.start_cause_incompatible"));
+    // The structured code and the resolver's own code name the same pair mismatch.
+    expect(startFailureCause("rpc error: launcher_incompatible: this launcher can't run this conversation")).toBe("incompatible");
+    expect(startFailureCause("launch.channel.incompatible")).toBe("incompatible");
+    // A plain "incompatible" without protocol wording is not proof the computer is old; it must not claim an update.
+    expect(startFailureCause("some incompatible config")).toBeUndefined();
   });
 
   it("keeps a sentence the hub wrote for people, and says to open the task for any other error", () => {

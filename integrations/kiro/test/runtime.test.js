@@ -13,6 +13,7 @@ import { addItem, reconcileReplay, toolName, transcript } from '../lib/items.js'
 import { childEnv, createKiroRuntime } from '../lib/runtime.js'
 
 const fixture = fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url))
+const usageFeatures = ['prefer_running', 'resume_argv', 'handover', 'input', 'session_live', 'keep_sessions', 'usage_windows']
 const sessionText = (sessionUpdate, text) => ({ sessionUpdate, content: { type: 'text', text } })
 // Windows keeps a worker's cwd locked for a moment after the process exits.
 const removeRoot = (root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -319,11 +320,12 @@ test('an asynchronous pipe write failure rejects a call before worker exit', {
 test('a failed prompt write ends the turn and retains its failure across reload', {
   skip: process.platform === 'win32',
 }, async (t) => {
-  const { cwd, call } = await setup(t)
+  const { node, cwd, call } = await setup(t, { features: usageFeatures })
   const { session } = await call('session.start', { cwd, prompt: 'close input' })
   const session_id = session.session_id
   const read = async () => (await call('session.items', { session_id })).items
   await until('last successful reply', async () => (await read()).at(-1)?.text === 'input closed')
+  await until('usage response after input closed', () => node.last('usage.windows'))
   await call('session.send', { session_id, text: 'failed write', client_msg_id: 'failed-write' })
   await until('failed write notice', async () => (await read()).at(-1)?.kind === 'notice')
   await until('replacement worker accepts a prompt', async () => {
@@ -1351,8 +1353,7 @@ test('a disconnected turn has no credit notice and later turns keep their place'
 })
 
 test('a completed turn reports Kiro usage windows to the node', async (t) => {
-  const features = ['prefer_running', 'resume_argv', 'handover', 'input', 'session_live', 'keep_sessions', 'usage_windows']
-  const { node, cwd, call } = await setup(t, { env: { KIRO_TEST_METERING: '1' }, features })
+  const { node, cwd, call } = await setup(t, { env: { KIRO_TEST_METERING: '1' }, features: usageFeatures })
   const { session } = await call('session.start', { cwd, prompt: 'first' })
   const session_id = session.session_id
   await until('reply', async () => (await call('session.items', { session_id })).items.at(-1)?.text.startsWith('Credits:'))

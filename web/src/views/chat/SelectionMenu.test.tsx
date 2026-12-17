@@ -178,6 +178,16 @@ describe("the menu CommentBar opens over the words", () => {
     expect(rows()).not.toContain(t("chat-comments.share_image"));
   });
 
+  it("updates the open menu and toolbar together without losing the comment field", () => {
+    for (const visibility of ["hidden", "pinned", "hidden"] as const) {
+      snapshot = snapshotWith({ entries: [{ id: uIPlacementID(SHARE), visibility }] });
+      act(() => root.render(<CommentBar {...props} menuAt={{ x: 40, y: 40 }} />));
+      expect(rows().includes(LABEL[SHARE]())).toBe(visibility === "pinned");
+      expect(Boolean(document.querySelector(`[data-ui-placement="${SHARE}"]`))).toBe(visibility === "pinned");
+      expect(rows()).toContain(LABEL[SELECTION_SAVE_ENTRY]());
+    }
+  });
+
   it("has no menu without a place to open it", () => {
     act(() => root.render(<CommentBar {...props} />));
     expect(document.querySelector('[role="menu"]')).toBeNull();

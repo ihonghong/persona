@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
+	"github.com/nwverse/persona/server/internal/tokenuse/usageparse"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -326,7 +327,7 @@ func agentFileUsage(path string) []proto.TokenUsage {
 	n, _ := f.ReadAt(buf[:min(st.Size(), int64(len(buf)))], 0)
 	head := buf[:n]
 	if e.info == nil || !os.SameFile(e.info, st) || st.Size() <= e.size || !bytes.HasPrefix(head, e.head) {
-		e.info, e.size, e.off, e.head, e.started, e.parser, e.sum = nil, 0, 0, e.head[:0], false, tokenuse.ClaudeParser(), nil
+		e.info, e.size, e.off, e.head, e.started, e.parser, e.sum = nil, 0, 0, e.head[:0], false, usageparse.ClaudeParser(), nil
 	}
 	e.off += eachLine(io.NewSectionReader(f, e.off, st.Size()-e.off), e.line)
 	e.head = append(e.head[:0], head[:min(int64(len(head)), e.off)]...)
@@ -334,8 +335,7 @@ func agentFileUsage(path string) []proto.TokenUsage {
 	return slices.Clone(e.sum)
 }
 
-// line counts one line of the transcript: each request once, at the most its lines say (tokenuse.ClaudeParser, the
-// usage meter's rules).
+// line counts one transcript line: each request once, at the most its lines say (usageparse.ClaudeParser, the meter's rules).
 func (e *agentUsageEntry) line(line []byte) {
 	switch lineKind(line) {
 	case 'u':

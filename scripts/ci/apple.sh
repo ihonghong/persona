@@ -369,7 +369,8 @@ if [ "$LANE" != packages ] && [ "$LANE" != ios-build ] && [ "$LANE" != ios-core-
     IOS_VERSION=26.0
     IOS_PHONE="iPhone 17 Pro"
     IOS_TABLET="iPad Pro 11-inch (M5)"
-    BUILD_SECONDS=1800
+    # The hosted runner needs about 29 minutes for the app alone (#34146); the iOS 18 lanes already allow 3600 s.
+    BUILD_SECONDS=3600
     UNIT_SECONDS=1800
   fi
   # CI-only settings for the one offline test build (#11828): no debug info, no index store and larger compile batches

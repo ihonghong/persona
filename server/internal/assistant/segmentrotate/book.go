@@ -61,6 +61,7 @@ func (r Ref) Session() string { return r.session }
 
 // ActiveSegment carries the active physical segment identity and cache keys for metrics probing.
 type ActiveSegment struct {
+	epoch            int64
 	phys             Ref
 	rev              int64
 	updated          time.Time
@@ -71,6 +72,12 @@ type ActiveSegment struct {
 // NewActiveSegment constructs an ActiveSegment snapshot.
 func NewActiveSegment(phys Ref, rev int64, updated time.Time) ActiveSegment {
 	return ActiveSegment{phys: phys, rev: rev, updated: updated}
+}
+
+// WithEpoch pins the logical route across a potentially slow physical history probe.
+func (a ActiveSegment) WithEpoch(epoch int64) ActiveSegment {
+	a.epoch = epoch
+	return a
 }
 
 // WithTaskBoundaryOnly marks whether eligibility came from the shorter clean task-boundary window
@@ -95,6 +102,19 @@ func (a ActiveSegment) Updated() time.Time     { return a.updated }
 func (a ActiveSegment) Tokens() int64          { return a.tokens }
 func (a ActiveSegment) TaskBoundaryOnly() bool { return a.taskBoundaryOnly }
 
+// Trigger ties the measurements to the segment that supplied them.
+type Trigger struct {
+	segment            ActiveSegment
+	compactions, items int
+}
+
+func NewTrigger(seg ActiveSegment, compactions, items int) Trigger {
+	return Trigger{segment: seg, compactions: compactions, items: items}
+}
+
+func (t Trigger) Matches(seg ActiveSegment) bool { return t.segment == seg }
+func (t Trigger) Counts() (int, int)             { return t.compactions, t.items }
+
 // Host is the minimal surface Book.Sweep needs from the Assistant service.
 type Host interface {
 	Ready(ctx context.Context) bool
@@ -102,7 +122,7 @@ type Host interface {
 	Targets(ctx context.Context, policy Policy) []Ref
 	Eligible(ctx context.Context, logical Ref, now time.Time, policy Policy) (ActiveSegment, bool)
 	ProbeMetrics(ctx context.Context, seg ActiveSegment, policy Policy) (compactions, itemCount int, ok bool)
-	StartRotation(ctx context.Context, logical Ref, now time.Time, policy Policy, reason string) bool
+	StartRotation(ctx context.Context, logical Ref, now time.Time, policy Policy, trigger Trigger) bool
 }
 
 type entry struct {
@@ -171,13 +191,6 @@ func (b *Book) Now() time.Time {
 	return time.Now()
 }
 
-// HasCustomClock reports whether a test clock override is installed.
-func (b *Book) HasCustomClock() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.now != nil
-}
-
 // NoteConfigWarning deduplicates repeated config parse warnings and reports whether msg changed.
 func (b *Book) NoteConfigWarning(msg string) bool {
 	b.mu.Lock()
@@ -220,16 +233,6 @@ func (b *Book) CoolingDown(ref Ref, now time.Time) bool {
 	defer b.mu.Unlock()
 	e := b.entries[ref]
 	return e != nil && now.Before(e.cooldownUntil)
-}
-
-// NoteAttempt records an in-flight hold so adjacent ticks cannot duplicate a rotation attempt.
-func (b *Book) NoteAttempt(ref Ref, now time.Time, hold time.Duration) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	e := b.entryLocked(ref)
-	if until := now.Add(hold); until.After(e.cooldownUntil) {
-		e.cooldownUntil = until
-	}
 }
 
 // NoteSuccess resets failure backoff, clears stale segment probe caches, and arms the success cooldown.
@@ -302,33 +305,21 @@ func (b *Book) Sweep(ctx context.Context, host Host, now time.Time) int {
 		if !ok {
 			continue
 		}
-		if reason := policy.TriggerReasonFor(0, 0, seg.Tokens(), seg.TaskBoundaryOnly()); reason != "" && policy.MinCompactions() == 0 {
-			if host.StartRotation(sweepCtx, ref, now, policy, reason) {
-				started++
+		trigger := NewTrigger(seg, 0, 0)
+		if policy.MinCompactions() > 0 || !seg.TaskBoundaryOnly() && trigger.Reason(policy) == "" {
+			if n, items, ok := b.metrics(sweepCtx, host, ref, seg, now, policy); ok {
+				trigger = NewTrigger(seg, n, items)
 			}
-			continue
 		}
-		if seg.TaskBoundaryOnly() && policy.MinCompactions() == 0 && policy.MaxTokens() == 0 {
-			continue
-		}
-		compactions, itemCount, measured := b.metrics(sweepCtx, host, ref, seg, now, policy)
-		if !measured {
-			if reason := policy.TriggerReasonFor(0, 0, seg.Tokens(), seg.TaskBoundaryOnly()); reason != "" {
-				if host.StartRotation(sweepCtx, ref, now, policy, reason) {
-					started++
-				}
-			}
-			continue
-		}
-		reason := policy.TriggerReasonFor(compactions, itemCount, seg.Tokens(), seg.TaskBoundaryOnly())
-		if reason == "" {
-			continue
-		}
-		if host.StartRotation(sweepCtx, ref, now, policy, reason) {
+		if trigger.Reason(policy) != "" && host.StartRotation(sweepCtx, ref, now, policy, trigger) {
 			started++
 		}
 	}
 	return started
+}
+
+func (t Trigger) Reason(policy Policy) string {
+	return policy.TriggerReasonFor(t.compactions, t.items, t.segment.Tokens(), t.segment.TaskBoundaryOnly())
 }
 
 func (b *Book) metrics(ctx context.Context, host Host, logical Ref, seg ActiveSegment, now time.Time, policy Policy) (compactions, itemCount int, ok bool) {

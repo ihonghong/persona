@@ -14,7 +14,6 @@ import persona.core.contracts.TerminalEvent
 import persona.core.contracts.api.TerminalSize
 import persona.core.contracts.api.TerminalTransport
 import persona.core.terminal.ScrollbackGrid
-import persona.core.terminal.TerminalText
 
 /**
  * Coordinates VT scrollback grids, multi-panel terminal viewport arbitration, ordered terminal keystroke delivery,
@@ -225,14 +224,14 @@ internal class SpatialTerminalCoordinator(
         val machine = state.value.machines.firstOrNull { it.id == sessionKey.machineId }?.displayName
             ?: sessionKey.machineId
         val sample = buildString {
-            append("persona-node · ").append(machine).append(" · ").append(title).append("\r\n")
-            append("------------------------------------------------------------\r\n")
-            append("$ git status -sb\r\n")
-            append("## main...origin/main\r\n")
-            append("$ ./gradlew :spacepro:testDebugUnitTest\r\n")
-            append("BUILD SUCCESSFUL in 4s\r\n")
-            append("agent> Waiting for approval in Spatial Subwindow...\r\n")
-            append("$ ")
+            append("\u001b[1mpersona-node\u001b[0m · ").append(machine).append(" · ").append(title).append("\r\n")
+            append("\u001b[90m------------------------------------------------------------\u001b[0m\r\n")
+            append("\u001b[32m$\u001b[0m git status -sb\r\n")
+            append("\u001b[36m## main...origin/main\u001b[0m\r\n")
+            append("\u001b[32m$\u001b[0m ./gradlew :spacepro:testDebugUnitTest\r\n")
+            append("\u001b[1;32mBUILD SUCCESSFUL\u001b[0m in 4s\r\n")
+            append("\u001b[33magent>\u001b[0m Waiting for approval in Spatial Subwindow...\r\n")
+            append("\u001b[32m$\u001b[0m ")
         }
         return ScrollbackGrid().apply {
             apply(
@@ -277,7 +276,7 @@ internal class SpatialTerminalCoordinator(
                     cols = cols,
                     rows = rows,
                     bytes = bytes,
-                    keep = !event.full,
+                    keep = true,
                 )
                 buildTerminalSnapshotLocked(grid, isLive = true)
             }
@@ -285,16 +284,8 @@ internal class SpatialTerminalCoordinator(
         }
     }
 
-    private fun buildTerminalSnapshotLocked(grid: ScrollbackGrid, isLive: Boolean): TerminalSnapshot {
-        val shown = TerminalText.shownRows(grid.screen, grid.cursor?.row)
-        val plain = TerminalText.readable(TerminalText.plain(grid.screen.take(shown)))
-        return TerminalSnapshot(
-            cols = grid.cols,
-            rows = grid.rows,
-            lines = plain.lines(),
-            isLive = isLive,
-        )
-    }
+    private fun buildTerminalSnapshotLocked(grid: ScrollbackGrid, isLive: Boolean): TerminalSnapshot =
+        SpatialTerminalFormatter.projectGrid(grid, isLive)
 
     private fun publishTerminalSnapshot(sessionKey: SessionKey, snapshot: TerminalSnapshot) {
         state.update { current ->

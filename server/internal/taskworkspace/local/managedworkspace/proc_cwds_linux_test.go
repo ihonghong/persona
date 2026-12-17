@@ -143,6 +143,24 @@ func TestScanProcCwdsSkipsNonDumpableAndSetuidSameUserProcesses(t *testing.T) {
 	}
 }
 
+func TestScanProcCwdsSkipsSameUserElevatedCapsProcess(t *testing.T) {
+	fs := makeFakeProcFS(t, map[string]fakeProcEntry{
+		"101": {cwd: "/tmp/work"},
+		"2822": {
+			cwdErr: os.ErrPermission,
+			status: "Name:\tsystemd\nUid:\t1000\t1000\t1000\t1000\nCapPrm:\t0000000800000000\nCapEff:\t0000000800000000\n",
+			cwdUID: 1000,
+		},
+	})
+	cwds, err := scanProcCwds("/proc", 1, 1000, fs)
+	if err != nil {
+		t.Fatalf("unexpected error for elevated-caps same-UID process: %v", err)
+	}
+	if !slices.Equal(cwds, []string{"/tmp/work"}) {
+		t.Fatalf("cwds = %v, want [/tmp/work]", cwds)
+	}
+}
+
 func TestScanProcCwdsFailsClosedWhenDumpableSameUserCwdDenied(t *testing.T) {
 	permErr := func(pid string) error {
 		return &os.PathError{Op: "readlink", Path: "/proc/" + pid + "/cwd", Err: os.ErrPermission}

@@ -554,7 +554,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 			}
 			p.mu.Lock()
 			defer p.mu.Unlock()
-			return !p.busy
+			return !p.workingLocked() && p.reading.Load() == 0 && p.tasksSyncDone == nil
 		})
 	}
 

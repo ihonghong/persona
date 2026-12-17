@@ -29,7 +29,7 @@ func (n *Node) staleCatalog(ctx context.Context, p *assistantProc) bool {
 func (n *Node) launchCatalog(ctx context.Context, id, cwd, set string, guest bool) string {
 	digest := mcpcatalog.Probe(ctx, n.discoverMCP, n.guestMCPSessionID(id), cwd, set, guest)
 	if digest != "" && !guest {
-		n.toolVisibility.prepareCatalog(id, digest)
+		mcpcatalog.PrepareCatalog(&n.toolVisibility, id, digest)
 	}
 	return digest
 }

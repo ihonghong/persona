@@ -297,7 +297,7 @@ func (l *mgrLink) info() *proto.MachineLink {
 func (d *Devices) linkEndpoints(machine string) link.Message {
 	cfg := d.config()
 	msg := link.Message{Type: "endpoints", HubName: cfg.HubName, MeshHubs: cfg.MeshHubs, Pending: slices.Contains(cfg.Pending, machine),
-		MachineName: entryNames(cfg)[machine]}
+		MachineName: entryNames(cfg)[machine], Via: cfg.LinkVia}
 	for _, e := range cfg.Endpoints {
 		msg.Endpoints = append(msg.Endpoints, link.Endpoint{URL: e.URL, Kind: e.Kind})
 	}

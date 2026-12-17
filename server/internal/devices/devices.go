@@ -427,7 +427,7 @@ func (d *Devices) Configure(cfg devicewire.Config) {
 // what it calls each computer.
 func linkSays(cfg devicewire.Config) string {
 	b, _ := json.Marshal([]any{cfg.HubName, cfg.MeshHubs, cfg.Endpoints, cfg.LinkPingMS, cfg.LinkPingTimeoutMS, cfg.Pending,
-		entryNames(cfg)})
+		entryNames(cfg), cfg.LinkVia})
 	return string(b)
 }
 

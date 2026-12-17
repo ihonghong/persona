@@ -17,5 +17,7 @@
   "background": "Opened here; it finishes in the background. Feel free to look at other sessions meanwhile.",
   "uncertain_title": "Try again?",
   "resend_action": "Send again",
-  "restart_action": "Start again"
+  "restart_action": "Start again",
+  "discard": "Discard",
+  "discard_hint": "Discarding removes this failed attempt and its unsent message and attachments from this device."
 }

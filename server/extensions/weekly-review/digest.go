@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,7 +67,9 @@ type digest struct {
 	ChatDays   int    `json:"chat_days"`
 	Lines      int    `json:"lines"`
 	Meetings   int    `json:"meetings"`
-	Made       string `json:"made"`
+	// Missing are the sources a bound cut short that day: the digest is made from what was read, never dropped.
+	Missing []reviewSource `json:"missing,omitempty"`
+	Made    string         `json:"made"`
 }
 
 func (svc *service) weekDigests(ctx context.Context, on contentOn, lang string, loc *time.Location, from, until time.Time) ([]digest, error) {
@@ -167,6 +170,7 @@ type evidence struct {
 	Chats      []evidenceChat       `json:"chats,omitempty"`
 	Lines      []evidenceLine       `json:"project_timelines,omitempty"`
 	Meetings   []evidenceMinute     `json:"meetings,omitempty"`
+	Incomplete []string             `json:"incomplete,omitempty"`
 }
 
 type evidenceWords struct {
@@ -210,15 +214,28 @@ func (data evidence) any() bool {
 	return len(data.Words)+len(data.AgentWords)+len(data.Agents)+len(data.Chats)+len(data.Lines)+len(data.Meetings) > 0
 }
 
+// evidence is the day's activity for the digest. A source the hub cut short still counts with what it returned: a busy
+// day is always cut short (the Agents' turns keep a few per Agent), so treating that as a failure loses the day for
+// good. The cut-short parts are named for the model and kept on the digest as its missing sources.
 func (svc *service) evidence(ctx context.Context, on contentOn, from, to time.Time) (evidence, digest, error) {
 	ev := evidence{Date: from.Format(time.DateOnly)}
 	var entry digest
 	clock := func(at time.Time) string { return at.In(from.Location()).Format("15:04") }
+	cut := func(result wire.ActivityReadResult, source reviewSource, part string) {
+		if !result.Truncated {
+			return
+		}
+		ev.Incomplete = append(ev.Incomplete, part)
+		if !slices.Contains(entry.Missing, source) {
+			entry.Missing = append(entry.Missing, source)
+		}
+	}
 	if on.conversations {
 		words, err := svc.activity(ctx, wire.ActivityReadParamsOwnerWords, from, to)
 		if err != nil {
 			return ev, entry, fmt.Errorf("read what the owner wrote to Persona: %w", err)
 		}
+		cut(words, reviewSourceConversations, "owner_wrote")
 		for _, word := range words.Words {
 			ev.Words = append(ev.Words, evidenceWords{At: clock(word.At), Conversation: word.Conversation, Text: word.Text})
 		}
@@ -230,6 +247,7 @@ func (svc *service) evidence(ctx context.Context, on contentOn, from, to time.Ti
 		if err != nil {
 			return ev, entry, fmt.Errorf("read what the owner sent their Agents: %w", err)
 		}
+		cut(words, reviewSourceAgents, "owner_told_agents")
 		for _, word := range words.AgentWords {
 			ev.AgentWords = append(ev.AgentWords, evidenceAgentWords{At: clock(word.At), Agent: word.Agent, Text: word.Text})
 		}
@@ -238,6 +256,7 @@ func (svc *service) evidence(ctx context.Context, on contentOn, from, to time.Ti
 		if err != nil {
 			return ev, entry, fmt.Errorf("read the Agents' turns: %w", err)
 		}
+		cut(lines, reviewSourceAgents, "agents_concluded")
 		for _, conclusion := range lines.Conclusions {
 			ev.Agents = append(ev.Agents, evidenceAgent{At: clock(conclusion.At), Agent: conclusion.Agent, Line: conclusion.Line})
 		}
@@ -248,6 +267,7 @@ func (svc *service) evidence(ctx context.Context, on contentOn, from, to time.Ti
 		if err != nil {
 			return ev, entry, fmt.Errorf("read the chats: %w", err)
 		}
+		cut(days, reviewSourceChats, "chats")
 		for _, chat := range days.Days {
 			ev.Chats = append(ev.Chats, evidenceChat{Chat: chat.Chat, Kind: string(chat.Kind), Lines: chat.Lines})
 		}
@@ -258,6 +278,7 @@ func (svc *service) evidence(ctx context.Context, on contentOn, from, to time.Ti
 		if err != nil {
 			return ev, entry, fmt.Errorf("read the project timelines: %w", err)
 		}
+		cut(lines, reviewSourceKnowledge, "project_timelines")
 		for _, project := range lines.Projects {
 			ev.Lines = append(ev.Lines, evidenceLine{Project: project.Project, Line: project.Line})
 		}
@@ -265,6 +286,7 @@ func (svc *service) evidence(ctx context.Context, on contentOn, from, to time.Ti
 		if err != nil {
 			return ev, entry, fmt.Errorf("read the meetings: %w", err)
 		}
+		cut(meetings, reviewSourceKnowledge, "meetings")
 		for _, meeting := range meetings.Meetings {
 			ev.Meetings = append(ev.Meetings, evidenceMinute{Title: meeting.Title, At: clock(meeting.At), Points: meeting.Points, Decisions: meeting.Decisions, Actions: meeting.Actions})
 		}

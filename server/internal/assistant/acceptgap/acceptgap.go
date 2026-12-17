@@ -33,7 +33,8 @@ func CoversWithTitle(scope, followUpID, followUpTitle string, followUp []string,
 		return false
 	}
 	// Preserve the original exact, case-insensitive one-line behavior and allow punctuation normalization.
-	if strings.Contains(strings.ToLower(textfmt.OneLine(scope)), strings.ToLower(textfmt.OneLine(gapText))) ||
+	if gapLine := strings.ToLower(textfmt.OneLine(gapText)); gapLine != "" &&
+		strings.Contains(strings.ToLower(textfmt.OneLine(scope)), gapLine) ||
 		Mentions(scope, gapText) {
 		return true
 	}

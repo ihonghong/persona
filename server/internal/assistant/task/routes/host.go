@@ -38,10 +38,18 @@ type Host interface {
 }
 
 // Component is the Core Task's write routes on a Host. It holds no state of its own: the tasks are the to-do book's,
-// read and written through the Host at each call.
+// read and written through the Host at each call. managerID is this Service's own manager identity (the default
+// assistant id for the default manager), used by the Wave 0 module-alias target gate.
 type Component struct {
-	host Host
+	host      Host
+	managerID string
 }
 
-// New is the write routes on h.
-func New(h Host) *Component { return &Component{host: h} }
+// New is the write routes on h for the Service whose manager id is managerID. An empty id is the built-in default
+// manager, matching Service.managerIdentity's fallback to the assistant id.
+func New(h Host, managerID string) *Component {
+	if managerID == "" {
+		managerID = assistantwire.AssistantID
+	}
+	return &Component{host: h, managerID: managerID}
+}

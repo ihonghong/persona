@@ -49,3 +49,17 @@ it("keeps ordinary chat tasks and plans in their sidebar homes while the main tr
   }, [conversation]);
   expect(counts.needs_you).toBe(1);
 });
+
+it("removes a filed Agent and its mirrored request before applying a scalar secretary count", () => {
+  const session = { machine_id: approval.machine_id, session_id: approval.session_id, title: "Planters", status: "blocked", state: "needs_you" as const, cwd: "/" };
+  const visible = { ...secretary, id: "garden-chat", secretary: undefined, tasks: [], sessions: [{ ...session, source: "leader" }] };
+  const counts = mainDirectionCounts({ ...secretary, tasks: [], counts: { ...secretary.counts, needs_you: 1 } }, {
+    waiting: [{ kind: "agent", key: "agent:garden", session, asks: [approval] }],
+    ownAsks: [
+      { ...approval, machine_id: "hub", session_id: "main", id: "copy", mirror_of: approval.id },
+      { ...approval, machine_id: "hub", session_id: "main", id: "secretary" },
+    ],
+    count: 3,
+  }, [visible]);
+  expect(counts.needs_you).toBe(1);
+});

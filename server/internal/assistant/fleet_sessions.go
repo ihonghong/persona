@@ -17,12 +17,14 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/convwork/convworkapply"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -107,7 +109,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 				}
 				s.turnStartedObserved(context.Background(), ref, newTurn, row)
 			}) // after the items that came before it
-		case wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle) && reconnectStop:
+		case wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle || taskapp.ProvenStoppedRow(sess)) && (reconnectStop || taskapp.ProvenStoppedRow(sess)):
 			unsure = append(unsure, sess) // reconnectedTurnEnd, once the list is kept
 		case wasWorking && (sess.Status == proto.StatusDone || sess.Status == proto.StatusIdle):
 			// After its finished push is decided against the mark; held while its background work runs.
@@ -179,14 +181,30 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	if len(list) > 0 && (len(before) == 0 || reconnected) {
 		go s.missingReply().Recheck(context.Background(), machine, list, ownerTurnMax)
 	}
+	if len(list) > 0 && reconnected {
+		s.invalidateMachineProofs(machine)
+		go s.recheckReconnectedTaskTurns(machine, unsure)
+	}
 	for _, ref := range inlineUpdates {
 		s.inOrder(func() { go s.viewsComp().RegisterInlineTurn(context.Background(), ref) })
 	}
 	for _, u := range workingInlineUpdates {
 		s.inOrder(func() { s.viewsComp().ReconcileWorkingInlineTurn(s.runCtx(), u.Ref, u.Agy, u.TurnBoundary) })
 	}
+	byTask := map[string][]proto.Session{}
+	var standalone []proto.Session
 	for _, sess := range unsure {
+		if t, ok := s.taskOf(context.Background(), machine, sess.SessionID); ok {
+			byTask[t.ID] = append(byTask[t.ID], sess)
+		} else {
+			standalone = append(standalone, sess)
+		}
+	}
+	for _, sess := range standalone {
 		go s.reconnectedTurnEnd(machine, sess, now)
+	}
+	for _, group := range byTask {
+		go s.reconnectedTaskEnd(machine, connected, group, now)
 	}
 	s.roundsSeen(list)      // whose round each conversation is on (owner_preempt.go)
 	s.ownerRoundsSeen(list) // the owner-turn gates end with their rounds (relay_drain.go, #6394)
@@ -202,6 +220,12 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 
 // turnEndSeen is what a working → stopped edge of sess starts: its finished push, the next message's suggestion and the turn's end for the conversations and tasks (TurnEnded). The caller ends a "just me" mark after it (justMeEnded).
 func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time) {
+	b := &s.relays
+	b.mu.Lock()
+	if len(b.st.Queue[sess.SessionID]) != 0 {
+		b.drainTurns.Settling(sess.SessionID, b.clock(), relayRetryGap)
+	}
+	b.mu.Unlock()
 	ref := SessionRef{MachineID: machine, SessionID: sess.SessionID}
 	if s.meetingTurnEnded(machine, sess.SessionID) { // no finished push, and the other turns' stay as they were
 		s.inOrder(func() { go s.turnEnded(context.Background(), ref, true) })
@@ -228,10 +252,16 @@ func (s *Service) turnEndSeen(machine string, sess proto.Session, now time.Time)
 
 // reconnectedTurnEnd is sess's stop in the first list of its node's new connection, taken as the end of its turn only once its transcript shows that turn closed (turnEndOf): a node that started again may not know yet that a turn still runs. Not closed or not read: no end. The next working → stopped edge is its end then, or the supervision sweep takes up one that ended unheard (task_turns.go).
 func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observedAt time.Time) {
-	items, read := s.lastTurnItems(context.Background(), machine, sess.SessionID)
-	if _, closed := turnEndOf(items); !read || !closed {
+	ctx := context.Background()
+	gen, conn := s.machineProofEpoch(machine)
+	items, read := s.lastTurnItems(ctx, machine, sess.SessionID)
+	_, closed := turnEndForSession(sess, items)
+	if !read || !closed || taskapp.TurnEndInterrupted(items) {
 		s.logf("agent %s/%s listed stopped as its node connected again, with no turn end in its transcript: not taken as one", machine, short(sess.SessionID))
 		return
+	}
+	if taskapp.ProvenStoppedRow(sess) || sess.Status == proto.StatusUnknown {
+		s.noteProofRowAt(sess, conn, gen, false)
 	}
 	if p, ok := s.fleetPrevious(machine)[sess.SessionID]; !ok || p.Status == proto.StatusWorking {
 		return // no longer listed, or working again: that is its turn now
@@ -239,6 +269,59 @@ func (s *Service) reconnectedTurnEnd(machine string, sess proto.Session, observe
 	s.turnEndSeen(machine, sess, time.Now())
 	s.noteAgentSendReplyObserved(machine, sess, observedAt)
 	s.justMeEnded(machine, sess.SessionID, backgroundRunning(sess))
+}
+
+// reconnectedTaskEnd aggregates all unsure reconnect stops for one open task on one machine connection batch so a
+// closed child cannot trigger settlement while its parent (or sibling) on the same reconnect batch is open, unreadable,
+// or interrupted.
+func (s *Service) reconnectedTaskEnd(machine string, conn time.Time, group []proto.Session, observedAt time.Time) {
+	ctx, now := context.Background(), time.Now()
+	for _, sess := range group {
+		if taskapp.SessionSettleVeto(sess, now) || taskapp.SessionPendingWorkVeto(sess) {
+			return
+		}
+	}
+	rep, _, ok := s.verifyReconnectRows(ctx, machine, conn, group, true)
+	if !ok {
+		s.logf("agent %s/%s listed stopped as its node connected again, with no turn end in its transcript: not taken as one", machine, short(group[0].SessionID))
+		return
+	}
+	if p, present := s.fleetPrevious(machine)[rep.SessionID]; !present || p.Status == proto.StatusWorking {
+		return
+	}
+	s.turnEndSeen(machine, rep, time.Now())
+	for _, sess := range group {
+		s.noteAgentSendReplyObserved(machine, sess, observedAt)
+		s.justMeEnded(machine, sess.SessionID, backgroundRunning(sess))
+	}
+}
+
+func (s *Service) recheckReconnectedTaskTurns(machine string, unsure []proto.Session) {
+	if !s.todosLoaded() {
+		return
+	}
+	handled := make(map[string]bool, len(unsure))
+	for _, u := range unsure {
+		handled[u.SessionID] = true
+	}
+	ctx := context.Background()
+	lists := machineSessions{}
+	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.DoneAt == nil && t.Supervision != nil }) {
+		hasOnMachine, hasHandled := false, false
+		for _, a := range t.Agents {
+			if a.active() && a.MachineID == machine {
+				hasOnMachine = true
+				if handled[a.SessionID] {
+					hasHandled = true
+					break
+				}
+			}
+		}
+		if !hasOnMachine || hasHandled {
+			continue
+		}
+		s.watchTurn(ctx, t, s.taskAgentsIn(ctx, t, lists))
+	}
 }
 
 // turnPrev is what setSessions reads of a session's previous row: the turn's starts and ends are against it. Only these fields, not the whole row: a session is about 1.5 KB, and the manager would keep a copy of every list.
@@ -333,7 +416,7 @@ func (s *Service) sessionsChanged(machine string) {
 		return
 	}
 	// A node (re)connected or republished its sessions: retry revocation stops that could not be delivered before.
-	_ = (&s.guests.dm).ReconcileWorkspaceStops(context.Background(), machine)
+	_ = larkxComponent(s).ReconcileWorkspaceStops(context.Background(), machine)
 	list, known := s.publishListAtArchiveMark(machine)
 	s.syncPendingInteractionsToNode(machine)
 	if known {
@@ -584,7 +667,9 @@ func (s *Service) addHeldRows(machine string, list []proto.Session, held map[str
 	return list
 }
 
-type inventoryOption struct{ publish bool }
+type inventoryOption struct{ publish, spacesResolved bool }
+
+var resolvedAssistantSpaces = inventoryOption{spacesResolved: true} // assistantSessions verified this snapshot
 
 var markPublishedStates = inventoryOption{publish: true} // used only by publishListAtArchiveMark
 
@@ -601,8 +686,11 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	} else {
 		mainSession, mainMachine = s.conversationAttention().MainRoute()
 	}
+	cutoffs := s.supersededCutoffs()
+	cutoffMachine := s.canonical(machine)
 	s.fleet.mu.Lock()
 	counts := map[string]int{}
+	freshCounts := map[string]int{} // NeedsAnswer cards created after the supersession cutoff
 	waiting := map[string]bool{}
 	asking := map[string]proto.Interaction{} // a session's card: its own before the manager's
 	for _, p := range s.fleet.interactions {
@@ -614,6 +702,10 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			continue
 		}
 		counts[p.ix.SessionID]++
+		if cutoff, superseded := cutoffs[[2]string{cutoffMachine, p.ix.SessionID}]; superseded &&
+			!fleetstate.StaleWait(cutoff, p.ix.CreatedAt) {
+			freshCounts[p.ix.SessionID]++
+		}
 		if cur, ok := asking[p.ix.SessionID]; !ok || cur.ToolName == assistantwire.WorkCardTool {
 			asking[p.ix.SessionID] = p.ix
 		}
@@ -644,23 +736,27 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 	upstream := s.upstreamMarks(machine) // consecutive no-work upstream 5xx turns (fleet_upstream.go)
 	bgMatch := s.backgroundMatcher(context.Background(), machine)
 	startedMatch := s.startedAssistantMatcher(context.Background(), m)
+	if !slices.Contains(opts, resolvedAssistantSpaces) {
+		s.fillPlaceholderSpaces(machine, list, nil)
+	}
 	for i := range list {
 		list[i].MachineID = machine
 		list[i].PendingInteractions = counts[list[i].SessionID]
+		cutoff, supersededWait := cutoffs[[2]string{cutoffMachine, list[i].SessionID}]
+		freshCards := freshCounts[list[i].SessionID]
+		if supersededWait {
+			// Only waits created at/before the close/release are stale; a card the
+			// old session asked after that is live and keeps the full count.
+			list[i].PendingInteractions = freshCards
+		}
 		if !list[i].LogicalPlaceholder {
 			list[i].Assistant = isAssistantSession(&list[i], dir, m.manager) || startedMatch.Matches(&list[i])
 		}
 		if !list[i].Assistant && bgMatch.matches(&list[i]) {
 			list[i].Assistant = true
 		}
-		if list[i].Assistant && list[i].Space == "" {
-			if list[i].LogicalPlaceholder {
-				if sp, known := s.logicalRowSpace(context.Background(), list[i]); known {
-					list[i].Space = sp
-				}
-			} else {
-				list[i].Space = identity.SpaceOf(list[i].Cwd)
-			}
+		if list[i].Assistant && list[i].Space == "" && !list[i].LogicalPlaceholder {
+			list[i].Space = identity.SpaceOf(list[i].Cwd)
 		}
 		v := shown[list[i].SessionID] // none (the zero view) clears what an earlier decoration put on the row
 		if v.MachineID != "" && !s.sameMachine(machine, v.MachineID) {
@@ -711,7 +807,16 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		if launcherFailure && list[i].Status == proto.StatusBlocked {
 			list[i].Status = proto.StatusDone
 		}
-		list[i].State, list[i].BackgroundWorking = stateWithBackground(agentState(list[i], list[i].SeenAt), list[i])
+		state := agentState(list[i], list[i].SeenAt)
+		if supersededWait && freshCards == 0 && state == proto.StateNeedsYou {
+			// A blocked terminal the node reported after the close/release is new
+			// activity on the resumed old session, not the stale confirmation.
+			freshBlocked := list[i].Status == proto.StatusBlocked && fleetstate.FreshActivity(cutoff, list[i].UpdatedAt)
+			if !freshBlocked {
+				state = fleetstate.DowngradeState(list[i], list[i].SeenAt)
+			}
+		}
+		list[i].State, list[i].BackgroundWorking = stateWithBackground(state, list[i])
 		if waiting[list[i].SessionID] && list[i].PendingInteractions == 0 && list[i].State == proto.StateNeedsYou {
 			list[i].State = proto.StateWorking
 		}

@@ -674,6 +674,27 @@ private extension String {
     nonisolated var emptyAsNil: String? { isEmpty ? nil : self }
 }
 
+/// What became of a conversation model pick sent with PUT …/model (the web panel's `keepPick`: saved, "handoff", failed).
+nonisolated enum ConversationModelKeep: Equatable, Sendable {
+    /// The hub kept the pick.
+    case saved
+    /// The hub kept nothing (`delivered: none`) because this pick needs an explicit connection switch with a handoff
+    /// (`explicit_switch_required`, for example a same-engine pick that would leave a managed private profile). The
+    /// panel offers that switch instead of an error; nothing was shown.
+    case handoffRequired
+    /// The hub refused the pick, or could not be reached; its words were shown.
+    case failed
+
+    /// How a refused pick ends. Only a conversation that can switch hands off, and only when the hub says it delivered
+    /// nothing; the client cannot predict this refusal, so it follows the hub's answer. Every other refusal is an error.
+    static func refused(_ error: Error, canSwitch: Bool) -> ConversationModelKeep {
+        guard canSwitch, let refusal = error as? APIError,
+              refusal.fields["reason"] == "explicit_switch_required",
+              refusal.fields["delivered"] == "none" else { return .failed }
+        return .handoffRequired
+    }
+}
+
 /// An Assistant conversation's model sheet model (#6542): the assistant computer's picker (`?purpose=assistant`), each launcher's
 /// `/model` list, and the picks kept on the hub (#5033).
 @Observable
@@ -685,7 +706,8 @@ final class AssistantModelPanelModel {
         }
         var models: (_ machine: MachineRef, _ launcher: String, _ refresh: Bool) async throws -> LauncherModels
         var executionCatalog: (_ machine: MachineRef) async throws -> ExecutionCatalog? = { _ in nil }
-        var keep: (_ key: SessionKey, _ pick: ModelPick) async -> Bool
+        /// PUT …/model; `canSwitch` lets an `explicit_switch_required` refusal come back as `.handoffRequired`, unshown.
+        var keep: (_ key: SessionKey, _ pick: ModelPick, _ canSwitch: Bool) async -> ConversationModelKeep
         var drop: (_ key: SessionKey) async -> Bool
         var canPin: (_ key: SessionKey) -> Bool = { _ in false }
         var pin: (_ key: SessionKey, _ pinned: Bool) async -> Bool = { _, _ in false }
@@ -720,7 +742,7 @@ final class AssistantModelPanelModel {
                 models: { try await AppModel.shared.api($0.group)?.launcherModels(machine: $0.id, launcher: $1, refresh: $2, purpose: "assistant")
                     ?? LauncherModels(agent: "", models: [], locked: nil, machine: nil) },
                 executionCatalog: { try await AppModel.shared.api($0.group)?.executionCatalog(machine: $0.id, purpose: "assistant") },
-                keep: { await AppModel.shared.keepConversationModel($0, pick: $1) },
+                keep: { await AppModel.shared.keepConversationModel($0, pick: $1, canSwitch: $2) },
                 drop: { await AppModel.shared.dropConversationModel($0) },
                 canPin: { key in
                     let model = AppModel.shared
@@ -990,12 +1012,11 @@ final class AssistantModelPanelModel {
             targetModel: targetModel(for: launcher, model: sentModel),
             targetRuntimeEfforts: AssistantModelChoice.runtimeEfforts(catalog: executionCatalog, runtime: targetEngine)
         )
+        let switchTarget = ModelPick(launcher: launcher, model: sentModel, effort: sanitizedEffort)
+        let destination = launcherInfo?.title ?? Launcher.builtinTitle(name: launcher)
         if let session, let launcherInfo, AssistantModelChoice.switchNeeded(session: session, target: launcherInfo) {
             if canSwitch {
-                switchPick = ModelPick(launcher: launcher, model: sentModel, effort: sanitizedEffort)
-                switchDestination = launcherInfo.title
-                switchConfirmationPresented = true
-                return false // Confirmation, not a model pick, owns the explicit operation.
+                return offerSwitch(switchTarget, to: destination) // Confirmation, not a model pick, owns the explicit operation.
             }
             if AgyAccountChoice.matches(launcher) || AssistantModelChoice.isOtherEngine(
                 sessionAgent: AssistantModelChoice.sessionEngine(session),
@@ -1009,7 +1030,7 @@ final class AssistantModelPanelModel {
                                                    configuredIsDefault: fallback?.sendsDefault == true) else { return true }
         busyLauncher = launcher
         defer { busyLauncher = nil }
-        return await deps.keep(key, pick)
+        return await keep(pick, switchTarget: switchTarget, destination: destination)
     }
 
     /// Keeps or switches to a 4D passthrough execution route (`execution:<channel>:<runtime>`).
@@ -1035,12 +1056,7 @@ final class AssistantModelPanelModel {
         let pick = ModelPick(launcher: "", model: sentModel, effort: sanitizedEffort,
                              runtime: route.runtime, channel: route.channel)
         if let session, AssistantModelChoice.specSwitchNeeded(session: session, pick: pick, target: nil, targetEngine: route.runtime) {
-            if canSwitch {
-                switchPick = pick
-                switchDestination = route.title
-                switchConfirmationPresented = true
-                return false
-            }
+            if canSwitch { return offerSwitch(pick, to: route.title) }
             if AssistantModelChoice.isOtherEngine(
                 sessionAgent: AssistantModelChoice.sessionEngine(session),
                 launcherAgent: route.runtime
@@ -1055,7 +1071,29 @@ final class AssistantModelPanelModel {
         }
         busyLauncher = route.id
         defer { busyLauncher = nil }
-        return await deps.keep(key, pick)
+        return await keep(pick, switchTarget: pick, destination: route.title)
+    }
+
+    /// Sends an in-place pick. The hub alone knows when a pick needs a handoff instead (for example a same-engine pick
+    /// that would leave a managed private profile): it refuses with `explicit_switch_required`, keeps nothing, and the
+    /// panel then offers the same switch confirmation a cross-engine pick gets, rather than an error.
+    private func keep(_ pick: ModelPick, switchTarget: ModelPick, destination: String) async -> Bool {
+        let allowsHandoff = canSwitch
+        switch await deps.keep(key, pick, allowsHandoff) {
+        case .saved: return true
+        case .failed: return false
+        case .handoffRequired:
+            guard allowsHandoff, isCurrent, !switching, !switchUncertain, switchPick == nil else { return false }
+            return offerSwitch(switchTarget, to: destination)
+        }
+    }
+
+    /// Stages `pick` for the switch confirmation; returns false because no model pick was kept.
+    private func offerSwitch(_ pick: ModelPick, to destination: String) -> Bool {
+        switchPick = pick
+        switchDestination = destination
+        switchConfirmationPresented = true
+        return false
     }
 
     func cancelSwitch() {

@@ -911,7 +911,10 @@ export function classifyStartFailureCause(raw: string): StartFailureCause | unde
   if (hasAny(['permission denied', 'unauthorized', 'unauthorised', 'forbidden', 'access denied', 'publickey', 'authentication failed'])) {
     return 'notAllowed';
   }
-  if (hasAny(['unknown method', 'version mismatch', 'protocol version', 'incompatible'])) {
+  // A bare "incompatible" also names a runtime/channel or launcher/model pair the resolver refuses
+  // ("launch refused (channel_unavailable: incompatible)"); that is not an old Persona. Only protocol/version wording
+  // is the node's age.
+  if (hasAny(['unknown method', 'version mismatch', 'protocol version', 'protocol incompatible'])) {
     return 'needsUpdate';
   }
   if (hasAny(['offline', 'not connected', 'no route', 'unreachable', 'connection refused', 'no such host', 'could not resolve', 'its computer is unavailable', '离线', '不在线', 'オフライン'])) {

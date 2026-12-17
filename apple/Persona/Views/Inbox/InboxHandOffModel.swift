@@ -16,6 +16,9 @@ final class InboxHandOffModel {
         /// A new Persona conversation.
         case newChat
         case agent(SessionKey)
+        #if os(iOS)
+        case conversation(SessionKey)
+        #endif
 
         /// How the last choice is remembered (`lastTargetKey`): "main", "new", or "agent:" + the session's path.
         var stored: String {
@@ -23,11 +26,20 @@ final class InboxHandOffModel {
             case .main: "main"
             case .newChat: "new"
             case .agent(let key): "agent:" + key.path
+            #if os(iOS)
+            case .conversation(let key): "conversation:" + key.path
+            #endif
             }
         }
 
         /// Reads `stored` back; anything else is the main chat.
         init(stored: String) {
+            #if os(iOS)
+            if stored.hasPrefix("conversation:"), let key = SessionKey(path: String(stored.dropFirst("conversation:".count))) {
+                self = .conversation(key)
+                return
+            }
+            #endif
             if stored == "new" {
                 self = .newChat
             } else if stored.hasPrefix("agent:"), let key = SessionKey(path: String(stored.dropFirst("agent:".count))) {
@@ -82,6 +94,54 @@ final class InboxHandOffModel {
         /// Files the item.
         var markDone: () -> Void
     }
+
+    #if os(iOS)
+    @ObservationIgnored private(set) var route: InboxHandOffRoute?
+    private(set) var selectionReady = true
+    private(set) var selectionTitle: String?
+    private(set) var lastTime = false
+    private var restored = false
+    var canSubmit: Bool { restored && selectionReady && !sending && !preparing && queued == nil }
+    @ObservationIgnored private var queuedTarget: Target?
+
+    func restore(bar: Bool, defaults: UserDefaults = .standard) async {
+        guard !restored, let route else { return }
+        restored = true
+        selectionReady = false
+        do {
+            let selection = try route.recall(bar: bar, defaults: defaults)
+            guard let selection else { selectionReady = true; return }
+            let saved = Target(stored: selection.value)
+            guard saved.stored == selection.value else { throw InboxHandOffRoute.unavailable }
+            target = saved
+            switch saved {
+            case .main, .newChat: break
+            case .agent, .conversation:
+                let page = try await route.page()
+                let row = try await route.resolve(saved, page: page)
+                guard !selectionReady else { return } // an explicit choice won the race
+                selectionTitle = row.title.isEmpty ? nil : row.title
+            }
+            lastTime = selection.source
+            selectionReady = true
+        } catch {
+            guard !selectionReady else { return }
+            self.error = InboxHandOffRoute.unavailable.message
+        }
+    }
+
+    func choose(_ next: Target, title: String? = nil, bar: Bool) {
+        guard !sending, queued == nil, !preparing else { return }
+        restored = true
+        target = next
+        selectionTitle = title
+        selectionReady = true
+        lastTime = false
+        error = nil
+        lastAsk = nil
+        if bar { route?.rememberBar(next) }
+    }
+    #endif
 
     var target: Target = .main {
         didSet { if !doneChosen { markDone = Self.marksDone(target) } }
@@ -141,19 +201,31 @@ final class InboxHandOffModel {
     static func live(_ item: InboxItem, model: AppModel) -> InboxHandOffModel {
         let store = InboxStore.shared
         let visit = store.hubVisit
+        #if os(iOS)
+        let route = InboxHandOffRoute(item: item, model: model)
+        #endif
         func checkVisit() throws {
             guard visit == store.hubVisit else { throw CancellationError() }
         }
         func api() throws -> APIClient {
             try checkVisit()
+            #if os(iOS)
+            return try route.client()
+            #else
             guard let api = model.api?.manager(model.itemManager(item.manager)) else { throw CancellationError() }
             return api
+            #endif
         }
-        return InboxHandOffModel(itemID: item.id, deps: Deps(
+        let handOff = InboxHandOffModel(itemID: item.id, deps: Deps(
             load: { id in
-                let item = try await api().inboxItem(id)
+                let detail = try await api().inboxItem(id)
                 try checkVisit()
-                return item
+                #if os(iOS)
+                guard detail.id == id, detail.manager == nil || model.itemManager(detail.manager) == route.manager else {
+                    throw InboxHandOffRoute.unavailable
+                }
+                #endif
+                return detail
             },
             handOff: { id, text, clientID in
                 let answer = try await api().inboxHandoff(id, text: text, clientID: clientID)
@@ -177,13 +249,24 @@ final class InboxHandOffModel {
                 // The item's manager's main conversation: the Persona page's when it shows that manager and has read its
                 // settings, else read from them (with none known, a start would replace the main conversation).
                 let main: SessionKey?
-                if model.assistantShows(item.manager), model.assistantConfig != nil {
+                #if os(iOS)
+                let shown = model.itemManager(model.assistantManagerID) == route.manager
+                #else
+                let shown = model.assistantShows(item.manager)
+                #endif
+                if shown, model.assistantConfig != nil {
                     main = model.assistantMain
                 } else {
                     let st = try await client.assistant()
                     try checkVisit()
                     main = st.mainKey(group: client.group)
                 }
+                #if os(iOS)
+                if let main, let known = model.latest(main),
+                   !known.assistant || model.itemManager(known.manager) != route.manager {
+                    throw InboxHandOffRoute.unavailable
+                }
+                #endif
                 if let main, model.session(main)?.canSend == true {
                     model.sendNow(main, text: text) // a failure shows in the conversation, with Retry
                     key = main
@@ -233,6 +316,10 @@ final class InboxHandOffModel {
                 guard visit == store.hubVisit else { return }
                 store.setDone(item, true, haptic: false)
             }))
+        #if os(iOS)
+        handOff.route = route
+        #endif
+        return handOff
     }
 
     static func marksDone(_: Target) -> Bool { false }
@@ -332,6 +419,9 @@ final class InboxHandOffModel {
         let kind: InboxHandoffRecordKind
         switch target {
         case .main: return
+        #if os(iOS)
+        case .conversation: return // recorded by the manager queue
+        #endif
         case .newChat: kind = .conversation
         case .agent: kind = .agent
         }
@@ -364,6 +454,10 @@ final class InboxHandOffModel {
     /// Sends `ask` after `window`, unless `undo()` comes first. Leaving the page does not stop it: the task keeps the
     /// model until it has sent.
     func queue(ask: String, after window: Duration = undoWindow) {
+        #if os(iOS)
+        guard selectionReady, !sending, !preparing else { return }
+        queuedTarget = target
+        #endif
         timer?.cancel()
         queued = ask
         error = nil
@@ -379,6 +473,9 @@ final class InboxHandOffModel {
     @discardableResult func undo() -> String? {
         timer?.cancel()
         timer = nil
+        #if os(iOS)
+        queuedTarget = nil
+        #endif
         defer { queued = nil }
         return queued
     }
@@ -393,30 +490,66 @@ final class InboxHandOffModel {
     private func fire() async -> Bool {
         guard let ask = queued else { return false }
         queued = nil
+        #if os(iOS)
+        defer { queuedTarget = nil }
+        guard queuedTarget == target else {
+            error = InboxHandOffRoute.unavailable.message
+            return false
+        }
+        #endif
         return await send(ask: ask)
     }
 
     /// Sends `ask` after the item as context; true once it went.
     func send(ask: String) async -> Bool {
         guard !sending else { return false }
+        #if os(iOS)
+        guard selectionReady, queued == nil, !preparing else { return false }
+        let target = self.target
+        #endif
         sending = true
         error = nil
         sent = nil
         lastAsk = ask
         defer { sending = false }
+        #if os(iOS)
+        if case .conversation(let key) = target {
+            do {
+                guard let route else { throw InboxHandOffRoute.unavailable }
+                try await route.conversation(key, ask: ask, file: markDone)
+                sent = (target, key)
+                return true
+            } catch {
+                self.error = Self.words(for: error) ?? InboxHandOffRoute.unavailable.message
+                return false
+            }
+        }
+        #endif
         let text: String
         var itemTitle: String?
         if target == .main, let pending = attempt, pending.ask == ask {
             text = pending.text
         } else {
             do {
+                #if os(iOS)
+                let item: InboxItem
+                if case .agent(let key) = target, let route {
+                    item = try await route.agentItem(key)
+                } else {
+                    item = try await deps.load(itemID)
+                }
+                #else
                 let item = try await deps.load(itemID)
+                #endif
                 itemTitle = item.title
                 text = InboxHandOffSheet.message(item, ask: ask)
             } catch {
                 // Nothing went yet: it never says to look in the chat.
                 self.error = error.isOffline ? String(localized: "Can't reach the hub")
                     : error.isTimeout ? String(localized: "The request timed out. Try again later.") : error.shown
+                #if os(iOS)
+                if self.error == nil { self.error = InboxHandOffRoute.unavailable.message }
+                #endif
                 return false
             }
         }
@@ -426,6 +559,9 @@ final class InboxHandOffModel {
             case .main:
                 try await handOff(ask: ask, text: text)
                 return true
+            #if os(iOS)
+            case .conversation: throw InboxHandOffRoute.unavailable
+            #endif
             case .newChat:
                 sent = (target, try await deps.startNew(text))
             case .agent(let key):

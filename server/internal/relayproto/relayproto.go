@@ -22,6 +22,43 @@ const (
 // PushTypes is the capability list returned by /relay/v1/health.
 var PushTypes = []string{"alert", "background", "liveactivity", "voip"}
 
+// ClampVoIPTTL normalizes a VoIP push TTL in seconds to DefaultVoIPTTL..MaxVoIPTTL.
+func ClampVoIPTTL(ttl int) int {
+	if ttl <= 0 {
+		return DefaultVoIPTTL
+	}
+	return min(ttl, MaxVoIPTTL)
+}
+
+// ValidVoIPToken reports whether token is a 32-400 character hex PushKit token, as the relay checks it.
+func ValidVoIPToken(token string) bool {
+	if len(token) < 32 || len(token) > 400 {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// CleanVoIPRegistration drops an invalid PushKit token and its grant, clears any error when a grant is held,
+// and returns normalized (token, grant, errMsg).
+func CleanVoIPRegistration(token, grant, errMsg string) (string, string, string) {
+	if token != "" && !ValidVoIPToken(token) {
+		token, grant = "", ""
+	}
+	if token == "" {
+		grant = ""
+	}
+	if grant != "" {
+		errMsg = ""
+	}
+	return token, grant, errMsg
+}
+
 // RegisterRequest is exchanged for a grant at /relay/v1/register.
 type RegisterRequest struct {
 	APNSToken string `json:"apns_token"`

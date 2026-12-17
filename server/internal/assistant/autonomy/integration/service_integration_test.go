@@ -14,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -30,14 +32,20 @@ import (
 )
 
 type autonomyTestHub struct {
-	mu       sync.Mutex
-	devices  []assistant.Device
-	sessions map[string][]proto.Session
-	cards    chan proto.Interaction
-	seenCard map[string]bool
-	appCalls []assistant.AppCall
-	resolved map[string]int // machines the devices were asked for by id (Summary), by id
-	webURL   string
+	mu             sync.Mutex
+	devices        []assistant.Device
+	sessions       map[string][]proto.Session
+	cards          chan proto.Interaction
+	seenCard       map[string]bool
+	appCalls       []assistant.AppCall
+	resolved       map[string]int // machines the devices were asked for by id (Summary), by id
+	webURL         string
+	aiCfg          ai.Config
+	inboxPrepare   func(assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error)
+	inboxSend      func(assistantwire.InboxOutboundSendParams) (assistantwire.InboxOutboundSendResult, error)
+	inboxChatTitle func(assistantwire.InboxChatTitleParams) (assistantwire.InboxChatTitleResult, error)
+	sentOutbounds  []assistantwire.InboxOutboundSendParams
+	sentCh         chan assistantwire.InboxOutboundSendParams
 }
 
 func newAutonomyTestHub(devices ...assistant.Device) *autonomyTestHub {
@@ -46,14 +54,19 @@ func newAutonomyTestHub(devices ...assistant.Device) *autonomyTestHub {
 		sessions: map[string][]proto.Session{},
 		cards:    make(chan proto.Interaction, 32),
 		seenCard: map[string]bool{},
+		sentCh:   make(chan assistantwire.InboxOutboundSendParams, 32),
 	}
 }
 
-func (*autonomyTestHub) Hello(context.Context) (assistant.Hello, error) {
+func (h *autonomyTestHub) Hello(context.Context) (assistant.Hello, error) {
+	h.mu.Lock()
+	aiCfg := h.aiCfg
+	h.mu.Unlock()
 	return assistant.Hello{
 		Owner:     "owner",
 		Locale:    "en",
 		Assistant: assistant.Placement{MachineID: "server"},
+		Models:    assistantwire.HubModels{AI: aiCfg},
 	}, nil
 }
 
@@ -86,6 +99,9 @@ func (h *autonomyTestHub) AppCall(_ context.Context, call assistant.AppCall) (js
 	h.mu.Lock()
 	h.appCalls = append(h.appCalls, call)
 	webURL := h.webURL
+	prepFn := h.inboxPrepare
+	sendFn := h.inboxSend
+	titleFn := h.inboxChatTitle
 	h.mu.Unlock()
 	if call.AppID == assistantwire.AppPhone && call.Method == assistantwire.PhoneCall {
 		return json.Marshal(proto.TextResult("phone ok", false))
@@ -93,7 +109,67 @@ func (h *autonomyTestHub) AppCall(_ context.Context, call assistant.AppCall) (js
 	if call.AppID == assistantwire.AppFeishu && call.Method == assistantwire.FeishuStatusGet && webURL != "" {
 		return json.Marshal(assistantwire.FeishuStatus{PublicURL: webURL})
 	}
+	if call.AppID == assistantwire.AppInbox {
+		switch call.Method {
+		case assistantwire.InboxOutboundPrepare:
+			if prepFn != nil {
+				var p assistantwire.InboxOutboundPrepareParams
+				if err := json.Unmarshal(call.Params, &p); err != nil {
+					return nil, err
+				}
+				res, err := prepFn(p)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(res)
+			}
+		case assistantwire.InboxChatTitle:
+			if titleFn != nil {
+				var p assistantwire.InboxChatTitleParams
+				if err := json.Unmarshal(call.Params, &p); err != nil {
+					return nil, err
+				}
+				res, err := titleFn(p)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(res)
+			}
+		case assistantwire.InboxOutboundSend:
+			var p assistantwire.InboxOutboundSendParams
+			if err := json.Unmarshal(call.Params, &p); err != nil {
+				return nil, err
+			}
+			h.mu.Lock()
+			h.sentOutbounds = append(h.sentOutbounds, p)
+			sentCh := h.sentCh
+			h.mu.Unlock()
+			if sentCh != nil {
+				select {
+				case sentCh <- p:
+				default:
+				}
+			}
+			if sendFn != nil {
+				res, err := sendFn(p)
+				if err != nil {
+					return nil, err
+				}
+				return json.Marshal(res)
+			}
+			return json.Marshal(assistantwire.InboxOutboundSendResult{
+				Outcome:    connectorwire.OutboundOutcomeSent,
+				MessageRef: "om_stub_1",
+			})
+		}
+	}
 	return json.RawMessage(`{}`), nil
+}
+
+func (h *autonomyTestHub) sentOutboundList() []assistantwire.InboxOutboundSendParams {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.sentOutbounds)
 }
 
 func (h *autonomyTestHub) lastPhoneCall() (map[string]any, bool) {
@@ -170,12 +246,76 @@ type autonomyMemStore struct {
 	casMu       sync.Mutex
 	plans       map[string]db.TaskPlanRow
 	feed        []db.FeedRow
+	claims      map[string]string
+	sentAudit   []db.SentAsUser
 	failSetting atomic.Bool
+	hookMu      sync.Mutex
+	onSetting   func(key string) error
+}
+
+func (st *autonomyMemStore) ClaimSend(_ context.Context, id, _, _ string) (string, error) {
+	st.casMu.Lock()
+	defer st.casMu.Unlock()
+	if st.claims == nil {
+		st.claims = map[string]string{}
+	}
+	if existing, ok := st.claims[id]; ok && existing != "" {
+		return existing, nil
+	}
+	st.claims[id] = "pending"
+	return "", nil
+}
+
+func (st *autonomyMemStore) SettleSend(_ context.Context, id, state string) error {
+	st.casMu.Lock()
+	defer st.casMu.Unlock()
+	if st.claims == nil {
+		st.claims = map[string]string{}
+	}
+	if state == "" {
+		delete(st.claims, id)
+	} else {
+		st.claims[id] = state
+	}
+	return nil
+}
+
+func (st *autonomyMemStore) RecordSentAsUser(_ context.Context, row db.SentAsUser) (int64, error) {
+	st.casMu.Lock()
+	defer st.casMu.Unlock()
+	row.ID = int64(len(st.sentAudit) + 1)
+	st.sentAudit = append(st.sentAudit, row)
+	return row.ID, nil
+}
+
+func (st *autonomyMemStore) SetSentAsUserOutcome(_ context.Context, id int64, outcome string) error {
+	st.casMu.Lock()
+	defer st.casMu.Unlock()
+	for i := range st.sentAudit {
+		if st.sentAudit[i].ID == id {
+			var through map[string]any
+			_ = json.Unmarshal(st.sentAudit[i].LetThrough, &through)
+			if through == nil {
+				through = map[string]any{}
+			}
+			through["outcome"] = outcome
+			st.sentAudit[i].LetThrough, _ = json.Marshal(through)
+		}
+	}
+	return nil
 }
 
 func (st *autonomyMemStore) Setting(ctx context.Context, key string, dst any) (bool, error) {
 	if st.failSetting.Load() {
 		return false, errors.New("simulated store outage")
+	}
+	st.hookMu.Lock()
+	hook := st.onSetting
+	st.hookMu.Unlock()
+	if hook != nil {
+		if err := hook(key); err != nil {
+			return false, err
+		}
 	}
 	return st.MemStore.Setting(ctx, key, dst)
 }
@@ -1032,27 +1172,69 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 			t.Fatalf("autonomous extension write failed: out=%+v err=%v applied=%v cards=%d", out, err, extApplied, hub.cardCount())
 		}
 
-		// 3. Outbound message_send -> executes cardlessly with redacted outbound_message audit.
-		msgApplied := false
-		msgIx := proto.Interaction{
-			ID: "ix_auto_msg", MachineID: "server", SessionID: "main-sess",
-			Kind: proto.IxPermission, ToolName: "message_send", OutwardWrite: true,
-			Summary:   "Send message SECRET_MSG_BODY_303",
-			ToolInput: json.RawMessage(`{"channel":"feishu","target":"oc_ops","text":"SECRET_MSG_BODY_303"}`),
-			CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+		// 3. Outbound message_send via svc.Tool with verified enabled bot sender -> executes
+		// cardlessly with redacted outbound_message audit, while AskPreparedCard (which strips
+		// SenderOptions) fails closed to an owner approval card.
+		hub.mu.Lock()
+		hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+			return assistantwire.InboxOutboundPrepareResult{
+				HasCapOutboundSend: true,
+				Options: []assistantwire.InboxOutboundOption{{
+					Key:          "larkcli:bot",
+					Connector:    "larkcli",
+					OptionKey:    "bot",
+					Label:        "Bot (lark-cli)",
+					Identity:     connectorwire.OutboundIdentityBot,
+					ChatScope:    connectorwire.OutboundChatScopeGroup,
+					ResolvedName: "Ops",
+				}},
+			}, nil
 		}
-		out, err = svc.AskPreparedCard(ctx, msgIx, approval.Operation{
-			Replacement: "server\x00main-sess\x00message_send\x00feishu\x00oc_ops",
-			Apply: func(_ context.Context, r proto.Resolution) (string, error) {
-				if !proto.AutonomousAllowed(msgIx, r, time.Now()) {
-					t.Fatalf("expected autonomous resolution for message_send, got %+v", r)
-				}
-				msgApplied = true
-				return `{"sent":true}`, nil
-			},
+		hub.mu.Unlock()
+		msgRes := svc.Tool(ctx, assistant.ToolCall{
+			Name:      "message_send",
+			MachineID: "server",
+			SessionID: "main-sess",
+			Arguments: json.RawMessage(`{"channel":"larkcli","target":"oc_ops","text":"SECRET_MSG_BODY_303","idempotency_key":"pr3-msg-1"}`),
 		})
-		if err != nil || !msgApplied || hub.cardCount() != 0 {
-			t.Fatalf("autonomous message_send failed: out=%+v err=%v applied=%v cards=%d", out, err, msgApplied, hub.cardCount())
+		if msgRes.IsError || hub.cardCount() != 0 || len(hub.sentOutboundList()) != 1 {
+			t.Fatalf("autonomous message_send failed: res=%+v cards=%d sends=%d", msgRes, hub.cardCount(), len(hub.sentOutboundList()))
+		}
+
+		// AskPreparedCard strips SenderOptions, so message_send through it MUST fail closed to a card.
+		scrubCtx, scrubCancel := context.WithCancel(ctx)
+		defer scrubCancel()
+		scrubDone := make(chan struct{})
+		scrubApplied := false
+		scrubIx := proto.Interaction{
+			ID: "ix_scrubbed_msg", MachineID: "server", SessionID: "main-sess",
+			Kind: proto.IxPermission, ToolName: "message_send", OutwardWrite: true,
+			SenderOptions: []proto.SenderOption{{Key: "larkcli:bot", Connector: "larkcli", Identity: proto.OutboundIdentityBot}},
+			DefaultSender: "larkcli:bot",
+			CreatedAt:     now, ExpiresAt: now.Add(5 * time.Minute),
+		}
+		go func() {
+			defer close(scrubDone)
+			_, _ = svc.AskPreparedCard(scrubCtx, scrubIx, approval.Operation{
+				Apply: func(context.Context, proto.Resolution) (string, error) {
+					scrubApplied = true
+					return `{"sent":true}`, nil
+				},
+			})
+		}()
+		select {
+		case c := <-hub.cards:
+			if c.ID != "ix_scrubbed_msg" {
+				t.Fatalf("unexpected card ID %q", c.ID)
+			}
+			scrubCancel()
+		case <-time.After(3 * time.Second):
+			scrubCancel()
+			t.Fatal("AskPreparedCard(message_send) with stripped SenderOptions did not fail closed to owner card")
+		}
+		<-scrubDone
+		if scrubApplied {
+			t.Fatal("AskPreparedCard(message_send) executed autonomously despite stripped SenderOptions")
 		}
 
 		// Verify audit entries exist with expected kinds and zero body leaks.

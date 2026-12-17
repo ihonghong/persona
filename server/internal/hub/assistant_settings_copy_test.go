@@ -71,8 +71,7 @@ func TestSettingsCopyThroughHub(t *testing.T) {
 		requireNoError(t, err)
 		r, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, bytes.NewReader(raw))
 		requireNoError(t, err)
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		r.Header.Set("Content-Type", "application/json")
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		if manager != "" {
 			r.Header.Set(assistantwire.ManagerHeader, manager)
 		}
@@ -92,12 +91,8 @@ func TestSettingsCopyThroughHub(t *testing.T) {
 	}
 	request(http.MethodPost, previewPath, older, in, http.StatusNotFound)
 	raw := request(http.MethodPatch, "/api/v1/assistant", source, json.RawMessage(`{"settings_v2":true}`), http.StatusOK)
-	var receipt struct {
-		SettingsV2 bool `json:"settings_v2"`
-	}
-	requireNoError(t, json.Unmarshal(raw, &receipt))
-	if !receipt.SettingsV2 || sourceStore.profileWrites.Load() != 0 {
-		t.Fatalf("compatibility acknowledgement through the hub: settings_v2=%t, profile writes=%d", receipt.SettingsV2, sourceStore.profileWrites.Load())
+	if bytes.Contains(raw, []byte(`"settings_v2"`)) || sourceStore.profileWrites.Load() > 1 {
+		t.Fatalf("retired settings_v2 ack emitted or wrote %d times: %s", sourceStore.profileWrites.Load(), raw)
 	}
 	request(http.MethodPost, previewPath+"?manager="+saved, source, in, http.StatusBadRequest)
 
@@ -144,12 +139,11 @@ func TestSettingsCopyThroughHub(t *testing.T) {
 		in.Targets[i].Revision = result.Revision
 	}
 	request(http.MethodPut, "/api/v1/assistant", changed, json.RawMessage(`{"main_tasks_quiet":true}`), http.StatusOK)
-	raw = request(http.MethodPut, "/api/v1/assistant", legacyOff, json.RawMessage(`{"settings_v2":false}`), http.StatusConflict)
-	var refused struct{ Code string }
-	requireNoError(t, json.Unmarshal(raw, &refused))
-	if refused.Code != "settings_v2_graduated" || legacyStore.profileWrites.Load() != 0 {
-		t.Fatalf("opt-out refusal through the hub: %s, profile writes=%d", raw, legacyStore.profileWrites.Load())
+	legacyRaw := request(http.MethodPut, "/api/v1/assistant", legacyOff, json.RawMessage(`{"settings_v2":false}`), http.StatusOK)
+	if bytes.Contains(legacyRaw, []byte(`"settings_v2"`)) || legacyStore.profileWrites.Load() > 1 {
+		t.Fatalf("retired opt-out emitted or wrote %d: %s", legacyStore.profileWrites.Load(), legacyRaw)
 	}
+	legacyWritesBeforeCopy := legacyStore.profileWrites.Load()
 	request(http.MethodPut, "/api/v1/assistant", source, json.RawMessage(`{"main_tasks_quiet":true}`), http.StatusOK)
 	request(http.MethodPost, copyPath, source, in, http.StatusConflict)
 	request(http.MethodPut, "/api/v1/assistant", source, json.RawMessage(`{"main_tasks_quiet":false}`), http.StatusOK)
@@ -182,9 +176,13 @@ func TestSettingsCopyThroughHub(t *testing.T) {
 	if string(legacy["settings_v2"]) != "false" || string(legacy["recent_task_chats"]) != "true" {
 		t.Fatalf("copy onto a legacy opt-out: %+v", legacy)
 	}
-	for _, store := range []*settingsCopyStore{savedStore, changedStore, legacyStore} {
-		if writes := store.profileWrites.Load(); writes != 1 {
-			t.Fatalf("target got %d writes, want one copy or one legacy edit", writes)
+	for _, tc := range []struct {
+		name string
+		got  int64
+		want int64
+	}{{"saved", savedStore.profileWrites.Load(), 1}, {"changed", changedStore.profileWrites.Load(), 1}, {"legacy", legacyStore.profileWrites.Load(), legacyWritesBeforeCopy + 1}} {
+		if tc.got != tc.want {
+			t.Fatalf("%s target got %d writes, want %d", tc.name, tc.got, tc.want)
 		}
 	}
 }

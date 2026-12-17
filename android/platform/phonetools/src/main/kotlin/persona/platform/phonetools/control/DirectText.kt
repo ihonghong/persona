@@ -71,6 +71,36 @@ internal suspend fun PhoneControlAccessibilityService.activeEditor(): EditorInfo
 internal fun AccessibilityNodeInfo.acceptsDirectText(): Boolean =
     isEditable || actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
 
+/**
+ * Sensitive-field verdict for a live IME [EditorInfo] when the accessibility tree exposes no
+ * node at all (self-drawn editors such as the Xianyu description box). The same password/OTP
+ * markers and input-type rules as the node path apply.
+ */
+internal fun editorInfoIsSensitive(inputType: Int, label: String): Boolean =
+    !safeTextTarget(inputType, label) || sensitive.containsMatchIn(label)
+
+/**
+ * Hash-only whole-field readback for the shell KEYCODE_PASTE path, which never receives the
+ * plaintext (the uid-2000 helper injects the key and the system editor reads the clip itself).
+ *
+ * Returns `true` when the full SurroundingText slice starts at offset 0 and hashes to
+ * [expectedSha256]; `false` when a complete slice is available but the hash differs; `null`
+ * when the live IME connection cannot provide a whole-field slice. Never returns field text.
+ */
+@TargetApi(33)
+internal suspend fun PhoneControlAccessibilityService.focusedTextHashVerdict(
+    expectedSha256: String,
+): Boolean? {
+    val editor = activeEditor() ?: return null
+    val connection = withContext(Dispatchers.Main.immediate) {
+        inputMethod?.takeIf { it.currentInputStarted && it.currentInputEditorInfo === editor }?.currentInputConnection
+    } ?: return null
+    val around = runCatching { connection.getSurroundingText(4096, 4096, 0) }.getOrNull() ?: return null
+    if (around.offset != 0) return null
+    val actual = ClipboardProvenanceLedger.sha256Hex(around.text.toString().toByteArray(Charsets.UTF_8))
+    return actual.equals(expectedSha256.trim().lowercase(), ignoreCase = true)
+}
+
 internal fun AccessibilityNodeInfo.isSensitiveField(): Boolean =
     isPassword || (Build.VERSION.SDK_INT >= 34 && isAccessibilityDataSensitive)
 

@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { indexedNavTicks, navRailTicks, overlayPinnedTicks } from "../../lib/nav-rail";
+import { filterInternalReviewInputs, indexedNavTicks, navRailTicks, overlayPinnedTicks } from "../../lib/nav-rail";
 import { overlayLocalHighlights } from "../../lib/nav-rail-highlights";
 import { useMessagePins } from "../../lib/message-pins";
 import { useNavRailSide } from "../../lib/nav-rail-side";
@@ -50,13 +50,20 @@ export const ChatNavRail = memo(function ChatNavRail({ mid, sid, lines, items, r
     lastStableIndex.current = { key: railStableKey, index: activeIndex };
   }
   const effectiveIndex = activeIndex ?? (!loading && hasItems && !invalidated && lastStableIndex.current?.key === railStableKey ? lastStableIndex.current.index : null);
-  const inputIndex = useMemo(() => {
-    if (!effectiveIndex || stretchStart === undefined) return effectiveIndex;
-    // In A → B → A, previous stretches have their own rows and remain outside the live stretch's navigation.
-    const inputs = effectiveIndex.inputs.filter((input) => input.seq >= stretchStart);
-    return { ...effectiveIndex, total: inputs.length, inputs };
-  }, [effectiveIndex, stretchStart]);
   const live = useMemo(() => retained ? { items: retained, lines: chatLines(retained) } : undefined, [retained]);
+  // The single filtered index shared by ticks, preview indexing and the rail total/visibility. Stretch filtering and
+  // internal-review removal happen here so the base `inputIndex?.total` visibility expression already sees the
+  // filtered count (keeping that JSX condition text unchanged for the Core UI governance ratchet).
+  const inputIndex = useMemo(() => {
+    if (!effectiveIndex) return effectiveIndex;
+    let stretched = effectiveIndex;
+    if (stretchStart !== undefined) {
+      // In A → B → A, previous stretches have their own rows and remain outside the live stretch's navigation.
+      const inputs = effectiveIndex.inputs.filter((input) => input.seq >= stretchStart);
+      stretched = { ...effectiveIndex, inputs, total: inputs.length };
+    }
+    return filterInternalReviewInputs(stretched, lines, live);
+  }, [effectiveIndex, stretchStart, lines, live]);
   const markLines = useMemo(() => {
     if (!live) return lines;
     const seen = new Set(lines.map((line) => line.id));
@@ -98,7 +105,14 @@ export const ChatNavRail = memo(function ChatNavRail({ mid, sid, lines, items, r
     [highlightedTicks, pins, markLines],
   );
   const staleHistory = Boolean(history && inputIndex?.history && inputIndex.history !== history);
-  const { loadPreview, previewAt } = useInputPreviews(mid, sid, scope, staleHistory ? index : inputIndex, ticks, historyChanged, highlightsOn);
+  // Preview indexing must align with the filtered ticks. During a refetch the raw `index` is null; preserve that null
+  // (never fall back to the old inputIndex) so previews stay suppressed exactly as before. The non-stale index is
+  // already filtered above.
+  const previewIndex = useMemo(() => {
+    if (staleHistory) return index ? filterInternalReviewInputs(index, lines, live) : index;
+    return inputIndex;
+  }, [staleHistory, index, inputIndex, lines, live]);
+  const { loadPreview, previewAt } = useInputPreviews(mid, sid, scope, previewIndex, ticks, historyChanged, highlightsOn);
   const [marks, setMarks] = useState<ReadonlyMap<string, QuestionMark>>();
   const questionOpened = useRef<((id: string) => void) | undefined>(undefined);
   const setOpened = useCallback((callback: ((id: string) => void) | undefined) => { questionOpened.current = callback; }, []);

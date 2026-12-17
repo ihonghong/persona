@@ -98,3 +98,14 @@ func TestVerifiedWorkspaceWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegatedInspection(t *testing.T) {
+	for _, level := range []string{"readonly", "workspace", "full"} {
+		for _, v := range []struct{ persona, grant bool }{{true, true}, {true, false}, {false, true}} {
+			got := capabilityadapt.ScopedRule(level, "permission", "docs_find", v.persona, false, false, v.grant)
+			if (got.Verdict == "allow") != (v.persona && v.grant) {
+				t.Fatalf("%s %+v: %+v", level, v, got)
+			}
+		}
+	}
+}

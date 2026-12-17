@@ -44,7 +44,7 @@ func TestExtensionUIPlatformIsRelayedToTheManager(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		r.Header.Set(extwire.HeaderClient, tc.client)
 		r.Header.Set(extwire.HeaderUIPlatform, "untrusted")
 		r.Header.Add(extwire.HeaderUICapabilities, "future")
@@ -178,7 +178,7 @@ func TestKeptRoutePrimedThroughGzipServesValidOfflineResponses(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+				req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 				if acceptEncoding != "" {
 					req.Header.Set("Accept-Encoding", acceptEncoding)
 				}

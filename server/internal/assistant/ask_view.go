@@ -30,6 +30,9 @@ func (s *Service) ixView(ctx context.Context, ix proto.Interaction) assistantwir
 func (s *Service) ixRoute(ctx context.Context, ix proto.Interaction) assistantwire.AskRoute {
 	var out assistantwire.AskRoute
 	for _, r := range s.channelRuns(channel.Feishu) {
+		if r.ReceiptPending {
+			continue
+		}
 		if r.MachineID == ix.MachineID && r.SessionID == ix.SessionID {
 			out.Driven = true
 			break
@@ -76,7 +79,7 @@ func (s *Service) ixState(id string) (ended, pending bool) {
 func (s *Service) interactionRuns(ix proto.Interaction) (private, topic *channel.Run) {
 	read := false
 	for _, r := range s.channelRuns(channel.Feishu) {
-		if r.MachineID != ix.MachineID || r.SessionID != ix.SessionID {
+		if r.ReceiptPending || r.MachineID != ix.MachineID || r.SessionID != ix.SessionID {
 			continue
 		}
 		if s.runExt(&r, assistantwire.FeishuReadChatKey) != "" {

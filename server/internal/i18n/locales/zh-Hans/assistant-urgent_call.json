@@ -10,5 +10,9 @@
   "declined_title": "已拒接：{title}",
   "rule_add": "这类事以后打电话给你：{text}",
   "rule_update": "把「{old}」改成：{text}",
-  "rule_remove": "这类事不再打电话给你：{text}"
+  "rule_remove": "这类事不再打电话给你：{text}",
+  "oncall_title": "{severity} 值班告警：{chat}",
+  "oncall_push_body": "{chat} 收到 {severity} 值班告警。若无人处理，Persona 将在 {minutes} 分钟后致电。",
+  "oncall_opening": "关于 {chat} 的 {severity} 值班告警打给你。{summary}",
+  "generic_opening": "关于「{title}」打给你。{summary}"
 }

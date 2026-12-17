@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
+	"github.com/nwverse/persona/server/internal/meetingwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -177,12 +178,53 @@ func TestForgetOwnerEndsTheirJoinsAndCaches(t *testing.T) {
 	if name := svc.ownerName(t.Context(), feishu.client(), "ou_new"); name != "Sam Roe" {
 		t.Fatalf("the new owner's name = %q, want Sam Roe", name)
 	}
-	svc.announce(t.Context(), feishu.client(), "7000111222333", svc.ownerName(t.Context(), feishu.client(), "ou_new"))
+	svc.announce(t.Context(), feishu.client(), "7000111222333", svc.ownerName(t.Context(), feishu.client(), "ou_new"), nil)
 	feishu.mu.Lock()
 	last := feishu.messages[len(feishu.messages)-1]["content"]
 	feishu.mu.Unlock()
 	if last != i18n.T(i18n.En, "hub-meeting_join.notice", i18n.Args{"owner": "Sam Roe"}) {
 		t.Fatalf("the notice names %v", last)
+	}
+}
+
+// Joining meetings switched off while the owner stays paired: the joins waiting end quietly and are kept no more, so
+// turning it on again joins none of them; the password meeting the bot is in goes on, and stays kept.
+func TestStopWaitsKeepsTheMeetingsTheBotIsIn(t *testing.T) {
+	feishu := newJoinFeishu(t)
+	feishu.joinErrFn = func(call int) int {
+		if call == 1 {
+			return 121014 // the first pick waits; the second joins
+		}
+		return 0
+	}
+	capPort := newFakeCapturePort(true)
+	host := newJoinHost(t, feishu.fakeFeishuServer, capPort, t.Context())
+	svc := joinService(t, host)
+	svc.SetJoinRetry(time.Hour)
+	waiting, _ := svc.JoinByNumber(t.Context(), larkmeetingwire.LarkMeetingJoinRequest{MeetingNo: "123456789", Password: "2468"})
+	if waiting.State != larkmeetingwire.LarkMeetingJoinStateWaiting {
+		t.Fatalf("first pick = %+v, want waiting", waiting)
+	}
+	in, _ := svc.JoinByNumber(t.Context(), larkmeetingwire.LarkMeetingJoinRequest{MeetingNo: "987654321", Password: "1357"})
+	if in.State != larkmeetingwire.LarkMeetingJoinStateJoined {
+		t.Fatalf("second pick = %+v, want joined", in)
+	}
+
+	host.setOff(true)
+	svc.StopWaits(t.Context())
+	host.setOff(false)
+	kept := host.kept(t)
+	if len(kept) != 1 || !kept[0].Joined || kept[0].MeetingNo != "987654321" {
+		t.Fatalf("kept after joining was switched off = %+v, want only the meeting the bot is in", kept)
+	}
+	if st, _ := svc.JoinStatus(t.Context(), waiting.RecordingID); st.State != larkmeetingwire.LarkMeetingJoinStateCancelled {
+		t.Fatalf("the wait's status = %+v, want cancelled", st)
+	}
+	if h := svc.MeetingProvider().Holds(t.Context(), meetingwire.MeetingJoinID(waiting.RecordingID)); h != meetingwire.HoldNone {
+		t.Fatalf("the stopped wait still holds the bot: %s", h)
+	}
+	if feishu.leaveCount() != 0 || len(feishu.ownerTexts()) != 0 {
+		t.Fatalf("leaves = %d, told = %v: the meeting the bot is in must go on, and nobody is told", feishu.leaveCount(), feishu.ownerTexts())
 	}
 }
 
@@ -544,5 +586,26 @@ func TestWaitEndedJustAsItGotInLeaves(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A read of the kept joins that fails at a start is made again the next time they are needed (a status, a pick), and
+// nothing is written over them meanwhile: the wait kept comes back once they can be read.
+func TestKeptJoinsThatCouldNotBeReadAreReadAgain(t *testing.T) {
+	now := time.Now().UTC()
+	feishu := newJoinFeishu(t)
+	feishu.joinErrCode = 121014
+	host := newJoinHost(t, feishu.fakeFeishuServer, newFakeCapturePort(true), t.Context())
+	host.keep(t, []keptJoin{{Recording: "r-mine", MeetingNo: "111222333", Owner: "ou_owner", Since: now, GiveUpAt: now.Add(time.Hour)}})
+	host.mu.Lock()
+	host.readFails = 1
+	host.mu.Unlock()
+	svc := joinService(t, host)
+	svc.saveKept(t.Context()) // anything kept now must not write over what could not be read
+	if got := host.kept(t); len(got) != 1 || got[0].Recording != "r-mine" {
+		t.Fatalf("the kept joins were written over before they were read: %+v", got)
+	}
+	if st, ok := svc.JoinStatus(t.Context(), "r-mine"); !ok || st.State != larkmeetingwire.LarkMeetingJoinStateWaiting {
+		t.Fatalf("the kept wait after its read failed once = %+v, %v; want waiting again", st, ok)
 	}
 }

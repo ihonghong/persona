@@ -16,7 +16,7 @@ import (
 func (s *Service) composeEvent(connectorID string, t connector.InboxThing, a connector.GroupAppend) connector.InboxThing {
 	thing := t
 	thing.Group, thing.Meta = nil, nil
-	thing.LastText = "" // the batch's newest message may be another event's (group.new has no order): match the preview
+	thing.LastText, thing.Mentioned = "", false // the batch's newest message may be another event's (group.new has no order): match the preview
 	if a.Event == "" {
 		thing.ID = connectorID + ":" + t.Thread + "#" + a.Messages[0]
 		thing.Context = eventText(t.Context, t.Group.New, a.Messages, true)

@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -76,12 +77,12 @@ func runHereOn(t *testing.T, fg []any, procs map[int]proc) (inputs []string, fil
 	t.Helper()
 	n, f, home := actionNode(t)
 	files = make(map[string]string)
-	n.hosts.Get(host.Herdr).(*herdrHost).listProcs = func(context.Context) (map[int]proc, error) {
+	n.hosts.Get(host.Herdr).(*herdrHost).SetProcLister(func(context.Context) (map[int]hostproc.Proc, error) {
 		if procs == nil {
 			t.Error("read the process table")
 		}
-		return procs, nil
-	}
+		return hostProcListerFrom(procs)(context.Background())
+	})
 	f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"shell_pid": 100, "foreground_processes": fg}})
 	f.reply("agent.prompt", map[string]any{})
 	var mu sync.Mutex

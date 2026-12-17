@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,12 @@ import (
 )
 
 func offlineCodexProcessTest(t *testing.T, raw string) (*Node, string) {
+	t.Helper()
+	n, trace, _ := offlineCodexWithHub(t, raw)
+	return n, trace
+}
+
+func offlineCodexWithHub(t *testing.T, raw string) (*Node, string, *fakeHub) {
 	t.Helper()
 	fakeCodexHome(t, raw)
 	trace := t.TempDir()
@@ -26,12 +33,12 @@ func offlineCodexProcessTest(t *testing.T, raw string) (*Node, string) {
 	n.codices.scan = func() []codexProcess { return nil }
 	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 	fixtureCodexIndex(n.codices)
-	withFakeHub(t, n)
+	hub := withFakeHub(t, n)
 	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": "assistant"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(n.stopAllAssistants)
-	return n, trace
+	return n, trace, hub
 }
 
 func clearOfflineCodexSources(n *Node) {
@@ -449,5 +456,75 @@ func requireOfflineCodexFrame(t *testing.T, trace, method string, want map[strin
 		if err := json.Unmarshal(frame.Params[key], &got); err != nil || got != value {
 			t.Fatalf("%s %s = %q (%v), want %q", method, key, got, err, value)
 		}
+	}
+}
+
+func TestScheduledCodexFirstTurnAfterCatalogChange(t *testing.T) {
+	n, trace, hub := offlineCodexWithHub(t, testThread)
+	n.configureCodex(proto.CodexConfig{})
+	t.Setenv("CODEX_HOME", n.legacyCodexHome())
+	t.Setenv("PERSONA_FAKE_CODEX_LAZY", "1")
+	hub.setCatalog("initial", nil)
+	cwd := prepareCategoriesDir(t, n, ".persona/assistant", []string{})
+	task := modelExecution{Strict: true, Origin: "task", OriginKnown: true}
+	id, err := n.assistantSend(t.Context(), "", cwd, "codex", "", nil, "", "", task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(filepath.Join(trace, "turn-start")) {
+		t.Fatal("empty start sent a turn")
+	}
+	// For an existing task the manager explicitly attests an ordinary origin.
+	task.Origin = ""
+	hub.setCatalog("changed", nil)
+	got, err := n.assistantSend(t.Context(), id, cwd, "codex", "First scheduled input.", nil, "", "", task)
+	if err != nil || got != id {
+		t.Fatalf("first send returned %q, want %q: %v", got, id, err)
+	}
+	methods, err := os.ReadFile(filepath.Join(trace, "methods"))
+	if err != nil || strings.Contains(string(methods), "thread/name/set") || strings.Count(string(methods), "thread/start\n") != 1 ||
+		strings.Count(string(methods), "thread/resume\n") != 1 || strings.Count(string(methods), "turn/start\n") != 1 {
+		t.Fatalf("expected one start, resume and turn: %s, %v", methods, err)
+	}
+	if turn, err := os.ReadFile(filepath.Join(trace, "turn-start")); err != nil || !strings.Contains(string(turn), "First scheduled input.") {
+		t.Fatalf("missing first input: %s, %v", turn, err)
+	}
+}
+
+func TestEmptyCodexStartPersistence(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		task, refuse bool
+	}{
+		{name: "ordinary start stays lazy"},
+		{name: "scheduled start is resumable before receipt", task: true},
+		{name: "failed preparation returns no session", task: true, refuse: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, trace := offlineCodexProcessTest(t, testThread)
+			n.configureCodex(proto.CodexConfig{})
+			t.Setenv("CODEX_HOME", n.legacyCodexHome())
+			t.Setenv("PERSONA_FAKE_CODEX_LAZY", "1")
+			cwd := prepareCategoriesDir(t, n, ".persona/assistant", []string{})
+			ex := modelExecution{OriginKnown: true}
+			if tc.task {
+				ex.Strict, ex.Origin = true, "task"
+			}
+			if tc.refuse {
+				// The fake server rejects a request whose trace cannot be written.
+				if err := os.Mkdir(filepath.Join(trace, "thread-read"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id, err := n.assistantSend(t.Context(), "", cwd, "codex", "", nil, "", "", ex)
+			if (err != nil) != tc.refuse || (id == "") != tc.refuse || fileExists(filepath.Join(trace, "turn-start")) {
+				t.Fatalf("empty start: id=%q err=%v", id, err)
+			}
+			if !tc.refuse {
+				if _, ok := n.codexAssistantResumeSource(id, nil); ok != tc.task {
+					t.Fatalf("resumable=%t, want %t", ok, tc.task)
+				}
+			}
+		})
 	}
 }

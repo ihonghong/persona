@@ -148,7 +148,7 @@ describe("the sidebar's To-dos badge (#11085)", () => {
       { id: "assistant", name: "Built-in", online: true, builtin: true, hidden: true },
     ] });
     Object.assign(getState(), {
-      assistant: { manager: "work", machine_id: "computer", conversations: [], todos_v2: true } satisfies AssistantInfo,
+      assistant: { manager: "work", machine_id: "computer", conversations: [] } satisfies AssistantInfo,
     });
     await refreshTodos();
     expect(getState().boardsByManager).toBeUndefined();

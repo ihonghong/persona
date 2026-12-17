@@ -8,14 +8,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
-	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
-	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -54,49 +51,18 @@ func compositeOneShotSuppressed(ctx context.Context) bool {
 }
 
 func normalizeCompositeMessageText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	return strings.TrimSpace(s)
+	return outboundvoice.NormalizeCompositeMessageText(s)
 }
 
-// validateCompositeBotMessage enforces the P0 composite one-shot boundary:
-// strictly channel="larkcli", identity="bot", an exact oc_ group chat target,
-// and non-empty valid outbound message text. send-as-user, non-larkcli channels,
-// DMs / ou_ targets, wildcards, and empty payloads are always refused.
 func validateCompositeBotMessage(m *compositeBotMessage) (*compositeBotMessage, error) {
 	if m == nil {
 		return nil, nil
 	}
-	channel := strings.TrimSpace(m.Channel)
-	identity := strings.TrimSpace(m.Identity)
-	target := strings.TrimSpace(m.Target)
-	if channel != "larkcli" {
-		return nil, errors.New("follow_up_message only supports channel \"larkcli\"")
-	}
-	if identity != "bot" {
-		return nil, errors.New("follow_up_message only supports identity \"bot\" (never \"user\" or send-as-user)")
-	}
-	if !validMessageChat(target) {
-		return nil, errors.New("follow_up_message requires an exact oc_ group chat target (never empty, wildcard, or DM)")
-	}
-	if !utf8.ValidString(m.Text) || strings.TrimSpace(m.Text) == "" || len(m.Text) > outboundtext.MaxMessageBytes {
-		return nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
-	}
-	prepared, err := outboundtext.Prepare(m.Text, nil)
+	target, wire, plainLabels, err := outboundvoice.ValidateCompositeBotMessageFields(m.Channel, m.Identity, m.Target, m.Text)
 	if err != nil {
-		return nil, fmt.Errorf("follow_up_message: %w", err)
+		return nil, err
 	}
-	if strings.TrimSpace(prepared.WireText) == "" || len(prepared.WireText) > outboundtext.MaxMessageBytes {
-		return nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
-	}
-	_, plainLabels := outboundtext.PreviewLabels(prepared.Bindings, true)
-	return &compositeBotMessage{
-		Channel:           "larkcli",
-		Identity:          "bot",
-		Target:            target,
-		Text:              prepared.WireText,
-		PlainTextMentions: plainLabels,
-	}, nil
+	return &compositeBotMessage{Channel: "larkcli", Identity: "bot", Target: target, Text: wire, PlainTextMentions: plainLabels}, nil
 }
 
 func cloneCompositeBotMessages(in []*compositeBotMessage) []*compositeBotMessage {
@@ -138,82 +104,22 @@ func hasOptionFollowUps(a *acceptAsk) bool {
 	return false
 }
 
-func mergeUniqueMentionLabels(groups ...[]string) []string {
-	var out []string
-	seen := map[string]struct{}{}
-	for _, g := range groups {
-		for _, label := range g {
-			label = strings.TrimSpace(label)
-			if label == "" {
-				continue
-			}
-			if _, dup := seen[label]; dup {
-				continue
-			}
-			seen[label] = struct{}{}
-			out = append(out, label)
-		}
-	}
-	return out
-}
-
 func compositePreviewMessage(m *compositeBotMessage) (editable string, boundMentions, plainMentions []string) {
 	if m == nil {
 		return "", nil, nil
 	}
-	if prepared, err := outboundtext.Prepare(m.Text, nil); err == nil {
-		bound, plain := outboundtext.PreviewLabels(prepared.Bindings, true)
-		return prepared.EditableText, bound, mergeUniqueMentionLabels(m.PlainTextMentions, plain)
-	}
-	return m.Text, nil, mergeUniqueMentionLabels(m.PlainTextMentions)
+	return outboundvoice.CompositePreviewMessage(m.Text, m.PlainTextMentions)
 }
 
-// formatCompositeFollowUpPreview renders the exact previewed downstream bot message
-// for display inside a decision card collapsible section or Web/App question view.
 func formatCompositeFollowUpPreview(l i18n.Lang, idx int, label string, m *compositeBotMessage, targetDisplay string, markdown bool) string {
 	if m == nil {
 		return ""
 	}
-	if targetDisplay == "" {
-		targetDisplay = m.Target
-	}
-	editable, boundMentions, plainMentions := compositePreviewMessage(m)
-	header := i18n.T(l, "assistant-reports.decision_follow_up_item", i18n.Args{
-		"n":        idx + 1,
-		"label":    label,
-		"channel":  m.Channel,
-		"identity": i18n.T(l, "assistant-outbound."+m.Identity),
-		"target":   targetDisplay,
-	})
-	body := i18n.T(l, "assistant-outbound.send_body", i18n.Args{"text": editable})
-	scopeNote := i18n.T(l, "assistant-reports.decision_follow_up_scope_note")
+	var escape func(string) string
 	if markdown {
-		header = botcard.EscapeMarkdown(header)
-		body = botcard.EscapeMarkdown(body)
-		scopeNote = botcard.EscapeMarkdown(scopeNote)
+		escape = botcard.EscapeMarkdown
 	}
-	var lines []string
-	lines = append(lines, header)
-	if len(boundMentions) > 0 {
-		mentionLine := i18n.T(l, "assistant-outbound.send_mentions", i18n.Args{
-			"mentions": strings.Join(boundMentions, ", "),
-		})
-		if markdown {
-			mentionLine = botcard.EscapeMarkdown(mentionLine)
-		}
-		lines = append(lines, mentionLine)
-	}
-	if len(plainMentions) > 0 {
-		plainLine := i18n.T(l, "assistant-outbound.send_mentions_plain_text", i18n.Args{
-			"mentions": strings.Join(plainMentions, ", "),
-		})
-		if markdown {
-			plainLine = botcard.EscapeMarkdown(plainLine)
-		}
-		lines = append(lines, plainLine)
-	}
-	lines = append(lines, body, scopeNote)
-	return strings.Join(lines, "\n")
+	return outboundvoice.FormatCompositeFollowUpPreview(l, idx, label, m.Channel, m.Identity, m.Target, m.Text, m.PlainTextMentions, targetDisplay, escape)
 }
 
 func formatCompositeFollowUpCardNotice(l i18n.Lang, a *acceptAsk, targetDisplay func(*compositeBotMessage) string) string {
@@ -248,13 +154,7 @@ func formatCompositeFollowUpPlainLine(l i18n.Lang, m *compositeBotMessage) strin
 	if m == nil {
 		return ""
 	}
-	editable, _, _ := compositePreviewMessage(m)
-	return i18n.T(l, "assistant-reports.decision_follow_up_plain", i18n.Args{
-		"channel":  m.Channel,
-		"identity": i18n.T(l, "assistant-outbound."+m.Identity),
-		"target":   m.Target,
-		"text":     editable,
-	})
+	return outboundvoice.FormatCompositeFollowUpPlainLine(l, m.Channel, m.Identity, m.Target, m.Text, m.PlainTextMentions)
 }
 
 func formatCompositeFollowUpsSection(l i18n.Lang, a *acceptAsk, targetDisplay func(*compositeBotMessage) string, markdown bool) string {
@@ -548,27 +448,8 @@ func (s *Service) consumeCompositeOneShot(machine, session, channel, identity, t
 	return compositeOneShotGrant{}, false
 }
 
-// compositeBotOption selects the exact larkcli bot sender option from prepared
-// outbound options and strictly requires an enabled bot option targeting the
-// exact chat with verified group ChatScope (fail-closed on unknown/empty/DM).
 func compositeBotOption(options []assistantwire.InboxOutboundOption, target string) (*assistantwire.InboxOutboundOption, bool) {
-	for i := range options {
-		opt := &options[i]
-		if opt.Connector != "larkcli" || opt.OptionKey != "bot" || opt.Identity != connectorwire.OutboundIdentityBot {
-			continue
-		}
-		if opt.Disabled {
-			return nil, false
-		}
-		if opt.DispatchTarget != "" && opt.DispatchTarget != target {
-			return nil, false
-		}
-		if opt.ChatScope != connectorwire.OutboundChatScopeGroup {
-			return nil, false
-		}
-		return opt, true
-	}
-	return nil, false
+	return outboundvoice.CompositeBotOption(options, target)
 }
 
 // waitOneShotPreparedCard preserves the pre-clarification contract for an

@@ -1,10 +1,13 @@
 package integration_test
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +22,36 @@ import (
 	_ "github.com/nwverse/persona/server/internal/modules/all"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+// Distinguish the request from the independent token sync on first load.
+type workspaceRequestKey struct{}
+type workspaceRequests struct{ service http.Handler }
+
+func (h workspaceRequests) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.service.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), workspaceRequestKey{}, true)))
+}
+
+type historyHub struct {
+	inboxHub
+	reads atomic.Int32
+}
+
+func (h *historyHub) DeviceCall(ctx context.Context, call w.DeviceCall) (json.RawMessage, error) {
+	if call.Method == w.DeviceSessionsList && ctx.Value(workspaceRequestKey{}) == true {
+		h.reads.Add(1)
+	}
+	return h.inboxHub.DeviceCall(ctx, call)
+}
+
+type workspaceReadStore struct {
+	*repositorystore.Store
+	builds atomic.Int32
+}
+
+func (s *workspaceReadStore) ListTodoStates(ctx context.Context, ids []string) (map[string]db.TodoStateRow, error) {
+	s.builds.Add(1)
+	return s.Store.ListTodoStates(ctx, ids)
+}
 
 func TestTaskWorkspaceHistoryPostgres(t *testing.T) {
 	const module = "task-workspace"
@@ -42,7 +75,7 @@ func TestTaskWorkspaceHistoryPostgres(t *testing.T) {
 		}
 	}
 	must(database.TruncateForTest(ctx))
-	store := repositorystore.New(database)
+	store := &workspaceReadStore{Store: repositorystore.New(database)}
 	const release = "dir_release"
 	const directionLabel = "Release Readiness"
 	must(store.PutSetting(ctx, "assistant", map[string]any{"tasks_kernel": true, "todos_v2": false, "leaders": []string{release}}))
@@ -98,8 +131,11 @@ func TestTaskWorkspaceHistoryPostgres(t *testing.T) {
 	if inherited != 5 {
 		t.Fatalf("seeded %d inherited children, want 5", inherited)
 	}
-	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store },
-		ModulesOff: assistant.ReadModuleSwitch(ctx, store, t.Logf), Logf: t.Logf})
+	_, err = database.LinkTodoAgent(ctx, root, "server", "run", "Agent", "/project", "claude", "", completed)
+	must(err)
+	hub := new(historyHub)
+	svc := workspaceRequests{assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store },
+		ModulesOff: assistant.ReadModuleSwitch(ctx, store, t.Logf), Logf: t.Logf})}
 	const prefix = modapi.TaskWorkspacePath
 	read := func(t *testing.T, query string) modapi.WorkspaceHistoryPage {
 		t.Helper()
@@ -110,7 +146,16 @@ func TestTaskWorkspaceHistoryPostgres(t *testing.T) {
 		return request[modapi.WorkspaceBoard](t, svc, http.MethodGet, prefix+"/board?include_open_children=true&direction="+release+query, "full", nil, 200)
 	}
 	doneIDs := []modapi.WorkspaceTaskID{alpha, beta, fallback, gamma}
+	read(t, "limit=1")
+	read(t, "status=cancelled")
+	if hub.reads.Load() != 0 || store.builds.Load() != 1 {
+		t.Fatalf("two history queries made %d live reads and %d projections", hub.reads.Load(), store.builds.Load())
+	}
 	board := readBoard("")
+	readBoard("")
+	if hub.reads.Load() == 0 || store.builds.Load() != 2 {
+		t.Fatalf("board reads made %d live reads and %d total projections", hub.reads.Load(), store.builds.Load())
+	}
 	if len(board.DirectionGroups) != 1 || board.DirectionGroups[0].DirectionID != release || board.DirectionGroups[0].Counts.Done != len(doneIDs) {
 		t.Fatalf("board direction groups = %+v", board.DirectionGroups)
 	}

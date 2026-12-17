@@ -460,7 +460,7 @@ func (n *Node) agyTranscriptModel(id, pane string) string {
 		return runtimeRow.Model
 	}
 	if u, ok := n.agyTranscriptMeta(conversation); ok {
-		return u.model
+		return u.Model()
 	}
 	return ""
 }

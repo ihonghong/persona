@@ -1813,9 +1813,12 @@ nonisolated extension APIClient {
         // An older hub's plain acceptance (`acceptTryFromApp`) can block up to 45 s on `confirmOwnerTaskClose` while
         // waiting for the owner to confirm closing active Agent work, so wait past the server's confirmation window; a hub
         // since #25875 closes it at once and says what still runs.
-        let data = try await request("POST", "/api/v1/todos/\(Self.pathPart(id))/accept",
-                                     body: Body(askedAt: askedAt, option: option, response: response),
-                                     timeout: Self.todoCloseConfirmWait)
+        let body = Body(askedAt: askedAt, option: option, response: response)
+        let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("POST", "/api/v1/tasks/\(Self.pathPart(id))/accept", body: body, timeout: Self.todoCloseConfirmWait)
+        } legacy: {
+            try await request("POST", "/api/v1/todos/\(Self.pathPart(id))/accept", body: body, timeout: Self.todoCloseConfirmWait)
+        }
         return (try? JSON.decoder.decode(Reply.self, from: data))?.stillRunning.flatMap { $0.isSaid ? $0 : nil }
     }
 
@@ -1825,8 +1828,11 @@ nonisolated extension APIClient {
             let conversation: String
             let items: [AcceptVerificationItem]
         }
+        let body = Body(conversation: conversation, items: items)
+        // The Wave 0 `/tasks` twin has no released-Hub capability yet; keep the legacy route until the Hub advertises
+        // the wave's write routes (#34278).
         return try await manager(managerID ?? shownManager).post(
-            "/api/v1/todos/accept-verifications", body: Body(conversation: conversation, items: items),
+            "/api/v1/todos/accept-verifications", body: body,
             timeout: Self.todoCloseConfirmWait, as: AcceptVerificationsReply.self)
     }
 
@@ -1838,7 +1844,12 @@ nonisolated extension APIClient {
             var reviewAt: String
             enum CodingKeys: String, CodingKey { case reviewAt = "review_at" }
         }
-        return try await post("/api/v1/todos/\(Self.pathPart(id))/decision-dismiss", body: Body(reviewAt: reviewAt), as: DecisionReview.self)
+        let body = Body(reviewAt: reviewAt)
+        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await post("/api/v1/tasks/\(Self.pathPart(id))/decision-dismiss", body: body, as: DecisionReview.self)
+        } legacy: {
+            try await post("/api/v1/todos/\(Self.pathPart(id))/decision-dismiss", body: body, as: DecisionReview.self)
+        }
     }
 
     /// Undo of Don't handle: only the dismissal this receipt names.
@@ -1848,7 +1859,12 @@ nonisolated extension APIClient {
             var dismissalID: String
             enum CodingKeys: String, CodingKey { case reviewAt = "review_at", dismissalID = "dismissal_id" }
         }
-        _ = try await post("/api/v1/todos/\(Self.pathPart(id))/decision-undo-dismiss", body: Body(reviewAt: reviewAt, dismissalID: receipt))
+        let body = Body(reviewAt: reviewAt, dismissalID: receipt)
+        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await post("/api/v1/tasks/\(Self.pathPart(id))/decision-undo-dismiss", body: body)
+        } legacy: {
+            try await post("/api/v1/todos/\(Self.pathPart(id))/decision-undo-dismiss", body: body)
+        }
     }
 
     /// Retry on a task whose agent did not start, Continue on one a model error cut off (`POST /api/v1/todos/{id}/retry`): the
@@ -1857,25 +1873,40 @@ nonisolated extension APIClient {
     func retryTodo(_ id: String, launcher: String? = nil) async throws -> TodoItem {
         struct Body: Encodable { var launcher: String }
         struct Response: Decodable { var todo: TodoItem }
-        let path = "/api/v1/todos/\(Self.pathPart(id))/retry"
-        if let launcher {
-            return try await post(path, body: Body(launcher: launcher), as: Response.self).todo
+        func send(_ path: String) async throws -> TodoItem {
+            if let launcher {
+                return try await post(path, body: Body(launcher: launcher), as: Response.self).todo
+            }
+            // Ordinary Retry stays genuinely bodyless, including on a hub that also takes launcher overrides. `post`
+            // would turn a nil body into `{}`, so this branch goes through `request` directly.
+            return try JSON.decoder.decode(Response.self, from: await request("POST", path)).todo
         }
-        // Ordinary Retry stays genuinely bodyless, including on a hub that also takes launcher overrides. `post` would
-        // turn a nil body into `{}`, so this branch goes through `request` directly.
-        return try JSON.decoder.decode(Response.self, from: await request("POST", path)).todo
+        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await send("/api/v1/tasks/\(Self.pathPart(id))/retry")
+        } legacy: {
+            try await send("/api/v1/todos/\(Self.pathPart(id))/retry")
+        }
     }
 
     /// Answers a planned task's shell startup question; the hub restarts that task in the kept terminal tab.
     func answerTaskStart(_ id: String, choice: String) async throws -> TodoItem? {
         struct Body: Encodable { var choice: String }
         struct Response: Decodable { var todo: TodoItem? }
-        return try await post("/api/v1/todos/\(Self.pathPart(id))/start/answer", body: Body(choice: choice), as: Response.self).todo
+        let body = Body(choice: choice)
+        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await post("/api/v1/tasks/\(Self.pathPart(id))/start/answer", body: body, as: Response.self).todo
+        } legacy: {
+            try await post("/api/v1/todos/\(Self.pathPart(id))/start/answer", body: body, as: Response.self).todo
+        }
     }
 
     func todoHandoffRecords(_ todoID: String) async throws -> [TodoContextHandoff] {
         struct Reply: Decodable, Sendable { var handoffs: [TodoContextHandoff]? }
-        return try await getDecodedOffMain("/api/v1/todos/\(Self.pathPart(todoID))/handoffs", as: Reply.self).handoffs ?? []
+        return try await TaskRouteFallback.read(canonical: taskWriteRoutes) {
+            try await getDecodedOffMain("/api/v1/tasks/\(Self.pathPart(todoID))/handoffs", as: Reply.self).handoffs ?? []
+        } legacy: {
+            try await getDecodedOffMain("/api/v1/todos/\(Self.pathPart(todoID))/handoffs", as: Reply.self).handoffs ?? []
+        }
     }
 
     func submitTodoHandoff(_ todoID: String, _ body: TodoHandoffRequest) async throws -> TodoContextHandoff? {
@@ -1886,7 +1917,11 @@ nonisolated extension APIClient {
             }.value
         }
         do {
-            let data = try await request("POST", "/api/v1/todos/\(Self.pathPart(todoID))/handoff", body: body, timeout: 90)
+            let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+                try await request("POST", "/api/v1/tasks/\(Self.pathPart(todoID))/handoffs", body: body, timeout: 90)
+            } legacy: {
+                try await request("POST", "/api/v1/todos/\(Self.pathPart(todoID))/handoff", body: body, timeout: 90)
+            }
             return try await decode(data)
         } catch let error as APIError {
             // A refused launch can already have a persisted handoff with a rejected delivery receipt.

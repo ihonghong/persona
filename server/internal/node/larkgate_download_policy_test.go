@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/buswire"
+	larkgate "github.com/nwverse/persona/server/internal/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,6 +17,9 @@ func newDownloadPolicyTestNode(t *testing.T, policy proto.CommandGatePolicy, mod
 	t.Helper()
 	home := t.TempDir()
 	work := filepath.Join(home, "work")
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +79,7 @@ func TestLarkDownloadPolicyMatrix(t *testing.T) {
 		for _, mode := range []string{proto.ModeDefault, proto.ModeBypass} {
 			n, fh, home, work := newDownloadPolicyTestNode(t, proto.CommandGatePolicy{AllowLocalDownloadPaths: true}, mode)
 			tmpSubdir := t.TempDir()
+			_ = os.Chmod(tmpSubdir, 0o700)
 			existingRegular := filepath.Join(tmpSubdir, "existing.png")
 			if err := os.WriteFile(existingRegular, []byte("ok"), 0o600); err != nil {
 				t.Fatal(err)
@@ -349,9 +354,9 @@ func TestLarkDownloadTargetHardening(t *testing.T) {
 		if err := os.Symlink(realTmp, linkTmp); err != nil {
 			t.Fatal(err)
 		}
-		origRoots := downloadSharedTempRoots
-		downloadSharedTempRoots = []string{"/private/var/tmp", "/private/tmp", "/var/tmp"}
-		t.Cleanup(func() { downloadSharedTempRoots = origRoots })
+		origRoots := larkgate.DownloadSharedTempRoots
+		larkgate.DownloadSharedTempRoots = []string{"/private/var/tmp", "/private/tmp", "/var/tmp"}
+		t.Cleanup(func() { larkgate.DownloadSharedTempRoots = origRoots })
 		t.Setenv("TMPDIR", linkTmp+string(os.PathSeparator))
 
 		if got := sharedTempRootOf(filepath.Join(linkTmp, "sub", "out.png")); got != linkTmp {
@@ -409,9 +414,9 @@ func TestLarkDownloadTargetHardening(t *testing.T) {
 		}
 
 		// Simulate home outside any temp root (like real $HOME on Linux/macOS).
-		origRoots := downloadSharedTempRoots
-		downloadSharedTempRoots = []string{"/private/var/tmp", "/private/tmp", "/var/tmp"}
-		t.Cleanup(func() { downloadSharedTempRoots = origRoots })
+		origRoots := larkgate.DownloadSharedTempRoots
+		larkgate.DownloadSharedTempRoots = []string{"/private/var/tmp", "/private/tmp", "/var/tmp"}
+		t.Cleanup(func() { larkgate.DownloadSharedTempRoots = origRoots })
 		otherTmp := filepath.Join(base, "other-tmp")
 		if err := os.MkdirAll(otherTmp, 0o700); err != nil {
 			t.Fatal(err)
@@ -481,12 +486,12 @@ func TestLarkDownloadTargetHardening(t *testing.T) {
 			}
 		}
 
-		origRoots := downloadSharedTempRoots
-		downloadSharedTempRoots = []string{"/private/var/tmp", "/private/tmp", "/var/tmp"}
-		t.Cleanup(func() { downloadSharedTempRoots = origRoots })
+		origRoots := larkgate.DownloadSharedTempRoots
+		larkgate.DownloadSharedTempRoots = []string{"/private/var/tmp", "/private/tmp", "/var/tmp"}
+		t.Cleanup(func() { larkgate.DownloadSharedTempRoots = origRoots })
 		t.Setenv("TMPDIR", fakeTmp)
 
-		opts := larkDownloadOpts{relaxedPath: true, cwd: work, home: home}
+		opts := larkDownloadOpts{RelaxedPath: true, Cwd: work, Home: home}
 		for _, tc := range []struct {
 			name string
 			out  string
@@ -581,7 +586,7 @@ func TestLarkDownloadTargetHardening(t *testing.T) {
 		}
 		otherOwnerOf := func(info os.FileInfo, p string) fileOwner {
 			if samePath(p, otherTmpDir) {
-				return fileOwner{uid: uid + 1, ok: true}
+				return fileOwner{UID: uid + 1, OK: true}
 			}
 			return fileInfoSys(info, p)
 		}
@@ -606,7 +611,7 @@ func TestLarkDownloadTargetHardening(t *testing.T) {
 		}
 		fileOwnedByOther := func(info os.FileInfo, p string) fileOwner {
 			if samePath(p, existing) {
-				return fileOwner{uid: uid + 1, ok: true}
+				return fileOwner{UID: uid + 1, OK: true}
 			}
 			return fileInfoSys(info, p)
 		}

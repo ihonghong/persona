@@ -219,7 +219,15 @@ internal class PhoneControlShellService(
 
     override fun injectKey(displayId: Int, keyCode: Int): Boolean {
         checkCaller()
-        if (!ownDisplay(displayId) || keyCode !in ALLOWED_KEYS) return false
+        // Owned virtual displays accept every allow-listed key. On the foreground default display
+        // only KEYCODE_PASTE is accepted, and solely for the ledger-gated safe_paste path: it lets
+        // a verified clip land in a self-drawn editor that exposes no accessibility node. All other
+        // keys remain virtual-display-only.
+        val displayAllowed = when {
+            displayId == Display.DEFAULT_DISPLAY -> keyCode == KeyEvent.KEYCODE_PASTE
+            else -> ownDisplay(displayId)
+        }
+        if (!displayAllowed || keyCode !in ALLOWED_KEYS) return false
         return runCatching { backend.injectKey(displayId, keyCode) }.getOrDefault(false)
     }
 
@@ -310,6 +318,8 @@ internal class PhoneControlShellService(
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_CENTER,
+            // Used only by the ledger-gated safe_paste path (KEYCODE_PASTE on the focused field).
+            KeyEvent.KEYCODE_PASTE,
         )
 
         fun parseCapabilities(raw: String?): Set<String> =

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/bgjobwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestSupervisedJobsEpochAndUniqueSource(t *testing.T) {
@@ -55,7 +56,7 @@ func TestSupervisedJobsEpochAndUniqueSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"other", "demo"} {
-		if err = d.WakeSupervisedJobs(ctx, bgjobwire.JobHint{ExtensionID: bgjobwire.ExtensionID(id), JobKey: "one"}); err != nil {
+		if err = d.WakeSupervisedJobs(ctx, bgjobwire.JobHint{ExtensionID: wireids.ExtensionID(id), JobKey: "one"}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := d.SupervisedJob(ctx, ext.ID)

@@ -324,6 +324,8 @@ type extensions struct {
 	voiceGatewaySent string
 	// voiceVolcSent is the Volcengine upstream the built-in voice extension was last started with (voiceVolcSpec).
 	voiceVolcSent string
+	// voiceDeepSeekSent is the DeepSeek upstream the built-in voice extension was last started with (voiceDeepSeekSpec).
+	voiceDeepSeekSent string
 	// hubRelay is how a relayed manager's extensions reach the hub's API (hub_relay.go).
 	hubRelay hubRelay
 }
@@ -803,8 +805,9 @@ func (ps *extensions) changed(c extension.Change) {
 	ps.notifyModelChannelsLifecycle(ctx, c, p, hp)
 	if vid := ps.voiceUpstreamsID(); vid != "" && c.ID != vid {
 		next, nextVolc := string(ps.voiceGatewaySpec(ctx)), string(ps.voiceVolcSpec(ctx, true))
+		nextDeepSeek := string(ps.voiceDeepSeekSpec(ctx, true))
 		ps.mu.Lock()
-		changedGW := next != ps.voiceGatewaySent || nextVolc != ps.voiceVolcSent
+		changedGW := next != ps.voiceGatewaySent || nextVolc != ps.voiceVolcSent || nextDeepSeek != ps.voiceDeepSeekSent
 		ps.mu.Unlock()
 		if changedGW {
 			// Only the built-in is given the gateway's and Volcengine's upstreams (voiceSpec), also where it stands in

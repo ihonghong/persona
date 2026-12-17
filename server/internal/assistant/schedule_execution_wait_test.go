@@ -175,7 +175,10 @@ func taskExecutionRunResult(t *testing.T, s *Service, task schedule.Task) <-chan
 func settleTaskExecutionBubble(t *testing.T, fx *taskExecutionWaitFixture, result taskExecutionResult) {
 	t.Helper()
 	if result.session.SessionID != "" {
-		fx.f.setSessions("server", proto.Session{SessionID: result.session.SessionID, Assistant: true, State: proto.StateNeedsYou})
+		prompt, _ := fx.f.lastSend(t)["text"].(string)
+		fx.f.setItems(proto.Item{ID: "execution-prompt", Role: "user", Kind: proto.KindText, Text: prompt},
+			proto.Item{ID: "execution-reply", Role: "assistant", Kind: proto.KindText, Text: "Done"}, turnDurationItem())
+		fx.f.setSessions("server", proto.Session{SessionID: result.session.SessionID, Assistant: true, Status: proto.StatusDone, State: proto.StateIdle})
 	}
 	<-time.After(2 * schedule.TurnPollInterval)
 	<-time.After(2 * schedule.RunRetryDelay)
@@ -233,11 +236,7 @@ func TestTaskExecutionCompatibilityWaitDispatchesOnce(t *testing.T) {
 				}
 
 				// End the synthetic turn, then cross the ordinary retry boundary to prove there is no duplicate execution.
-				fx.f.setSessions("server", proto.Session{SessionID: result.session.SessionID, Assistant: true, State: proto.StateNeedsYou})
-				<-time.After(2 * schedule.TurnPollInterval)
-				synctest.Wait()
-				<-time.After(2 * schedule.RunRetryDelay)
-				synctest.Wait()
+				settleTaskExecutionBubble(t, fx, result)
 				if fx.f.sent() != 1 || len(taskExecutionRuns(fx.s)) != 1 {
 					t.Fatalf("successful wait dispatched again: sends=%d runs=%+v", fx.f.sent(), taskExecutionRuns(fx.s))
 				}
@@ -557,4 +556,33 @@ func taskExecutionRunHistory(t *testing.T, s *Service) []map[string]any {
 		return body.States
 	}
 	return body.Runs
+}
+
+// A scheduled task's conversation that waits for the user (a terminal dialog, an approval card) is busy: the next run
+// is skipped, not sent into it. The node's own list has no unified state; the manager's has.
+func TestSessionBusyWhileItWaitsForTheUser(t *testing.T) {
+	ft := newFleetTestNoStore(t)
+	s := ft.s
+	now := time.Now().UTC()
+	ft.sessions("mac",
+		proto.Session{SessionID: "dialog", Status: proto.StatusBlocked, UpdatedAt: now},
+		proto.Session{SessionID: "card", Status: proto.StatusDone, UpdatedAt: now},
+		proto.Session{SessionID: "done", Status: proto.StatusDone, UpdatedAt: now})
+	wctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_, _ = s.waitInteraction(wctx, proto.Interaction{ID: "ix_card", MachineID: "mac", SessionID: "card",
+			Kind: proto.IxPermission, OutwardWrite: true, Summary: "Bash: rm -rf build", ExpiresAt: now.Add(time.Minute)})
+	}()
+	waitFor(t, "the approval card", func() bool { _, ok := s.pendingIx("ix_card"); return ok })
+	ctx := context.Background()
+	if !s.schedule().SessionBusy(ctx, "mac", "dialog") {
+		t.Error("held by a terminal dialog: busy")
+	}
+	if !s.schedule().SessionBusy(ctx, "mac", "card") {
+		t.Error("waiting on an approval card: busy")
+	}
+	if s.schedule().SessionBusy(ctx, "mac", "done") {
+		t.Error("a finished turn is not busy")
+	}
 }

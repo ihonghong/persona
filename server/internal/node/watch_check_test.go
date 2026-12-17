@@ -90,7 +90,7 @@ func TestWatchCheckExplicitPatterns(t *testing.T) {
 		{regex: `(?:success|failed)$`, want: true},
 		{regex: `(?:success|cancelled)$`},
 	} {
-		raw, _ := json.Marshal(proto.RoutineCheckParams{Command: "printf '%s' " + shellQuote(strings.Repeat("x", 3000)+"failed"), Timeout: 30, MatchAny: tc.any, MatchRegex: tc.regex})
+		raw, _ := json.Marshal(proto.RoutineCheckParams{Command: "printf '%s\\n' " + shellQuote(strings.Repeat("x", 3000)+"failed"), Timeout: 30, MatchAny: tc.any, MatchRegex: tc.regex})
 		got, err := executeRoutineCheck(t.Context(), raw, true)
 		if err != nil || got.Matched != tc.want {
 			t.Errorf("%+v: matched=%t, err=%v", tc, got.Matched, err)

@@ -77,7 +77,7 @@ import { useScope, useScoped, useScopedInteractions, useScopedMachines, useScope
 import { AssistantSwitcher } from "./AssistantSwitcher";
 import { sidebarPending } from "./sidebar-pending";
 import { usePendingWorkSessions } from "./sidebar-pending-sessions";
-import { mainDirectionCounts, useMainWaiting } from "./assistant/use-main-waiting";
+import { mainDirectionCounts, sidebarHomes, useMainWaiting } from "./assistant/use-main-waiting";
 import { ShellLive } from "../core/ShellSlots";
 import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../lib/ui-placements-client";
 import {
@@ -649,13 +649,21 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     return <SessionRow key={d.id} s={s} k={key} reg={reg} hover={hover} active={activeKey === key} to={mid && sid ? { name: "session", mid, sid } : null} go={go} label={label} directionId={d.id} hint={directionHint(counts.get(d.id), t) || undefined} hintFull showState={false} workingMark={counts.get(d.id)?.running ?? false} keepTrailing leading={leading} noNativeDrag={canReorderDirections} />;
   };
 
+  const visible = new Set([
+    ...(hasDirections ? directions : hasPinnedChats ? externalDirections : []).map((d) => d.id),
+    ...displayedPinnedChats.map((c) => c.session_id),
+    ...pinnedTagGroups.flatMap((g) => isTagGroupFolded(g.tag) ? [] : g.items.map((c) => c.session_id)),
+    ...(showRecent && !recentFolded ? recent.map((c) => c.session_id) : []),
+  ]);
+  const mainCounts = mainDirectionCounts(secretary, mainWaiting, sidebarHomes(directionTree, conversationNodes, visible, background));
   const mainChat = {
     active: activeKey === "persona",
     go,
     main: assistant?.main ? (conversationOf(assistant.main) ?? mainConversation) : mainConversation,
     chord: bindings.persona,
     waiting: mainWaiting.count,
-    background: conversationTreeEnabled ? mainDirectionCounts(secretary, mainWaiting, conversationNodes) : undefined,
+    badge: mainCounts.needs_you,
+    background: conversationTreeEnabled ? mainCounts : undefined,
     onMenu: onMainMenu,
     unarchivedCount: chats ? unarchived : undefined,
     allChatsOpen: allChats !== null,

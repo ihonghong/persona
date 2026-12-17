@@ -3,6 +3,7 @@
 // bindings, so content scripts can optionally listen for the same chords in-page.
 // Same no-ESM-export / globalThis-install convention as url-rules.js.
 (function installPersonaHotkeys(root) {
+  const { shortcuts } = root.PersonaActions;
   const MAC_MOD = /mac|iphone|ipad|ipod/i;
 
   function isMacPlatform(nav) {
@@ -87,15 +88,22 @@
     return true;
   }
 
-  // Platform defaults used only when no real chrome.commands binding is readable.
-  // E avoids Ctrl/Cmd+Shift+A, which Chromium reserves for tab search.
+  // The popup and the page must agree on rebindings and unassigned commands.
+  function shortcutFor({ command, key }, commands, mac = isMacPlatform()) {
+    const assigned = commands.find(c => c.name === command)?.shortcut;
+    const binding = parseShortcut(assigned);
+    if (binding) return { text: assigned, binding, fallback: false };
+    const text = (mac ? "⌘⇧" : "Ctrl+Shift+") + key.toUpperCase();
+    return { text, binding: parseShortcut(text), fallback: true };
+  }
+
+  function commandBindings(commands, mac = isMacPlatform()) {
+    return Object.fromEntries(Object.entries(shortcuts).map(([action, shortcut]) =>
+      [action, shortcutFor(shortcut, commands, mac).binding]));
+  }
+
   function defaultBindings(mac) {
-    return {
-      annotate: mac ? { key: "e", meta: true, shift: true, ctrl: false, alt: false }
-                    : { key: "e", ctrl: true, shift: true, meta: false, alt: false },
-      toggle: mac ? { key: "p", meta: true, shift: true, ctrl: false, alt: false }
-                  : { key: "p", ctrl: true, shift: true, meta: false, alt: false },
-    };
+    return commandBindings([], mac);
   }
 
   /**
@@ -108,8 +116,8 @@
     if (opts.enabled === false) return null;
     if (isEditableTarget(event.target) || isEditableTarget(event)) return null;
     const mac = typeof opts.isMac === "boolean" ? opts.isMac : isMacPlatform();
-    const bindings = opts.bindings || { annotate: { key: "e" }, toggle: { key: "p" } };
-    for (const action of ["annotate", "toggle"]) {
+    const bindings = opts.bindings || defaultBindings(mac);
+    for (const action of Object.keys(shortcuts)) {
       const b = bindings[action];
       if (!b) continue;
       if (b.ctrl !== undefined || b.meta !== undefined || b.alt !== undefined) {
@@ -125,5 +133,8 @@
     return null;
   }
 
-  root.PersonaHotkeys = { isMacPlatform, isEditableTarget, parseShortcut, matchesBinding, defaultBindings, resolveHotkeyAction };
+  root.PersonaHotkeys = {
+    isMacPlatform, isEditableTarget, parseShortcut, matchesBinding,
+    shortcutFor, defaultBindings, commandBindings, resolveHotkeyAction,
+  };
 })(typeof globalThis !== "undefined" ? globalThis : this);

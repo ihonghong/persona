@@ -15,10 +15,9 @@ import { Button, Dialog, IconButton, Loading, Menu, toast, useMenu } from "../..
 import { Icon } from "../../ui/icons";
 import { useEscapeClose, useModalFocus } from "../../ui/overlay";
 import { conversationTitle, newestFirst } from "../../views/assistant/conversations";
-import { ChatHeaderContribution } from "../../views/chat/ChatHeaderActions";
-import { ChatView } from "../../views/chat/ChatView";
-import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../views/chat/CollapsibleComposer";
-import { Composer, type Outgoing } from "../../views/chat/Composer";
+import { useChatSurface } from "../../views/chat/chat-surface";
+import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../core/ui-contracts";
+import type { Outgoing } from "../../lib/composer-outgoing";
 import { AssistantModelPill } from "../../views/chat/ModelPill";
 import { useHealthDashboardLab } from "../../lib/labs-health-dashboard";
 import { healthRoute } from "./health-route";
@@ -114,6 +113,7 @@ export function HealthWorkspace({ sid, fresh, at, onToggleSidebar, starterDraftK
   starterDraftKey?: string;
   onStarterDraftKey?: (key: string) => void;
 }) {
+  const { ChatView, Composer, ChatHeaderContribution } = useChatSurface();
   const { list, mainSid, mid, error, reload, setCreated } = useHealthConversations();
   const items = useHealthItems();
   const intake = useHealthIntake();

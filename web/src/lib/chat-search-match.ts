@@ -2,7 +2,8 @@
 // case-insensitive matching over what is loaded of a chat (words, quoted contexts, thoughts, tool names, tool input and
 // output, system events), newest first, at most SEARCH_LIMIT hits. What of an item is searched is the shared rule of
 // spec/fixtures/chat-search: what the chat can show, never a hidden tag (#6281). Loaded with the search panel only.
-import { assistantCardText, cardReply } from "./assistant-blocks";
+import { assistantCardText } from "./assistant-card-text";
+import { cardReply } from "./assistant-card-actions";
 import type { ChatSearchHit, ChatSearchResults, SearchCategory } from "./chat-search";
 import { injectedOf } from "./injected";
 import type { Item } from "./types";

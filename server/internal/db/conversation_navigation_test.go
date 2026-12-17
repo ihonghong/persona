@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -288,6 +289,313 @@ func TestConversationNavigationProjectionPrunesAtomically(t *testing.T) {
 		WHERE machine_id='box' AND session_id='retract'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("deleted conversation projection rows = %d, %v", count, err)
 	}
+}
+
+func TestConversationNavigationSameGenerationFullTailRewriteConsistency(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := context.Background()
+	ids := func(items []proto.Item) []string {
+		out := make([]string, len(items))
+		for i, it := range items {
+			out[i] = it.ID
+		}
+		return out
+	}
+	storedIDs := func(session string) []string {
+		t.Helper()
+		rows, err := d.pool.Query(ctx, `SELECT item_id FROM conversation_items
+			WHERE machine_id='box' AND session_id=$1 ORDER BY seq,position,item_id`, session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, id)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	projectedIDs := func(session string) []string {
+		t.Helper()
+		rows, err := d.pool.Query(ctx, `SELECT item_id FROM conversation_navigation_items
+			WHERE machine_id='box' AND session_id=$1 AND history='h1' ORDER BY seq,position,item_id`, session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, id)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	fullReadIDs := func(session string, through int) []string {
+		t.Helper()
+		rows, err := d.ConversationItems(ctx, "box", session, "h1", 0, through, 100, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]string, len(rows))
+		for i, row := range rows {
+			out[i] = row.Item.ID
+		}
+		return out
+	}
+	navIndexIDs := func(session string, through int) []string {
+		t.Helper()
+		res, err := d.ConversationNavigationIndex(ctx, "box", session, "h1", through, true, false, nil, nil)
+		if err != nil || !res.Covered {
+			t.Fatalf("navigation index %s = %+v, %v", session, res, err)
+		}
+		out := make([]string, len(res.Index.Inputs))
+		for i, pos := range res.Index.Inputs {
+			out[i] = pos.ID
+		}
+		return out
+	}
+	backfillAll := func(session string) {
+		t.Helper()
+		// Simulate a legacy history whose projection needs rebuilding from conversation_items.
+		if _, err := d.pool.Exec(ctx, `DELETE FROM conversation_navigation_items WHERE machine_id='box' AND session_id=$1`, session); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.pool.Exec(ctx, `UPDATE conversation_histories SET nav_history='',nav_coverage='[]',nav_clear_floor=NULL,
+			nav_backfill_seq=0,nav_backfill_position=0,nav_backfill_item='',nav_backfill_done=false
+			WHERE machine_id='box' AND session_id=$1`, session); err != nil {
+			t.Fatal(err)
+		}
+		for step := 0; step < 20; step++ {
+			more, err := d.BackfillConversationNavigation(ctx, "box", session, "h1", 2)
+			if err != nil {
+				t.Fatalf("backfill %s step %d: %v", session, step, err)
+			}
+			if !more {
+				return
+			}
+		}
+		t.Fatalf("backfill %s did not finish", session)
+	}
+
+	t.Run("partial page preserves omitted older items", func(t *testing.T) {
+		initial := []proto.Item{
+			historyItem("a", 1, "one"), historyItem("b", 2, "two"), historyItem("c", 3, "three"),
+		}
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-partial", History: "h1", Revision: 1, ThroughSeq: 3, Tail: true, Items: initial,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-partial", History: "h1", ExpectedHistory: "h1", Revision: 2,
+			FromSeq: 0, ThroughSeq: 4, Tail: true,
+			Items: []proto.Item{historyItem("c", 3, "three, edited"), historyItem("d", 4, "four")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"a", "b", "c", "d"}
+		if got := storedIDs("tail-partial"); !slices.Equal(got, want) {
+			t.Fatalf("stored items after partial page = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-partial"); !slices.Equal(got, want) {
+			t.Fatalf("projection after partial page = %v, want %v", got, want)
+		}
+		if got := fullReadIDs("tail-partial", 4); !slices.Equal(got, want) {
+			t.Fatalf("full read after partial page = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-partial", 4); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after partial page = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("truncation past new end", func(t *testing.T) {
+		items := []proto.Item{
+			historyItem("t1", 1, "one"), historyItem("t2", 2, "two"), historyItem("t3", 3, "three"),
+			historyItem("t4", 4, "four"), historyItem("t5", 5, "five"),
+		}
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-trunc", History: "h1", Revision: 1, ThroughSeq: 5, Tail: false, Items: items,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PutConversationSummary(ctx, "box", "tail-trunc", "h1", 1, "old compaction summary"); err != nil {
+			t.Fatal(err)
+		}
+		kept := items[:3]
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-trunc", History: "h1", ExpectedHistory: "h1", Revision: 2,
+			FromSeq: 0, ThroughSeq: 3, Tail: true, Items: kept,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h, err := d.ConversationHistory(ctx, "box", "tail-trunc")
+		if err != nil || h == nil || h.TailSeq == nil || *h.TailSeq != 3 || !logread.Covers(h.Coverage, 0, 3) ||
+			logread.Covers(h.Coverage, 0, 5) || !logread.Covers(h.NavigationCoverage, 0, 3) || h.SummaryKnown || h.Summary != "" {
+			t.Fatalf("history after truncation = %+v, %v", h, err)
+		}
+		want := ids(kept)
+		if got := storedIDs("tail-trunc"); !slices.Equal(got, want) {
+			t.Fatalf("stored items after truncation = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-trunc"); !slices.Equal(got, want) {
+			t.Fatalf("projection after truncation = %v, want %v", got, want)
+		}
+		if got := fullReadIDs("tail-trunc", 3); !slices.Equal(got, want) {
+			t.Fatalf("full read after truncation = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-trunc", 3); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after truncation = %v, want %v", got, want)
+		}
+		backfillAll("tail-trunc")
+		if got := storedIDs("tail-trunc"); !slices.Equal(got, want) {
+			t.Fatalf("stored items changed by backfill = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-trunc"); !slices.Equal(got, want) {
+			t.Fatalf("backfill resurrected truncated items: projection = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-trunc", 3); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after backfill = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("partial suffix replay at same stored tail preserves omitted older items", func(t *testing.T) {
+		initial := []proto.Item{
+			historyItem("a", 1, "one"), historyItem("b", 2, "two"),
+			historyItem("c", 3, "three"), historyItem("d", 4, "four"),
+		}
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-replay", History: "h1", Revision: 1, ThroughSeq: 4, Tail: true, Items: initial,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// A runtime can answer every probe with only its last items while still reporting
+		// from_seq 0 and the stored tail end; that replay must not retract omitted rows.
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-replay", History: "h1", ExpectedHistory: "h1", Revision: 2,
+			FromSeq: 0, ThroughSeq: 4, Tail: true,
+			Items: []proto.Item{historyItem("c", 3, "three"), historyItem("d", 4, "four")},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"a", "b", "c", "d"}
+		if got := storedIDs("tail-replay"); !slices.Equal(got, want) {
+			t.Fatalf("stored items after same-tail replay = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-replay"); !slices.Equal(got, want) {
+			t.Fatalf("projection after same-tail replay = %v, want %v", got, want)
+		}
+		if got := fullReadIDs("tail-replay", 4); !slices.Equal(got, want) {
+			t.Fatalf("full read after same-tail replay = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-replay", 4); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after same-tail replay = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("generation change retracts prior rows including earliest item", func(t *testing.T) {
+		prior := []proto.Item{
+			historyItem("e1", 1, "one"), historyItem("e2", 2, "two"), historyItem("e3", 3, "three"),
+			historyItem("e4", 4, "four"), historyItem("e5", 5, "five"),
+		}
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-first", History: "h0", Revision: 1, ThroughSeq: 5, Tail: true, Items: prior,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		kept := prior[1:3]
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-first", History: "h1", ExpectedHistory: "h0", Revision: 2,
+			FromSeq: 0, ThroughSeq: 5, Tail: true, Items: kept,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := ids(kept)
+		if got := storedIDs("tail-first"); !slices.Equal(got, want) {
+			t.Fatalf("stored items after generation change = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-first"); !slices.Equal(got, want) {
+			t.Fatalf("projection after generation change = %v, want %v", got, want)
+		}
+		if got := fullReadIDs("tail-first", 5); !slices.Equal(got, want) {
+			t.Fatalf("full read after generation change = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-first", 5); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after generation change = %v, want %v", got, want)
+		}
+		backfillAll("tail-first")
+		if got := storedIDs("tail-first"); !slices.Equal(got, want) {
+			t.Fatalf("stored items changed by backfill = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-first"); !slices.Equal(got, want) {
+			t.Fatalf("backfill resurrected prior-generation rows: projection = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-first", 5); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after backfill = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("in-range retraction", func(t *testing.T) {
+		items := []proto.Item{
+			historyItem("r1", 1, "one"), historyItem("r2", 2, "two"), historyItem("r3", 3, "three"),
+			historyItem("r4", 4, "four"), historyItem("r5", 5, "five"),
+		}
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-retract", History: "h1", Revision: 1, ThroughSeq: 5, Tail: true, Items: items,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PutConversationSummary(ctx, "box", "tail-retract", "h1", 1, "old compaction summary"); err != nil {
+			t.Fatal(err)
+		}
+		kept := items[:2]
+		if err := d.PutConversationPage(ctx, ConversationPage{
+			MachineID: "box", SessionID: "tail-retract", History: "h1", ExpectedHistory: "h1", Revision: 2,
+			FromSeq: 0, ThroughSeq: 5, Tail: true, Items: kept,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h, err := d.ConversationHistory(ctx, "box", "tail-retract")
+		if err != nil || h == nil || h.TailSeq == nil || *h.TailSeq != 5 || !logread.Covers(h.Coverage, 0, 5) ||
+			!logread.Covers(h.NavigationCoverage, 0, 5) || h.SummaryKnown || h.Summary != "" {
+			t.Fatalf("history after retraction = %+v, %v", h, err)
+		}
+		want := ids(kept)
+		if got := storedIDs("tail-retract"); !slices.Equal(got, want) {
+			t.Fatalf("stored items after retraction = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-retract"); !slices.Equal(got, want) {
+			t.Fatalf("projection after retraction = %v, want %v", got, want)
+		}
+		if got := fullReadIDs("tail-retract", 5); !slices.Equal(got, want) {
+			t.Fatalf("full read after retraction = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-retract", 5); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after retraction = %v, want %v", got, want)
+		}
+		backfillAll("tail-retract")
+		if got := storedIDs("tail-retract"); !slices.Equal(got, want) {
+			t.Fatalf("stored items changed by backfill = %v, want %v", got, want)
+		}
+		if got := projectedIDs("tail-retract"); !slices.Equal(got, want) {
+			t.Fatalf("backfill resurrected retracted items: projection = %v, want %v", got, want)
+		}
+		if got := navIndexIDs("tail-retract", 5); !slices.Equal(got, want) {
+			t.Fatalf("navigation index after backfill = %v, want %v", got, want)
+		}
+	})
 }
 
 func TestConversationNavigationBoundedBackfill(t *testing.T) {

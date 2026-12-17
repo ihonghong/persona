@@ -165,9 +165,9 @@ func TestOmpAnExtensionsResumeReadsTheSessionFile(t *testing.T) {
 	charts := mkdir(t, filepath.Join(identity.HealthDir(n.home), "charts"))
 	writeOmpSession(t, ompSessionsDir(n.home), "-health-charts", inSpace, "charts", charts, time.Now())
 	d := n.omps()
-	d.mu.Lock()
-	d.at = time.Time{} // scan again: the file above is newer than the last scan
-	d.mu.Unlock()
+	d.Lock()
+	d.At = time.Time{} // scan again: the file above is newer than the last scan
+	d.Unlock()
 	if s, ok := n.ompResumeSession(inSpace); !ok || s.Cwd != charts {
 		t.Fatalf("the health space's omp session on disk: %+v, %v", s, ok)
 	}

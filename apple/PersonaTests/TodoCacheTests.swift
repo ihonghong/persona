@@ -575,6 +575,7 @@ struct TodoCacheTests {
     @Test(arguments: ["linkAgent", "unlinkAgent", "setSpace"])
     func membershipConfirmationUsesANewGetAndIgnoresThePreWriteGet(_ operation: String) async throws {
         let gate = TodoReadGate()
+        gate.hub.taskRouteFeatures = [TaskRouteCapabilities.writeRoutesFeature]
         var pushes = 0
         let store = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: { pushes += 1 })
         defer { store.forget(); gate.close() }
@@ -583,7 +584,7 @@ struct TodoCacheTests {
         defer { oldRead.cancel() }
         try await waitForRefreshTest { gate.reads == 1 }
         let method = operation == "unlinkAgent" ? "DELETE" : "PUT"
-        let path = operation == "setSpace" ? TodosLogic.spacePath(todoID: "t", machineID: "m", space: "p") : "/api/v1/todos/t/agents/m/s"
+        let path = operation == "setSpace" ? TodosLogic.spacePath(todoID: "t", machineID: "m", space: "p") : "/api/v1/tasks/t/agents/m/s"
         gate.hub.on(method, path, json: "{}")
         gate.hub.on("GET", "/api/v1/todos", json: #"{"todos":[{"id":"new","title":"After","spaces":[]}]}"#)
         let write = Task {

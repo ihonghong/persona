@@ -9,12 +9,13 @@ vi.hoisted(() => {
 });
 // the rest of lib/ops stays real: pages that loadPages() loads read its constants as they load
 vi.mock("../../lib/ops", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/ops")>(), apiOp: vi.fn(async () => ({})) }));
-import { PendingCards } from "./Interactions";
+import { messageStream, preloadInteractiveCards } from "./MessageStream";
 import { getState, reset } from "../../lib/store";
 import type { AnsweredCard } from "../../lib/store";
 import type { Interaction, Session } from "../../lib/types";
 import { loadPages } from "../../lib/lazy-page";
 
+await preloadInteractiveCards();
 await loadPages();
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,9 +27,10 @@ const ans = (id: string, allow: boolean, at: number): AnsweredCard => ({ ix: per
 
 let host: HTMLDivElement;
 let root: Root;
-type Props = Partial<Parameters<typeof PendingCards>[0]>;
-const render = (p: Props = {}) =>
-  act(() => root.render(<PendingCards interactions={[]} answered={[]} narrow={false} keyboard={false} onDismissKeyboard={() => {}} {...p} />));
+const interactiveCards = messageStream["core/conversation.interactive-cards"];
+const props = { interactions: [], answered: [], narrow: false, keyboard: false, onDismissKeyboard: () => {} };
+const render = (p: Partial<Parameters<typeof interactiveCards>[0]> = {}) =>
+  act(() => root.render(interactiveCards({ ...props, ...p })));
 const cardsIn = () => [...host.querySelectorAll("[data-card]")].map((e) => e.getAttribute("data-card"));
 const chip = () => host.querySelector<HTMLButtonElement>("[data-chat-cards-position]");
 const summary = () => host.querySelector<HTMLElement>("[data-answered-summary]");
@@ -53,6 +55,14 @@ afterEach(() => {
 });
 
 describe("the slot", () => {
+  it("leaves the dock free for a task decision when the protected surface is empty", () => {
+    expect(interactiveCards(props)).toBeNull();
+    render({ interactions: ids("pending") });
+    expect(cardsIn()).toEqual(["pending"]);
+    render();
+    expect(host.childElementCount).toBe(0);
+  });
+
   it("shows the first waiting card with its place, and the next one as it goes", () => {
     render({ interactions: ids("a", "b", "c") });
     expect(cardsIn()).toEqual(["a"]);

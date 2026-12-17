@@ -351,7 +351,7 @@ func portEcho(t *testing.T, mh *testHub, tok string, port int, text string) stri
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(mh.srv.URL, "https")+"/api/v1/machines/box/ports/"+strconv.Itoa(port)+"/connect",
-		&websocket.DialOptions{HTTPClient: mh.srv.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}}})
+		&websocket.DialOptions{HTTPClient: mh.srv.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

@@ -167,7 +167,7 @@ func testWebBundlePrivilegedActionRoutes(t *testing.T, personal bool) {
 		body, _ := json.Marshal(map[string]string{"dir": dir})
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/extensions/-/dev", bytes.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:12345"
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		r.Header.Set(ManagerHeader, assistantwire.AssistantID)
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, r)
@@ -187,8 +187,7 @@ func testWebBundlePrivilegedActionRoutes(t *testing.T, personal bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.Header.Set("Authorization", "Bearer "+ownerToken)
-		r.Header.Set("Accept-Language", "en")
+		r.Header = http.Header{"Authorization": {"Bearer " + ownerToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {"en"}}
 		r.Header.Set(extwire.HeaderDevice, "dev_ffffffffffff")
 		r.Header.Set("X-Persona-Client", clientPlatform)
 		r.Header.Set(ManagerHeader, assistantwire.AssistantID)

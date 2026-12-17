@@ -29,8 +29,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import persona.core.moduleapi.SecondaryAction
-import persona.core.moduleapi.SecondaryPlacementRegion
-import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.contracts.UndeliveredMessage
 import persona.core.contracts.UndeliveredReason
 import persona.core.designsystem.JAction
@@ -96,7 +94,7 @@ internal fun UndeliveredBubble(
                     failed = failed,
                     queued = queued,
                     backgroundBlocked = backgroundBlocked,
-                    canStopBackground = canStopBackground && rememberSecondaryPlacement(SecondaryPlacementRegion.Delivery)
+                    canStopBackground = canStopBackground && currentConversationShell().delivery
                         .more(SecondaryAction.StopBackgroundAndSend),
                     canRetry = canRetry,
                     canDelete = canDelete,

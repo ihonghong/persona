@@ -92,6 +92,18 @@ func TestScoreCandidateAndCompareDiskAware(t *testing.T) {
 	})
 }
 
+func TestRecommendationOrderKeepsLegacyRatioInShadow(t *testing.T) {
+	hIdle, sIdle := BuildHeadroomAndScore("idle", 15*giB, 32*giB, nil, nil, "/", intPtr(6), 0, 8, f64(0.5))
+	hHeavy, sHeavy := BuildHeadroomAndScore("heavy", 20*giB, 32*giB, nil, nil, "/", intPtr(1), 0, 8, f64(6.0))
+	recs := BuildRecommendations([]RecommendationInput{
+		NewRecommendationInput("idle", "Idle", false, hIdle, sIdle, nil),
+		NewRecommendationInput("heavy", "Heavy", false, hHeavy, sHeavy, nil),
+	}, i18n.En)
+	if len(recs) < 2 || recs[0].MachineID != "heavy" || recs[1].MachineID != "idle" {
+		t.Fatalf("shadow recommendation order = [%s %s], want heavy then idle", recs[0].MachineID, recs[1].MachineID)
+	}
+}
+
 func TestBuildRecommendationsAndAutoSelectionReason(t *testing.T) {
 	hBest, sBest := BuildHeadroomAndScore("worker-a", 24*giB, 32*giB, i64(240*giB), i64(500*giB), "/", intPtr(1), 0, 8, f64(1.2))
 	hLowDisk, sLowDisk := BuildHeadroomAndScore("worker-b", 48*giB, 64*giB, i64(6*giB), i64(100*giB), "/workspace", intPtr(0), 0, 16, f64(0.4))

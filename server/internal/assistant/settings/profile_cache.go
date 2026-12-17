@@ -132,6 +132,27 @@ func (b *ProfileCache[P]) Reload(ctx context.Context, store func() platform.Stor
 	return b.Load(ctx, store, withDigest, logf)
 }
 
+// RefreshSources observes independent edits on manager.updated without
+// expiring the joint cache on an unchanged row. A failed read may use the
+// last good profile but must not interpret an outage as an empty row.
+func (b *ProfileCache[P]) RefreshSources(ctx context.Context, oldInputs, newInputs DomainInputs,
+	store func() platform.Store, withDigest func(P, *int) P, logf func(string, ...any), project func(P) SavedDefaults) SourceChanges {
+	previous, _, _ := b.Snapshot()
+	current, ok := b.load(ctx, store, withDigest, logf, true)
+	if !ok {
+		current, _, _ = b.Snapshot()
+		if current == nil {
+			return externalChanges(oldInputs, newInputs)
+		}
+	}
+	saved := project(*current)
+	changes := Compare(oldInputs, newInputs, saved)
+	if previous != nil && previous != current {
+		changes = changes.withProfiles(oldInputs, newInputs, project(*previous), saved)
+	}
+	return changes
+}
+
 func (b *ProfileCache[P]) Load(ctx context.Context, store func() platform.Store, withDigest func(P, *int) P, logf func(string, ...any)) (*P, bool) {
 	return b.load(ctx, store, withDigest, logf, false)
 }

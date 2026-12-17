@@ -44,7 +44,9 @@ type Host interface {
 	SendOnce(ctx context.Context, machine, session, text, clientMessageID string) error
 	KnowsSession(ctx context.Context, key, requestSession, session string) bool
 	Audit(ctx context.Context, action, reason string, turn assistantwire.LarkxDMGuestTurn, session string)
-	SendAnswer(ctx context.Context, chatID, requestID, text string) error
+	// SendAnswer delivers one text piece to the visitor. class is SendClassAnswer for the reviewed draft or
+	// SendClassHoldNotice for the one-time "held for owner" placeholder; the host maps it to distinct idempotent refs.
+	SendAnswer(ctx context.Context, chatID, requestID, text, class string) error
 	RaiseDecision(ctx context.Context, req assistantwire.OutsideDecisionRequest) (string, error)
 	WithdrawDecision(ctx context.Context, id string) error
 	ReviewModel(ctx context.Context, system, question, answer string) (action, reason string, err error)

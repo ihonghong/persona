@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/agysubagent"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -54,28 +55,24 @@ func (n *Node) enrichAgyDesktopSession(s *proto.Session, runtimeRows []proto.Ses
 	conversation, hasConv := agyDesktopConversation(s.SessionID)
 	needCwd := s.Cwd == ""
 	needTitle := !s.TitleManual && agyDesktopStandInTitle(*s)
-	needUpdated := s.UpdatedAt.IsZero()
-	needBreakdown := s.ContextTokens > 0 && s.ContextBreakdown() == nil
+	needMeta := needCwd || needTitle || agysubagent.DesktopNeedsParent(*s) ||
+		s.UpdatedAt.IsZero() || (s.ContextTokens > 0 && s.ContextBreakdown() == nil)
 
 	var meta agySessionMeta
 	var hasMeta bool
-	if hasConv && (needCwd || needTitle || needUpdated || needBreakdown) {
+	if hasConv && needMeta {
 		meta, hasMeta = n.agyDesktopTranscriptMeta(conversation)
 	}
 
-	if hasMeta && meta.parentID != "" && !s.StartedByPersona && !strings.EqualFold(meta.parentID, conversation) {
-		s.IsSubagent = true
-		s.SetAgentIntroduced(true)
-		if s.ParentSessionID == "" {
-			s.ParentSessionID = agyDesktopPrefix + strings.ToLower(meta.parentID)
-		}
+	if hasMeta {
+		agysubagent.ApplyDesktopParent(s, conversation, meta.ParentID(), agyDesktopPrefix)
 	}
 
 	if needCwd {
-		if hasMeta && meta.cwd != "" {
-			s.Cwd = meta.cwd
-		} else if hasMeta && meta.parentID != "" {
-			s.Cwd = n.agyDesktopParentCwd(meta.parentID, runtimeRows)
+		if hasMeta && meta.Cwd() != "" {
+			s.Cwd = meta.Cwd()
+		} else if hasMeta && meta.ParentID() != "" {
+			s.Cwd = n.agyDesktopParentCwd(meta.ParentID(), runtimeRows)
 		}
 		if s.Cwd == "" && n.home != "" && n.sessionScope == nil {
 			s.Cwd = n.home
@@ -111,18 +108,18 @@ func (n *Node) agyDesktopParentCwd(parentID string, runtimeRows []proto.Session)
 			return runtimeRows[i].Cwd
 		}
 	}
-	if parentMeta, ok := n.agyDesktopTranscriptMeta(parentID); ok && parentMeta.cwd != "" {
-		return parentMeta.cwd
+	if parentMeta, ok := n.agyDesktopTranscriptMeta(parentID); ok && parentMeta.Cwd() != "" {
+		return parentMeta.Cwd()
 	}
 	return ""
 }
 
 func agyDesktopFallbackTitle(s *proto.Session, meta agySessionMeta, hasMeta bool) string {
 	if hasMeta {
-		if title := promptTitle(meta.first); title != "" {
+		if title := promptTitle(meta.First()); title != "" {
 			return title
 		}
-		if title := promptTitle(meta.systemPrompt); title != "" {
+		if title := promptTitle(meta.SystemPrompt()); title != "" {
 			return title
 		}
 	}
@@ -138,8 +135,8 @@ func (n *Node) resolveAgyDesktopContext(s *proto.Session, meta agySessionMeta, h
 	if s.ContextTokens > 0 && s.ContextWindow <= 0 {
 		s.ContextWindow = proto.Tokens32(n.agyContextWindowFor(s, s.Model, 0, int(s.ContextTokens)))
 	}
-	if s.UpdatedAt.IsZero() && hasMeta && !meta.modTime.IsZero() {
-		s.UpdatedAt = meta.modTime
+	if s.UpdatedAt.IsZero() && hasMeta && !meta.ModTime().IsZero() {
+		s.UpdatedAt = meta.ModTime()
 	}
 	if bd := s.ContextBreakdown(); bd != nil && (bd.Source == proto.ContextBreakdownExact || s.ContextTokens > 0) {
 		fillBreakdownDerived(s, bd, 0)
@@ -149,8 +146,8 @@ func (n *Node) resolveAgyDesktopContext(s *proto.Session, meta agySessionMeta, h
 	if s.ContextTokens <= 0 || !hasMeta {
 		return
 	}
-	if proto.Tokens32(meta.contextTokens) == s.ContextTokens &&
-		(s.OutputTokensValue() == 0 || int32(meta.outputTokens) == s.OutputTokensValue()) {
-		setAgyContextBreakdown(s, meta.contextStats)
+	if proto.Tokens32(meta.ContextTokens()) == s.ContextTokens &&
+		(s.OutputTokensValue() == 0 || int32(meta.OutputTokens()) == s.OutputTokensValue()) {
+		setAgyContextBreakdown(s, meta.ContextStats())
 	}
 }

@@ -75,6 +75,9 @@ type fakeHistory struct {
 
 	// anchorHook, when set, answers history.anchors instead of the year's anchors (ok false: it does not).
 	anchorHook func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool)
+
+	// post, when set, reshapes a page the fake built from convs (e.g. drops a deleted position).
+	post func(q history.HistoryQuery, p history.HistoryPage) history.HistoryPage
 }
 
 func (f *fakeHistory) enter() func() {
@@ -155,6 +158,9 @@ func (f *fakeHistory) Page(_ context.Context, _ string, q history.HistoryQuery) 
 	}
 	if hi < last {
 		page.Newer = strconv.Itoa(hi)
+	}
+	if f.post != nil {
+		page = f.post(q, page)
 	}
 	return page, nil
 }

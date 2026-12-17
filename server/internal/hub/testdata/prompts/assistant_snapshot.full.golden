@@ -2,6 +2,7 @@
 - 开放任务：共 0 件（完整列表用 task_list）
 - 模型档位：未设置（model_profiles_list 查看，model_profile_switch 切换）
 - 默认编程 Agent：Claude Code (claude)（launcher 留空即走这里）
+- Model allowances (per account: used %, reset time, time left; choose accounts and models from this before dispatching, never run a model just to check): no computer or gateway reported any (unknown, not unlimited)
 - 在线的电脑：服务器（server）、笔记本（laptop）；离线：台式机（desk）
 - Agents：需要你 1 个，完成未看 1 个，工作中 10 个（详情用 agents_list）
   - 需要你：修登录（server，session_id=aaaaaaaa，链接 http://hub.example.com:18660/s/server/aaaaaaaa-1111）

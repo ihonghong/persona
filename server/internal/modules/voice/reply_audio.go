@@ -174,6 +174,9 @@ func (c *conversation) closeReply(cut bool) {
 		return
 	}
 	c.replyOpen = false
+	if !cut {
+		c.noteReadbackReplyEndLocked(time.Now())
+	}
 	if c.version >= 2 && !c.dictation {
 		c.sendApp(map[string]any{"type": "reply", "state": replyEnd})
 	}
@@ -215,5 +218,6 @@ func (c *conversation) speakOutFor(now time.Time, n int, starts, holding bool) {
 		c.ttsRunAt = now // the app had nothing of it left to play: it starts again, and so does its echo (cutIn)
 	}
 	c.pace.played(now, n, c.outRate)
+	c.listenSpokeLocked(now) // the reply has begun: a listener's motion from now on is late (avatar_listen.go)
 	c.closeUser()
 }

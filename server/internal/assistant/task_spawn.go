@@ -128,6 +128,10 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	if roleReadonly {
 		child.Capability = "readonly"
 	}
+	child.DelegatedReadScopes, err = readAccess(s).Grant(ctx, machine, session, false, a.ReadScopes)
+	if err != nil {
+		return "", err
+	}
 	child.Tier = a.Tier
 	override := a.OverridesExecution()
 	if override {

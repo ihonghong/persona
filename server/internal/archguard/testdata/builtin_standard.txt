@@ -3,6 +3,7 @@
 # approval under docs/extensions/extensions.md "Extension admission".
 briefing
 cache-monitor
+deepseek-speech
 github
 imessage
 knowledge-history

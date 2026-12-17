@@ -3,7 +3,7 @@
 // an independent `(manager, id)` cold-read `TaskDetailView`.
 
 import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
-import { TasksPageSlot, useHasTasksSlot, useTasksSlot } from "../../core/TasksSlots";
+import { useTasksSlotSurface } from "../../core/tasks-slot-surface";
 import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { ago } from "../../lib/format";
@@ -91,6 +91,7 @@ function waitSummary(task: TaskSummary): string {
 }
 
 export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSidebar }: TasksBasicPageProps) {
+  const { TasksPageSlot, useHasTasksSlot, useTasksSlot } = useTasksSlotSurface();
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const roster = useRoster();

@@ -147,8 +147,8 @@ func TestDesktopForksNestUnderTheSessionTheyCameFrom(t *testing.T) {
 	writeDesktopEntry(t, third, ofGone, ofGone, false, nil, forkedFrom(gone))
 	oddPath := writeDesktopEntry(t, third, odd, odd, false, nil, `,"forkedFromSessionId":{"sessionId":"local_`+parent+`"}`)
 
-	if e := readClaudeDesktopEntry(oddPath); e.transcript != odd || e.parent != "" {
-		t.Errorf("an entry whose forkedFromSessionId is of another shape reads as transcript %q, parent %q; want %q and none", e.transcript, e.parent, odd)
+	if e := readClaudeDesktopEntry(oddPath); e.Transcript != odd || e.Parent != "" {
+		t.Errorf("an entry whose forkedFromSessionId is of another shape reads as transcript %q, parent %q; want %q and none", e.Transcript, e.Parent, odd)
 	}
 	rows := map[string]proto.Session{}
 	for _, s := range n.sessionList(context.Background(), false) {

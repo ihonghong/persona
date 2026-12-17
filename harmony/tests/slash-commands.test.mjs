@@ -70,9 +70,11 @@ test('the list narrows to the word typed so far', () => {
 
 test('the composer asks before clearing and calls the hub\'s clear', () => {
   const conv = readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets', import.meta.url), 'utf8');
+  const convControllers = readFileSync(new URL('../entry/src/main/ets/components/ConversationControllers.ets', import.meta.url), 'utf8');
   const model = readFileSync(new URL('../entry/src/main/ets/models/ClientModel.ets', import.meta.url), 'utf8');
   assert.match(conv, /cmd\.action === 'clear'\) \{ this\.confirmClearSession\(\)/);
   assert.match(conv, /showAlertDialog\(\{ title: tr\('slash_clear_confirm_title'\)/);
-  assert.match(conv, /typedLocalCommand\(this\.slashContext\(\), draftText\)/);
+  assert.match(conv, /runConversationSlashSubmit\(/);
+  assert.match(convControllers, /typedLocalCommand\(host\.slashContext\(\), draftText\)/);
   assert.match(model, /'\/clear',\s*'POST'/);
 });

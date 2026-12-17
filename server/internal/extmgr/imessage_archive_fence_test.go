@@ -502,6 +502,7 @@ func checkIMessageInFlightCursor(t *testing.T, manager *Manager) {
 		}
 	})
 	setUpBuiltinIMessageRow(t, manager, []string{"mac"}, true)
+	waitConnectorOK(t, manager, imessagewire.ID)
 	result := make(chan error, 1)
 	go func() {
 		raw, _, err := manager.AppCall(t.Context(), assistantwire.AppCall{AppID: assistantwire.AppConnectors, Method: assistantwire.ConnectorsChanges,

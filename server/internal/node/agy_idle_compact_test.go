@@ -579,20 +579,20 @@ func TestAgyTranscriptMapsCompactToDividerNotices(t *testing.T) {
 
 	steps, _ := parseAgySteps([]byte(raw), agyTestID)
 	h := mapAgySteps(steps, time.Now(), nil)
-	if h.usage.turns != 2 {
-		t.Fatalf("turns = %d, want 2 (/compact must not count as user turn)", h.usage.turns)
+	if h.Usage().Turns() != 2 {
+		t.Fatalf("turns = %d, want 2 (/compact must not count as user turn)", h.Usage().Turns())
 	}
-	if len(h.items) != 5 {
-		t.Fatalf("items count = %d, want 5: %+v", len(h.items), h.items)
+	if len(h.Items()) != 5 {
+		t.Fatalf("items count = %d, want 5: %+v", len(h.Items()), h.Items())
 	}
-	if h.items[2].Role != "system" || h.items[2].Kind != proto.KindNotice || h.items[2].Text != transcript.CompactNotice || h.items[2].ClientMsgID != "cmp-1" {
-		t.Fatalf("item[2] = %+v, want CompactNotice", h.items[2])
+	if h.Items()[2].Role != "system" || h.Items()[2].Kind != proto.KindNotice || h.Items()[2].Text != transcript.CompactNotice || h.Items()[2].ClientMsgID != "cmp-1" {
+		t.Fatalf("item[2] = %+v, want CompactNotice", h.Items()[2])
 	}
-	if h.items[3].Role != "system" || h.items[3].Kind != proto.KindNotice || h.items[3].Text != transcript.CompactedNotice || h.items[3].Compact == nil || h.items[3].Compact.PreTokens != 254_000 {
-		t.Fatalf("item[3] = %+v, want CompactedNotice with pre_tokens=254000", h.items[3])
+	if h.Items()[3].Role != "system" || h.Items()[3].Kind != proto.KindNotice || h.Items()[3].Text != transcript.CompactedNotice || h.Items()[3].Compact == nil || h.Items()[3].Compact.PreTokens != 254_000 {
+		t.Fatalf("item[3] = %+v, want CompactedNotice with pre_tokens=254000", h.Items()[3])
 	}
 	usage := extractAgyUsage(steps)
-	if usage.turns != 2 || usage.compactions != 1 || usage.contextTokens != 0 {
+	if usage.Turns() != 2 || usage.Compactions() != 1 || usage.ContextTokens() != 0 {
 		t.Fatalf("extractAgyUsage = %+v", usage)
 	}
 }
@@ -607,8 +607,8 @@ func TestSummarizeAgyTurnPreservesLastTextAcrossStandaloneCompact(t *testing.T) 
 	}, "\n") + "\n"
 	steps, _ := parseAgySteps([]byte(raw), agyTestID)
 	ev := summarizeAgyTurn(steps)
-	if ev.lastText != "Previous reply." {
-		t.Fatalf("lastText = %q, want %q after standalone /compact post-checkpoint reply", ev.lastText, "Previous reply.")
+	if ev.LastText() != "Previous reply." {
+		t.Fatalf("lastText = %q, want %q after standalone /compact post-checkpoint reply", ev.LastText(), "Previous reply.")
 	}
 
 	// A subsequent user turn resumes normal lastText tracking.
@@ -617,8 +617,8 @@ func TestSummarizeAgyTurnPreservesLastTextAcrossStandaloneCompact(t *testing.T) 
 		`{"step_index":6,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-27T01:16:05Z","content":"Next reply."}`,
 	}, "\n") + "\n"
 	nextSteps, _ := parseAgySteps([]byte(nextRaw), agyTestID)
-	if ev := summarizeAgyTurn(nextSteps); ev.lastText != "Next reply." {
-		t.Fatalf("lastText after next turn = %q, want %q", ev.lastText, "Next reply.")
+	if ev := summarizeAgyTurn(nextSteps); ev.LastText() != "Next reply." {
+		t.Fatalf("lastText after next turn = %q, want %q", ev.LastText(), "Next reply.")
 	}
 
 	// Mid-turn auto-compaction (no /compact command and prior step was mid-work tool execution) still updates lastText.
@@ -630,8 +630,8 @@ func TestSummarizeAgyTurnPreservesLastTextAcrossStandaloneCompact(t *testing.T) 
 		`{"step_index":4,"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","created_at":"2026-11-27T01:00:15Z","content":"Done after auto-compact."}`,
 	}, "\n") + "\n"
 	midSteps, _ := parseAgySteps([]byte(midTurnRaw), agyTestID)
-	if ev := summarizeAgyTurn(midSteps); ev.lastText != "Done after auto-compact." {
-		t.Fatalf("mid-turn auto-compact lastText = %q, want %q", ev.lastText, "Done after auto-compact.")
+	if ev := summarizeAgyTurn(midSteps); ev.LastText() != "Done after auto-compact." {
+		t.Fatalf("mid-turn auto-compact lastText = %q, want %q", ev.LastText(), "Done after auto-compact.")
 	}
 }
 

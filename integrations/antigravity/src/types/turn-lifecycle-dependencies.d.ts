@@ -4,7 +4,7 @@ declare module "*/map.js" {
   export function cleanUserText(value: unknown, opts?: { allowFusedTrailing?: boolean; legacyCompat?: boolean }): string;
   export function isCompactCommand(value: string): boolean;
   export function modelWork(step: TurnStep): unknown;
-  export function readTranscriptAsync(brainDir: string, full?: boolean): Promise<{ steps: readonly TurnStep[]; compact: boolean }>;
+  export function readTranscriptAsync(brainDir: string, full?: boolean, opts?: { priority?: string; cold?: boolean; _parentCtrl?: unknown }): Promise<{ steps: readonly TurnStep[]; compact: boolean }>;
 }
 
 declare module "*/media-guard.js" {

@@ -1,7 +1,5 @@
 package tokenuse
 
-import "time"
-
 // opencode keeps its sessions in a SQLite database (opencode.db): a session_message row of type "assistant" is one
 // step, one model request, with its usage in data.tokens and its model in data.model.id; a "compaction" row that
 // completed or failed carries the usage of the request that wrote it. A row is written as the step starts and
@@ -48,6 +46,7 @@ func (r OpencodeRow) Record() (Record, bool) {
 		return Record{}, false
 	}
 	// The time the step began, as the database's index has it (the backfill reads by it); a step takes seconds.
-	return Record{Time: time.UnixMilli(r.Created), Agent: Opencode, Session: r.Session, Model: r.Model, Key: "opencode:" + r.ID,
+	// The row stores Unix milliseconds; the model keeps Unix nanoseconds.
+	return Record{TimeNanos: r.Created * 1_000_000, Agent: Opencode, Session: r.Session, Model: r.Model, Key: "opencode:" + r.ID,
 		Tokens: t}, true
 }

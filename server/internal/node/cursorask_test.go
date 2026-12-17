@@ -33,9 +33,7 @@ func TestCursorApprovalCardAndAnswer(t *testing.T) {
 	id := otherSession(host.Agent{Agent: cursorAgent, PaneID: pane})
 	approval := cursorApprovalScreen(t)
 	f.screenSteps(pane, func(c herdrCall) bool { return c.Method == "pane.send_keys" }, approval, "  → Add a follow-up\n")
-	old := cursorApprovalWait
-	cursorApprovalWait = 2 * time.Second
-	t.Cleanup(func() { cursorApprovalWait = old })
+	t.Cleanup(setCursorApprovalWaitForTest(2 * time.Second))
 
 	// The hook said which command; the card carries it.
 	cursorHook(t, n, pane, "beforeShellExecution", cursorPaneConv, &cursorHookExtra{Command: "git status"})

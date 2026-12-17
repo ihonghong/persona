@@ -45,7 +45,8 @@ func newQuietFixture(t *testing.T, s *Service, f *fakeHub, change func(*schedule
 	working := proto.Session{SessionID: task.RunSessionID, MachineID: "server", Assistant: true, Status: proto.StatusWorking, Rev: 6, UpdatedAt: now}
 	f.setSessions("server", working)
 	return &quietFixture{s: s, f: f, task: task,
-		prompt: proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Check CI on main", Source: schedule.TaskMessageSource(task), TS: now},
+		prompt: proto.Item{ID: "u1", Role: "user", Kind: proto.KindText,
+			Text: schedule.TaskPrompt(task, now, now, time.UTC, false, false, true), Source: schedule.TaskMessageSource(task), TS: now},
 		done: proto.Session{SessionID: task.RunSessionID, MachineID: "server", Assistant: true, Status: proto.StatusDone,
 			LastText: "CI on main passed.", Rev: 7, UpdatedAt: now.Add(time.Minute)},
 	}
@@ -301,6 +302,7 @@ func TestScheduleRunQuietWatcherRecordsTheRun(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFakeHub().withMachine()
 				s := New(Options{Hub: f, Logf: testLogf(t)})
+				endWatchers(t)
 				setSettings(t, s, func(v *Settings) {
 					v.Main, v.OrchestrationPolicy, v.ScheduleConclusionRelay = "main-1", c.policy, map[bool]*bool{true: new(true)}[c.relayOn]
 				})
@@ -324,7 +326,7 @@ func TestScheduleRunQuietWatcherRecordsTheRun(t *testing.T) {
 				synctest.Wait()
 				<-time.After(2 * s.schedule().TurnPoll())
 				synctest.Wait()
-				items := []proto.Item{quietReply("CI on main passed.")}
+				items := []proto.Item{quietReply("CI on main passed."), turnDurationItem()}
 				if c.quiet {
 					items = append([]proto.Item{quietUse("q1", schedule.ScheduleRunQuietTool), quietResult("q1", false)}, items...)
 				}

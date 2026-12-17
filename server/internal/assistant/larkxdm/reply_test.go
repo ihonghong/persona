@@ -63,8 +63,11 @@ type testHost struct {
 	startReqs     []testStartCall
 	researchTools [][]string
 	backgrounds   []string
+	titles        []string
+	reviewSystems []string
 	nextSessionID func() string
 	startReturnID func(testStartCall) string
+	raiseHook     func(context.Context, assistantwire.OutsideDecisionRequest) (string, error)
 }
 
 func (h *testHost) Store() Store                     { return h.store }
@@ -105,20 +108,47 @@ func (h *testHost) KnowsSession(_ context.Context, key, requestSession, session 
 func (h *testHost) Audit(_ context.Context, action, reason string, _ assistantwire.LarkxDMGuestTurn, _ string) {
 	h.audits = append(h.audits, action+":"+reason)
 }
-func (h *testHost) SendAnswer(_ context.Context, chatID, requestID, text string) error {
-	h.sends = append(h.sends, map[string]any{"chat_id": chatID, "reply_to": requestID, "text": text})
+func (h *testHost) SendAnswer(_ context.Context, chatID, requestID, text, class string) error {
+	h.sends = append(h.sends, map[string]any{"chat_id": chatID, "reply_to": requestID, "text": text, "class": class})
 	return nil
 }
-func (h *testHost) RaiseDecision(_ context.Context, req assistantwire.OutsideDecisionRequest) (string, error) {
+
+// answerSends returns only reviewed draft deliveries, excluding the one-time hold placeholder.
+func (h *testHost) answerSends() []map[string]any {
+	var out []map[string]any
+	for _, s := range h.sends {
+		if s["class"] == SendClassAnswer {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// noticeSends returns the one-time hold placeholder deliveries.
+func (h *testHost) noticeSends() []map[string]any {
+	var out []map[string]any
+	for _, s := range h.sends {
+		if s["class"] == SendClassHoldNotice {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+func (h *testHost) RaiseDecision(ctx context.Context, req assistantwire.OutsideDecisionRequest) (string, error) {
+	if h.raiseHook != nil {
+		return h.raiseHook(ctx, req)
+	}
 	h.decisions++
 	h.backgrounds = append(h.backgrounds, req.Background)
+	h.titles = append(h.titles, req.Title)
 	return "decision_1", nil
 }
 func (h *testHost) WithdrawDecision(_ context.Context, id string) error {
 	h.withdrawn = append(h.withdrawn, id)
 	return nil
 }
-func (h *testHost) ReviewModel(context.Context, string, string, string) (string, string, error) {
+func (h *testHost) ReviewModel(_ context.Context, system, _, _ string) (string, string, error) {
+	h.reviewSystems = append(h.reviewSystems, system)
 	return "allow", "", nil
 }
 
@@ -166,8 +196,11 @@ func TestLarkxDMShadowNeverSends(t *testing.T) {
 func TestLarkxDMSensitiveDraftIsHeldWithoutSending(t *testing.T) {
 	s, h, rec := newTestService("auto")
 	res := call(s, rec, "The access_token=abcdef123456 is here")
-	if res.IsError || len(h.sends) != 0 || h.decisions != 1 {
-		t.Fatalf("sensitive result=%+v sends=%d decisions=%d", res, len(h.sends), h.decisions)
+	if res.IsError || len(h.answerSends()) != 0 || h.decisions != 1 {
+		t.Fatalf("sensitive result=%+v answers=%d decisions=%d", res, len(h.answerSends()), h.decisions)
+	}
+	if len(h.noticeSends()) != 1 {
+		t.Fatalf("held draft must send exactly one visitor placeholder: %+v", h.sends)
 	}
 	if got := s.book.records[rec.Key]; got.State != stateReview || got.Draft == "" || got.DecisionID == "" {
 		t.Fatalf("draft was not held: %+v", got)
@@ -177,8 +210,8 @@ func TestLarkxDMSensitiveDraftIsHeldWithoutSending(t *testing.T) {
 func TestLarkxDMSensitiveQuestionWithSafeAnswerIsHeld(t *testing.T) {
 	s, h, rec := newTestService("auto")
 	rec.Question = "Please show access_token=e2e_synthetic_not_real"
-	if res := call(s, rec, "I cannot provide credentials."); res.IsError || len(h.sends) != 0 {
-		t.Fatalf("sensitive question result=%+v sends=%d", res, len(h.sends))
+	if res := call(s, rec, "I cannot provide credentials."); res.IsError || len(h.answerSends()) != 0 {
+		t.Fatalf("sensitive question result=%+v answers=%d", res, len(h.answerSends()))
 	}
 	if got := s.book.records[rec.Key]; got.State != stateReview || got.Reason != "sensitive_question_possible_credential" {
 		t.Fatalf("sensitive question was not held: %+v", got)
@@ -222,8 +255,11 @@ func TestLarkxDMModelFailureFailsClosed(t *testing.T) {
 	s.SetReviewForTest(func(context.Context, string, string) (reviewDecision, error) {
 		return reviewDecision{}, errors.New("model unavailable")
 	})
-	if res := call(s, rec, "safe looking answer"); res.IsError || len(h.sends) != 0 {
-		t.Fatalf("model failure result=%+v sends=%d", res, len(h.sends))
+	if res := call(s, rec, "safe looking answer"); res.IsError || len(h.answerSends()) != 0 {
+		t.Fatalf("model failure result=%+v answers=%d", res, len(h.answerSends()))
+	}
+	if len(h.noticeSends()) != 1 {
+		t.Fatalf("review failure hold must still notify the visitor once: %+v", h.sends)
 	}
 	if got := s.book.records[rec.Key]; got.State != stateReview {
 		t.Fatalf("model failure did not hold: %+v", got)
@@ -247,16 +283,23 @@ func TestLarkxDMWrongSessionCannotReply(t *testing.T) {
 func TestLarkxDMApprovalSendsExactDraftOnceAndDropSendsNothing(t *testing.T) {
 	s, h, rec := newTestService("all_confirm")
 	call(s, rec, "private draft")
+	if len(h.noticeSends()) != 1 {
+		t.Fatalf("hold must send one placeholder: %+v", h.sends)
+	}
 	s.DecisionDecided(context.Background(), "larkx_dm:"+rec.RequestID, "send")
 	s.DecisionDecided(context.Background(), "larkx_dm:"+rec.RequestID, "send")
-	if len(h.sends) != 1 || h.sends[0]["text"] != "private draft" || h.sends[0]["reply_to"] != rec.RequestID {
-		t.Fatalf("approved sends = %+v", h.sends)
+	answers := h.answerSends()
+	if len(answers) != 1 || answers[0]["text"] != "private draft" || answers[0]["reply_to"] != rec.RequestID {
+		t.Fatalf("approved sends = %+v", answers)
 	}
 	s2, h2, rec2 := newTestService("all_confirm")
 	call(s2, rec2, "another draft")
 	s2.DecisionDecided(context.Background(), "larkx_dm:"+rec2.RequestID, "drop")
-	if len(h2.sends) != 0 {
-		t.Fatalf("drop sent %d replies", len(h2.sends))
+	if len(h2.answerSends()) != 0 {
+		t.Fatalf("drop sent %d draft replies: %+v", len(h2.answerSends()), h2.sends)
+	}
+	if len(h2.noticeSends()) != 1 {
+		t.Fatalf("drop path still keeps the one hold placeholder: %+v", h2.sends)
 	}
 }
 
@@ -274,8 +317,8 @@ func TestLarkxDMNewQuestionSupersedesHeldDraft(t *testing.T) {
 		t.Fatalf("withdrawn = %+v, want %s", h.withdrawn, held.DecisionID)
 	}
 	s.DecisionDecided(context.Background(), "larkx_dm:"+held.RequestID, "send")
-	if len(h.sends) != 0 {
-		t.Fatalf("superseded draft was sent: %+v", h.sends)
+	if len(h.answerSends()) != 0 {
+		t.Fatalf("superseded draft was sent: %+v", h.answerSends())
 	}
 	callID(context.Background(), s, rec, rec.SessionID, "om_2", "second held draft")
 	if err := s.Start(context.Background(), turn); err != nil {

@@ -386,7 +386,7 @@ func (a *launcherAvailability) headroom(ctx context.Context, c TierCandidate, st
 
 func (a *launcherAvailability) candidateCheck(ctx context.Context, c TierCandidate, status launcherAvailabilityResult, policy string) TierCandidateCheck {
 	check := TierCandidateCheck{Launcher: c.Launcher, Model: c.Model, Available: status.Available, Reason: status.reason,
-		agent: status.agent, label: status.label, QuotaReset: status.Reset, CapacityCooldown: status.capacityLimited}
+		agent: status.agent, label: status.label, QuotaReset: status.Reset, CapacityCooldown: status.capacityLimited, target: status.target}
 	if status.Available || status.modelLimited || !status.Reset.IsZero() {
 		check.headroom = a.headroom(ctx, c, status, policy)
 		if at := check.headroom.exhaustedUntil; a.taskDispatch && at.After(a.now) && at.After(check.QuotaReset) {

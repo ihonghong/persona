@@ -375,14 +375,8 @@
 
   const MARK_SVG = `<svg class="mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" opacity="0.12"/><path d="M8.5 16.5V7.5h4.3c2.1 0 3.5 1.2 3.5 3.1 0 1.9-1.4 3.1-3.5 3.1h-2.3v2.8H8.5Zm2-4.6h2.1c1 0 1.7-.5 1.7-1.3s-.7-1.3-1.7-1.3h-2.1v2.6Z" fill="currentColor"/></svg>`;
 
-  let showSelectionButton = false;
-  let annotateEnabled = false;
-  let inPageHotkeys = false;
-  let contextMenusEnabled = false;
-  let settingsReady = false;
-  let urlRulesMode = "blacklist";
-  let urlRulesText = "";
-  let connectedHubUrl = "";
+  const { tools, shortcuts, contextMenu, popup } = globalThis.PersonaActions;
+  let settings = null;
   let hostEl = null;
   let shadow = null;
   let floatingBtn = null;
@@ -430,7 +424,7 @@
       e.stopPropagation();
     });
     floatingBtn.addEventListener("click", (e) => {
-      if (!e.isTrusted || !showSelectionButton || !urlAllowedOnPage()) return;
+      if (!e.isTrusted || !tools.selection(settings) || !urlAllowedOnPage()) return;
       e.preventDefault();
       e.stopPropagation();
       openPopover({
@@ -653,20 +647,17 @@
     if (btn) btn.disabled = true;
     try {
       const res = await new Promise((resolve) => {
-        chrome.runtime.sendMessage({ type: "persona.disableOnSite", url: pageUrl }, (r) => {
+        chrome.runtime.sendMessage({ type: contextMenu.disableSite.message, url: pageUrl }, (r) => {
           if (chrome.runtime.lastError) resolve({ ok: false });
           else resolve(r || { ok: false });
         });
       });
       if (res?.ok) {
-        // storage.onChanged updates urlRulesText/mode; hide immediately and close.
-        try {
-          const host = new URL(pageUrl).hostname;
-          if (host) {
-            urlRulesText = res.rulesText || urlRulesText;
-            urlRulesMode = "blacklist";
-          }
-        } catch { /* keep prior text */ }
+        // Apply the block immediately while storage.onChanged refreshes all tabs.
+        if (settings) {
+          settings.urlRules = res.rulesText;
+          settings.urlRulesMode = res.mode;
+        }
         closePopover();
         hideFloatingButton();
         showToast(msg("toastSiteDisabled"));
@@ -733,26 +724,26 @@
 
   function urlAllowedOnPage(pageUrl = location.href) {
     const rules = globalThis.PersonaUrlRules;
-    if (!rules || typeof rules.resolveSelectionGate !== "function") {
+    if (!settings || !rules?.resolveSelectionGate) {
       return false;
     }
     const signals = detectPersonaPageSignals();
     return rules.resolveSelectionGate({
-      ready: settingsReady,
+      ready: true,
       url: pageUrl,
-      mode: urlRulesMode,
-      rules: urlRulesText,
-      hubUrl: connectedHubUrl,
+      mode: settings.urlRulesMode,
+      rules: settings.urlRules,
+      hubUrl: settings.hubUrl,
       personaMeta: signals.personaMeta,
       appShell: signals.appShell,
     });
   }
 
   function scheduleSelectionCheck() {
-    if (!showSelectionButton || !settingsReady) return;
+    if (!tools.selection(settings)) return;
     clearTimeout(selectionTimer);
     selectionTimer = setTimeout(() => {
-      if (!showSelectionButton || !urlAllowedOnPage()) {
+      if (!tools.selection(settings) || !urlAllowedOnPage()) {
         hideFloatingButton();
         return;
       }
@@ -806,21 +797,21 @@
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message.type !== "string") return false;
 
-    if (message.type === "persona.startAnnotation" || message.type === "persona.startAnnotationFromPopup") {
-      const shortcutOff = message.type === "persona.startAnnotation" && !inPageHotkeys;
+    if (message.type === shortcuts.annotate.message || message.type === popup.pickElementBtn.message) {
+      const shortcutOff = message.type === shortcuts.annotate.message && !shortcuts.annotate.enabled(settings);
       sendResponse(shortcutOff ? { ok: false, reason: "disabled" } : startAnnotationFromPage());
       return false;
     }
 
     // The popup can request a single comment without enabling automatic page tools.
-    const fromMenu = message.type === "persona.openPopover";
-    if (!fromMenu && message.type !== "persona.commentSelection") return false;
-    if (fromMenu && !contextMenusEnabled) {
+    const fromMenu = message.type === contextMenu.comment.message;
+    if (!fromMenu && message.type !== popup.commentForm.message) return false;
+    if (fromMenu && !tools.menus(settings)) {
       sendResponse({ ok: false, reason: "disabled" });
       return false;
     }
     if (!urlAllowedOnPage()) {
-      sendResponse({ ok: false, reason: settingsReady ? "url-blocked" : "unavailable" });
+      sendResponse({ ok: false, reason: settings ? "url-blocked" : "unavailable" });
       return false;
     }
     const snap = getActiveSelectionSnapshot();
@@ -842,6 +833,7 @@
 
   // The picker is independent of the text-selection button.
   function annotationGateState() {
+    const annotateEnabled = tools.picker(settings);
     const urlAllowed = annotateEnabled && urlAllowedOnPage();
     return globalThis.PersonaAnnotationLogic.annotationGate({ annotateEnabled, urlAllowed });
   }
@@ -854,31 +846,19 @@
   // closing and leaving the user with nothing (notably a stale content script
   // after the extension was reloaded, where sendMessage hits lastError).
   function startAnnotationFromPage() {
-    if (!settingsReady) return { ok: false, reason: "unavailable" };
+    if (!settings) return { ok: false, reason: "unavailable" };
     const gate = annotationGateState();
     if (!gate.allowed) return { ok: false, blocked: true, reason: gate.reason };
     if (!globalThis.__personaStartAnnotation?.()) return { ok: false, reason: "unavailable" };
     return { ok: true };
   }
 
-  // Effective chords for the in-page fallback: the real chrome.commands binding
-  // when one exists (so rebinding is followed), else platform defaults. Note the
-  // annotate default is Mod+Shift+E because Mod+Shift+A is reserved by Chromium
-  // for tab search and never reaches the page.
-  let hotkeyBindings = null;
+  let hotkeyBindings;
   function refreshCommandBindings() {
     try {
       chrome.runtime?.sendMessage?.({ type: "persona.getCommandBindings" }, (res) => {
         if (chrome.runtime?.lastError || !res?.ok || !Array.isArray(res.commands)) return;
-        const H = globalThis.PersonaHotkeys;
-        if (!H) return;
-        const mac = H.isMacPlatform();
-        const fallback = H.defaultBindings(mac);
-        const byName = Object.fromEntries(res.commands.map((c) => [c.name, c.shortcut]));
-        hotkeyBindings = {
-          annotate: H.parseShortcut(byName["annotate-page"]) || fallback.annotate,
-          toggle: H.parseShortcut(byName["toggle-persona"]) || fallback.toggle,
-        };
+        hotkeyBindings = globalThis.PersonaHotkeys.commandBindings(res.commands);
       });
     } catch { /* extension context gone */ }
   }
@@ -887,19 +867,19 @@
   // Chromium shells (Dia). background de-duplicates the toggle if both paths fire;
   // startAnnotation's `active` guard makes annotation idempotent.
   async function onInPageHotkey(e) {
-    if (!e.isTrusted || !inPageHotkeys || !settingsReady) return;
+    if (!e.isTrusted || !tools.shortcuts(settings)) return;
     const action = globalThis.PersonaHotkeys.resolveHotkeyAction(e, {
-      bindings: hotkeyBindings || undefined,
+      bindings: hotkeyBindings,
     });
-    if (!action || !urlAllowedOnPage() || (action === "annotate" && !annotateEnabled)) return;
+    if (!Object.hasOwn(shortcuts, action) || !shortcuts[action].enabled(settings) || !urlAllowedOnPage()) return;
     e.preventDefault();
     e.stopPropagation();
     if (action === "annotate") {
       startAnnotationFromPage();
-    } else {
+    } else if (action === "toggle") {
       // All tabs follow the same storage change, including this one.
       try {
-        await chrome.runtime.sendMessage({ type: "persona.toggleEnabled" });
+        await chrome.runtime.sendMessage({ type: shortcuts.toggle.message });
       } catch { /* The extension was reloaded while this tab stayed open. */ }
     }
   }
@@ -909,25 +889,18 @@
   let settingsVersion = 0;
   function refreshSettings() {
     const version = ++settingsVersion;
-    settingsReady = false;
+    settings = null;
     chrome.runtime.sendMessage({ type: "persona.getSettings" }, (res) => {
       if (version !== settingsVersion) return;
       // A cached worker from before the menu preference reports true even
       // for unset options. Only trust a reply with the new preference.
-      settingsReady = !chrome.runtime.lastError && typeof res?.contextMenusEnabled === "boolean";
-      showSelectionButton = settingsReady && res.showSelectionButton;
-      annotateEnabled = settingsReady && res.annotateEnabled;
-      contextMenusEnabled = settingsReady && res.contextMenusEnabled;
-      inPageHotkeys = settingsReady && res.inPageHotkeys;
-      urlRulesMode = res?.urlRulesMode;
-      urlRulesText = res?.urlRules;
-      connectedHubUrl = res?.hubUrl;
+      settings = !chrome.runtime.lastError && typeof res?.contextMenusEnabled === "boolean" ? res : null;
 
-      if (!showSelectionButton || !urlAllowedOnPage()) hideFloatingButton();
+      if (!tools.selection(settings) || !urlAllowedOnPage()) hideFloatingButton();
       const allowPicker = annotationAllowedOnPage();
       if (popoverEl) popoverEl.querySelector(".pick-element-btn").hidden = !allowPicker;
       if (!allowPicker) globalThis.__personaStopAnnotation?.();
-      if (inPageHotkeys) {
+      if (tools.shortcuts(settings)) {
         refreshCommandBindings();
         document.addEventListener("keydown", onInPageHotkey, true);
       } else {

@@ -491,14 +491,15 @@ export struct WorkflowCallCard {
             .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
             .minFontScale(Tokens.typeMinScale('caption'))
             .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontColor(workflowOutcome(this.run) === 'failed' ? Colors.danger : Colors.secondary)
+            .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+            .fontColor(workflowOutcome(this.run) === 'failed' ? Colors.danger : (this.run.running ? Colors.ink : Colors.secondary))
             .width('100%')
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .width('100%')
         .constraintSize({ minHeight: Tokens.controlBar })
-        .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceM })
       }
       .width('100%')
       .padding(0)
@@ -527,6 +528,7 @@ export struct WorkflowCallCard {
     .borderRadius(Tokens.radiusCard)
     .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.env.dark), radius: Tokens.radiusCard })
     .shadow(PhoneStyle.cardElevation(this.env.dark))
+    .margin({ bottom: Tokens.spaceXs })
     .id('workflow.card.' + workflowRunId(this.run))
   }
 }

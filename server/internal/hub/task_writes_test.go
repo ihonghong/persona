@@ -25,8 +25,7 @@ func taskHTTP(t *testing.T, mux http.Handler, method, path, token, manager, op, 
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:12345"
-	r.Header.Set("Authorization", "Bearer "+token)
-	r.Header.Set("Content-Type", "application/json")
+	r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	if manager != "" {
 		r.Header.Set(ManagerHeader, manager)
 	}

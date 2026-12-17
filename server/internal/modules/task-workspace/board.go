@@ -1,7 +1,6 @@
 package taskworkspace
 
 import (
-	"encoding/json"
 	"math"
 	"net/http"
 	"net/url"
@@ -31,8 +30,7 @@ func boardHandler(todos modapi.TodoPort, logf func(string, ...any)) http.Handler
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(board); err != nil {
+		if err := writeWorkspaceJSON(w, r, board); err != nil {
 			logf("write board: %v", err)
 		}
 	}

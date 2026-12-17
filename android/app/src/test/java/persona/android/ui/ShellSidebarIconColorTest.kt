@@ -12,8 +12,10 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.designsystem.JHue
-import persona.core.designsystem.NavItem
 import persona.core.designsystem.PersonaTheme
+import persona.core.navigation.ExtensionUiRoute
+import persona.core.navigation.LarkMessagesRoute
+import persona.core.navigation.MachinesRoute
 
 @RunWith(AndroidJUnit4::class)
 @Config(application = Application::class, sdk = [35])
@@ -22,7 +24,7 @@ class ShellSidebarIconColorTest {
     @get:Rule val host = RuleChain.outerRule(ComponentActivityHostRule()).around(rule)
 
     @Test fun shellTopNavigationPagesPropagatesExtensionIconColorAndIgnoresInvalidValues() {
-        var result: List<NavItem> = emptyList()
+        var result: List<ShellSidebarPage> = emptyList()
         val places = listOf(
             ExtensionUiPlace("example-garden", "garden", "Garden", "nav_page", icon = "calendar", iconColor = "green"),
             ExtensionUiPlace("example-alert", "alert", "Alert", "nav_page", icon = "bell", iconColor = "RED"),
@@ -41,7 +43,9 @@ class ShellSidebarIconColorTest {
             }
         }
         rule.waitForIdle()
-        val byKey = result.associateBy { it.key }
+        assertEquals(listOf(LarkMessagesRoute, MachinesRoute) + places.map { ExtensionUiRoute(it.extension, it.id, it.title) },
+            result.map { it.destination })
+        val byKey = result.associate { it.item.key to it.item }
         assertNull(byKey.getValue("messages").iconHue)
         assertNull(byKey.getValue("machines").iconHue)
         assertEquals(JHue.Green, byKey.getValue("extension:example-garden/garden").iconHue)

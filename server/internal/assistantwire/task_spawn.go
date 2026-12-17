@@ -10,8 +10,9 @@ import (
 )
 
 type inheritedTaskSpawn struct {
-	Title  string `json:"title"`
-	Prompt string `json:"prompt"`
+	ReadScopes json.RawMessage `json:"read_scopes,omitempty"`
+	Title      string          `json:"title"`
+	Prompt     string          `json:"prompt"`
 }
 
 // TaskSpawnInput contains the task_spawn tool arguments. The caller identity and authority come from the session.

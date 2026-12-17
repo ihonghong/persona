@@ -182,6 +182,12 @@ class MigrationContractTests(unittest.TestCase):
                 self.assertIn(OLD, str(errors))
 
 
+# A ChatView move carries the page and active conversation bindings along with the header, and every other name the
+# registry binds on ChatView (the composer's since #33911), so these tests stay about the header.
+CHAT_HOST = HEADER + " function ActiveChatView() { const page = <Header />; return page; }" + "".join(
+    f" {name};" for name in sorted({name for group in slots.local().roles.get(HEADER_PATH, {}).values() for name in group}))
+
+
 class MigrationTests(CommandCase):
     def seed(self, path=OLD, source=SOURCE, data=None):
         def install():
@@ -233,7 +239,7 @@ class MigrationTests(CommandCase):
     def test_cross_directory_move_resolves_the_same_child_and_checks_its_actions(self):
         child = "web/src/views/chat/Tools.tsx"
         tools = "export default function Tools() { return <button onClick={share} /> }"
-        source = 'import Tools from "./Tools";' + HEADER.replace("</header>", "<Tools /></header>")
+        source = 'import Tools from "./Tools";' + CHAT_HOST.replace("</header>", "<Tools /></header>")
         new = "web/src/views/chat/shell/ChatView.tsx"
         self.on_main(lambda: self.write(child, tools))
         self.seed(HEADER_PATH, source)
@@ -253,9 +259,9 @@ class MigrationTests(CommandCase):
         new = "web/src/views/chat/AssistantShell.tsx"
         updated = source.replace("chat/ChatView", "chat/AssistantShell")
         self.on_main(lambda: self.write(caller, source))
-        self.seed(HEADER_PATH, HEADER)
+        self.seed(HEADER_PATH, CHAT_HOST)
         self.write(caller, updated)
-        self.move_host(HEADER_PATH, new, HEADER)
+        self.move_host(HEADER_PATH, new, CHAT_HOST)
         renamed = self.git("rev-parse", "HEAD")
         for action in ("share", "save"):
             self.write(caller, updated.replace("<button onClick={" + action + "} />", "null"))
@@ -274,7 +280,7 @@ class MigrationTests(CommandCase):
         caller = "web/src/views/tasks/TaskSessionPane.tsx"
         source = ('import {Header} from "../chat/ChatView";'
                   'function TaskPane() { return <Header actions={<button onClick={share} />} /> }')
-        header = HEADER.replace("</header>", "<button onClick={publish} /></header>")
+        header = CHAT_HOST.replace("</header>", "<button onClick={publish} /></header>")
         self.on_main(lambda: self.write(caller, source))
         self.seed(HEADER_PATH, header)
         self.write(caller, source.replace("chat/ChatView", "chat/shell/ChatView"))
@@ -369,20 +375,13 @@ class MigrationTests(CommandCase):
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_web_header_moves_with_its_controls_and_keeps_the_anchor(self):
         new = "web/src/views/chat/Shell/ChatView.tsx"
-        source = HEADER.replace("</header>", '<button onClick={share} /></header>')
+        source = CHAT_HOST.replace("</header>", '<button onClick={share} /></header>')
         self.seed(HEADER_PATH, source)
-        data = json.loads((self.repo / slots.PATH).read_bytes())
-        data["slots"][0]["binding"]["container"]["path"] = new
-        data["migrations"] = [{"from": HEADER_PATH, "to": new}]
-        self.write(slots.PATH, json.dumps(data))
-        self.write(new, source)
-        self.commit("Move the header with an existing action")
-        code, _, error = self.ui()
-        self.assertEqual(code, 0, error)
-        self.write(new, HEADER)
+        self.move_host(HEADER_PATH, new, source)
+        self.write(new, CHAT_HOST)
         self.commit("Drop the button during the move")
         self.assertIn("migration loses", self.ui()[2])
-        self.write(new, "function Header() { return null }")
+        self.write(new, CHAT_HOST.replace(HEADER, "function Header() { return null }"))
         self.commit("Lose the header slot")
         self.assertIn("header action slot not found", self.ui()[2])
 

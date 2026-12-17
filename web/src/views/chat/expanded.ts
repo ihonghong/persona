@@ -58,6 +58,16 @@ export function inOpenedFold(scope: string, seq?: number): boolean {
   return seq !== undefined && (foldRanges.get(scope) ?? []).some(([a, b]) => seq >= a && seq <= b);
 }
 
+/** Expansion entries under a chat scope (read-only, for the measured height cache's fold state key). */
+export function expandedEntries(scope: string): ReadonlyArray<readonly [string, boolean]> {
+  return [...opened.entries()].filter(([key]) => key.startsWith(scope));
+}
+
+/** Fold ranges opened for a chat scope. */
+export function foldRangesFor(scope: string): ReadonlyArray<readonly [number, number]> {
+  return foldRanges.get(scope) ?? [];
+}
+
 export function useExpanded(key: string, initial = false): [boolean, (next: boolean | ((v: boolean) => boolean)) => void] {
   const [, bump] = useState(0);
   const value = opened.get(key) ?? initial;

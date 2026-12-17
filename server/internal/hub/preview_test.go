@@ -102,7 +102,7 @@ func TestPreviewRelaysMessages(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, previewURL(srv, port, "&path=/settings&w=800&h=600&dpr=2&mobile=1"),
-		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer test-token"}}})
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer test-token"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestPreviewRelaysMessages(t *testing.T) {
 func upgrade(t *testing.T, url string) (int, map[string]any) {
 	t.Helper()
 	req, _ := http.NewRequest("GET", "http"+strings.TrimPrefix(url, "ws"), nil)
-	req.Header.Set("Authorization", "Bearer test-token")
+	req.Header = http.Header{"Authorization": {"Bearer test-token"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set("Sec-WebSocket-Version", "13")
@@ -165,7 +165,7 @@ func TestPreviewRefusals(t *testing.T) {
 	for code, msg := range map[string]string{"port_gone": "nothing is listening on port", "no_browser": "no Chrome, Chromium, Edge or Brave on this computer"} {
 		why = &rpc.Error{Code: code, Message: msg}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		c, _, err := websocket.Dial(ctx, previewURL(srv, port, ""), &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer test-token"}}})
+		c, _, err := websocket.Dial(ctx, previewURL(srv, port, ""), &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer test-token"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		if err != nil {
 			t.Fatalf("%s: %v", code, err)
 		}
@@ -220,7 +220,7 @@ func TestPreviewServersAndStart(t *testing.T) {
 	_, calls := previewNode(t, h, nil, nil)
 	do := func(method, path, body string) (int, string) {
 		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer test-token")
+		req.Header = http.Header{"Authorization": {"Bearer test-token"}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

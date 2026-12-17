@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -1060,5 +1061,60 @@ func TestTaskExecutionHealthChecksSourceDirectory(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTaskExecutionSpaceTargetCanonical(t *testing.T) {
+	const spaceDir = "/home/me/.persona/tracks/notes"
+	const target = spaceDir + "/work/research"
+	for _, tc := range []struct {
+		name, canonical string
+		rejected        bool
+	}{
+		{name: "canonical target", canonical: target},
+		{name: "link to space root", canonical: spaceDir, rejected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, _ := healthExecutionService(t)
+			e := trackEntry{Slug: "notes", Kind: trackKindSpace, Template: trackTemplateSpace, DirName: "tracks/notes", Revision: 1}
+			e.Config.Template = trackTemplateSpace
+			s.trackReg.mu.Lock()
+			s.trackReg.list = append(s.trackReg.list, e)
+			s.trackReg.at = time.Now()
+			s.trackReg.mu.Unlock()
+			f.answerNode(assistantwire.DeviceAssistantDirectory, func(string, json.RawMessage) (any, error) {
+				return proto.Workspace{Cwd: tc.canonical, Available: true}, nil
+			})
+			setModel(t, s, "task.notes", ModelBinding{Provider: "launcher.codex", Model: "test-model"})
+			task := schedule.Task{ID: "notes", Space: "notes", Cwd: spaceDir + "/work/link", ExecutionMachineID: "server"}
+			ex, err := s.schedule().TaskExecution(t.Context(), task, true, ModelBinding{Provider: "launcher.codex", Model: "test-model"})
+			if tc.rejected {
+				var msg *i18n.Message
+				if !errors.As(err, &msg) || msg.Key != "assistant-tasks_workspace.space_workdir_required" {
+					t.Fatalf("symlink to Space root: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ex.SpaceTargetWorkdir != target || ex.Cwd != "" || s.spaceCwd(t.Context(), f.devices[0], "notes") != spaceDir {
+				t.Fatalf("target=%q cwd=%q space=%q", ex.SpaceTargetWorkdir, ex.Cwd, s.spaceCwd(t.Context(), f.devices[0], "notes"))
+			}
+		})
+	}
+}
+
+func TestTaskExecutionSensitiveSpaceDirectoryRejectedOnSaveAndSnapshot(t *testing.T) {
+	s, f, _ := healthExecutionService(t)
+	setTasks(s, schedule.Task{ID: "money", Title: "Money", Prompt: "Check", Space: "money", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true})
+	body := `{"title":"Money","prompt":"Check","repeat":"daily","time":"09:00","enabled":true,"cwd":"/work/project","model":"test-model","model_revision":0}`
+	if r := request(s, "PUT", "/api/v1/assistant/tasks/money", body); r.Code != http.StatusBadRequest {
+		t.Fatalf("sensitive Space cwd save: %d %s", r.Code, r.Body.String())
+	}
+	stored := schedule.Task{ID: "money", Title: "Money", Prompt: "Check", Space: "money", Cwd: "/work/project", Repeat: schedule.RepeatOnce, At: time.Now(), Enabled: true}
+	setTasks(s, stored)
+	if _, err := s.schedule().RunTask(stored, time.Now(), time.Now(), true, false); err == nil || f.sent() != 0 {
+		t.Fatalf("sensitive stored snapshot reached dispatch: err=%v sends=%d", err, f.sent())
 	}
 }

@@ -80,11 +80,11 @@ func (s *Service) rewriteMergedTitle(ctx context.Context, id string) {
 		Title string `json:"title"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, mergeTitleWait)
-	err := s.inboxModelJSON(cctx, purposeTriage, system, prompts.RenderInboxMergeTitleInput(in), 0, &out)
+	err := s.inboxModelJSON(cctx, purposeTriageTitle, system, prompts.RenderInboxMergeTitleInput(in), 0, &out)
 	cancel()
 	title := clip(oneLine(strings.TrimSpace(out.Title)), 40)
 	if err != nil || title == "" {
-		if err != nil {
+		if err != nil && !s.models().PurposeDisabled(ctx, purposeTriageTitle) { // switched off: nothing went wrong
 			s.logf("inbox: merge title %s: %v", id, err)
 		}
 		return

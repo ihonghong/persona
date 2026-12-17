@@ -1,0 +1,68 @@
+{
+  "string": [
+    {
+      "name": "extension_turn_off_warning_title",
+      "value": "この拡張機能をオフまたは削除すると接続済みボットに影響します"
+    },
+    {
+      "name": "lark_token_source_title",
+      "value": "トークン取得元"
+    },
+    {
+      "name": "lark_token_source_secret",
+      "value": "App Secret"
+    },
+    {
+      "name": "lark_token_source_extension",
+      "value": "インストール済み拡張機能"
+    },
+    {
+      "name": "lark_token_source_test_switch",
+      "value": "テストして切り替え"
+    },
+    {
+      "name": "lark_token_source_use_another_app",
+      "value": "別のアプリを使う"
+    },
+    {
+      "name": "lark_token_source_invalid_config",
+      "value": "サーバー設定の token_source が無効です。トークンが動作する前に設定ファイルを修正してください。"
+    },
+    {
+      "name": "lark_token_source_managed_profile_kept",
+      "value": "lark-cli に以前の App Secret を保持した管理プロファイルが残っています。"
+    },
+    {
+      "name": "lark_meeting_join_title",
+      "value": "Feishu ミーティング"
+    },
+    {
+      "name": "lark_meeting_join_action",
+      "value": "Persona を参加させる"
+    },
+    {
+      "name": "lark_meeting_join_number_placeholder",
+      "value": "9 桁のミーティング番号またはリンク"
+    },
+    {
+      "name": "lark_meeting_join_password_placeholder",
+      "value": "ミーティングパスワード（任意）"
+    },
+    {
+      "name": "lark_meeting_join_waiting",
+      "value": "ミーティングの開始を待機中"
+    },
+    {
+      "name": "lark_meeting_join_joined",
+      "value": "Feishu ミーティングボットが参加中"
+    },
+    {
+      "name": "lark_meeting_join_fallback_device",
+      "value": "代わりにこの端末で録音"
+    },
+    {
+      "name": "lark_meeting_join_enable_permissions",
+      "value": "ミーティング権限を有効化"
+    }
+  ]
+}

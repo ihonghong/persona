@@ -134,10 +134,19 @@ func TestRevokedGrantRetiresPreparedLoginAndHealthRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.now = func() time.Time { return time.Now().Add(time.Hour) }
+	s.mu.Lock()
+	s.intake = map[string]*intakeEntry{a.ID.String(): {boxes: []string{"INBOX"}, expires: s.now().Add(intakeTTL)}}
+	s.mu.Unlock()
 	for range 2 {
 		if token, err := s.oauthToken(t.Context(), a); token != "" || !errors.Is(err, errGoogleRevoked) {
 			t.Fatal("revoked provider grant still works")
 		}
+	}
+	s.mu.Lock()
+	cached := s.intake[a.ID.String()] != nil
+	s.mu.Unlock()
+	if cached {
+		t.Fatal("revoked grant retained mailbox cache")
 	}
 	if calls.Load() != 2 {
 		t.Error("refused refresh was repeated")

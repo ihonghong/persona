@@ -684,7 +684,8 @@ func TestScheduledRunEndTellsTheSetupBlock(t *testing.T) {
 			setTasks(s, task)
 			block := &setupBlock{Week: "2026-W46", Suggestions: []setupSuggestion{{ID: setupDelegate, Count: 4, Text: "line"}}}
 			s.briefSetSessionRun("s1", &briefRun{Facts: &briefFacts{At: time.Now(), Lang: string(i18n.En), Loc: time.UTC, Setup: toBriefSetup(block)}})
-			f.items = []proto.Item{{ID: "ask", Role: "user", Kind: proto.KindText, Text: "⏰ Brief me"}}
+			f.items = []proto.Item{{ID: "ask", Role: "user", Kind: proto.KindText,
+				Text: schedule.TaskPrompt(task, time.Now(), time.Now(), time.UTC, false, false, true)}}
 			f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true})
 			run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, SessionID: "s1", Retried: true}
 			run.ID = s.schedule().RecordRun(run)
@@ -697,6 +698,9 @@ func TestScheduledRunEndTellsTheSetupBlock(t *testing.T) {
 			<-time.After(2 * s.schedule().TurnPoll())
 			ended := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Assistant: true, UpdatedAt: time.Now()}
 			f.items = append(f.items, proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Good morning"})
+			if !failed {
+				f.items = append(f.items, turnDurationItem())
+			}
 			if failed {
 				ended.TurnError = "API Error: 401 invalid API key"
 			}

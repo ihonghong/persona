@@ -2,7 +2,6 @@ package node
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -36,14 +36,21 @@ const codexDesktopTimeout = 60 * time.Second
 
 const (
 	codexDesktopUnavailableKey  = "codex-desktop.control_unavailable"
+	codexDesktopQueuePausedKey  = "codex-desktop.queue_paused_after_interrupt"
 	codexDesktopRecoverableKey  = "codex-desktop.recoverable_resume_or_continue"
 	codexDesktopContinueOnlyKey = "codex-desktop.recoverable_continue_only"
 )
+
+var errCodexDesktopQueuePaused = errors.New("codex desktop queue paused after interrupt")
 
 // This refusal is safe to retry: no turn or settings request reached the App. Keep transport diagnostics out of
 // the user-facing message, including the stale socket's path after an App update removes the bus.
 func codexDesktopUnavailable(ctx context.Context) error {
 	return refusal("codex_read_only", i18n.T(i18n.From(ctx), codexDesktopUnavailableKey), nil)
+}
+
+func codexDesktopQueuePausedError(ctx context.Context) error {
+	return refusal("codex_read_only", i18n.T(i18n.From(ctx), codexDesktopQueuePausedKey), nil)
 }
 
 // codexDesktopLoadWait: how long a thread the App has not loaded (one a thread just created, one not opened since the
@@ -475,10 +482,11 @@ func slotCodexDesktop(list []proto.Session) {
 }
 
 type codexTurnMark struct {
-	size   int64
-	status string
-	offset int64
-	mtime  time.Time
+	size        int64
+	status      string
+	interrupted bool
+	offset      int64
+	mtime       time.Time
 }
 
 const codexDesktopTurnLineMax = 1 << 20
@@ -486,166 +494,28 @@ const codexDesktopTurnLineMax = 1 << 20
 // codexDesktopTurnZstMax caps total decompressed bytes scanned from a .jsonl.zst rollout (var so tests can shorten it).
 var codexDesktopTurnZstMax int64 = 64 << 20
 
-// readBoundedTurnLine reads one newline-delimited line up to maxLen bytes. Lines exceeding maxLen (e.g. large tool
-// outputs or base64 blobs) are drained to the next newline in O(1) memory and reported as skipped without losing the
-// exact byte count or following lines.
-func readBoundedTurnLine(r *bufio.Reader, maxLen int, buf *[]byte) (line []byte, n int64, skipped, eof bool, err error) {
-	var multi bool
-	for {
-		frag, rerr := r.ReadSlice('\n')
-		n += int64(len(frag))
-		switch {
-		case skipped:
-			// Already draining an overlong line; discard bytes until newline or EOF.
-		case rerr == nil && !multi:
-			if len(frag) > maxLen {
-				return nil, n, true, false, nil
-			}
-			return frag, n, false, false, nil
-		case rerr == io.EOF && !multi:
-			if len(frag) > maxLen {
-				return nil, n, true, true, nil
-			}
-			return frag, n, false, true, nil
-		default:
-			if !multi {
-				*buf = (*buf)[:0]
-				multi = true
-			}
-			if len(*buf)+len(frag) > maxLen {
-				*buf = (*buf)[:0]
-				skipped = true
-			} else {
-				*buf = append(*buf, frag...)
-			}
-		}
-		if rerr == nil {
-			if skipped {
-				return nil, n, true, false, nil
-			}
-			return *buf, n, false, false, nil
-		}
-		if errors.Is(rerr, bufio.ErrBufferFull) {
-			continue
-		}
-		if rerr == io.EOF {
-			if skipped {
-				return nil, n, true, true, nil
-			}
-			return *buf, n, false, true, nil
-		}
-		return nil, n, false, false, rerr
-	}
-}
-
-func codexTurnLineStatus(line []byte) (string, bool) {
-	if !bytes.Contains(line, []byte(`"event_msg"`)) ||
-		(!bytes.Contains(line, []byte(`"task_started"`)) &&
-			!bytes.Contains(line, []byte(`"task_complete"`)) &&
-			!bytes.Contains(line, []byte(`"turn_aborted"`))) {
-		return "", false
-	}
-	var e struct {
-		Type    string `json:"type"`
-		Payload struct {
-			Type string `json:"type"`
-		} `json:"payload"`
-	}
-	if json.Unmarshal(line, &e) != nil || e.Type != "event_msg" {
-		return "", false
-	}
-	switch e.Payload.Type {
-	case "task_started":
-		return proto.StatusWorking, true
-	case "task_complete", "turn_aborted":
-		return proto.StatusDone, true
-	}
-	return "", false
-}
-
-// codexDesktopTurn follows turn boundaries across the rollout. Cold uncompressed reads scan backward from EOF
-// until the latest task boundary; subsequent reads scan only appended complete lines from the saved offset.
 func (n *Node) codexDesktopTurn(path string) string {
-	st, err := os.Stat(path)
-	if err != nil {
-		return proto.StatusUnknown
+	s, _ := n.codexDesktopTurnInfo(path)
+	return s
+}
+
+// codexDesktopTurnInfo follows turn boundaries across the rollout and reports whether the latest
+// completed turn ended as interrupted (`turn_aborted`).
+func (n *Node) codexDesktopTurnInfo(path string) (string, bool) {
+	var c codexTurnMark
+	v, ok := codexTurnMarks.Load(path)
+	if ok {
+		c = v.(codexTurnMark)
 	}
-	status := proto.StatusDone
-	var off int64
-	compressed := strings.HasSuffix(path, ".zst")
-	if v, ok := codexTurnMarks.Load(path); ok {
-		c := v.(codexTurnMark)
-		if c.size == st.Size() && c.mtime.Equal(st.ModTime()) {
-			return c.status
-		}
-		if !compressed && st.Size() > c.size {
-			status, off = c.status, c.offset
-		}
+	status, interrupted, off, size, mtime, store := codexdesktop.ScanRolloutTurn(
+		path, ok, c.size, c.mtime, c.status, c.interrupted, c.offset,
+		proto.StatusWorking, proto.StatusDone, proto.StatusUnknown,
+		codexDesktopTurnLineMax, codexDesktopTurnZstMax, eachLineBack, codexRolloutReader,
+	)
+	if store {
+		codexTurnMarks.Store(path, codexTurnMark{size: size, status: status, interrupted: interrupted, offset: off, mtime: mtime})
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return proto.StatusUnknown
-	}
-	defer f.Close()
-	if !compressed && off == 0 {
-		off = eachLineBack(f, 0, st.Size(), codexDesktopTurnLineMax, func(line []byte) bool {
-			if next, ok := codexTurnLineStatus(line); ok {
-				status = next
-				return false
-			}
-			return true
-		})
-		codexTurnMarks.Store(path, codexTurnMark{size: st.Size(), status: status, offset: off, mtime: st.ModTime()})
-		return status
-	}
-	var reader *bufio.Reader
-	var zstLimit *io.LimitedReader
-	if compressed {
-		r, closeReader, err := codexRolloutReader(f)
-		if err != nil {
-			codexTurnMarks.Store(path, codexTurnMark{size: st.Size(), status: proto.StatusUnknown, mtime: st.ModTime()})
-			return proto.StatusUnknown
-		}
-		defer closeReader()
-		zstLimit = &io.LimitedReader{R: r, N: codexDesktopTurnZstMax + 1}
-		reader = bufio.NewReaderSize(zstLimit, 32<<10)
-	} else {
-		if _, err := f.Seek(off, io.SeekStart); err != nil {
-			return proto.StatusUnknown
-		}
-		reader = bufio.NewReaderSize(io.LimitReader(f, st.Size()-off), 32<<10)
-	}
-	var lineBuf []byte
-	for {
-		line, nBytes, skipped, eof, err := readBoundedTurnLine(reader, codexDesktopTurnLineMax, &lineBuf)
-		if err != nil {
-			if compressed {
-				codexTurnMarks.Store(path, codexTurnMark{size: st.Size(), status: proto.StatusUnknown, mtime: st.ModTime()})
-			}
-			return proto.StatusUnknown
-		}
-		if eof && (!compressed || nBytes == 0) {
-			break // Retry an unfinished line at the same offset when the rollout grows.
-		}
-		if !compressed {
-			off += nBytes
-		}
-		if !skipped {
-			if next, ok := codexTurnLineStatus(line); ok {
-				status = next
-			}
-		}
-		if eof {
-			break
-		}
-	}
-	if compressed && zstLimit.N == 0 {
-		// Truncated at codexDesktopTurnZstMax before EOF: never report a partial Working/Done state.
-		codexTurnMarks.Store(path, codexTurnMark{size: st.Size(), status: proto.StatusUnknown, mtime: st.ModTime()})
-		return proto.StatusUnknown
-	}
-	codexTurnMarks.Store(path, codexTurnMark{size: st.Size(), status: status, offset: off, mtime: st.ModTime()})
-	return status
+	return status, interrupted
 }
 
 type codexTurnCache struct {

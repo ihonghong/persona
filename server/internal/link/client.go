@@ -121,13 +121,19 @@ func handshakeError(resp *http.Response, err error) error {
 	return he
 }
 
-// retryWait suppresses recovery probes when a route returns 429, including within joined errors.
+// retryWait suppresses recovery probes when a route returns 429, including within joined errors: the hub, or an
+// entry hub at its per-network tunnel limit (each probe through it would take one more).
 func retryWait(err error, wait time.Duration) (time.Duration, bool) {
 	switch e := err.(type) {
 	case *httpError:
 		if e.status == http.StatusTooManyRequests {
 			return max(wait, e.retry), false
 		}
+	case *proxyError:
+		if e.key == "link-errors.entry_busy" {
+			return max(wait, e.retry), false
+		}
+		return retryWait(e.cause, wait)
 	case interface{ Unwrap() []error }:
 		probe := true
 		for _, child := range e.Unwrap() {
@@ -492,6 +498,15 @@ func hubProbe(c *Config) func(context.Context) bool {
 	}
 	p, eps, _ := proxied(c)
 	addTargets(eps, p)
+	if hub, entries := entryRoute(c); !c.ProxyAlways && len(entries) > 0 {
+		for _, e := range entries {
+			client := entryClient(c, e, nil)
+			client.Transport.(*http.Transport).DisableKeepAlives = true // one tunnel a probe: an entry hub counts them
+			if req, err := http.NewRequest(http.MethodGet, hub+healthPath, nil); err == nil {
+				targets = append(targets, target{client, req})
+			}
+		}
+	}
 
 	if len(targets) == 0 {
 		return nil
@@ -608,6 +623,7 @@ func parsePairLink(raw string) (token string, c Config, err error) {
 	if len(c.Endpoints) == 0 {
 		return "", c, NewTextError("link-errors.pair_no_addresses", nil)
 	}
+	c.Via = viaOfPairLink(q)
 	return token, c, nil
 }
 
@@ -704,6 +720,17 @@ func PairWithSSH(ctx context.Context, raw, machine, name, path string, ssh *SSH,
 		}, nil)
 		return got, err
 	}
+	// redeemEntry races the hub's entry hubs, each tunneling to the hub's own address.
+	redeemEntry := func() (string, error) {
+		target, entries := entryRoute(&c)
+		got, _, err := raceCandidates(ctx, entryCandidates(entries), false, nil, nil, func(ctx context.Context, _ Endpoint, ordinal int) (string, error) {
+			client := entryClient(&c, entries[ordinal-1], nil)
+			defer client.CloseIdleConnections()
+			got, err := redeemOne(ctx, client, target)
+			return got, entryHopError(err)
+		}, nil)
+		return got, err
+	}
 	redeemSSH := func() (string, error) {
 		return withSSHTunnel(&c, *c.SSH, bin, false, func(_ *sshTunnel, client *http.Client, base string, _ int) (string, error) {
 			actx, cancel := context.WithTimeout(ctx, dialTimeout)
@@ -712,7 +739,7 @@ func PairWithSSH(ctx context.Context, raw, machine, name, path string, ssh *SSH,
 			return got, sshAttemptError(c.SSH.Server, err)
 		})
 	}
-	got, err := dialRoutes(&c, "", redeemVia, redeemSSH, func(err error) bool { return ctx.Err() != nil || pairAnswered(err) })
+	got, err := dialRoutes(&c, "", redeemVia, redeemEntry, redeemSSH, func(err error) bool { return ctx.Err() != nil || pairAnswered(err) })
 	if err != nil {
 		return nil, NewTextError("link-errors.pair_failed", err)
 	}

@@ -45150,6 +45150,28 @@
         }
       }
     },
+    "Choose another destination or try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose another destination or try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "引き継ぎ先を選び直すか、もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请重新选择交接目标，或重试。"
+          }
+        }
+      }
+    },
     "Clear [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -110475,6 +110497,28 @@
       },
       "extractionState": "manual"
     },
+    "I understand and want to switch background processing models too. [Switch All]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I understand and want to switch background processing models too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内容を理解したうえで、バックグラウンド処理モデルも切り替えます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我已了解，并同意同时切换后台处理模型。"
+          }
+        }
+      }
+    },
     "I understand the HTTP transport risk and want to create or update this link. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {
@@ -138345,6 +138389,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "边看边聊"
+          }
+        }
+      }
+    },
+    "Some messages may be missing from search.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some messages may be missing from search."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のメッセージが検索結果に表示されない場合があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分历史消息可能未出现在搜索结果中。"
           }
         }
       }
@@ -250319,6 +250385,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "本月"
+          }
+        }
+      }
+    },
+    "This older version cannot keep background processing models unchanged. Applying will switch them too. [Switch All]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This older version cannot keep background processing models unchanged. Applying will switch them too."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この旧バージョンではバックグラウンド処理モデルを維持できません。適用すると、これらのモデルも切り替わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此旧版无法保持后台处理模型不变。应用后也会切换这些模型。"
           }
         }
       }

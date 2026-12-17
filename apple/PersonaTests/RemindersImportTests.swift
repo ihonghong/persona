@@ -41,4 +41,27 @@ struct RemindersImportTests {
         #expect(Set(batches.flatMap(\.items).map(\.externalID)).count == 2345)
         #expect(RemindersImport.batches([]).isEmpty)
     }
+
+    @MainActor @Test func sendUsesThePersonalTodosModuleRoute() async throws {
+        let hub = FakeHub()
+        hub.taskRouteFeatures = [TaskRouteCapabilities.personalTodosFeature]
+        let path = "/api/v1/modules/personal-todos/import/reminders"
+        hub.on("POST", path, json: #"{"created":1}"#)
+        let batch = RemindersImport.Batch(items: [.init(externalID: "a", title: "Milk")])
+        try await RemindersImport.send(batch, api: hub.client)
+        #expect(hub.sent("POST", path).count == 1 && hub.sent("POST", "/api/v1/todos/import/reminders").isEmpty)
+        let body = try JSONSerialization.jsonObject(with: try #require(hub.sent("POST", path).first?.body)) as? [String: Any]
+        let items = try #require(body?["items"] as? [[String: Any]])
+        #expect(items.first?["external_id"] as? String == "a" && items.first?["title"] as? String == "Milk")
+    }
+
+    /// Without the advertised personal-todos capability the legacy reminders route is used directly, never replayed.
+    @MainActor @Test func sendWithoutTheModuleCapabilityUsesTheLegacyRoute() async throws {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/todos/import/reminders", json: #"{"created":1}"#)
+        let batch = RemindersImport.Batch(items: [.init(externalID: "a", title: "Milk")])
+        try await RemindersImport.send(batch, api: hub.client)
+        #expect(hub.sent("POST", "/api/v1/todos/import/reminders").count == 1)
+        #expect(hub.sent("POST", "/api/v1/modules/personal-todos/import/reminders").isEmpty)
+    }
 }

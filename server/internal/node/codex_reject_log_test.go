@@ -17,40 +17,28 @@ import (
 // pool, one per 5 s retry, until the computer ran out of local ports.
 func TestDialCodexClosesRefusedHandshakes(t *testing.T) {
 	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-		var mu sync.Mutex
-		open := map[net.Conn]bool{}
+		var wg sync.WaitGroup
 		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
-		srv.Config.ConnState = func(c net.Conn, s http.ConnState) {
-			mu.Lock()
-			defer mu.Unlock()
-			switch s {
-			case http.StateNew:
-				open[c] = true
-			case http.StateClosed, http.StateHijacked:
-				delete(open, c)
+		srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+			if s == http.StateNew {
+				wg.Add(1)
+			} else if s == http.StateClosed || s == http.StateHijacked {
+				wg.Done()
 			}
 		}
 		srv.Start()
-		endpoint := "ws://" + srv.Listener.Addr().String()
 		const n = 20
 		for i := 0; i < n; i++ {
-			_, status, _, err := dialCodexEndpoint(t, endpoint)
-			if err == nil || status != code {
+			if _, status, _, err := dialCodexEndpoint(t, "ws://"+srv.Listener.Addr().String()); err == nil || status != code {
 				t.Fatalf("dial %d: status %d err %v, want %d and an error", i, status, err, code)
 			}
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			mu.Lock()
-			left := len(open)
-			mu.Unlock()
-			if left == 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("status %d: %d of %d connections still open", code, left, n)
-			}
-			time.Sleep(20 * time.Millisecond)
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("status %d: refused connections stayed open", code)
 		}
 		srv.Close()
 	}

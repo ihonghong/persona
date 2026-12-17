@@ -106,6 +106,7 @@ type InboxSuggestion struct {
 	// LintReport holds deterministic outbound voice-gate diagnostics for reply suggestions when non-empty.
 	LintReport          *proto.VoiceLintReport `json:"lint_report,omitempty"`
 	TelemetryLintReport *proto.VoiceLintReport `json:"telemetry_lint_report,omitempty"` // raw diagnostics; persisted, never listed
+	ComposeAnnotated    bool                   `json:"compose_annotated,omitempty"`     // UI compose hints on LintReport; persisted, never listed
 	ToneCard            proto.ToneCardRef      `json:"tone_card,omitzero"`              // the card its text was written with (#28985); persisted, never listed
 	// InboxSuggestionOffers are the card's buttons (actions, inbox_offers.go, #19151): listed only, written by listed().
 	assistantwire.InboxSuggestionOffers

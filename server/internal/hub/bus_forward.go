@@ -241,7 +241,7 @@ var smallRelayBodies = sync.Pool{New: func() any { return new([4096]byte) }}
 
 func relayHTTPTimeout(pattern string) time.Duration {
 	switch pattern {
-	case assistantwire.RouteBackendWorkspacePrepare:
+	case assistantwire.RouteBackendWorkspacePrepare, assistantwire.RouteTaskBackendWorkspacePrepare:
 		return assistantwire.BackendWorkspacePrepareTimeout(nodeproto.TaskWorkspaceMaxRepositories)
 	case assistantwire.RouteRepoMirrorSync:
 		return nodeproto.RepoMirrorEnsureSeconds*time.Second + time.Minute
@@ -410,8 +410,11 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	req.OwnerAnswer = devicewire.IsOwnerAnswer(ctx)
 	req.ClarificationProof = clarificationRequestProof(ctx)
 	req.HandoffApprover = handoffApproverOf(ctx) // only the resolve route's gate sets it (secret_handoff.go)
-	req.Human = humanStartOf(ctx)                // only a new conversation's start sets it (assistant_link.go)
-	req.ReplyInput = assistantwire.ReplyInputOf(ctx)
+	req.SessionHandoff = assistantwire.SessionHandoffOf(ctx)
+	if req.SessionHandoff == nil {
+		req.Human = humanStartOf(ctx)
+		req.ReplyInput = assistantwire.ReplyInputOf(ctx)
+	}
 	req.ShareTurnStartProof = shareTurnStartProofOf(ctx)
 	req.SharePlanStartProof = sharePlanStartProofOf(ctx)
 	if _, ok := ctx.Deadline(); !ok && !direct {

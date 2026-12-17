@@ -84,20 +84,23 @@ func (c *Component) agyLimitFallbackOrder(ctx context.Context, current Conversat
 	return append(eligible, other...)
 }
 
-func (c *Component) LimitFallbackStillAllowed(ctx context.Context, target string) bool {
+// LimitFallbackStillAllowed rechecks the saved choice without substituting a
+// newly eligible account. An unavailable profile list leaves the switch queued.
+func (c *Component) LimitFallbackStillAllowed(ctx context.Context, current, target ConversationExecution, row proto.Session) (allowed, known bool) {
+	if target.Machine != current.Machine {
+		return false, true
+	}
 	settings := c.host.Settings(ctx)
-	return settings.automaticLimitFallbacks || slices.Contains(CleanLimitFallbacks(settings.limitFallbacks), target)
-}
-
-func (c *Component) AgyFallbackStillAllowed(ctx context.Context, machine, target string, row proto.Session) (allowed, known bool) {
-	mode := c.AgyProfiles(ctx, machine).PoolMode
-	if mode == "" {
+	configured := CleanLimitFallbacks(settings.limitFallbacks)
+	if !proto.IsAgyAccountLauncher(current.Launcher) || !proto.IsAgyAccountLauncher(target.Launcher) {
+		return settings.automaticLimitFallbacks || slices.Contains(configured, target.Launcher), true
+	}
+	profiles := c.AgyProfiles(ctx, current.Machine)
+	if profiles.PoolMode == "" {
 		return false, false
 	}
-	if mode.CrossAccount() && c.host.LimitOfTurn(row).TurnErrorKind == proto.TurnErrorUsageLimit {
-		return true, true
-	}
-	return slices.Contains(CleanLimitFallbacks(c.host.Settings(ctx).limitFallbacks), target), true
+	quota := c.host.LimitOfTurn(row).TurnErrorKind == proto.TurnErrorUsageLimit
+	return slices.Contains(c.agyLimitFallbackOrder(ctx, current, profiles, configured, quota), target.Launcher), true
 }
 
 type agyAccountRank struct {

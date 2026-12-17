@@ -59,6 +59,10 @@ class QuietTasksTest {
         assertEquals(StartFailurePlain.Known(StartCause.TimedOut), startFailurePlain("context deadline exceeded"))
         assertEquals(StartFailurePlain.Known(StartCause.NotAllowed), startFailurePlain("permission denied"))
         assertEquals(StartFailurePlain.Known(StartCause.NeedsUpdate), startFailurePlain("unknown method"))
+        assertEquals(StartFailurePlain.Known(StartCause.NeedsUpdate), startFailurePlain("protocol incompatible"))
+        // A runtime/channel or launcher/model pair mismatch is not an outdated Persona.
+        assertEquals(StartFailurePlain.Details, startFailurePlain("launch refused (channel_unavailable: incompatible)"))
+        assertEquals(StartFailurePlain.Details, startFailurePlain("launcher_incompatible"))
         assertEquals(StartFailurePlain.Known(StartCause.Offline), startFailurePlain("connection refused"))
         assertEquals(StartFailurePlain.Known(StartCause.ConnectionLost), startFailurePlain("unexpected eof"))
         assertEquals(StartFailurePlain.Sentence("电脑拒绝了启动。"), startFailurePlain("电脑拒绝了启动。")) // i18n-ignore: a sentence the hub already wrote

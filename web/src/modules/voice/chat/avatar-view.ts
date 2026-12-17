@@ -2,7 +2,7 @@
 // three-way switch (VoiceBar.tsx): the mode shown, where it is drawn, and the page's state that decides both (a narrow
 // page, a card or keyboard needing room, reduced motion, the tab seen). The layout maths itself is ../avatar-layout.ts.
 import { useEffect, useRef, useState } from "react";
-import { useChatStageHost, type ChatStageHost } from "../../../core/ChatSlots";
+import { useChatStageHost, type ChatStageHost } from "../../../ui/chat-stage";
 import { NARROW, useMedia } from "../../../lib/viewport";
 import { avatarPlace, shownAvatarMode, type AvatarDisplayMode, type AvatarPlace } from "../avatar-layout";
 import type { VoiceConversation, VoiceSnapshot } from "../conversation";

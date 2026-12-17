@@ -189,9 +189,11 @@ func FollowHandoffEndedTarget(op *db.ConversationSwitch) (string, bool) {
 }
 
 // PlanLeadPin resolves a direction lead's pin on an unswitched conversation when the session is known, not on an
-// external adapter, and targets the same agent kind (verifying runtime connection identity for SourceRuntime).
-func PlanLeadPin(machine, execMachine string, row proto.Session, known bool, pinLauncher, pinModel, pinEffort string, launcherAgent func(execMachine, launcher string) string, adapterOK func() bool) (models.ModelPick, bool) {
-	if !known || proto.IsExternalLauncher(row.Launcher) || proto.IsExternalLauncher(pinLauncher) {
+// external adapter, and targets the same agent kind (verifying runtime connection identity for SourceRuntime). A pin
+// that leaves the managed private profile the session runs in (leaves, from its launcher to the pin's) is skipped as
+// one of another kind is: the node would refuse every send on it.
+func PlanLeadPin(machine, execMachine string, row proto.Session, known bool, pinLauncher, pinModel, pinEffort string, launcherAgent func(execMachine, launcher string) string, adapterOK func() bool, leaves func(from, to string) bool) (models.ModelPick, bool) {
+	if !known || proto.IsExternalLauncher(row.Launcher) || proto.IsExternalLauncher(pinLauncher) || leaves != nil && leaves(row.Launcher, pinLauncher) {
 		return models.ModelPick{}, false
 	}
 	agent := row.Agent
@@ -213,9 +215,11 @@ func PlanLeadPin(machine, execMachine string, row proto.Session, known bool, pin
 }
 
 // PlanLogicalLeadPin resolves a direction lead's pin on a multi-stage active segment (Ordinal > 1) when the segment
-// has no model of its own, neither launcher is external, and the pin targets the same execution engine.
-func PlanLogicalLeadPin(machine, execMachine, curLauncher, curEngine, curModel, pinLauncher, pinModel, pinEffort string, launcherAgent func(execMachine, launcher string) string, checkEngine func(execMachine, launcher string) (string, error)) (models.ModelPick, bool) {
-	if strings.TrimSpace(curModel) != "" || proto.IsExternalLauncher(curLauncher) || strings.Contains(curEngine, "|external:") || proto.IsExternalLauncher(pinLauncher) {
+// has no model of its own, neither launcher is external, and the pin targets the same execution engine without
+// leaving the segment's managed private profile (leaves, as PlanLeadPin).
+func PlanLogicalLeadPin(machine, execMachine, curLauncher, curEngine, curModel, pinLauncher, pinModel, pinEffort string, launcherAgent func(execMachine, launcher string) string, checkEngine func(execMachine, launcher string) (string, error), leaves func(from, to string) bool) (models.ModelPick, bool) {
+	if strings.TrimSpace(curModel) != "" || proto.IsExternalLauncher(curLauncher) || strings.Contains(curEngine, "|external:") || proto.IsExternalLauncher(pinLauncher) ||
+		leaves != nil && leaves(curLauncher, pinLauncher) {
 		return models.ModelPick{}, false
 	}
 	on := cmp.Or(execMachine, machine)

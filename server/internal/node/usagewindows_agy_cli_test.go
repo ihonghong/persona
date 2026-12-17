@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agyusagedir"
+	"github.com/nwverse/persona/server/internal/agentexec/agy/usagedir"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -509,7 +509,7 @@ echo '`+agyUsageCLISample+`'
 		}
 		account, result := probeAgyWrapperUsageCLI(t.Context(), launcher)
 		got, _ := os.ReadFile(calls)
-		link, err := os.Readlink(filepath.Join(agyusagedir.Path(launcher.usageRoot, source), "antigravity-cli", agyLegacyTokenFile))
+		link, err := os.Readlink(filepath.Join(usagedir.Path(launcher.usageRoot, source), "antigravity-cli", agyLegacyTokenFile))
 		if result != agyUsageCLIRead || len(account.Windows) == 0 || strings.Join(strings.Fields(string(got)), " ") != want ||
 			err != nil || link != token {
 			t.Fatalf("%s: result %v, calls %q, token link %q (%v)", want, result, got, link, err)

@@ -1,0 +1,528 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "meetings.schema.json",
+  "title": "Meetings: joining and booking ahead",
+  "description": "The assistant joins online meetings for the owner, at any meeting provider the hub has (docs/protocol/protocol.md \"Meetings: joining and booking ahead\"): now, from the owner's calendar or a pasted link, or booked ahead, one meeting or every occurrence of a repeating one. The hub reports the meetings_join feature while at least one provider can join. It never joins a meeting because the owner is in it: only one the owner asked for or booked, or one an auto-join rule the owner turned on matched. Providers sit behind the core's seam (meetingwire.Provider); nothing here is any one provider's. The Kotlin types are not generated yet: the change that adds an Android reader adds its language to x-out (dropping it from x-guard) and runs scripts/gen/extension_schema.py.",
+  "x-out": {
+    "go": "server/internal/meetingwire/meetings_gen.go",
+    "ts": "web/src/lib/meetings-wire.ts",
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/MeetingsWire.swift",
+    "arkts": "harmony/entry/src/main/ets/models/MeetingsWire.ets"
+  },
+  "x-guard": [
+    "kotlin"
+  ],
+  "$defs": {
+    "MeetingProviderID": {
+      "type": "string",
+      "x-id": "MeetingProviderID",
+      "description": "A meeting provider: the service whose online meetings the assistant joins and whose calendar lists them. A client shows it as a small label, in its own words for one it knows and as the id otherwise; it never builds a flow on it."
+    },
+    "MeetingEventID": {
+      "type": "string",
+      "x-id": "MeetingEventID",
+      "description": "One occurrence of a calendar event, as its provider names it (each occurrence of a repeating event has its own, kept when that occurrence alone is moved). Opaque."
+    },
+    "MeetingJoinID": {
+      "type": "string",
+      "x-id": "MeetingJoinID",
+      "description": "One join the hub follows: the assistant waiting for a meeting to start, in it, or failed. Opaque."
+    },
+    "MeetingRecordingID": {
+      "type": "string",
+      "x-id": "MeetingRecordingID",
+      "description": "The recording a join writes: the meeting's recording, opened as any recording (GET /api/v1/kb/recordings/{id}). Opaque."
+    },
+    "MeetingBookingID": {
+      "type": "string",
+      "x-id": "MeetingBookingID",
+      "description": "One booking: a meeting, or every occurrence of a repeating one, the assistant joins when its time comes. Opaque."
+    },
+    "MeetingCalendarAccess": {
+      "description": "Whether the hub can read the owner's calendar at a provider. ready: its meetings are listed; needs_grant: the owner has not allowed it yet (POST /api/v1/meetings/calendar-grant starts the one-tap authorization); unavailable: it cannot be asked for here, so the owner pastes a link or number.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "ready",
+        "needs_grant",
+        "unavailable"
+      ]
+    },
+    "MeetingProviderStatus": {
+      "description": "One provider the assistant can join meetings of now, and its calendar. grant_pending: calendar is needs_grant and an authorization the owner was asked for is still open; grant_link (present exactly then) is its page, for the owner to open again with a tap. A client never asks for a new authorization while one is pending.",
+      "type": "object",
+      "required": [
+        "provider",
+        "calendar"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        },
+        "calendar": {
+          "$ref": "#/$defs/MeetingCalendarAccess"
+        },
+        "grant_pending": {
+          "type": "boolean"
+        },
+        "grant_link": {
+          "type": "string"
+        }
+      }
+    },
+    "MeetingOccurrence": {
+      "description": "One online meeting in the owner's calendar that the assistant can join. meeting_display is how the owner reads the meeting's own number or address (never needed to join: event_id is). organizer_name only when someone else organizes it. in_progress: it has started and not ended. private: the event is private in the owner's calendar: its title may show on the owner's own screens, never in a notification, widget or anything shared. repeating: it is one occurrence of a repeating series, so it can be booked as the whole series. booking_id: the booking that covers it (this occurrence or its series). booking_repeat: what that booking covers (once or series): a client offers cancelling exactly that and sends it with the cancel. overlaps: other bookings whose meeting overlaps this one in time (the assistant is in one meeting at a time, at any provider); overlap_first: this meeting is the one the hub joins over those (it starts first; at the same start, it was booked first). join_state: where the assistant's join of this meeting is, when one was asked (waiting: it waits for the meeting to start; joined: it is in it); absent when none. A client says where the assistant is from join_state, never from in_progress. Absent booleans are false; absent lists are empty.",
+      "type": "object",
+      "required": [
+        "provider",
+        "event_id",
+        "title",
+        "start",
+        "end"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        },
+        "event_id": {
+          "$ref": "#/$defs/MeetingEventID"
+        },
+        "title": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "meeting_display": {
+          "type": "string"
+        },
+        "is_organizer": {
+          "type": "boolean"
+        },
+        "organizer_name": {
+          "type": "string"
+        },
+        "in_progress": {
+          "type": "boolean"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "repeating": {
+          "type": "boolean"
+        },
+        "booking_id": {
+          "$ref": "#/$defs/MeetingBookingID"
+        },
+        "booking_repeat": {
+          "$ref": "#/$defs/MeetingBookingRepeat"
+        },
+        "overlaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeetingBookingID"
+          }
+        },
+        "overlap_first": {
+          "type": "boolean"
+        },
+        "join_state": {
+          "$ref": "#/$defs/MeetingJoinState"
+        }
+      }
+    },
+    "MeetingsUpcoming": {
+      "description": "GET /api/v1/meetings/upcoming?days=&from=: the owner's online meetings at every provider whose calendar is ready, that overlap from..from+days (days 1 to 38, default 14; from RFC 3339, default now, at most 366 days ahead; with from now, the meetings going on are included), by start, at most 300. until is the end of the window read: ask again with from=until for more. providers lists every provider the assistant can join meetings of now, with its calendar's state; it is empty when there is none (the hello lacks meetings_join then too).",
+      "type": "object",
+      "required": [
+        "providers",
+        "events",
+        "until"
+      ],
+      "properties": {
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeetingProviderStatus"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeetingOccurrence"
+          }
+        },
+        "until": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "MeetingCalendarGrantRequest": {
+      "description": "POST /api/v1/meetings/calendar-grant: start (or join) the one-tap authorization that lets the hub read the owner's calendar at provider. Send it only when the owner taps Allow while that provider's calendar is needs_grant without grant_pending.",
+      "type": "object",
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        }
+      }
+    },
+    "MeetingCalendarGrant": {
+      "description": "The authorization's page: the client renders it as a link the owner taps (a page opened after an answer arrives is blocked by browsers and iOS), then reads upcoming again until the calendar is no longer needs_grant.",
+      "type": "object",
+      "required": [
+        "link"
+      ],
+      "properties": {
+        "link": {
+          "type": "string"
+        }
+      }
+    },
+    "MeetingJoinRequest": {
+      "description": "POST /api/v1/meetings/join: send the assistant into a meeting now. event_id (with provider): a meeting from upcoming. input: a pasted meeting link or a typed meeting number; the hub finds the provider it belongs to (provider, when given, narrows that). passcode: only for a meeting that asks for one (action passcode), sent as typed, sealed by the hub, never stored by a client.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        },
+        "event_id": {
+          "$ref": "#/$defs/MeetingEventID"
+        },
+        "input": {
+          "type": "string"
+        },
+        "passcode": {
+          "type": "string"
+        }
+      }
+    },
+    "MeetingJoinState": {
+      "description": "Where a join is. joined: the assistant is in the meeting (or was: its recording goes on as any meeting's); waiting: the meeting has not started, and the hub tries again until give_up_at; failed: it could not join, message says why; cancelled: the owner stopped the wait.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "joined",
+        "waiting",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "MeetingJoinAction": {
+      "description": "What a client offers beside a failed join's message, decided by the hub. passcode: ask for the meeting's passcode and send the join again with it; provider_settings: offer to open the provider's settings in Persona (its permissions need turning on); none: nothing but the message (and Try again when retryable). An unknown value reads as none.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "none",
+        "passcode",
+        "provider_settings"
+      ]
+    },
+    "MeetingJoin": {
+      "description": "What POST /api/v1/meetings/join, GET /api/v1/meetings/joins/{id} and DELETE /api/v1/meetings/joins/{id} answer. join_id: absent only when the join failed at once. recording_id: the recording the join writes (GET /api/v1/kb/recordings/{id}), once there is one to open. reason: the provider's own code for why it waits or failed: a client never maps it, it shows message (in the request's language) and offers what retryable and action say. give_up_at: while waiting, when the hub stops waiting.",
+      "type": "object",
+      "required": [
+        "provider",
+        "state"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        },
+        "join_id": {
+          "$ref": "#/$defs/MeetingJoinID"
+        },
+        "state": {
+          "$ref": "#/$defs/MeetingJoinState"
+        },
+        "recording_id": {
+          "$ref": "#/$defs/MeetingRecordingID"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "give_up_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "action": {
+          "$ref": "#/$defs/MeetingJoinAction"
+        }
+      }
+    },
+    "MeetingBookingRepeat": {
+      "description": "What a booking covers. once: one meeting. series: every occurrence of the repeating event the picked occurrence belongs to, each read from the calendar shortly before it starts, until the series ends, is deleted or the owner leaves it.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "once",
+        "series"
+      ]
+    },
+    "MeetingBookingSource": {
+      "description": "Who made a booking. owner: the owner, in a Persona app; chat: their assistant, asked in a conversation; rule: one of the owner's own auto-join rules (MeetingBooking.rule says which). A client shows an unknown one as the owner's.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "owner",
+        "chat",
+        "rule"
+      ]
+    },
+    "MeetingBookingRequest": {
+      "description": "POST /api/v1/meetings/bookings: book the assistant into a meeting ahead. event_id (with provider): an occurrence from upcoming; repeat series books every occurrence of its series (only for a repeating occurrence). input and start: a pasted link or typed number and when that meeting starts, for a meeting not in the calendar. passcode as in MeetingJoinRequest. Booking what is booked already answers that booking. A meeting that starts within 5 minutes (or is going on) is handed to the join at once.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        },
+        "event_id": {
+          "$ref": "#/$defs/MeetingEventID"
+        },
+        "repeat": {
+          "$ref": "#/$defs/MeetingBookingRepeat"
+        },
+        "input": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "passcode": {
+          "type": "string"
+        }
+      }
+    },
+    "MeetingBookingOccurrence": {
+      "description": "The meeting a booking joins next. start and end as the calendar said when last read (end absent for a typed meeting). join_id: present once the hub asked the provider to join it (from 5 minutes before it starts); join_state: where that join is as the hub last saw it: waiting, joined, or absent while the provider's answer is not in yet (a client says the join was asked for). GET /api/v1/meetings/joins/{id} says more.",
+      "type": "object",
+      "required": [
+        "start"
+      ],
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/MeetingEventID"
+        },
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "join_id": {
+          "$ref": "#/$defs/MeetingJoinID"
+        },
+        "join_state": {
+          "$ref": "#/$defs/MeetingJoinState"
+        }
+      }
+    },
+    "MeetingBooking": {
+      "description": "One booking. title: the calendar event's title (absent for a typed meeting); private as in MeetingOccurrence. meeting_display: the meeting's number or address as the owner reads it. next: the meeting it joins next; absent while a series has no occurrence ahead read yet. overlaps: other bookings whose next meeting overlaps this one's; overlap_first: this one is joined over them. The assistant is in one meeting at a time, at any provider. When booked meetings overlap, one the owner (or the chat) booked is joined over one a rule booked; otherwise the one that starts first is joined (at the same start, the one booked first): a later one whose turn comes is skipped, and an earlier one booked later takes over a wait that has not started, never a meeting the assistant is in; the owner is told once in the provider's chat. A meeting right after another waits until the first lets the assistant go. passcode_unreadable: the passcode kept for it can no longer be read (the key that sealed it is gone): the hub does not join without it; booking it again with its passcode mends it. A once booking leaves the list when its meeting ends or its join failed or was cancelled; a series booking when the series ends, is deleted or the owner leaves it. rule: the auto-join rule that booked it (source rule only); the owner skips such a booking with skip or cancel, and no rule books that meeting again.",
+      "type": "object",
+      "required": [
+        "id",
+        "provider",
+        "repeat",
+        "source",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MeetingBookingID"
+        },
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        },
+        "repeat": {
+          "$ref": "#/$defs/MeetingBookingRepeat"
+        },
+        "source": {
+          "$ref": "#/$defs/MeetingBookingSource"
+        },
+        "rule": {
+          "$ref": "#/$defs/MeetingRuleKind"
+        },
+        "title": {
+          "type": "string"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "meeting_display": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "next": {
+          "$ref": "#/$defs/MeetingBookingOccurrence"
+        },
+        "overlaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeetingBookingID"
+          }
+        },
+        "overlap_first": {
+          "type": "boolean"
+        },
+        "passcode_unreadable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "MeetingBookings": {
+      "description": "GET /api/v1/meetings/bookings, and the answer of DELETE /api/v1/meetings/bookings/{id}?repeat=once|series: every booking of the owner, by its next meeting's start (those without one last). The cancel names what it expects to cancel (repeat, as the client shows it): a booking that is not that is refused (booking_changed), never cancelled wider than asked.",
+      "type": "object",
+      "required": [
+        "bookings"
+      ],
+      "properties": {
+        "bookings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeetingBooking"
+          }
+        }
+      }
+    },
+    "MeetingBookingSkip": {
+      "description": "POST /api/v1/meetings/bookings/{id}/skip: skip one occurrence of a series booking (event_id; absent: its next one), stopping a wait it was handed to. The answer is the booking with its next meeting after that. A rule's booking (source rule) is skipped whole: it leaves the list, no rule books that meeting again, and the answer is the booking without next. Another once booking is cancelled instead (invalid_request).",
+      "type": "object",
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/MeetingEventID"
+        }
+      }
+    },
+    "MeetingRuleKind": {
+      "description": "An auto-join rule: which of the owner's meetings it joins without being picked. organizer: the meetings the owner organizes; title: the meetings whose title contains one of its keywords; accepted: every meeting the owner accepted. Only meetings with an online meeting the provider can join count, never one the owner declined, and only those the exclusions of its set leave.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "organizer",
+        "title",
+        "accepted"
+      ]
+    },
+    "MeetingRule": {
+      "description": "One auto-join rule of a set. on: the rule joins the meetings it matches (off by default). keywords: for title, the words one of which the title contains (case does not matter); a title rule is on only with at least one. At most 20 keywords of at most 40 characters each.",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MeetingRuleKind"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "MeetingRuleSet": {
+      "description": "The owner's auto-join rules at one provider, for the account it joins meetings for now (GET and PUT /api/v1/meetings/rules). rules: each kind once, every kind listed (one never set is off). The exclusions hold for every rule: exclude_keywords, a meeting whose title contains one of them is never joined by a rule; include_private, a private event can be (off: never); include_unanswered, a meeting the owner has not answered can be (off: never; an accepted rule never joins one). A meeting the owner declined never is. With a rule on, the hub reads the calendar every 15 minutes and books each meeting a rule matches in the next 7 days, starting from now, as a once booking with source rule; one the owner or the chat booked already, one the owner skipped or cancelled, and one the assistant was handed already are never booked again by a rule. A rule turned off takes its bookings with it, and so does any other change for the meetings no rule joins any more; a rule's meeting is matched again right before its hand-over and while its wait goes on (a meeting the assistant is in goes on). A match skipped for an overlap, or by the owner, is never booked again. Turning joining off at the provider, another account or unpairing ends every booking a rule made; the rules of another account are dropped once a different account joins meetings there. PUT replaces the set (rules of a kind this hub does not know are kept) and answers it as kept.",
+      "type": "object",
+      "required": [
+        "provider",
+        "rules"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/MeetingProviderID"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeetingRule"
+          }
+        },
+        "exclude_keywords": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_private": {
+          "type": "boolean"
+        },
+        "include_unanswered": {
+          "type": "boolean"
+        }
+      }
+    },
+    "MeetingRuleSets": {
+      "description": "GET /api/v1/meetings/rules: the rule set of each provider that can join meetings now, by provider.",
+      "type": "object",
+      "required": [
+        "sets"
+      ],
+      "properties": {
+        "sets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MeetingRuleSet"
+          }
+        }
+      }
+    },
+    "MeetingsErrorCode": {
+      "description": "The code of a refusal of the meetings routes. invalid_request (400): not a meeting link or number, a passcode the provider refuses, a booking without an event or a start or more than 366 days ahead, series for an event that does not repeat, skip on a once booking the owner or the chat made, rules that are not valid (a kind listed twice, a title rule on without keywords, too many or too long keywords), or a body that is not JSON; forbidden (403): not one of the owner's own signed-in devices; meetings_off (409): no provider can join meetings on this hub now; not_found (404): no such join, booking or calendar event (any more); calendar_failed (502): a calendar could not be read; calendar_grant_unavailable (503): the authorization is not offered here; unavailable (503): the hub cannot read or keep the bookings now, or the provider's account is changing: nothing was changed, try again; booking_changed (409): the booking is not what the request expected (a cancel's repeat); limit_reached (409): too many bookings, or skipped meetings of one series, are kept. A client hides the meetings option on forbidden and meetings_off. An unknown code reads as a failure of the request.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "invalid_request",
+        "forbidden",
+        "meetings_off",
+        "not_found",
+        "calendar_failed",
+        "calendar_grant_unavailable",
+        "unavailable",
+        "booking_changed",
+        "limit_reached"
+      ]
+    },
+    "MeetingsError": {
+      "description": "The body of a refusal of the meetings routes, as every hub error: error is the reason in the owner's words (the request's language), code says which.",
+      "type": "object",
+      "required": [
+        "error",
+        "code"
+      ],
+      "properties": {
+        "error": {
+          "type": "string",
+          "x-go-name": "Message"
+        },
+        "code": {
+          "$ref": "#/$defs/MeetingsErrorCode"
+        }
+      }
+    }
+  }
+}

@@ -157,6 +157,8 @@ func taskDetailOf(t listedTodo, ext bool) taskDetailRow {
 		Stage: t.Stage, StageKind: t.StageKind, RuntimePhase: t.Phase, WaitState: t.WaitState,
 		Ask: t.Ask, DecisionReview: t.DecisionReview, Delivery: t.Delivery, Check: t.Check, ResultReport: t.ResultReport, ExternalRun: taskview.ExternalRun(t.ExternalRun),
 	}
+	// The detail neighborhood resolves direction with the sibling-aware pass; override the summary's pass with it.
+	row.EffectiveDirectionID, row.EffectiveDirectionName = t.EffectiveDirectionID, t.EffectiveDirectionName
 	if !ext {
 		row.DecisionLater = t.DecisionLater
 		row.Images = slices.Clone(t.Images)

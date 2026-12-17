@@ -1,5 +1,6 @@
 package persona.feature.chat
 
+import persona.core.moduleapi.ConversationMenuSlots
 import persona.core.moduleapi.asMenuActions
 import persona.core.designsystem.dense
 import persona.core.designsystem.text
@@ -131,6 +132,9 @@ internal fun ChatHeader(
     reviewApi: ReviewApi? = null,
     pendingInteractions: List<Interaction> = emptyList(),
     withdrawnTail: Boolean = false,
+    swarmProbe: SwarmProbeState = SwarmProbeState.Hidden,
+    swarmBoardOpen: Boolean = false,
+    onOpenSwarmBoard: ((SwarmBoardFilter) -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     var menu by menuOpen
@@ -208,9 +212,11 @@ internal fun ChatHeader(
     val worked = workedMinutes(since, now)?.let { m ->
         if (m < 60) stringResource(R.string.chat_chrome_worked_minutes, m) else stringResource(R.string.chat_chrome_worked_hours, m / 60, m % 60)
     }
-    val header = rememberConversationHeaderPlacement()
+    val header = currentConversationShell().header
     val sidesShown = sideRollup.count > 0 && onOpenSide != null
     val subagentsShown = subagentRollup != null && session?.assistant != true
+    val swarmPresent = (swarmProbe as? SwarmProbeState.Present)?.takeIf { onOpenSwarmBoard != null }
+    val swarmShown = swarmPresent != null
     val terminalInHeader = onTerminal ?: onTerminalHelp
     val legacyTerminalButton = terminalInHeader != null && ChatTerminalPlaces.inHeader(PersonaTheme.style) &&
         header.choice(HeaderAction.Terminal) == UIPlacementVisibility.More && header.target(HeaderAction.Terminal)?.hasOverride != true
@@ -236,7 +242,7 @@ internal fun ChatHeader(
     }
     val pinned = header.pinned(
         optional.keys + listOfNotNull(HeaderAction.Terminal.takeIf { terminalInHeader != null }),
-        room = 4 - listOf(sidesShown, subagentsShown, legacyTerminalButton).count { it },
+        room = (4 - listOf(sidesShown, subagentsShown, legacyTerminalButton, swarmShown).count { it }).coerceAtLeast(0),
     )
     fun more(action: HeaderAction) = optional[action]?.takeIf { header.inMore(action, pinned) }
     // While the hub is out of reach the status line under the title says so ("Waiting for network" / "Connecting…" / "Updating…") instead of
@@ -301,6 +307,14 @@ internal fun ChatHeader(
         }
         // Conversation Topics entry badge (Assistant conversations only; zero presence when empty or unavailable).
         if (HeaderAction.Topics in pinned) ConversationTopicsEntryButton(topicsBadge, onClick = openOverview)
+        // Live Swarm Board native top-bar icon entry (zero presence when no Swarm is attached).
+        if (swarmPresent != null && onOpenSwarmBoard != null) {
+            SwarmTopBarButton(
+                summary = swarmPresent.summary,
+                selected = swarmBoardOpen,
+                onClick = { onOpenSwarmBoard(SwarmBoardFilter.All) },
+            )
+        }
         actions()
         for (action in pinned) {
             if (action == HeaderAction.Terminal || action == HeaderAction.Topics) continue
@@ -384,8 +398,7 @@ internal fun ChatHeader(
             add(JAction(stringResource(R.string.chat_chrome_developer), PersonaIcons.agents) { developerMenu = true })
         }
         // The modules' session actions (#13847), after the session's own and before closing it.
-        addAll(persona.core.moduleapi.LocalModuleActions.current.actions(persona.core.moduleapi.MenuSlot.SessionActions,
-            persona.core.moduleapi.ModuleActionTarget(session?.machineId, session?.sessionId)).asMenuActions { menu = false })
+        addAll(ConversationMenuSlots.sessionActions(session?.key).asMenuActions { menu = false })
         // Persona's conversations are not agents in a pane; a session without a terminal closes where its node says it can
         // (a runtime's, #6294).
         if (session?.assistant != true && session?.canClose != false)
@@ -507,6 +520,8 @@ internal fun ChatHeader(
                 topicsActions = effectiveTopicsActions,
                 onJumpToMessage = onJumpToMessage ?: { itemId -> MessageJumps.request(target.machineId, target.sessionId, itemId) },
                 onInspectContext = onInspectContext,
+                swarmProbe = swarmProbe,
+                onOpenSwarmBoard = onOpenSwarmBoard,
                 onDismiss = {
                     savedOverviewIndex = 0
                     savedOverviewOffset = 0

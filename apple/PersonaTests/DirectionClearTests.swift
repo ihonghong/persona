@@ -106,6 +106,20 @@ struct DirectionClearTests {
         #expect(refreshed == 1)
     }
 
+    @Test func aSignedOutConnectionKeepsClearOfferedWithTheHubsWords() async throws {
+        let hub = FakeHub()
+        let action = await prepare(hub)
+        var refreshed = 0
+        hub.on("POST", clear) { _ in throw try refusal("segment_clear_not_logged_in") }
+        action.start()
+        await run(action, hub, refreshed: { refreshed += 1 })
+        #expect(action.refusal?.code == .notLoggedIn)
+        #expect(action.refusal?.message == "Fixture refusal")
+        // Signing in, or picking a signed-in connection, and clearing again fixes it.
+        #expect(action.offered && !action.failed && !action.canRetry)
+        #expect(hub.sent("POST", clear).count == 1 && hub.sent("GET", segments).count == 1 && refreshed == 0)
+    }
+
     @Test func localExpiryAndCancelNeverTransmitAProof() async throws {
         let hub = FakeHub()
         let action = await prepare(hub)

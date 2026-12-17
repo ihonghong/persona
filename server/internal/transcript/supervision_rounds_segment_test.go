@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -409,4 +410,239 @@ func TestToolUseMayAffectSupervision(t *testing.T) {
 			t.Errorf("ToolUseMayAffectSupervision(%q, %q, incomplete=%t) = %v, want %v", tc.name, tc.input, tc.incomplete, got, tc.want)
 		}
 	}
+}
+
+func TestSupervisionRoundsMultiItemInputs(t *testing.T) {
+	after := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	conv := "conv-main"
+	targetTurn := proto.TaskResultTurnID("feed_turn_1")
+
+	t.Run("image then text in one prompt stays one closed round and delivers reply", func(t *testing.T) {
+		for _, userItemID := range []string{"u1#0", "u1#1"} {
+			t.Run("turn_duration references "+userItemID, func(t *testing.T) {
+				items := []proto.Item{
+					{ID: "u1#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindImage},
+					{ID: "u1#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "describe this screenshot"},
+					{ID: "a1#0", Seq: 11, TS: after.Add(2 * time.Minute), Role: "assistant", Kind: proto.KindText, Text: "Here is the complete description of the screenshot."},
+					{ID: "d1#0", Seq: 12, TS: after.Add(2*time.Minute + time.Millisecond), Role: "system", Kind: "turn_duration",
+						TurnDuration: &proto.TurnDuration{Source: "agy_turn_end", UserItemID: userItemID}},
+				}
+				vis := SupervisionRoundVisibilities(items)
+				if len(vis) != 1 || vis[0].StartSeq != 10 || !vis[0].Closed || vis[0].Silent {
+					t.Fatalf("vis = %+v, want 1 closed non-silent round at seq 10", vis)
+				}
+				rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+				if rid != "a1#0" || supervising {
+					t.Fatalf("AssistantReplyDelivery = (%q, %v), want (%q, false)", rid, supervising, "a1#0")
+				}
+			})
+		}
+	})
+
+	t.Run("late turn_duration from prior turn does not close multi-item prompt", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindImage},
+			{ID: "u1#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "follow-up with image"},
+			{ID: "d0#0", Seq: 11, TS: after.Add(time.Minute + time.Second), Role: "system", Kind: "turn_duration",
+				TurnDuration: &proto.TurnDuration{Source: "agy_turn_end", UserItemID: "prev#0"}},
+		}
+		vis := SupervisionRoundVisibilities(items)
+		if len(vis) != 1 || vis[0].Closed {
+			t.Fatalf("vis = %+v, want 1 open round", vis)
+		}
+	})
+
+	t.Run("text then image matches turn_duration referencing image item", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "1@abc#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "look at this"},
+			{ID: "1@abc#media0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindImage},
+			{ID: "2@abc#0", Seq: 11, TS: after.Add(2 * time.Minute), Role: "assistant", Kind: proto.KindText, Text: "Looked closely and confirmed the result."},
+			{ID: "2@abc#turn_duration", Seq: 12, TS: after.Add(2*time.Minute + time.Millisecond), Role: "system", Kind: "turn_duration",
+				TurnDuration: &proto.TurnDuration{Source: "agy_turn_end", UserItemID: "1@abc#media0"}},
+		}
+		vis := SupervisionRoundVisibilities(items)
+		if len(vis) != 1 || !vis[0].Closed {
+			t.Fatalf("vis = %+v, want 1 closed round", vis)
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, targetTurn)
+		if rid != "2@abc#0" || supervising {
+			t.Fatalf("AssistantReplyDelivery = (%q, %v), want (%q, false)", rid, supervising, "2@abc#0")
+		}
+	})
+
+	t.Run("multi-text silent supervision wake stays one silent closed round", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "w1#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "wake-1", Text: "supervision wake part 1",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: targetTurn}},
+			{ID: "w1#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "wake-1", Text: "supervision wake part 2"},
+			{ID: "t1#0", Seq: 11, TS: after.Add(2 * time.Minute), Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "fin1", ToolName: "mcp__persona__supervision_finish"},
+			{ID: "t1#1", Seq: 12, TS: after.Add(2*time.Minute + time.Second), Role: "user", Kind: proto.KindToolResult, ToolUseID: "fin1", Text: `{"visibility":"silent"}`},
+			{ID: "d1#0", Seq: 13, TS: after.Add(2*time.Minute + 2*time.Second), Role: "system", Kind: "turn_duration",
+				TurnDuration: &proto.TurnDuration{Source: "agy_turn_end", UserItemID: "w1#0"}},
+		}
+		vis := SupervisionRoundVisibilities(items)
+		if len(vis) != 1 || !vis[0].Silent || !vis[0].Closed {
+			t.Fatalf("vis = %+v, want 1 silent closed round", vis)
+		}
+	})
+
+	t.Run("opening image inherits text block source in delivery and silent classification", func(t *testing.T) {
+		otherConvItems := []proto.Item{
+			{ID: "u1#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindImage},
+			{ID: "u1#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "side chat prompt",
+				Source: &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv-other"}},
+			{ID: "a1#0", Seq: 11, TS: after.Add(2 * time.Minute), Role: "assistant", Kind: proto.KindText, Text: "Answer for another conversation."},
+			{ID: "d1#0", Seq: 12, TS: after.Add(2*time.Minute + time.Millisecond), Role: "system", Kind: "turn_duration",
+				TurnDuration: &proto.TurnDuration{UserItemID: "u1#0"}},
+		}
+		rid, supervising := AssistantReplyDelivery(otherConvItems, after, conv, targetTurn)
+		if rid != "" || supervising {
+			t.Fatalf("other-conversation multi-item prompt: got (%q, %v), want (\"\", false)", rid, supervising)
+		}
+
+		silentWithImage := []proto.Item{
+			{ID: "w1#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindImage},
+			{ID: "w1#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "supervision wake",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: targetTurn}},
+			{ID: "t1#0", Seq: 11, TS: after.Add(2 * time.Minute), Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "fin1", ToolName: "mcp__persona__supervision_finish"},
+			{ID: "t1#1", Seq: 12, TS: after.Add(2*time.Minute + time.Second), Role: "user", Kind: proto.KindToolResult, ToolUseID: "fin1", Text: `{"visibility":"silent"}`},
+			{ID: "d1#0", Seq: 13, TS: after.Add(2*time.Minute + 2*time.Second), Role: "system", Kind: "turn_duration",
+				TurnDuration: &proto.TurnDuration{UserItemID: "w1#0"}},
+		}
+		if !CompletedSilentSupervisionRound(silentWithImage) {
+			t.Fatal("CompletedSilentSupervisionRound = false for [image, supervision text] round, want true")
+		}
+	})
+
+	t.Run("user image after same-seq tool_result starts a round", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindToolResult, ToolUseID: "tool-1", Text: "ok"},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage},
+		}
+		if !IsSupervisionRoundInput(items, 1) {
+			t.Fatal("IsSupervisionRoundInput(items, 1) = false for user image after same-seq tool_result, want true")
+		}
+	})
+
+	t.Run("unsequenced image input starts new round while same-prefix multipart stays grouped", func(t *testing.T) {
+		distinct := []proto.Item{
+			{ID: "u1", Seq: 0, Role: "user", Kind: proto.KindText, Text: "first"},
+			{ID: "a1", Seq: 0, Role: "assistant", Kind: proto.KindText, Text: "reply"},
+			{ID: "u2", Seq: 0, Role: "user", Kind: proto.KindImage},
+		}
+		if !IsSupervisionRoundInput(distinct, 2) {
+			t.Fatal("IsSupervisionRoundInput(distinct, 2) = false for distinct unsequenced image turn, want true")
+		}
+
+		multipart := []proto.Item{
+			{ID: "u1#0", Seq: 0, Role: "user", Kind: proto.KindImage},
+			{ID: "u1#1", Seq: 0, Role: "user", Kind: proto.KindText, Text: "caption"},
+		}
+		if !IsSupervisionRoundInput(multipart, 0) || IsSupervisionRoundInput(multipart, 1) {
+			t.Fatalf("unsequenced multipart inputs = (%v, %v), want (true, false)",
+				IsSupervisionRoundInput(multipart, 0), IsSupervisionRoundInput(multipart, 1))
+		}
+	})
+}
+
+func TestSupervisionRoundsCoalescedMultiSendLines(t *testing.T) {
+	after := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	conv := "conv-main"
+	turnA := proto.TaskResultTurnID("feed_turn_a")
+	turnB := proto.TaskResultTurnID("feed_turn_b")
+
+	t.Run("distinct ClientMsgIDs on one coalesced line stay separate rounds", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "line10#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "wake-1", Text: "supervision wake",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: turnA}},
+			{ID: "line10#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "owner-1", Text: "owner follow-up"},
+			{ID: "a1#0", Seq: 11, TS: after.Add(2 * time.Minute), Role: "assistant", Kind: proto.KindText, Text: "Answered the owner with the full result."},
+			{ID: "d1#0", Seq: 12, TS: after.Add(2*time.Minute + time.Millisecond), Role: "system", Kind: "turn_duration"},
+		}
+		vis := SupervisionRoundVisibilities(items)
+		if len(vis) != 2 {
+			t.Fatalf("vis = %+v, want 2 separate rounds", vis)
+		}
+		rid, supervising := AssistantReplyDelivery(items, after, conv, turnB)
+		if rid != "a1#0" || supervising {
+			t.Fatalf("AssistantReplyDelivery = (%q, %v), want (%q, false)", rid, supervising, "a1#0")
+		}
+	})
+
+	t.Run("untagged owner text and source-tagged wake on same line without ClientMsgID stay separate", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			items []proto.Item
+		}{
+			{
+				name: "wake then owner",
+				items: []proto.Item{
+					{ID: "line10#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "supervision wake",
+						Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: turnA}},
+					{ID: "line10#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "owner question"},
+				},
+			},
+			{
+				name: "owner then wake",
+				items: []proto.Item{
+					{ID: "line10#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "owner question"},
+					{ID: "line10#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "supervision wake",
+						Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: turnA}},
+				},
+			},
+			{
+				name: "two different task wakes",
+				items: []proto.Item{
+					{ID: "line10#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "wake A",
+						Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: turnA}},
+					{ID: "line10#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "wake B",
+						Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: turnB}},
+				},
+			},
+			{
+				name: "distinct ID prefixes on same seq",
+				items: []proto.Item{
+					{ID: "send1#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "first"},
+					{ID: "send2#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "second"},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if !IsSupervisionRoundInput(tc.items, 0) || !IsSupervisionRoundInput(tc.items, 1) {
+					t.Fatalf("IsSupervisionRoundInput = (%v, %v), want (true, true)",
+						IsSupervisionRoundInput(tc.items, 0), IsSupervisionRoundInput(tc.items, 1))
+				}
+			})
+		}
+	})
+
+	t.Run("image between two sends on same line does not bridge their provenance", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "line10#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "owner text"},
+			{ID: "line10#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindImage},
+			{ID: "line10#2", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText, Text: "supervision wake",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: conv, TaskResultTurnID: turnA}},
+		}
+		if !IsSupervisionRoundInput(items, 0) || IsSupervisionRoundInput(items, 1) || !IsSupervisionRoundInput(items, 2) {
+			t.Fatalf("boundaries = (%v, %v, %v), want (true, false, true)",
+				IsSupervisionRoundInput(items, 0), IsSupervisionRoundInput(items, 1), IsSupervisionRoundInput(items, 2))
+		}
+	})
+
+	t.Run("same-source supervision relays with different relay IDs on one line stay separate", func(t *testing.T) {
+		sharedSrc := &proto.MessageSource{Kind: proto.SourceSupervision}
+		items := []proto.Item{
+			{ID: "line10#0", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText,
+				Text: prompts.RelayMessageText("first supervise wake", sharedSrc, "relay-1"), Source: sharedSrc},
+			{ID: "line10#1", Seq: 10, TS: after.Add(time.Minute), Role: "user", Kind: proto.KindText,
+				Text: prompts.RelayMessageText("second supervise wake", sharedSrc, "relay-2"), Source: sharedSrc},
+		}
+		if !IsSupervisionRoundInput(items, 0) || !IsSupervisionRoundInput(items, 1) {
+			t.Fatalf("same-source distinct relays = (%v, %v), want (true, true)",
+				IsSupervisionRoundInput(items, 0), IsSupervisionRoundInput(items, 1))
+		}
+		if id, ok := SupervisionRoundRelayID(SupervisionRoundOpeningInput(items, 1)); !ok || id != "relay-2" {
+			t.Fatalf("second relay opening = (%q, %v), want (%q, true)", id, ok, "relay-2")
+		}
+	})
 }

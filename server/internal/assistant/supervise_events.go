@@ -27,7 +27,11 @@ func (s *Service) taskNotice(ctx context.Context, t Todo, machine, state, ask, t
 // A stop with launcher recovery guidance goes straight to supervision.
 func (s *Service) taskInterruptedNotice(ctx context.Context, t Todo, machine string, body receiptBody, launcherRecovery bool) {
 	if !launcherRecovery {
-		s.taskNotice(ctx, t, machine, "interrupted", "", body.Error)
+		state, text := "interrupted", body.Error
+		if body.Cause == causeUserStopped {
+			state, text = "user_stopped", ""
+		}
+		s.taskNotice(ctx, t, machine, state, "", text)
 		return
 	}
 	s.taskNoticeOfStart(ctx, t, machine, "interrupted", "", strings.TrimSpace(body.Summary+" "+body.Error), 0, nil, nil, true)
@@ -112,6 +116,10 @@ func (s *Service) taskNoticeOfStart(ctx context.Context, t Todo, machine, state,
 		if attempt > 0 {
 			g.Key = fmt.Sprintf("retry %d: %s", attempt, text) // as the started signal names it (start_remedy.go)
 		}
+	case "user_stopped":
+		g.Kind, g.Key, g.UserStopped = sigInterrupted, time.Now().UTC().Format(time.RFC3339), true
+		s.signal(g)
+		return
 	case "interrupted":
 		g.Kind, g.Key = sigInterrupted, time.Now().UTC().Format(time.RFC3339)
 		if launcherRecovery {
@@ -141,7 +149,10 @@ func (s *Service) taskNoticeOfStart(ctx context.Context, t Todo, machine, state,
 func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c taskDoneCheck, err error) {
 	if current, ok := s.todoNow(t.ID); ok {
 		if p := current.Supervision.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
-			return // A reply is not an observation of the watched condition.
+			// A reply is not a watch observation and must not move the park; still reconcile a stale resumed_at
+			// left by a maintenance compaction edge so it cannot block acceptance forever (#33827).
+			clearSupervisionResumed(ctx, s, t.ID, work, c.run)
+			return
 		}
 		t = current
 	}
@@ -421,6 +432,36 @@ func taskWorkingSince(s *Service, id string) time.Time {
 		return time.Now()
 	}
 	return at
+}
+
+// resumeRoundView reads the latest turn-ledger round for the stale-accept rule (#33827).
+func (s *Service) resumeRoundView(id string) (work time.Time, closed, judged bool) {
+	e, ok := s.turnOf(context.Background(), id)
+	if !ok {
+		return time.Time{}, false, false
+	}
+	return e.Work, e.State == turnDone || e.State == turnInterrupted, e.Judged != nil
+}
+
+// staleAcceptRefusalWithDetail is the lock-free pre-check. The authoritative
+// revalidation inside the serialized write boundary is staleAcceptRefusalAtWork.
+func (s *Service) staleAcceptRefusalWithDetail(id, verdict string, snap, now bool, at *time.Time, detail string) error {
+	if verdict != reviewAccepted || at == nil {
+		return nil
+	}
+	work, closed, judged := s.resumeRoundView(id)
+	if taskapp.ResumeMarkerSuperseded(at, work, closed, judged, s.taskWorkCurrent(id, work)) {
+		return nil
+	}
+	return taskapp.ResumedWorkErrorWithDetail(id, detail)
+}
+
+// staleAcceptRefusalAtWork revalidates the round ledger and work edge while the
+// caller holds completionMu (the same lock taskWorks takes before publishing a
+// new working edge), closing the snapshot-to-write TOCTOU (#33827 P1 review).
+func (s *Service) staleAcceptRefusalAtWork(id, verdict string, snap, now bool, at *time.Time) error {
+	work, closed, judged := s.resumeRoundView(id)
+	return taskapp.StaleAcceptRefusalWithRound(id, verdict, snap, now, at, work, closed, judged, s.taskWorkCurrent(id, work))
 }
 
 // supervisedWorking: one of supervised task t's agents started a turn: a review waiting is moot (the work goes on),

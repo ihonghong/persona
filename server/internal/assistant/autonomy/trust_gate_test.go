@@ -240,7 +240,9 @@ func TestEvaluatePreparedCardCoreAllowlistAndRedlines(t *testing.T) {
 			name: "outbound_message_send",
 			ix: proto.Interaction{
 				Kind: proto.IxPermission, ToolName: "message_send", OutwardWrite: true,
-				ToolInput: json.RawMessage(`{"channel":"feishu","target":"oc_123","text":"secret message body"}`),
+				ToolInput:     json.RawMessage(`{"channel":"feishu","target":"oc_123","text":"secret message body"}`),
+				SenderOptions: []proto.SenderOption{{Key: "larkcli:bot", Label: "Bot", Connector: "larkcli", Identity: proto.OutboundIdentityBot}},
+				DefaultSender: "larkcli:bot",
 			},
 			wantKind: assistantwire.AutonomousActionOutboundMessage,
 		},
@@ -712,8 +714,10 @@ func TestRedactedAuditMetadataNeverLeaksBodies(t *testing.T) {
 			name: "message_send_body_redacted",
 			ix: proto.Interaction{
 				Kind: proto.IxPermission, ToolName: "message_send",
-				Summary:   "Send private text TOP_SECRET_MSG_991 to Bob",
-				ToolInput: json.RawMessage(`{"channel":"feishu","target":"oc_group_1","text":"TOP_SECRET_MSG_991"}`),
+				Summary:       "Send private text TOP_SECRET_MSG_991 to Bob",
+				ToolInput:     json.RawMessage(`{"channel":"feishu","target":"oc_group_1","text":"TOP_SECRET_MSG_991"}`),
+				SenderOptions: []proto.SenderOption{{Key: "larkcli:bot", Label: "Bot", Connector: "larkcli", Identity: proto.OutboundIdentityBot}},
+				DefaultSender: "larkcli:bot",
 			},
 			replacement: "srv\x00main-1\x00message_send\x00feishu\x00oc_group_1",
 			secretBody:  "TOP_SECRET_MSG_991",

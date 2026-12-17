@@ -225,7 +225,7 @@ func slowNotifySocket(t *testing.T) (phone, hub *websocket.Conn) {
 		accepted <- conn
 	}))
 	t.Cleanup(srv.Close)
-	phone, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	phone, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	requireNoError(t, err)
 	t.Cleanup(func() { _ = phone.CloseNow() })
 	return phone, <-accepted

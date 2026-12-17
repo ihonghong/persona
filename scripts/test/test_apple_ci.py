@@ -74,7 +74,7 @@ class AppleOfflineUnitSchemeTests(unittest.TestCase):
                        '-only-testing:PersonaTests/TypeScaleTests -resultBundlePath "$bundle" test-without-building',
                        '-only-testing:PersonaTests/AboutVersionRegularVisualTests'):
             self.assertIn(marker, self.script)
-        self.assertIn('BUILD_SECONDS=1800', self.script)
+        self.assertIn('BUILD_SECONDS=3600', self.script)
         self.assertIn('UNIT_SECONDS=1800', self.script)
         self.assertIn("result ios-unit \"$SIM\" TypeScaleTests IconVocabularyTests TokenRatchetTests StyleSpecTests", self.script)
 
@@ -113,7 +113,7 @@ class AppleOfflineUnitSchemeTests(unittest.TestCase):
         self.assertNotIn('ios-regressions ]; then\n    OFFLINE_PROFILE', generation)
         self.assertNotIn('ios18 ]; then\n    OFFLINE_PROFILE', generation)
         self.assertNotIn('LANE" = all', generation)
-        self.assertIn('BUILD_SECONDS=1800', script)
+        self.assertIn('BUILD_SECONDS=3600', script)
         self.assertIn('UNIT_SECONDS=1800', script)
         for deadline in (
                 "ci_run 'Verify hosted iOS test readiness' 900",
@@ -408,6 +408,11 @@ ci_run() {
             current = current.replace(' || [ "$LANE" = ios-terminal ]', '').replace('|ios-terminal', '')
             current = current.replace(device_split, '').replace(' && [ "$LANE" != ios ]; then', '; then')
             current = current.replace(build_speed, '').replace(' "${IOS_BUILD_SPEED[@]}" \\\n', ' \\\n')
+            # #34146 raised the iOS 26.0 test build's limit to the iOS 18 lanes' 3600 s.
+            raised = ('    # The hosted runner needs about 29 minutes for the app alone (#34146); the iOS 18 lanes already allow 3600 s.\n'
+                      '    BUILD_SECONDS=3600\n    UNIT_SECONDS=1800\n')
+            self.assertEqual(current.count(raised), 1)
+            current = current.replace(raised, '    BUILD_SECONDS=1800\n    UNIT_SECONDS=1800\n')
             current, exclusive_vision_branches = re.subn(
                 r'^if \[ "\$LANE" = vision \]; then\n.*?^elif \[ "\$LANE" = ios18 \]; then$',
                 'if [ "$LANE" = ios18 ]; then', current, flags=re.M | re.S)
@@ -853,7 +858,7 @@ ci_run() {
         create = script.index('ci_run "Create stock iOS $IOS_VERSION test simulator" 100')
         readiness = script.index("ci_run 'Verify hosted iOS test readiness' 900")
         execution = script.index("test_batch ios-unit 'iOS offline unit and design/token tests'")
-        self.assertIn('BUILD_SECONDS=1800', script)
+        self.assertIn('BUILD_SECONDS=3600', script)
         self.assertIn('UNIT_SECONDS=1800', script)
         self.assertLess(build, create)
         self.assertLess(create, readiness)
@@ -2323,6 +2328,8 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
         for label, tok in curr_budgets["variable_steps"]:
             self.assertIn(tok, allowed_vars, f"unexpected variable timeout {tok!r} for {label!r}")
 
+        # Reviewed: the iOS 26.0 test build (second BUILD_SECONDS) needs 3600 s on the hosted runner, as iOS 18 (#34146).
+        base_budgets["BUILD_SECONDS"][1] = 3600
         for var_name in ("BUILD_SECONDS", "UNIT_SECONDS"):
             self.assertTrue(base_budgets[var_name], f"baseline {var_name} missing")
             self.assertEqual(

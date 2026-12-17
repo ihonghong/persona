@@ -506,3 +506,101 @@ func TestAcquireDeferredWorkersAdmittedAtRetryAt(t *testing.T) {
 		}
 	})
 }
+
+func TestAllowFailoverUsesCurrentIncidentCooldownLevelNotLifetimeTrips(t *testing.T) {
+	t.Run("clean recovery resets failover trip threshold for subsequent incidents", func(t *testing.T) {
+		clk := newFakeClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+		coord := channelpace.New(clk.Now, zeroRand)
+		key := assistantwire.ChannelPaceKey{Channel: "pool:main:claude", Model: "claude-sonnet"}
+		pol := &assistantwire.ChannelPacePolicy{
+			CooldownInitialSeconds: 15,
+			RampUpSuccesses:        2,
+			FailoverCooldownTrips:  2,
+		}
+
+		// Incident 1 escalates through two sustained cooldown trips.
+		st1 := coord.RecordRateLimit(key, "s1", clk.Now(), 40*time.Second, pol, clk.Now())
+		if st1.CooldownLevel != 1 || st1.CooldownTrips != 1 {
+			t.Fatalf("incident 1 trip 1 = %+v", st1)
+		}
+		if coord.AllowFailover(key, false, false, pol, clk.Now()) {
+			t.Fatal("incident 1 trip 1 must not allow failover")
+		}
+		clk.Advance(41 * time.Second)
+		if probe := coord.Acquire(key, pol, clk.Now()); probe.Action != assistantwire.ChannelPaceProbe {
+			t.Fatalf("probe = %+v, want probe", probe)
+		}
+		st2 := coord.RecordRateLimit(key, "s2", clk.Now(), 40*time.Second, pol, clk.Now())
+		if st2.CooldownLevel != 2 || st2.CooldownTrips != 2 {
+			t.Fatalf("incident 1 trip 2 = %+v", st2)
+		}
+		if !coord.AllowFailover(key, false, false, pol, clk.Now()) {
+			t.Fatal("incident 1 trip 2 must allow failover")
+		}
+
+		// Clean probe + ramp-up returns the channel to normal (cooldownLevel=0, CooldownTrips remains 2).
+		clk.Advance(41 * time.Second)
+		if probe := coord.Acquire(key, pol, clk.Now()); probe.Action != assistantwire.ChannelPaceProbe {
+			t.Fatalf("recovery probe = %+v, want probe", probe)
+		}
+		coord.RecordSuccess(key, clk.Now(), pol, clk.Now())
+		coord.RecordSuccess(key, clk.Advance(time.Second), pol, clk.Now())
+		recovered := coord.RecordSuccess(key, clk.Advance(time.Second), pol, clk.Now())
+		if recovered.State != assistantwire.ChannelPaceNormal || recovered.CooldownLevel != 0 || recovered.CooldownTrips != 2 {
+			t.Fatalf("recovered status = %+v, want normal/level=0/trips=2", recovered)
+		}
+
+		// Later brand-new Incident 2 starts at cooldownLevel=1: must NOT prematurely allow failover.
+		clk.Advance(5 * time.Minute)
+		stNew1 := coord.RecordRateLimit(key, "s3", clk.Now(), 40*time.Second, pol, clk.Now())
+		if stNew1.State != assistantwire.ChannelPaceCooling || stNew1.CooldownLevel != 1 || stNew1.CooldownTrips != 3 {
+			t.Fatalf("incident 2 trip 1 = %+v, want cooling/level=1/trips=3", stNew1)
+		}
+		if coord.AllowFailover(key, false, false, pol, clk.Now()) {
+			t.Fatal("new incident's first cooldown trip after clean recovery must not allow premature failover")
+		}
+
+		// Escalating Incident 2 on a failed recovery probe reaches cooldownLevel=2 and allows failover.
+		clk.Advance(41 * time.Second)
+		if probe := coord.Acquire(key, pol, clk.Now()); probe.Action != assistantwire.ChannelPaceProbe {
+			t.Fatalf("incident 2 probe = %+v, want probe", probe)
+		}
+		stNew2 := coord.RecordRateLimit(key, "s4", clk.Now(), 40*time.Second, pol, clk.Now())
+		if stNew2.CooldownLevel != 2 || stNew2.CooldownTrips != 4 {
+			t.Fatalf("incident 2 trip 2 = %+v, want level=2/trips=4", stNew2)
+		}
+		if !coord.AllowFailover(key, false, false, pol, clk.Now()) {
+			t.Fatal("incident 2 trip 2 must allow failover")
+		}
+	})
+
+	t.Run("unrelated single-trip incidents separated past burst window do not trigger failover", func(t *testing.T) {
+		clk := newFakeClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+		coord := channelpace.New(clk.Now, zeroRand)
+		key := assistantwire.ChannelPaceKey{Channel: "pool:main:codex", Model: "gpt-5"}
+		pol := &assistantwire.ChannelPacePolicy{
+			CooldownInitialSeconds: 15,
+			BurstWindowSeconds:     60,
+			FailoverCooldownTrips:  2,
+		}
+
+		// First single-trip cooldown.
+		st1 := coord.RecordRateLimit(key, "s1", clk.Now(), 30*time.Second, pol, clk.Now())
+		if st1.CooldownLevel != 1 || st1.CooldownTrips != 1 {
+			t.Fatalf("first incident = %+v", st1)
+		}
+		if coord.AllowFailover(key, false, false, pol, clk.Now()) {
+			t.Fatal("first single trip must not allow failover")
+		}
+
+		// Advance past both cooldown and burstWindow without probing; RecordRateLimit resets cooldownLevel to 1.
+		clk.Advance(2 * time.Minute)
+		st2 := coord.RecordRateLimit(key, "s2", clk.Now(), 30*time.Second, pol, clk.Now())
+		if st2.CooldownLevel != 1 || st2.CooldownTrips != 2 {
+			t.Fatalf("second unrelated incident = %+v, want level=1/trips=2", st2)
+		}
+		if coord.AllowFailover(key, false, false, pol, clk.Now()) {
+			t.Fatal("unrelated single-trip incident past burst window must not allow premature failover")
+		}
+	})
+}

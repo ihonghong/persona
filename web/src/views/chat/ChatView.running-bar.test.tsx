@@ -767,7 +767,7 @@ describe("launch handoff pending message state (#16657)", () => {
       // and the inline feedback says "Processing…" rather than "Sending…".
       captured.session = { machine_id: "hub", session_id: "c1", title: "Agent", cwd: "/code", status: "idle", state: "idle", launcher: "agy" } as Session;
       transcript.items = [];
-      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
       await flush();
       const bubble = host.querySelector("[data-user-bubble]");
       expect(bubble?.getAttribute("data-send-state")).toBe("sent");
@@ -776,7 +776,7 @@ describe("launch handoff pending message state (#16657)", () => {
       // Once the session is already working (even before the transcript echoes the prompt):
       // never show a competing "Sending…" spinner underneath the live work state.
       captured.session = { ...captured.session, status: "working", state: "working", state_since: "2026-11-13T01:00:01Z" } as Session;
-      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
       await flush();
       expect(host.querySelector("[data-user-bubble]")?.getAttribute("data-send-state")).toBe("sent");
       expect(sendFeedback()).toBeNull();
@@ -792,7 +792,7 @@ describe("launch handoff pending message state (#16657)", () => {
         client_msg_id: "msg-launch-16657",
         ts: "2026-11-13T01:00:00Z",
       }];
-      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
       await flush();
       const bubbles = host.querySelectorAll("[data-user-bubble]");
       expect(bubbles).toHaveLength(1);

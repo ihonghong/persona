@@ -940,8 +940,8 @@ class CompilerResourceTests(unittest.TestCase):
         block = source[start:end]
         self.assertIn('ci_run \'Build iOS offline unit tests\' "$BUILD_SECONDS" bash -c', block)
         expected_build = {
-            "all": 1800,
-            "ios": 1800,
+            "all": 3600,
+            "ios": 3600,
             "ios18": 3600,
             "packages": None,
             "ios-build": None,

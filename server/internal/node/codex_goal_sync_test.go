@@ -144,61 +144,60 @@ func TestCodexGoalSyncLeavesMissingAndUserPausedGoalsAlone(t *testing.T) {
 	for _, tc := range []struct {
 		name, status string
 		waiting      bool
+		goal         assistantwire.GoalSyncStatus
 	}{
-		{"missing", "", true},
-		{"user paused", proto.GoalPaused, false},
-		{"blocked", proto.GoalBlocked, true},
+		{"missing", "", true, ""},
+		{"user paused", proto.GoalPaused, false, assistantwire.GoalSyncStatusPaused},
+		{"blocked", proto.GoalBlocked, true, assistantwire.GoalSyncStatusBlocked},
+		{"limited, in the app-server's words", "usageLimited", true, assistantwire.GoalSyncStatusUsageLimited},
+		{"a status a newer Codex added", "archived", true, assistantwire.GoalSyncStatusUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, rpc, id := newGoalSyncNode(t, tc.status, false)
 			reply, err := n.codexGoalSync(context.Background(), assistantwire.GoalSyncParams{
 				SessionID: wireids.SessionID(id), Waiting: tc.waiting, Generation: "g1",
 			})
-			if err != nil || reply.Action != assistantwire.GoalSyncUnchanged {
-				t.Fatalf("sync = %+v, %v", reply, err)
-			}
-			if rpc.setCount() != 0 {
-				t.Fatalf("untouched goal sent %d mutations", rpc.setCount())
+			if err != nil || reply.Action != assistantwire.GoalSyncUnchanged || reply.Goal != tc.goal || rpc.setCount() != 0 {
+				t.Fatalf("sync = %+v, %v after %d mutations; want unchanged with goal %q", reply, err, rpc.setCount(), tc.goal)
 			}
 		})
 	}
 }
 
-func TestCodexGoalDesiredTransition(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		status     string
-		waiting    bool
-		pauseOwned bool
-		want       string
-		ok         bool
-	}{
-		{"waiting active pauses", proto.GoalActive, true, false, "pause", true},
-		{"waiting paused stays", proto.GoalPaused, true, false, "", false},
-		{"user pause is not resumed", proto.GoalPaused, false, false, "", false},
-		{"guard pause resumes after wake", proto.GoalPaused, false, true, "resume", true},
-		{"active after manual resume is untouched", proto.GoalActive, false, true, "", false},
-		{"missing goal stays absent", "", true, false, "", false},
-		{"blocked is Codex owned", proto.GoalBlocked, true, false, "", false},
-		{"complete is Codex owned", proto.GoalComplete, true, false, "", false},
-		{"usage limit is Codex owned", proto.GoalUsageLimited, true, false, "", false},
-		{"budget limit is Codex owned", proto.GoalBudgetLimited, true, false, "", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := codexGoalDesiredTransition(tc.status, tc.waiting, tc.pauseOwned)
-			if got != tc.want || ok != tc.ok {
-				t.Fatalf("transition(%q, waiting=%v, owned=%v) = %q,%v; want %q,%v", tc.status, tc.waiting, tc.pauseOwned, got, ok, tc.want, tc.ok)
-			}
-		})
+// A hub wake reads the live goal whatever was tried for its generation. A pause nobody recorded (the guard's marker
+// was lost) is set active and read back; a pause made after the guard let go of the goal is the owner's and stays,
+// in the durable ledger too (#33849). The rules themselves are goalpause's.
+func TestCodexGoalLiveWakeResumesUnrecordedPauseNotTheOwners(t *testing.T) {
+	n, rpc, id := newGoalSyncNode(t, proto.GoalPaused, false)
+	owner := func(status string) { rpc.mu.Lock(); rpc.status = status; rpc.mu.Unlock() }
+	sync := func(p assistantwire.GoalSyncParams) assistantwire.GoalSyncReply {
+		t.Helper()
+		p.SessionID = wireids.SessionID(id)
+		reply, err := n.codexGoalSync(context.Background(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
 	}
-}
-
-func TestNormalizeCodexGoalStatus(t *testing.T) {
-	if got := normalizeCodexGoalStatus("usageLimited"); got != proto.GoalUsageLimited {
-		t.Fatalf("usageLimited = %q", got)
+	wake := assistantwire.GoalSyncParams{Generation: "wake:manual", Live: true}
+	if reply := sync(wake); reply.Action != assistantwire.GoalSyncResumed || reply.Goal != proto.GoalActive || rpc.setCount() != 1 {
+		t.Fatalf("live wake of an unrecorded pause = %+v after %d sets, want one confirmed resume", reply, rpc.setCount())
 	}
-	if got := normalizeCodexGoalStatus("budgetLimited"); got != proto.GoalBudgetLimited {
-		t.Fatalf("budgetLimited = %q", got)
+	owner(proto.GoalPaused)
+	for range 2 { // the same generation again: a live wake is never answered from the last attempt
+		if reply := sync(wake); reply.Action != assistantwire.GoalSyncUnchanged || reply.Goal != proto.GoalPaused || rpc.setCount() != 1 {
+			t.Fatalf("live wake of the owner's pause = %+v after %d sets, want it left paused", reply, rpc.setCount())
+		}
+	}
+	if saved, _ := n.state.get(id); saved.CodexGoalPause == nil || !saved.CodexGoalPause.Released || saved.CodexGoalPause.Generation != "" {
+		t.Fatalf("the durable ledger does not record the pause as the owner's: %+v", saved.CodexGoalPause)
+	}
+	owner(proto.GoalActive) // the owner resumes; the guard's own pause for the next wait is the wake's to resume
+	if reply := sync(assistantwire.GoalSyncParams{Waiting: true, Generation: "park-2"}); reply.Action != assistantwire.GoalSyncPaused {
+		t.Fatalf("pause for a new wait = %+v", reply)
+	}
+	if reply := sync(wake); reply.Action != assistantwire.GoalSyncResumed || reply.Goal != proto.GoalActive {
+		t.Fatalf("live wake of the guard's own pause = %+v", reply)
 	}
 }
 

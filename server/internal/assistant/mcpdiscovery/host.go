@@ -40,8 +40,10 @@ type Host interface {
 	// VisibleTools are the tools the session may list under visibility, described in language.
 	VisibleTools(ctx context.Context, machine, session string, assistant, guest bool, visibility assistantwire.ToolVisibilityDecision, language string) ([]proto.Tool, error)
 	// GuardDiscoveryCursor is base with what else the session's list depends on (its space, a page it writes, the
-	// dispatch guard's targets): a change of any of them changes the revision.
-	GuardDiscoveryCursor(ctx context.Context, machine, session string, assistant bool, base string) string
+	// dispatch guard's targets): a change of any of them changes the revision. It uses the same captured page-routine
+	// identity and grant as VisibleTools; an identity-read error is returned rather than issuing a revision that could
+	// cache a list with the wrong page access. Discovery adds the catalog digest and visibility fingerprint afterwards.
+	GuardDiscoveryCursor(ctx context.Context, machine, session string, assistant bool, base string) (string, error)
 	// Heartbeat is how long a watch waits for a change before it lists again.
 	Heartbeat() time.Duration
 	// WatchEvent observes a watch's waits and heartbeats; the root's tests read them.

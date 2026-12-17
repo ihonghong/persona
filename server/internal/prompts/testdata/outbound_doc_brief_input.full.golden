@@ -1,0 +1,19 @@
+AUDIENCE_REGISTER: executive
+DOC_TITLE: Settlement Window Migration Proposal
+ASK: Approve rollout window and fallback policy before Friday
+TRUNCATED: true
+
+PRECHECK_CONSTRAINTS:
+- Translate bare numeric IDs (73829104) into plain business names in Section 1; do not open with raw numeric IDs.
+- Explain or replace undefined internal codenames (Chain 1) using plain business wording grounded in the document or context snippets rather than repeating opaque codenames.
+- One or more pending decisions in the draft lack explicit rationale or trade-offs; do NOT fabricate missing rationale—note explicitly where rationale or cost of wrong choice is missing from the draft.
+- Local write records show this agent-drafted document has not been updated for over a week; note in Section 2 that current status should be verified before sign-off without introducing ungrounded dates.
+
+CONTEXT_SNIPPETS (in-scope decoding reference only):
+1. [project_summary] Chain 1 is the legacy daily billing reconciliation pipeline.
+
+DOCUMENT_EXCERPT:
+# Settlement Window Migration Proposal
+
+## Background
+Resolve reconciliation mismatch on 73829104.

@@ -121,7 +121,7 @@ func proofDo(t *testing.T, base, path, tok, proof string) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if proof != "" {
 		req.Header.Set(extwire.HeaderManagerProof, proof)
 	}
@@ -290,7 +290,7 @@ func TestTheManagersOwnProofsDoNotCountAgainstTheSource(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.front.URL+path, nil)
-		req.Header.Set("Authorization", "Bearer "+f.bTok)
+		req.Header = http.Header{"Authorization": {"Bearer " + f.bTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		req.Header.Set(extwire.HeaderManagerProof, sign(time.Now()))
 		res, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
 		cancel()
@@ -457,7 +457,7 @@ func TestAProofOfAManagerAwayIsNotCounted(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.front.URL+path, nil)
-		req.Header.Set("Authorization", "Bearer "+f.bTok)
+		req.Header = http.Header{"Authorization": {"Bearer " + f.bTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		req.Header.Set(extwire.HeaderManagerProof, extwire.SignProof(key, "m-0b0b0b", "GET", path, f.bTok, time.Now()))
 		res, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
 		cancel()
@@ -570,7 +570,7 @@ func TestARoutesOwn401HoldsNothing(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, relay+"/api/v1/assistant", nil)
-		req.Header.Set("Authorization", "Bearer "+f.bTok)
+		req.Header = http.Header{"Authorization": {"Bearer " + f.bTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		res, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -730,7 +730,7 @@ func TestAnAwayManagers401IsMarkedRetryableUntilRevoked(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.RemoteAddr = "127.0.0.1:1" // the relay's LAN/local path skips the early public 503 check
-		r.Header.Set("Authorization", "Bearer "+f.bTok)
+		r.Header = http.Header{"Authorization": {"Bearer " + f.bTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		r.Header.Set(extwire.HeaderManagerProof, proof)
 		w := httptest.NewRecorder()
 		f.routes.ServeHTTP(w, r)
@@ -785,7 +785,7 @@ func TestAManagerThatDoesNotAnswerGivesNoVerdict(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.front.URL+path, nil)
-	req.Header.Set("Authorization", "Bearer "+unknown)
+	req.Header = http.Header{"Authorization": {"Bearer " + unknown}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	res, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
 	if err != nil {
 		t.Fatal(err)

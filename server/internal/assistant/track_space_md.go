@@ -12,155 +12,118 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
+	"github.com/nwverse/persona/server/internal/assistant/spacestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// A track's SPACE.md, read and written on the assistant's machine (#13472, docs/assistant/health.md "Tracks and
-// kinds"): the apps read it and the user writes the part that is theirs (GET / PUT
-// /api/v1/assistant/tracks/{slug}/space-md); the track's own conversations replace the state block Persona keeps
-// (space_state_update, offered to them only). The node does both (assistant.space_md, nodeproto.TrackSpaceMD): it
-// keeps every managed block's bytes on the user's write and every other byte on the state's, and backs the file up
-// first.
-
-// spaceStateTool is the MCP tool a space track's conversations replace their SPACE.md's state block with.
 const spaceStateTool = "space_state_update"
 
-// spaceMDBodyMax bounds a PUT's body: a 64 KB SPACE.md, escaped.
-const spaceMDBodyMax = 512 << 10
-
-// errSpaceMDNode: the call did not reach a node that keeps SPACE.md (offline, or not announcing it).
-var errSpaceMDNode = errors.New("the assistant's computer cannot be reached for SPACE.md")
-
 func (s *Service) trackSpaceMDRoutes() {
-	s.handle("GET /api/v1/assistant/tracks/{slug}/space-md", s.trackSpaceMDGet)
-	s.handle("PUT /api/v1/assistant/tracks/{slug}/space-md", s.trackSpaceMDPut)
+	s.handle("GET /api/v1/assistant/tracks/{slug}/space-md", s.documentHTTP)
+	s.handle("PUT /api/v1/assistant/tracks/{slug}/space-md", s.documentHTTP)
+	s.handle("POST /api/v1/assistant/tracks/{slug}/space-md/adopt", s.documentHTTP)
 }
 
-// trackSpaceMDNode: machine's node reads and writes a track's SPACE.md (nodeproto.TrackSpaceMD).
-func (s *Service) trackSpaceMDNode(machine string) bool {
-	nodes, ok := s.physicalDevices().(nodeAnnouncer)
-	return ok && nodes.NodeAnnounced(machine, nodeproto.TrackSpaceMD)
+func (s *Service) documentHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && !userOnly(w, r) || r.Method == http.MethodPut && !spacesWriter(w, r) {
+		return
+	}
+	if docs := s.spaceDocs(); docs != nil {
+		docs.ServeHTTP(w, r)
+		return
+	}
+	apierr.Write(w, http.StatusInternalServerError, i18n.Err("assistant-health.space_md_unavailable"))
 }
 
-// spaceMD makes call c on the SPACE.md of space track slug, on the assistant's machine. The status says what went
-// wrong when err is set: 404 no such track (or no directory of its own), 503 the machine's node cannot be asked.
-func (s *Service) spaceMD(ctx context.Context, slug string, c assistantwire.SpaceMDCall) (assistantwire.SpaceMD, string, int, error) {
-	e, ok := s.spaceTrack(ctx, slug)
+type documentFleet struct{ s *Service }
+
+func (s *Service) spaceDocs() *spacestore.Store { return s.initSpaceDocs(s.runCtx()) }
+
+func (s *Service) initSpaceDocs(ctx context.Context) *spacestore.Store {
+	d, ok := s.store().(spacestore.Repository)
 	if !ok {
-		return assistantwire.SpaceMD{}, "", http.StatusNotFound, fmt.Errorf("track %q has no SPACE.md", slug)
+		return nil
 	}
-	machine := s.settings(ctx).MachineID
-	if machine == "" {
-		return assistantwire.SpaceMD{}, "", http.StatusServiceUnavailable, errSpaceMDNode
+	r := &s.trackReg
+	r.documentOnce.Do(func() {
+		r.docs = spacestore.New(ctx, d, documentFleet{s}, s.logf)
+	})
+	return r.docs
+}
+
+func (h documentFleet) Directory(ctx context.Context, slug string) string {
+	if e, ok := h.s.spaceTrack(ctx, slug); ok {
+		return trackRel(e)
 	}
-	if !s.trackSpaceMDNode(machine) {
-		return assistantwire.SpaceMD{}, "", http.StatusServiceUnavailable, i18n.Err("assistant-health.node_no_track_spaces", i18n.Args{"machine": s.machineName(machine)})
+	return ""
+}
+
+func (h documentFleet) Template(ctx context.Context, slug string) string {
+	e, _ := h.s.spaceTrack(ctx, slug)
+	return h.s.initialSpaceMD(ctx, e)
+}
+
+func (h documentFleet) Machines(ctx context.Context, slug string) (string, []Device, []string, bool, error) {
+	s := h.s
+	cfg := s.settings(ctx)
+	trusted := spaceBackfillMachines(cfg)
+	for i, id := range trusted {
+		trusted[i] = s.canonical(id)
 	}
-	c.Dir, c.Slug = trackRel(e), e.Slug
-	var out assistantwire.SpaceMD
-	err := s.call(ctx, machine, assistantwire.DeviceAssistantSpaceMD, c, &out)
-	if err == nil && out.Refused == assistantwire.SpaceMDMissing && c.Op == assistantwire.SpaceMDGet {
-		// A track made while its computer was away has no directory yet: make it, then read again.
-		if _, perr := s.prepareSpace(ctx, machine, e.Slug); perr == nil {
-			out = assistantwire.SpaceMD{}
-			err = s.call(ctx, machine, assistantwire.DeviceAssistantSpaceMD, c, &out)
+	rows, ok := s.spaceCatalog(ctx)
+	if !ok {
+		return "", nil, nil, false, errors.New("space catalog unavailable")
+	}
+	for _, r := range rows {
+		if !r.Deleted && !r.Archived && r.Space == slug && s.spaceMachineAllowed(ctx, cfg, r.MachineID, r.SessionID) {
+			trusted = append(trusted, s.canonical(r.MachineID))
 		}
 	}
-	if err != nil {
-		var re *rpc.Error
-		if errors.Is(err, apierr.ErrOffline) || errors.Is(err, rpc.ErrClosed) || errors.Is(err, ErrNoDevice) ||
-			errors.As(err, &re) && (re.Code == proto.CodeNodeOutdated || re.Code == assistantwire.CodeMachineOffline) {
-			return assistantwire.SpaceMD{}, machine, http.StatusServiceUnavailable, errSpaceMDNode
+	return s.canonical(cfg.MachineID), s.devices(ctx), trusted, s.trackPolicy(ctx, slug).DenyMainRead, nil
+}
+
+func (h documentFleet) Original(ctx context.Context, id string) bool {
+	return h.s.isAssistantSpaceMachine(h.s.settings(ctx), id)
+}
+
+func (h documentFleet) Controlled(ctx context.Context, id string) bool {
+	return !h.s.machinePending(ctx, id) && !slices.ContainsFunc(h.s.hello(ctx).Assistant.WorkMachines, func(work string) bool { return h.s.sameMachine(id, work) })
+}
+func (h documentFleet) Announced(id string) bool {
+	nodes, ok := h.s.physicalDevices().(nodeAnnouncer)
+	return ok && nodes.NodeAnnounced(id, nodeproto.TrackSpaceMD)
+}
+func (h documentFleet) Call(ctx context.Context, id string, c assistantwire.SpaceMDCall) (out assistantwire.SpaceMD, err error) {
+	err = h.s.call(ctx, id, assistantwire.DeviceAssistantSpaceMD, c, &out)
+	return
+}
+func (h documentFleet) Prepare(ctx context.Context, id, slug string) error {
+	_, _, err := h.s.prepareSpaceIf(ctx, id, slug, true)
+	return err
+}
+
+func (s *Service) checkSpaceDocs(ctx context.Context, machine string) {
+	if docs := s.spaceDocs(); docs != nil {
+		if machine != "" {
+			docs.Remember(ctx, s.canonical(machine))
+		} else {
+			docs.RefreshSeen(ctx, s.devices(ctx))
 		}
-		return assistantwire.SpaceMD{}, machine, http.StatusBadGateway, err
+		for _, slug := range s.spaceTracks(ctx) {
+			docs.Signal(slug, machine != "")
+		}
 	}
-	return out, machine, http.StatusOK, nil
-}
-
-// spaceMDRefusal is the HTTP status and the words of a node's refusal (assistantwire.SpaceMD.Refused).
-func spaceMDRefusal(why string) (int, error) {
-	switch why {
-	case assistantwire.SpaceMDStale:
-		return http.StatusConflict, errors.New("SPACE.md changed since it was read: read it again")
-	case assistantwire.SpaceMDManaged:
-		return http.StatusBadRequest, errors.New("the blocks Persona keeps in SPACE.md (between persona:managed markers) and their markers stay as they are")
-	case assistantwire.SpaceMDTooLarge:
-		return http.StatusRequestEntityTooLarge, errors.New("SPACE.md is larger than 64 KB: edit it on the computer")
-	case assistantwire.SpaceMDNoState:
-		return http.StatusConflict, errors.New("SPACE.md has no state block (persona:managed:state)")
-	case assistantwire.SpaceMDMissing:
-		return http.StatusNotFound, errors.New("the track's directory or its SPACE.md is not there")
-	}
-	return http.StatusBadGateway, fmt.Errorf("SPACE.md: the computer refused (%s)", why)
-}
-
-// answerSpaceMD answers out (Refused never goes out).
-func answerSpaceMD(w http.ResponseWriter, out assistantwire.SpaceMD) {
-	out.Refused = ""
-	apierr.WriteJSON(w, out)
-}
-
-func (s *Service) trackSpaceMDGet(w http.ResponseWriter, r *http.Request) {
-	out, _, status, err := s.spaceMD(r.Context(), r.PathValue("slug"), assistantwire.SpaceMDCall{Op: assistantwire.SpaceMDGet})
-	if err != nil {
-		apierr.Write(w, status, err)
-		return
-	}
-	if out.Refused != "" {
-		status, err := spaceMDRefusal(out.Refused)
-		apierr.Write(w, status, err)
-		return
-	}
-	answerSpaceMD(w, out)
-}
-
-func (s *Service) trackSpaceMDPut(w http.ResponseWriter, r *http.Request) {
-	if !spacesWriter(w, r) {
-		return
-	}
-	var in assistantwire.SpaceMDPut
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, spaceMDBodyMax))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		apierr.Write(w, http.StatusBadRequest, err)
-		return
-	}
-	switch {
-	case strings.TrimSpace(in.BaseDigest) == "":
-		apierr.Write(w, http.StatusBadRequest, errors.New("base_digest: the digest of the SPACE.md this edit was made on"))
-		return
-	case !utf8.ValidString(in.Content):
-		apierr.Write(w, http.StatusBadRequest, errors.New("content: not UTF-8 text"))
-		return
-	}
-	ctx := r.Context()
-	slug := r.PathValue("slug")
-	out, machine, status, err := s.spaceMD(ctx, slug, assistantwire.SpaceMDCall{Op: assistantwire.SpaceMDPutHuman, Content: in.Content, BaseDigest: in.BaseDigest})
-	if err != nil {
-		apierr.Write(w, status, err)
-		return
-	}
-	if out.Refused != "" {
-		status, err := spaceMDRefusal(out.Refused)
-		apierr.Write(w, status, err)
-		return
-	}
-	// The track's instructions end with its SPACE.md: written again now rather than at the next refresh.
-	if _, err := s.prepareSpace(ctx, machine, slug); err != nil {
-		s.logf("tracks: prepare %q on %s after its SPACE.md changed: %v", slug, machine, err)
-	}
-	answerSpaceMD(w, out)
 }
 
 // spaceTools are the tools conversation session on machine gets for being in a space track (spaceTrack): the one
 // that replaces its SPACE.md's state block (none in the health space or the main chat), and spacereview's opt-in tool
 // in an isolated space. With that setting off, every other conversation's list stays as it was.
 func (s *Service) spaceTools(ctx context.Context, machine, session string) []proto.Tool {
-	if session == "" || !s.sameMachine(machine, s.settings(ctx).MachineID) {
+	if session == "" || !s.spaceMachineAllowed(ctx, s.settings(ctx), machine, session) {
 		return nil
 	}
 	space, ok := s.selfSpace(ctx, session)
@@ -198,23 +161,14 @@ func (s *Service) toolSpaceStateUpdate(ctx context.Context, machine, self string
 		return "", fmt.Errorf("text is %d bytes; the state block holds at most %d: keep only the current state", len(text), assistantwire.SpaceMDStateMax)
 	}
 	space, _ := s.selfSpace(ctx, self)
-	out, _, _, err := s.spaceMD(ctx, space, assistantwire.SpaceMDCall{Op: assistantwire.SpaceMDPutState, State: text})
-	if err != nil {
+	docs := s.spaceDocs()
+	if docs == nil {
+		return "", i18n.Err("assistant-health.space_md_unavailable")
+	}
+	if err := docs.PutState(ctx, space, text); err != nil {
 		return "", err
 	}
-	switch out.Refused {
-	case "":
-	case assistantwire.SpaceMDManaged:
-		return "", errors.New("text may not hold a persona:managed marker")
-	case assistantwire.SpaceMDNoState:
-		return "", errors.New("SPACE.md has no state block: the user took it out, so it is not written; tell the user if it matters")
-	default:
-		_, err := spaceMDRefusal(out.Refused)
-		return "", err
-	}
-	// The instructions are written again from it at the next refresh (refreshInstructions), not in the middle of this
-	// turn.
-	return "The state block of SPACE.md now holds what you gave; the rest of SPACE.md is unchanged, and the previous file is kept in .space/history/.", nil
+	return "The space state was saved. The rest of SPACE.md is unchanged.", nil
 }
 
 // spaceStateRefusal says why conversation self on machine, inside a space (spaceTools), may not write its SPACE.md's

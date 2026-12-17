@@ -14,10 +14,13 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
+	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -28,7 +31,7 @@ const triageConcurrency = 4
 // inboxTriageRev is the revision of the tier criteria (prompts/inbox/tiers.md). Every tiering stamps it on the item
 // (TriageRev), the model's or the rules'. Raise it when the criteria change in a way that should reach items already
 // sorted: each open "Needs you" item tiered under an older revision is sorted again once by the model (retriageStale),
-// retriagePerPass of them a pass. A rule tier given because the model failed is asked again anyway (retryRuled,
+// triagepace.PerPass of them a pass. A rule tier given because the model failed is asked again anyway (retryRuled,
 // TestInboxFallbackIsRetried); one given with no model or a held connection stays.
 // 1: "Needs you" is only what is aimed at the owner; pushes, alerts, chatter, @all notices and requests to others or to
 // bots are FYI (#7986).
@@ -41,28 +44,18 @@ const triageConcurrency = 4
 // with nothing else to go on (fallbackEventTier) defaults to FYI instead of Needs you.
 const inboxTriageRev = 3
 
-// retriagePerPass is how many stale items one triage pass sorts again, besides the items with new content (which it
-// keeps waiting no longer than a couple of model calls). Rule-tiered items (RuleOf) get as many of their own.
-const retriagePerPass = 8
-
-// Rule-tiered items (RuleOf) are asked again on the first pass after the model answers anything, else ruledBackoffMin
-// after the last failure, the wait doubling with each pass whose retries got no answer, up to ruledBackoffMax: a model
-// that keeps failing (a removed model answers 404 to every call) costs at most retriagePerPass calls that often,
-// besides the new items each round asks about once. Variables for tests.
-var (
-	ruledBackoffMin = 10 * time.Minute
-	ruledBackoffMax = 2 * time.Hour
-)
-
 // triageInbox sorts open items whose content changed since they were last looked at into "Needs you" / "FYI" / "Noise"
-// with a one-line summary (the small-task model, inbox.triage). It runs in the background; one pass at a time.
+// with a one-line summary (the small-task model, inbox.triage). It runs in the background; one pass at a time. When and
+// whether an item sorted before is asked again is triagepace's: its cooldown, the owner's paths, a group's chatter.
 func (s *Service) triageInbox(ctx context.Context) {
 	b := &s.inbox
 	if !b.triaging.TryLock() {
 		return
 	}
+	now, cooldown, owner, rules := triagepace.Now(), triagepace.Cooldown(s.settings(ctx).InboxPaceSettings), append([]string{s.hello(ctx).Owner}, s.settings(ctx).OwnerAliases...), strings.TrimSpace(s.inboxConfig(ctx).Rules) != ""
 	b.mu.Lock()
 	var todo, stale, ruled []*InboxItem
+	var kept []*inboxWrite
 	for _, it := range b.items {
 		if it.VisibilityExcluded || it.externallyRouted() {
 			continue
@@ -78,19 +71,29 @@ func (s *Service) triageInbox(ctx context.Context) {
 				}
 				continue
 			}
-			todo = append(todo, it)
+			p := b.policyTierChange(it) // a policy of the owner's has the last word on the grade: the model sorts what it would change
+			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).Graded(it.Tier, rules || strings.TrimSpace(it.Rules) != "" || p != nil || b.policyTwin(it) == TwinFirst).Policy(p != nil && p.Tier == TierAction)
+			if step := b.pace.Triage(it.ID, move.Rule(b.ruleTier(it), it.Connector != nil && it.Connector.RuleTier == "").Pending(it.RuleOf != ""), owner, cooldown, now); step.Keeps() {
+				w := beginWrite(it) // a group's FYI or noise: the grade stands by rule, saved as a sort is, with no model
+				it.TriagedAt, it.RuleOf = it.Last, ""
+				b.settle(w)
+				w.paced, kept = b.pace.Keep(it.ID, move), append(kept, w) // the pacing counts it once the row is saved
+			} else if step.Asks() { // else it waits out its cooldown: a pass after that asks
+				todo = append(todo, it)
+			}
 		} else if b.retriageStale(it, false) {
 			stale = append(stale, it)
 		}
 	}
-	todo = append(todo, b.ruledDue(ruled, time.Now())...)
+	todo = append(todo, triagepace.RuledDue(&b.pace, ruled, now, func(it *InboxItem) time.Time { return it.UpdatedAt })...)
 	// The oldest criteria's items go first, the newest activity first among them; each is tried once a run.
 	slices.SortFunc(stale, func(x, y *InboxItem) int { return y.UpdatedAt.Compare(x.UpdatedAt) })
-	for _, it := range stale[:min(len(stale), retriagePerPass)] {
+	for _, it := range stale[:min(len(stale), triagepace.PerPass)] {
 		b.retriaged[it.ID] = true
 		todo = append(todo, it)
 	}
 	b.mu.Unlock()
+	s.saveWrites(ctx, kept, "its triage by rule")
 	if len(todo) == 0 {
 		b.triaging.Unlock()
 		s.fileFoldersSoon(ctx)
@@ -123,6 +126,16 @@ func (s *Service) triageInbox(ctx context.Context) {
 	}()
 }
 
+// WaitInbox waits for s's background grouping, triage, admission and settle passes started so far: a test that drives
+// the Inbox from outside the package (InboxCollected) reads what they did after it.
+func WaitInbox(s *Service) {
+	s.inbox.grouping.wg.Wait() // the batches being related, which may sort and save items too
+	for _, pass := range []*sync.Mutex{&s.inbox.triaging, &s.inbox.admitting, &s.inbox.settling} {
+		pass.Lock()
+		pass.Unlock() //nolint:staticcheck // waiting for the pass
+	}
+}
+
 // triage asks the model about an item in the list whose content changed; when the model fails the item gets its
 // fallback tier (and no summary). When its connection is held the item stays untriaged. An item without a fallback
 // (a connector's thing its rules leave to the model) keeps what it shows until a pass gets an answer. It returns the
@@ -140,7 +153,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	}
 	ruled := it.RuleOf == last
 	if v.state == "" {
-		b.ruledAnswered()
+		b.pace.RuledAnswered()
 	}
 	if ruled && (v.state != "" || !b.retryRuled(it)) {
 		return nil // still no answer (it keeps its rule tier, a later pass asks again), or the item moved on meanwhile
@@ -168,6 +181,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 		}
 		return nil
 	case v.state == "":
+		w.paced = b.pace.Sort(it.ID, v.seen) // once saved: the cooldown counts from then, and what the model was shown is seen
 		if !keepsWords(it) && (it.TitleBy != TitleByAssistant || it.TriagedAt != last) {
 			it.Summary = v.summary
 		}
@@ -199,7 +213,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 		// (nothing to wait for), and not a held connection (handled above). The rule-tiered items are not asked again
 		// right after a failure: new items asking it in the meantime find out first whether it is back.
 		it.RuleOf = last
-		b.deferRuled(time.Now())
+		b.pace.DeferRuled(triagepace.Now())
 	} else {
 		it.TriagedAt = last
 	}
@@ -215,25 +229,6 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 func (b *inboxBook) retryRuled(it *InboxItem) bool {
 	return it.open() && it.RuleOf == it.Last && it.TriagedAt != it.Last && it.Context != "" && !it.handlesNewMessages() &&
 		it.Follow == nil && (it.Agent == nil || it.Agent.SessionID == "" || it.Agent.Of != it.Last)
-}
-
-// ruledAnswered: the model answered, so the rule-tiered items' turn is the next pass. Under b.mu.
-func (b *inboxBook) ruledAnswered() { b.ruledFails, b.ruledRetryAt = 0, time.Time{} }
-
-// deferRuled puts the rule-tiered items' next retry at least ruledBackoffMin after a failure at now. Under b.mu.
-func (b *inboxBook) deferRuled(now time.Time) {
-	if at := now.Add(ruledBackoffMin); at.After(b.ruledRetryAt) {
-		b.ruledRetryAt = at
-	}
-}
-
-// ruledDue is the rule-tiered items (retryRuled) this pass asks the model about again: none before b.ruledRetryAt,
-// else the newest retriagePerPass; the next ones wait twice as long as these did, unless the model answers meanwhile
-// (triage resets it). Under b.mu.
-func (b *inboxBook) ruledDue(ruled []*InboxItem, now time.Time) []*InboxItem {
-	var batch []*InboxItem
-	batch, b.ruledFails, b.ruledRetryAt = inboxcontext.RuledDueBatch(ruled, now, b.ruledRetryAt, b.ruledFails, ruledBackoffMin, ruledBackoffMax, retriagePerPass, func(it *InboxItem) time.Time { return it.UpdatedAt })
-	return batch
 }
 
 // retriageStale: an open "Needs you" item whose tier was given under older criteria (inboxTriageRev), not yet sorted
@@ -266,6 +261,8 @@ type triageVerdict struct {
 	responseTier          assistantwire.InboxResponseTier
 	urgent                bool   // someone waits, a deadline is near (action only)
 	state                 string // "" when answered
+	asked                 bool   // the model was called; seen is what it was shown of the item (askTriage)
+	seen                  triagepace.Seen
 	why                   string // the state for people: "model out of quota"
 	err                   error
 }
@@ -292,17 +289,15 @@ func (s *Service) askTriage(ctx context.Context, it *InboxItem, timeout time.Dur
 		b.mu.Unlock()
 		return last, v
 	}
-	input, rules := prompts.RenderInboxItem(b.triagePromptItem(it, language)), strings.TrimSpace(it.Rules)
+	input, rules, seen := prompts.RenderInboxItem(b.triagePromptItem(it, language)), strings.TrimSpace(it.Rules), triagepace.Saw(it.Context, it.Lark)
 	b.mu.Unlock()
-	return last, s.triageModelIn(ctx, input, rules, timeout, hello)
+	v = s.triageModelIn(ctx, input, rules, timeout, hello)
+	v.seen = seen
+	return last, v
 }
 
-// triageModel asks the triage model about one item's prompt input under rules (its source's; "" the Inbox's).
-func (s *Service) triageModel(ctx context.Context, input, rules string, timeout time.Duration) (v triageVerdict) {
-	return s.triageModelIn(ctx, input, rules, timeout, s.hello(ctx))
-}
-
-// triageModelIn uses the same owner/language snapshot as the input wrapper.
+// triageModelIn asks the triage model about one item's prompt input under rules (its source's; "" the Inbox's), with
+// the same owner and language snapshot as the input.
 func (s *Service) triageModelIn(ctx context.Context, input, rules string, timeout time.Duration, hello Hello) (v triageVerdict) {
 	if rules == "" {
 		rules = s.inboxConfig(ctx).Rules
@@ -319,7 +314,7 @@ func (s *Service) triageModelIn(ctx context.Context, input, rules string, timeou
 		Urgent       bool   `json:"urgent"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
-	err := s.inboxModelJSON(cctx, purposeTriage, system, input, 0, &out)
+	err := s.inboxModelJSON(cctx, assistantwire.PurposeInboxTriageItem, system, input, 0, &out)
 	slow := errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
 	paused, quota := modelPaused(err)
@@ -327,7 +322,7 @@ func (s *Service) triageModelIn(ctx context.Context, input, rules string, timeou
 	if v.tier == TierAction {
 		v.responseTier = inboxautoagent.NormalizeResponseTier(out.ResponseTier)
 	}
-	v.err = err
+	v.err, v.asked = err, true
 	return v
 }
 
@@ -407,6 +402,9 @@ type onDemandDraftAuthorization struct {
 	textAuthorized bool
 	textPolicy     *InboxReplyPolicySnapshot
 	card           proto.ToneCardRef // the tone card the draft is written with (#28985)
+	compose        *outboundcomposeadapt.FrozenPublishResult
+	composeApplied bool
+	composeMode    outboundcompose.Mode
 }
 
 // draftReply writes a reply to an inbox item in the user's voice (optionally following their instruction).
@@ -425,6 +423,7 @@ func (s *Service) draftReplyVersion(ctx context.Context, id, instruction string,
 func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction string, expectedVersion int, strictVersion bool, publishedVersion *int) (string, error) {
 	hello := s.hello(ctx)
 	language := answerLanguage(hello.Locale)
+	composeMode := outboundComposeMode(s, ctx)
 	initialCfg, policy, err := inboxDraftPolicyInit(s, ctx, id)
 	if err != nil {
 		return "", err
@@ -452,6 +451,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	var authorization onDemandDraftAuthorization
 	var policyItem replyPolicyItemData
 	var existingSnap *InboxReplyPolicySnapshot
+	var composeSnapBase outboundcomposeadapt.InboxShadowSnapshot
 	if ok {
 		if expectedVersion > 0 {
 			g := currentSuggestion(it)
@@ -461,6 +461,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 			}
 		}
 		authorization.before = itemState(it)
+		authorization.composeMode = composeMode
 		authorization.policy = cloneReplyPolicyForSend(policyCfg)
 		authorization.policyState, _ = json.Marshal(policyCfg)
 		authorization.applied = replyPolicyItemApplies(policyCfg, it)
@@ -487,6 +488,13 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		if policy.enabled {
 			policyItem = snapshotItemForReplyPolicyLocked(it)
 			existingSnap = cloneReplyPolicySnapshot(it.ReplyPolicy)
+		}
+		if composeMode == outboundcompose.ModeEnforce {
+			legacySeq := 0
+			if legacySuggestion(it) != nil {
+				legacySeq = 1
+			}
+			composeSnapBase = s.snapshotInboxShadowLocked(it, hello.Owner, nil, max(it.SuggestSeq, legacySeq)+1, "draft", strings.TrimSpace(instruction))
 		}
 	}
 	b.mu.Unlock()
@@ -532,6 +540,16 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 		text = strings.TrimSpace(text)
 		hit := quotesAny(text, neverQuote)
 		if hit == "" {
+			if composeMode == outboundcompose.ModeEnforce {
+				if res, ran := s.enforceComposeInboxReply(cctx, composeSnapBase.WithDraft(text)); ran {
+					if res.PendingActionID() != "" {
+						authorization.compose = &res
+					}
+					if res.Composed() && strings.TrimSpace(res.FinalText()) != "" && res.FinalText() != text && quotesAny(res.FinalText(), neverQuote) == "" {
+						text, authorization.composeApplied = res.FinalText(), true
+					}
+				}
+			}
 			if legacyReplyPolicyConfig(authorization.policy) && authorization.applied && authorization.instruction != "" {
 				// An instruction is owner-introduced text just like an edit on a suggestion card. Classify the generated
 				// result with that instruction and the original conversation; the item's old category alone cannot authorize it.
@@ -628,6 +646,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		return "", errReplyPolicyDenied
 	}
 	b := &s.inbox
+	owner := s.hello(ctx).Owner
 	b.mu.Lock()
 	it := b.items[id]
 	if it == nil {
@@ -703,9 +722,16 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	}
 	now := time.Now().UTC()
 	wireLint, rawLint := outboundvoice.LintInboxReplyReports(outboundVoiceGateMode(s, ctx), text, it.Context, authorization.instruction)
-	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, At: now,
+	var composeNote string
+	var composeAnnotated bool
+	if authorization.compose != nil {
+		missingDec, dialectRes := authorization.compose.EffectiveAnnotations(authorization.composeApplied)
+		wireLint, composeNote = outboundvoice.AttachComposeInboxAnnotations(b.userLang(), wireLint, "", authorization.composeApplied, text, authorization.compose.BaselineText(), missingDec, dialectRes)
+		composeAnnotated = authorization.composeApplied || missingDec || dialectRes
+	}
+	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, Note: composeNote, At: now,
 		SourceOf: suggestionReplyTarget(it), MailTarget: mailTarget(*it), OnDemand: true, ReplyPublicationPending: true,
-		LintReport: wireLint, TelemetryLintReport: rawLint, ToneCard: authorization.card}
+		LintReport: wireLint, TelemetryLintReport: rawLint, ComposeAnnotated: composeAnnotated, ToneCard: authorization.card}
 	if it.Agent != nil {
 		g.Owner = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}
@@ -738,6 +764,10 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		b.restore(w)
 		b.mu.Unlock()
 		return "", errSuggestionStale
+	}
+	var shadowSnap outboundcomposeadapt.InboxShadowSnapshot
+	if authorization.composeMode == outboundcompose.ModeShadow {
+		shadowSnap = s.snapshotInboxShadowLocked(it, owner, nil, g.Version, text, authorization.instruction)
 	}
 	b.settle(w)
 	b.mu.Unlock()
@@ -807,6 +837,9 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	}
 	if publishedVersion != nil {
 		*publishedVersion = g.Version
+	}
+	if shadowSnap.Valid() {
+		s.shadowComposeInboxReply(ctx, shadowSnap)
 	}
 	return text, nil
 }

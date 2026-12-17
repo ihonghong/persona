@@ -161,9 +161,13 @@ async function fixture(theme, { cleared = false, withItems = false, feature = tr
       throw error;
     }
   };
-  const menu = () => page.locator("[data-assistant-name-menu]").or(page.getByRole("button", { name: "More actions", exact: true })).first().click();
+  const menu = () => page.locator("[data-chat-header]").getByRole("button", { name: "More actions", exact: true }).click();
   const clearItem = () => page.getByRole("menuitem", { name: "Clear context", exact: true });
-  const clear = async () => { await menu(); await clearItem().click(); };
+  const clear = async () => {
+    await menu();
+    await page.getByRole("menuitem", { name: "Context", exact: true }).click();
+    await clearItem().click();
+  };
   const confirm = () => page.getByRole("dialog").getByRole("button", { name: "Stop and clear" }).click();
   const earlier = page.getByRole("button", { name: "Show earlier history" });
   const shot = name => page.screenshot({ path: join(output, name + "-" + theme + ".png"), animations: "disabled" });

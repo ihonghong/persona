@@ -21,10 +21,9 @@ import { Button, Dialog, EASE, IconButton, Loading, Menu, toast, useMenu, type M
 import { Icon, type IconName } from "../../ui/icons";
 import { NARROW, useMedia } from "../../ui/media-query";
 import { Markdown } from "../../ui/Markdown";
-import { ChatHeaderContribution } from "../chat/ChatHeaderActions";
-import { ChatView } from "../chat/ChatView";
+import { useChatSurface } from "../chat/chat-surface";
 import { ReadOnlyChatView } from "../chat/ReadOnlyChatView";
-import { Composer, type Outgoing } from "../chat/Composer";
+import type { Outgoing } from "../../lib/composer-outgoing";
 import { AssistantModelPill } from "../chat/ModelPill";
 import { conversationTitle } from "../assistant/conversations";
 import { Empty, SectionTitle, Tag } from "../assistant/parts";
@@ -184,6 +183,7 @@ function SpaceChatActions({ slug, sid, list, readOnly }: { slug: string; sid: st
 
 /** One of the space's conversations, on the space's computer (its list says which). `at` lands on one message. */
 function SpaceConversation({ slug, sid, track, readOnly, at, onToggleSidebar }: { slug: string; sid: string; track?: Track; readOnly: boolean; at?: string; onToggleSidebar: () => void }) {
+  const { ChatView, ChatHeaderContribution } = useChatSurface();
   const { list, mid, error, reload } = useSpaceConversations(slug);
   const [retrying, setRetrying] = useState(false);
   if (!mid && error) {
@@ -217,6 +217,7 @@ function SpaceConversation({ slug, sid, track, readOnly, at, onToggleSidebar }: 
 }
 
 function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnly: boolean; onToggleSidebar: () => void }) {
+  const { Composer } = useChatSurface();
   const slug = track.slug;
   const assistant = useStore((s) => s.assistant);
   const startServiceTier = useStore((s) => hubHas(s.features, ASSISTANT_START_SERVICE_TIER_FEATURE));

@@ -100,6 +100,13 @@ Change Inbox source routing after owner approval. create_binding takes external_
         "pre_filter": {
           "type": "object",
           "properties": {
+            "kinds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Match events whose structured source kind equals any of these exactly, case-insensitively (for example review_requested)."
+            },
             "keywords": {
               "type": "array",
               "items": {

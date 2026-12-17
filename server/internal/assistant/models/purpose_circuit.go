@@ -826,6 +826,10 @@ func (c *Component) ResolveDirectPurposeClientFailFast(ctx context.Context, id, 
 }
 
 func (s *Component) resolvePurposeClientMode(ctx context.Context, id, operation string, directOnly, failFastOnOpen, requireImages bool) (*ai.Client, ai.Config, error) {
+	if s.PurposeDisabled(ctx, id) {
+		// Switched off by the owner (triage_operations.go): nothing is sent, counted or fed to the circuit.
+		return nil, ai.Config{}, purposeDisabledError{}
+	}
 	b, err := s.ResolveModel(ctx, id)
 	if err != nil {
 		return nil, ai.Config{}, err
@@ -884,7 +888,12 @@ func (s *Component) resolvePurposeClientMode(ctx context.Context, id, operation 
 			return nil, ai.Config{}, cdErr
 		}
 	}
-	decision, probeToken := s.purposeHealth.Acquire(primaryKey)
+	// One of Sorting's operations on Sorting's own provider and model goes by Sorting's circuit first (triage_circuit.go).
+	sorting, through, sharesSorting := s.acquireSorting(ctx, id, b, c, primaryKey)
+	decision, probeToken := purposeRouteFallback, uint64(0)
+	if through {
+		decision, probeToken = s.purposeHealth.Acquire(primaryKey)
+	}
 	if decision == PurposeRouteProbe {
 		if pause := ai.Held(c); pause != nil {
 			s.purposeHealth.deferProbeUntil(primaryKey, probeToken, pause.Until)
@@ -894,9 +903,20 @@ func (s *Component) resolvePurposeClientMode(ctx context.Context, id, operation 
 			decision, probeToken = purposeRouteFallback, 0
 		}
 	}
+	var shared []sharedCircuit // the circuits the call counts in besides its own: Sorting's, while it reaches the primary
+	routed := primaryKey       // the circuit that sent the call to the fallbacks
+	switch {
+	case !sharesSorting:
+	case !through:
+		routed = sorting.key
+	case decision == purposeRouteFallback: // its own circuit keeps the operation off the primary: Sorting's probe waits
+		s.purposeHealth.releaseShared([]sharedCircuit{sorting})
+	default:
+		shared = []sharedCircuit{sorting}
+	}
 	switch decision {
 	case PurposeRouteProbe:
-		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, true, probeToken, false, false, 0), c, nil
+		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, true, probeToken, false, false, 0, shared...), c, nil
 	case purposeRouteFallback:
 		if fbProvider, fbCfg, fbProbe, fbToken, ok := s.resolveHealthyPurposeFallback(ctx, id, b, c, requireImages); ok {
 			fbModel := cmp.Or(fbCfg.Model, "")
@@ -904,19 +924,19 @@ func (s *Component) resolvePurposeClientMode(ctx context.Context, id, operation 
 			if fbModel != "" {
 				fbLabel += "/" + fbModel
 			}
-			s.purposeHealth.NoteFallbackRouted(primaryKey, fbLabel, s.host.Logf)
+			s.purposeHealth.NoteFallbackRouted(routed, fbLabel, s.host.Logf)
 			fbKey := PurposeHealthKey{Purpose: id, Provider: fbProvider, Model: fbModel}
 			return s.countedClientWithHealth(id, operation, fbProvider, fbCfg, fbKey, fbProbe, fbToken, false, false, 0), fbCfg, nil
 		}
 		// No healthy configured fallback: clear stale active fallback label and either fail fast (interactive callers)
 		// or pass through without spawning CLI model.run.
-		s.purposeHealth.clearActiveFallback(primaryKey)
+		s.purposeHealth.clearActiveFallback(routed)
 		if failFastOnOpen {
 			return nil, ai.Config{}, ErrPurposeCircuitOpen
 		}
 		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, false, 0, true, false, 0), c, nil
 	default:
-		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, false, 0, false, false, 0), c, nil
+		return s.countedClientWithHealth(id, operation, b.Provider, c, primaryKey, false, 0, false, false, 0, shared...), c, nil
 	}
 }
 

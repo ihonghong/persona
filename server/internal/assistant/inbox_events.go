@@ -239,7 +239,7 @@ func seenOf(it *InboxItem) inboxSeen {
 // batch's; else they are read from the item. Under b.mu.
 func (b *inboxBook) noteReceived(it *InboxItem, prev inboxSeen, messages []InboxChainMessage, sourceEvent ...string) {
 	// Only this message's event (captureExternalInbox, below) carries the full text; later ones match on the preview.
-	defer func() { it.lastText, it.lastTextOf = "", "" }()
+	defer func() { it.lastText, it.lastTextOf, it.lastMentioned = "", "", false }()
 	if it.Last == prev.last && prev.last != "" {
 		return
 	}

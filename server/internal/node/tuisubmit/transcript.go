@@ -5,16 +5,17 @@ import (
 	"encoding/json"
 	"html"
 	"os"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // pastedBlock strips the <pasted_content id="…">…</pasted_content id="…">
 // wrapper Claude Code writes around a long paste. Observed transcripts carry
 // the id on BOTH the opening and the closing tag (e.g. </pasted_content
 // id="f967">), so the close must accept attributes too.
-var pastedBlock = regexp.MustCompile(`(?s)<pasted_content(?:\s+id="[^"]*")?\s*>(.*?)</pasted_content(?:\s+id="[^"]*")?\s*>`)
+var pastedBlock = lazyre.New(`(?s)<pasted_content(?:\s+id="[^"]*")?\s*>(.*?)</pasted_content(?:\s+id="[^"]*")?\s*>`)
 
 // anyTag removes an XML-ish tag while keeping the text inside it. Claude Code
 // normalizes context tags on persist: it strips attributes from the leading
@@ -23,7 +24,7 @@ var pastedBlock = regexp.MustCompile(`(?s)<pasted_content(?:\s+id="[^"]*")?\s*>(
 // source. Dropping the tags (and decoding entities) makes both sides compare
 // the same surviving words. Only real tags are matched, so code such as "a < b"
 // is left intact.
-var anyTag = regexp.MustCompile(`</?[A-Za-z][^>]*>`)
+var anyTag = lazyre.New(`</?[A-Za-z][^>]*>`)
 
 // promptWords is how many normalized leading runes of the prompt must match a
 // transcript line, mirroring node.promptWatch.
@@ -52,7 +53,7 @@ const scanTimeSkew = 2 * time.Second
 // imagePlaceholder matches the "[Image attached: /path]" lines tuiMessageText
 // turns image blocks into; they are pasted as path text but the transcript
 // keeps the picture as an image block, so word matching cannot prove them.
-var imagePlaceholder = regexp.MustCompile(`\[Image attached:[^\]]*\]`)
+var imagePlaceholder = lazyre.New(`\[Image attached:[^\]]*\]`)
 
 func newTranscript(path string, off int64, want string) *transcript {
 	prose := imagePlaceholder.ReplaceAllString(want, "")

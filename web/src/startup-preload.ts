@@ -753,7 +753,14 @@ export function earlyCatalogBytes(dir: string, catalogs: [string, string][]): Pr
 // measured ja plus the standard 10 B room: 488,528 -> 488,583 (+55).
 // Accounting only; the counting rule/generator are unchanged and #18108
 // still owns first-screen reclamation.
-export const FIRST_SCREEN_BUDGET = 488_583;
+// 2026-12-17 paired measurement at the same baseline 704dde913 (Node 24.24.0,
+// after the last merge): clean main builds en 487,103 B, ja 489,190 B,
+// zh-Hans 487,858 B, already 607 B over 488,583 from upstream growth; the
+// internal card-review aggregation branch builds en 487,577 B, ja 489,660 B,
+// zh-Hans 488,344 B. Move the ceiling to the branch's measured ja plus the
+// standard 10 B room: 488,583 -> 489,670 (+1,087). Accounting only; the
+// counting rule/generator are unchanged and #18108 still owns reclamation.
+export const FIRST_SCREEN_BUDGET = 489_670;
 // The hash in a built file's name: the 8 characters of Rollup's [hash] (url-safe base64) between "-" and the
 // extension, as vite.config.ts names every chunk and asset ("assets/[name]-[hash].js", "[name]-[hash][extname]").
 const NAME_HASH = /-([A-Za-z0-9_-]{8})\.[^./]+$/;

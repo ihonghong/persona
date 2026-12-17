@@ -122,7 +122,7 @@ func (w *markdown) heading(key, label string, ts time.Time) {
 }
 
 func (w *markdown) item(it proto.Item, agent string, work bool) {
-	if it.Role == "user" && (it.Kind == proto.KindText || it.Kind == proto.KindImage) {
+	if it.Role == "user" && (it.Kind == proto.KindText || (it.Kind == proto.KindImage && it.ToolUseID == "")) {
 		w.user(it)
 		return
 	}

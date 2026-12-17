@@ -58,7 +58,8 @@ import { href, navigate, onLinkClick, type Route } from "../../lib/router";
 import { clickLink, linkHref } from "../../lib/links";
 import { t } from "../../i18n";
 import { StatusMark } from "../../ui/StatusMark";
-import { InteractionMarks, ModuleCard, useCardRenderer } from "../../core/ChatSlots";
+import { useChatSlotSurface } from "../../core/chat-slot-surface";
+import { ModuleCard, useCardRenderer } from "../../core/ModuleCard";
 import { useComposition } from "../../lib/ime";
 import { ContextView } from "../../ui/ContextView";
 import { ErrorNotice } from "../../ui/ErrorNotice";
@@ -1708,6 +1709,7 @@ function QueuedAnswerAction({ ix }: { ix: Interaction }) {
 }
 
 export function InteractionCard({ ix }: { ix: Interaction }) {
+  const { InteractionMarks } = useChatSlotSurface();
   // a child session's card on its parent's page (#5120): its row is the one the parent's chat holds (a paging hub's
   // summary, which the store's complete rows never have)
   const child = useChildRow(ix.machine_id, ix.session_id);

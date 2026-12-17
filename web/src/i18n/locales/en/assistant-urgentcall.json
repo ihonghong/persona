@@ -17,5 +17,15 @@
   "decline": "Decline",
   "answering": "Connecting…",
   "answered_elsewhere": "Answered on another device",
-  "call_back": "Call Back"
+  "call_back": "Call Back",
+  "fallback_badge": "Walkie-talkie fallback",
+  "fallback_reply_placeholder": "Type a quick reply…",
+  "fallback_send": "Send",
+  "fallback_hangup": "Hang Up",
+  "feedback_question": "Was this call worth ringing for?",
+  "feedback_worth_it": "Worth it",
+  "feedback_push_enough": "A push would have been enough",
+  "feedback_saved_worth_it": "Marked worth a call.",
+  "feedback_saved_push_enough": "Noted — a push would have been enough.",
+  "feedback_auto_tightened": "Rule tightened automatically. Ask Persona in chat anytime to undo it."
 }

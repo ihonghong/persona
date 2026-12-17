@@ -4,13 +4,13 @@ Reuse the Agent or replace via task_plan `continues`. Separate work needs distin
 
 {{if .CollaborationRoles}}Choose a worker role handle in `tier`, or omit it to use the default role. Persona tries its ordered fallbacks on the selected computer. Set `model`, `effort` or `speed` only for an explicit user request.{{else}}Pick `runtime`/`channel` with optional model, effort, speed, capability or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.{{end}}
 
-For parallel work use worktree.branch for a visible engine checkout, never ask the Agent to run git worktree add. Reuse a free branch or create one from workspace HEAD. Busy branches are refused.
+Parallel work uses worktree.branch from workspace HEAD or a free branch. Never run git worktree add. Busy branches fail.
 
-Claude Code only: `secret_env` maps variable names to secret references (`op://vault/item/field`), never values. Values under 16 bytes are refused: put non-secrets (account names) in the prompt. The owner approves first. Only this Agent gets them, and the receipt lists grant status. Tell it the names, never ask it to print values.
+Claude Code: secret_env maps names to owner-approved references (op://vault/item/field), never values. Only this Agent gets them. Check receipt and never print them. Values under 16 bytes fail.
 
-Give `ultracode: true` for a large task spanning many files or needing several review angles. Claude Code runs substantial steps as a multi-agent workflow: slower and costlier; off for small work. Never write "ultracode" into the prompt instead. Requires Claude Code 2.1.284+ on a current node; otherwise it starts without it and says so. After confirmation, agents_list shows `ultracode=on`. If organization policy keeps the conversation read-only, the call is refused: do not retry.{{template "shared/mcp_language" .}}
+For large tasks set ultracode: true (costlier multi-agent work), never in the prompt. Requires Claude Code 2.1.284+ and node support. Check receipt or agents_list for fallback. Respect org readonly. Do not retry refusals.{{template "shared/mcp_language" .}}
 
-`wait_seconds` observes up to 50 seconds after dispatch and appends `Inline observation` JSON: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, with known input/session ids. It never answers questions, accepts tasks, resends or cancels work; normal supervision/`task_review` applies. Older nodes may time out instead of returning an unrelated reply.
+wait_seconds observes ≤50s. Inline observation JSON includes known input/session IDs and completed (this input’s reply), question (interaction_id), timeout/cancelled/unavailable/interrupted/failed. Older nodes can time out. No answers, acceptance, resend or cancellation. Keep supervising with task_review.
 
 ```json
 {
@@ -20,6 +20,7 @@ Give `ultracode: true` for a large task spanning many files or needing several r
     "prompt"
   ],
   "properties": {
+    "read_scopes": {{template "shared/read_scopes_schema" .}},
     "distinct_from": {
       "type": "array",
       "items": {

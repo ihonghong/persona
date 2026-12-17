@@ -3,6 +3,7 @@
 // themselves are read and written in frames.ts, which only a call loads (#3461).
 import { replaceContextBlocks } from "../../lib/compatibility";
 import type { Item } from "../../lib/types";
+import type { OutboundCallContextPacket } from "../../lib/voice-request";
 import type { VoiceAvatarOffer, VoiceAvatarReady, VoiceAvatarStatus } from "./avatar-wire";
 
 export { AVATAR_FEATURE } from "./avatar-wire";
@@ -201,6 +202,10 @@ export interface VoiceStart {
   speechGate?: boolean;
   /** Offered only when this browser can decode both H.264 Annex-B and Opus via WebCodecs (docs/assistant/voice.md 5.13). */
   avatar?: VoiceAvatarOffer;
+  /** Outbound proactive call mode (`mode: "call"` with `call_id` and reusable `context_packet`). */
+  mode?: "call";
+  callID?: string;
+  contextPacket?: OutboundCallContextPacket;
 }
 
 /** Extension ids are a-z, 0-9, `_` and `-` (docs/extensions/extensions.md): anything else must not become a path. */

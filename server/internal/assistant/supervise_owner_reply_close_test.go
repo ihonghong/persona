@@ -47,6 +47,7 @@ func ownerReplyCloseTask(t *testing.T, devs Devices) (*Service, *fakeHub, Todo, 
 	}
 	setStatus(proto.StatusWorking, proto.StateWorking, "")
 	s.taskWorking(t.Context(), agent.MachineID, agent.SessionID, startRow{})
+	reportCleanFindings(t, s, todo)
 	now := time.Now().UTC()
 	items := ownerDeliveryReply(ownerDeliveryInput(now, false), now)
 	items = items[:len(items)-1] // The result reply is the only transcript close.

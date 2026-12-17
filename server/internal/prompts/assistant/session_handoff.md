@@ -8,7 +8,7 @@ Previous conversation summary:
 
 Recent messages from the previous conversation:
 {{- range .Recent}}
-{{if eq .Role "user"}}User{{else}}Assistant{{end}}: {{ctx .Text}}
+{{if eq .Role "user"}}User{{else if eq .Role "assistant"}}Assistant{{else}}Unknown speaker{{end}}: {{ctx .Text}}
 {{- end}}
 {{- end}}
 </persona-context>

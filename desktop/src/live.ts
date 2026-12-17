@@ -1,4 +1,5 @@
 import type { EntryPreferences } from "./entry-preferences.js";
+import { LIVE, type TrayLiveAction } from "./shell-actions.js";
 import type { DesktopLive, DesktopLiveAction, DesktopLiveCall, DesktopLiveRecording } from "../../spec/desktop-bridge.js";
 
 // What the page keeps live (#21379, docs/desktop/desktop.md "Calls and meetings"): a call and a meeting being recorded,
@@ -52,8 +53,13 @@ export interface LiveLabels {
   readonly stopRecording: string;
 }
 
-// The island also offers pause and resume. Adding a bridge action does not register it in the tray.
-export type TrayLiveAction = Extract<DesktopLiveAction, "call" | "start-meeting" | "mute" | "unmute" | "hang-up" | "stop-recording">;
+export type { TrayLiveAction } from "./shell-actions.js";
+
+/** Only a shortcut starts work and needs the window brought forward. */
+export function startsLive(action: DesktopLiveAction): boolean {
+  const placement = LIVE[action];
+  return "tray" in placement && placement.tray !== "required";
+}
 
 export interface LiveMenuItem {
   readonly label: string;

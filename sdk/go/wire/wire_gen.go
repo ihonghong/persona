@@ -7160,6 +7160,10 @@ type ConnectorInboxThing struct {
 	// The newest message's full text, at most 4000 characters, for matching watch-rule keywords; preview stays the short
 	// display line. Without it the hub matches against preview.
 	LastText string `json:"last_text,omitempty"`
+	// The thing's new messages @-mention the owner by the owner's own identity, which watch rules and source pre-filters
+	// match with the mention term "me". An @all alone, a mention of a bot, or a mention of someone with the owner's
+	// display name is not one. Optional: an older hub ignores it.
+	Mentioned bool `json:"mentioned,omitempty"`
 	// The thread as text, for triage, drafting and the AI twin.
 	Context string    `json:"context,omitempty"`
 	At      time.Time `json:"at,omitzero"`
@@ -7188,7 +7192,9 @@ type ConnectorInboxThing struct {
 	Why  string `json:"why,omitempty"`
 	// The selected card names the current user in a responsibility role. The built-in Lark source uses it to override
 	// sender mutes only; chat mutes and an already handled state still apply.
-	OwnerAssigned bool `json:"owner_assigned,omitempty"`
+	OwnerAssigned   bool                            `json:"owner_assigned,omitempty"`
+	Oncall          *ConnectorOncallSignal          `json:"oncall,omitempty"`
+	OncallCandidate *ConnectorOncallSourceCandidate `json:"oncall_candidate,omitempty"`
 	// The user's own triage rules for this source or account; when set the model gets them instead of the hub's.
 	Rules string `json:"rules,omitempty"`
 	// ConnectorDone: ends the open item.
@@ -7337,6 +7343,62 @@ type ConnectorLarkMessageID string
 
 // String returns the ID as it is on the wire.
 func (v ConnectorLarkMessageID) String() string { return string(v) }
+
+// ConnectorOncallSeverity: structured severity of an oncall notice extracted from a verified built-in Feishu card.
+// A value this side does not know keeps its raw string and is not Valid.
+type ConnectorOncallSeverity string
+
+const (
+	ConnectorOncallSeverityP0 ConnectorOncallSeverity = "P0"
+	ConnectorOncallSeverityP1 ConnectorOncallSeverity = "P1"
+)
+
+// ConnectorOncallSeverities are the values of ConnectorOncallSeverity, in order.
+var ConnectorOncallSeverities = []ConnectorOncallSeverity{ConnectorOncallSeverityP0, ConnectorOncallSeverityP1}
+
+// Valid reports whether v is one of ConnectorOncallSeverities.
+func (v ConnectorOncallSeverity) Valid() bool {
+	switch v {
+	case ConnectorOncallSeverityP0, ConnectorOncallSeverityP1:
+		return true
+	}
+	return false
+}
+
+// ConnectorOncallSignal: structured oncall alert attributes extracted from a verified built-in Feishu card. Only the
+// built-in lark-cli source sends it; the hub ignores it from third-party extensions.
+type ConnectorOncallSignal struct {
+	Severity ConnectorOncallSeverity `json:"severity"`
+	// App identifier of the bot that sent the card.
+	SenderApp string `json:"sender_app,omitempty"`
+	// Display name of the bot that sent the card.
+	SenderName string `json:"sender_name,omitempty"`
+	// The group chat the card was posted in.
+	ChatID ConnectorLarkChatID `json:"chat_id,omitempty"`
+	// Display name of the group chat.
+	ChatName string `json:"chat_name,omitempty"`
+	// Ticket or incident reference extracted from the card, when present.
+	TicketRef string `json:"ticket_ref,omitempty"`
+	// Whether the card explicitly assigns the owner in a responsibility role.
+	Assigned bool `json:"assigned,omitempty"`
+	// Whether the card directly mentions the owner.
+	Mentioned bool `json:"mentioned,omitempty"`
+	// When the alert card was sent, when known.
+	SentAt time.Time `json:"sent_at,omitzero"`
+}
+
+// ConnectorOncallSourceCandidate: A Feishu bot that recently sent the owner a structured P0/P1 card, used only to
+// pre-fill trusted source options in Settings without enabling calls automatically.
+type ConnectorOncallSourceCandidate struct {
+	// App identifier of the candidate bot.
+	SenderApp string `json:"sender_app"`
+	// Display name of the candidate bot.
+	SenderName string `json:"sender_name,omitempty"`
+	// The group chat where the candidate card was seen.
+	ChatID ConnectorLarkChatID `json:"chat_id,omitempty"`
+	// Display name of the group chat.
+	ChatName string `json:"chat_name,omitempty"`
+}
 
 type ConnectorTag struct {
 	// ConnectorTagKey, or the connector's own.
@@ -15815,6 +15877,8 @@ var newDef = map[string]func() any{
 	"ConnectorThingChannel":               func() any { return new(ConnectorThingChannel) },
 	"ConnectorOwnerPromise":               func() any { return new(ConnectorOwnerPromise) },
 	"ConnectorOwnerResponse":              func() any { return new(ConnectorOwnerResponse) },
+	"ConnectorOncallSignal":               func() any { return new(ConnectorOncallSignal) },
+	"ConnectorOncallSourceCandidate":      func() any { return new(ConnectorOncallSourceCandidate) },
 	"ConnectorTag":                        func() any { return new(ConnectorTag) },
 	"ConnectorThingExtra":                 func() any { return new(ConnectorThingExtra) },
 	"ConnectorThingGroup":                 func() any { return new(ConnectorThingGroup) },

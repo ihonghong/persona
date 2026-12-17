@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/linkwire"
 )
 
 func TestLinkClosesManagerSocketAfterAbruptDisconnect(t *testing.T) {
@@ -87,5 +88,32 @@ func TestLinkEndpointsCarryTheHubsHeartbeat(t *testing.T) {
 	setPing(30000, 0)
 	if msg := d.linkEndpoints(""); msg.PingMS != 0 || msg.PingTimeoutMS != 0 {
 		t.Fatalf("half a heartbeat: %+v", msg)
+	}
+}
+
+// endpoints carries the hub's entry hubs as the hub handed them over: none said (an older hub) leaves them out, so
+// Persona Link keeps its own; an empty list is said as one. Any change of them is something to tell the links again.
+func TestLinkEndpointsCarryTheEntryHubs(t *testing.T) {
+	d := newTestDevices(t)
+	if b, _ := json.Marshal(d.linkEndpoints("")); strings.Contains(string(b), `"via"`) {
+		t.Fatalf("a hub that says nothing of entry hubs: %s", b)
+	}
+	setVia := func(via *[]linkwire.Entry) string {
+		d.mu.Lock()
+		d.cfg.LinkVia = via
+		d.mu.Unlock()
+		return linkSays(d.config())
+	}
+	none := setVia(nil)
+	empty := setVia(&[]linkwire.Entry{})
+	if b, _ := json.Marshal(d.linkEndpoints("")); !strings.Contains(string(b), `"via":[]`) || empty == none {
+		t.Fatalf("an empty list: %s", b)
+	}
+	one := setVia(&[]linkwire.Entry{{URL: "https://entry.example.com", FP: "pin"}})
+	if b, _ := json.Marshal(d.linkEndpoints("")); !strings.Contains(string(b), `"via":[{"url":"https://entry.example.com","fp":"pin"}]`) || one == empty {
+		t.Fatalf("one entry hub: %s", b)
+	}
+	if other := setVia(&[]linkwire.Entry{{URL: "https://entry.example.com"}}); other == one {
+		t.Fatal("a new pin is not told to the links")
 	}
 }

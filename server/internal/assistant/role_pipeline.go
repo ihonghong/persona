@@ -998,8 +998,8 @@ func (s *Service) rolePipelineReport(ctx context.Context, t Todo, machine, sessi
 }
 
 func (s *Service) rolePipelineRoutes() {
-	s.handle(assistantwire.RouteTodoRolePipelineDispatch, s.dispatchPersonalRoute)
-	s.handle(assistantwire.RouteTodoRolePipeline, func(w http.ResponseWriter, r *http.Request) {
+	s.handleTodoAndTask(assistantwire.RouteTodoRolePipelineDispatch, assistantwire.RouteTaskRolePipelineDispatch, s.dispatchPersonalRoute)
+	s.handleTodoAndTask(assistantwire.RouteTodoRolePipeline, assistantwire.RouteTaskRolePipeline, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot read a pipeline"))
 			return
@@ -1019,7 +1019,7 @@ func (s *Service) rolePipelineRoutes() {
 		}
 		apierr.WriteJSON(w, assistantwire.RolePipelineResponse{Pipeline: p})
 	})
-	s.handle(assistantwire.RouteTodoRolePipelineStart, func(w http.ResponseWriter, r *http.Request) {
+	s.handleTodoAndTask(assistantwire.RouteTodoRolePipelineStart, assistantwire.RouteTaskRolePipelineStart, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change a pipeline"))
 			return
@@ -1057,7 +1057,7 @@ func (s *Service) rolePipelineRoutes() {
 		}
 		apierr.WriteJSON(w, assistantwire.RolePipelineResponse{Pipeline: p})
 	})
-	s.handle(assistantwire.RouteTodoRolePipelineReceipt, func(w http.ResponseWriter, r *http.Request) {
+	s.handleTodoAndTask(assistantwire.RouteTodoRolePipelineReceipt, assistantwire.RouteTaskRolePipelineReceipt, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change a pipeline"))
 			return
@@ -1087,7 +1087,7 @@ func (s *Service) rolePipelineRoutes() {
 		}
 		apierr.WriteJSON(w, assistantwire.RolePipelineResponse{Pipeline: saved, Decision: &decision})
 	})
-	s.handle(assistantwire.RouteTodoRolePipelineHotSwap, func(w http.ResponseWriter, r *http.Request) {
+	s.handleTodoAndTask(assistantwire.RouteTodoRolePipelineHotSwap, assistantwire.RouteTaskRolePipelineHotSwap, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change a pipeline"))
 			return
@@ -1109,7 +1109,7 @@ func (s *Service) rolePipelineRoutes() {
 		}
 		apierr.WriteJSON(w, assistantwire.RolePipelineResponse{Pipeline: p})
 	})
-	s.handle(assistantwire.RouteTodoRolePipelineCancel, func(w http.ResponseWriter, r *http.Request) {
+	s.handleTodoAndTask(assistantwire.RouteTodoRolePipelineCancel, assistantwire.RouteTaskRolePipelineCancel, func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change a pipeline"))
 			return

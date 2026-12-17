@@ -26,15 +26,16 @@ func (s *Service) deliveryGateForMode(ctx context.Context, mode assistantwire.Co
 
 // reviewDelivery identifies the delivery inputs used outside the closure transaction.
 type reviewDelivery struct {
-	Gate             string                       `json:"gate,omitempty"`
-	RepoRevision     *int64                       `json:"repo_revision,omitempty"`
-	Stage            *db.TodoReviewStage          `json:"stage,omitempty"`
-	CompletionMode   assistantwire.CompletionMode `json:"completion_mode,omitempty"`
-	DeliverySnapshot bool                         `json:"delivery_snapshot,omitempty"`
-	DeliveryPRs      []string                     `json:"delivery_prs,omitempty"`
-	DeliveryIssues   []string                     `json:"delivery_issues,omitempty"`
-	PRHeads          map[string]string            `json:"pr_heads,omitempty"`
-	uncheckedPRs     []string                     // observations, stored in TaskReview.DeliveryVerification
+	Gate             string                              `json:"gate,omitempty"`
+	RepoRevision     *int64                              `json:"repo_revision,omitempty"`
+	Stage            *db.TodoReviewStage                 `json:"stage,omitempty"`
+	CompletionMode   assistantwire.CompletionMode        `json:"completion_mode,omitempty"`
+	DeliverySnapshot bool                                `json:"delivery_snapshot,omitempty"`
+	DeliveryPRs      []string                            `json:"delivery_prs,omitempty"`
+	DeliveryIssues   []string                            `json:"delivery_issues,omitempty"`
+	PRHeads          map[string]string                   `json:"pr_heads,omitempty"`
+	OwnerAttestation *assistantwire.TodoOwnerAttestation `json:"owner_attestation,omitempty"`
+	uncheckedPRs     []string                            // observations, stored in TaskReview.DeliveryVerification
 }
 
 func (p *reviewDelivery) guard(g db.TodoReviewGuard) db.TodoReviewGuard {
@@ -66,22 +67,10 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 }
 
 func observedDeliveryPRHeads(t Todo, prs []string) map[string]string {
-	var heads map[string]string
-	for _, pr := range prs {
-		key := normalizePRKey(pr)
-		if key == "" {
-			continue
-		}
-		if f, ok := todoObservedPRState(t, pr); ok {
-			if head := strings.TrimSpace(f.HeadOID); head != "" {
-				if heads == nil {
-					heads = map[string]string{}
-				}
-				heads[key] = head
-			}
-		}
-	}
-	return heads
+	return taskapp.ObservedDeliveryPRHeads(prs, normalizePRKey, func(pr string) string {
+		f, _ := todoObservedPRState(t, pr)
+		return f.HeadOID
+	})
 }
 
 func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.CompletionMode, revision *int64, prs, issues []string) (*reviewDelivery, error) {
@@ -117,7 +106,15 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 	if gate == deliveryGateOff && !taskapp.RequiresDeliveryPR(mode) {
 		return proof, nil
 	}
-	legacy := !t.hasStructuredDelivery(brief) && len(issues) == 0 && !slices.ContainsFunc(links, func(link repository.TaskLink) bool {
+	readonly, err := s.readonlyStage(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Read-only tasks without declared work/completion modes keep legacy PR-reference cleanup:
+	// #33204 requires report_to_supervisor(kind=done, findings=[]) before acceptance, which stamps
+	// Phase and makes hasTaskRuntime() true even on legacy research tasks.
+	legacy := (!t.hasStructuredDelivery(brief) || (readonly && !brief.workModeDeclared() && !brief.CompletionModeNow.Valid() && t.WaitState == nil)) &&
+		len(issues) == 0 && !slices.ContainsFunc(links, func(link repository.TaskLink) bool {
 		return !stageMirrorsLink(t.PRURL, t.PRs, link)
 	})
 	if legacy {
@@ -145,6 +142,12 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 				proof.uncheckedPRs = append(proof.uncheckedPRs, pr)
 				recordFollowupWatchHint(ctx, pr, repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonUnsupportedHost)
 				continue
+			}
+			if state := taskapp.NotLiveState(err); state == deployUnverified {
+				if att := s.liftingAttestation(t, proof); att != nil && taskapp.LiftableUnverified(mode, state, true, true) {
+					proof.OwnerAttestation = att
+					continue
+				}
 			}
 			if legacy && pr == t.PRURL {
 				if current, cleanupErr := s.tryForgetNonPR(ctx, t, err); cleanupErr != nil {

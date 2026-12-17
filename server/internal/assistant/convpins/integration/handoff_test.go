@@ -320,6 +320,7 @@ type handoffNode struct {
 	handoffSummary string
 	handoffRecent  []map[string]string
 	nextStartID    string
+	beforeStart    func()
 	startErr       error
 	startedParams  []map[string]any
 	cacheCleared   []string
@@ -337,6 +338,9 @@ func (n *handoffNode) DeviceCall(ctx context.Context, p w.DeviceCall) (json.RawM
 	case w.DeviceAssistantPrepare:
 		return json.RawMessage(`{"cwd":"/home/u/.persona/assistant"}`), nil
 	case w.DeviceAssistantSend:
+		if n.beforeStart != nil {
+			n.beforeStart()
+		}
 		var params map[string]any
 		_ = json.Unmarshal(p.Params, &params)
 		n.mu.Lock()

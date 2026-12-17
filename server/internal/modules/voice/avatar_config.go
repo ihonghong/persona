@@ -163,6 +163,7 @@ func (c *Config) validateAvatar() {
 	c.AvatarRoomAPIKey = strings.TrimSpace(c.AvatarRoomAPIKey)
 	c.AvatarRoomAPISecret = strings.TrimSpace(c.AvatarRoomAPISecret)
 	c.avatar = AvatarEndpoint{}
+	c.AvatarListenModels = listenModels(c.AvatarListenModels)
 	if c.AvatarURL == "" {
 		c.AvatarKey, c.AvatarRoomAPIKey, c.AvatarRoomAPISecret = "", "", ""
 		return

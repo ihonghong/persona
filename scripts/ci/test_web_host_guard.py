@@ -1,6 +1,8 @@
 """Conversation header entry ratchet, including the lazy mount from #31234."""
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,8 +60,25 @@ class WebHostTests(unittest.TestCase):
 
     def check(self, before, after, *expected):
         candidate = {**before, **after}
-        failures = guard.violations(guard.snapshot(lambda paths: before, self.parse, after),
-                                    guard.snapshot(lambda paths: candidate, self.parse, after))
+
+        def reader(tree):
+            # A snapshot reader must resolve arbitrary imported seam modules from the reviewed tree. The synthetic
+            # fixture map wins; any path it omits is read from this checkout so seam chains resolve (the dedicated
+            # temp-dir test proves the parser itself needs no disk tree).
+            def read(paths):
+                sources = dict(tree)
+                for path in paths:
+                    if path in sources:
+                        continue
+                    on_disk = ROOT / path
+                    if on_disk.is_file():
+                        sources[path] = on_disk.read_text(encoding="utf-8")
+                return sources
+
+            return read
+
+        failures = guard.violations(guard.snapshot(reader(before), self.parse, after),
+                                    guard.snapshot(reader(candidate), self.parse, after))
         self.assertEqual(len(failures), len(expected), failures)
         for name in expected:
             self.assertIn(name, "\n".join(failures))
@@ -98,6 +117,175 @@ class WebHostTests(unittest.TestCase):
         old, filters = guard.page_entries(before, self.parse, owners, catalog)
         new, kept = guard.page_entries(after, self.parse, owners, catalog)
         return guard.violations(old, new) or filters - kept
+
+    def test_module_descriptors_cannot_grant_themselves_a_shell_slot(self):
+        voice = "web/src/modules/voice/module.ts"
+        entry = 'const d = {chatSlots: ["chat.tail"], shellSlots: ["shell.live"]}'
+        self.assertFalse(self.page_diff({}, {voice: entry}))
+        for path, code in (
+            (voice, entry.replace("chat.tail", "chat.unlisted")),
+            (voice, entry.replace('"chat.tail"', '...extras')),
+            (voice, entry.replace('"chat.tail"', '"chat.tail", "chat.tail"')),
+            ("web/src/modules/mail/module.ts", entry),
+            (voice, 'import { chatSlotFillers as read } from "../../core/module-host"; read("chat.tail")'),
+            (voice, "registerModule(other)"),
+            (voice, "createPortal(widget, document.body)"),
+        ):
+            with self.subTest(code=code):
+                self.assertTrue(self.page_diff({}, {path: code}))
+
+    def test_live_slot_ownership_survives_descriptor_syntax_changes(self):
+        voice = "web/src/modules/voice/module.ts"
+        mail = "web/src/modules/mail/module.ts"
+        declared = {voice: 'const d = {shellSlots: ["shell.live"]}'}
+        for source in (
+            'const shellSlots = ["shell.live"] as const; const d = {shellSlots}',
+            'const d = {["shellSlots"]: ["shell.live"] as const}',
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(self.page_diff(declared, {voice: source}))
+                self.assertTrue(self.page_diff({}, {mail: source}))
+                self.assertTrue(self.page_diff(declared, {voice: source.replace("shell.live", "shell.extra")}))
+
+    def test_module_hosts_keep_the_placement_and_loaded_live_paths(self):
+        for file, old, new in (
+            ("SettingsRows.tsx", "useModuleSlot(place, moduleSlots[place], settingsRowFillers)", "settingsRowFillers(place)"),
+            ("TasksSlots.tsx", "useModuleSlot(slot, moduleSlots[slot], tasksSlotFillers)", "tasksSlotFillers(slot)"),
+            ("ChatSlots.tsx", "<Part {...props} />", "<><Part {...props} /><BareWidget /></>"),
+            ("NewAgentSlots.tsx", "moduleSlots[slot]", "other"),
+            ("module-contributions.ts", "!entry ||", "true ||"),
+            ("module-host.ts", "return [...registry.values()]\n    .filter((d) => d.shellSlots", "return enabledModules()\n    .filter((d) => d.shellSlots"),
+            ("ShellSlots.tsx", "shellSlotFillers(", "enabled && shellSlotFillers("),
+        ):
+            path = "web/src/core/" + file
+            source = (ROOT / path).read_text(encoding="utf-8")
+            with self.subTest(file=file):
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new)}))
+        path = "web/src/core/ShellSlots.tsx"
+        control = 'function ShellLive() {return <Part place={place} title="End" />}'
+        self.assertFalse(self.page_diff({path: control}, {path: control.replace('title="End"', 'className="wide" title="Stop"')}))
+
+    def test_root_overlays_count_passive_siblings_and_keep_open_conditions(self):
+        path = "web/src/App.tsx"
+        shell = "function Shell() { return <div>%s</div> }"
+        panel = "<SidePanelHost />"
+        registered = {path: shell % panel}
+        self.assertFalse(self.page_diff({path: shell % ""}, registered))
+        for sibling in ("<Unlisted />", "{open && <Unlisted />}", panel, '<aside role="dialog" />',
+                        "{createPortal(<Extra />, document.body)}", "{React.createElement(Extra)}"):
+            with self.subTest(sibling=sibling):
+                self.assertIn("root-overlays", str(self.page_diff(registered, {path: shell % (panel + sibling)})))
+        gated = {path: shell % "{open && <Palette />}"}
+        self.assertTrue(self.page_diff(gated, {path: shell % "<Palette />"}))
+        self.assertFalse(self.page_diff(gated, {path: shell % '{open && <Palette title="Search" className="wide" />}'}))
+
+    def test_root_loaders_and_live_strip_cannot_be_lost(self):
+        for path, old, new in (
+            ("App.tsx", 'narrow && <ShellLive place="top" />', "false"),
+            ("App.tsx", "{ idle: true }", "{ idle: false }"),
+            ("views/side-panel-chunks.ts", 'import("./SidePanel")', 'import("./OtherPanel")'),
+            ("views/UsageBars.tsx", "lazyDialog<", "eagerDialog<"),
+            ("views/assistant/Tasks.tsx", "activeTray && (", "true && ("),
+        ):
+            path = "web/src/" + path
+            source = (ROOT / path).read_text(encoding="utf-8")
+            with self.subTest(path=path, old=old):
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new)}))
+
+    def test_page_cannot_register_or_borrow_a_global_mount(self):
+        page = "web/src/pages/mail/Report.tsx"
+        for code in (
+            'import type { RootOverlay } from "../../views/shell/root-overlays";',
+            'export * from "/src/views/./shell/root-overlays.ts";',
+            'const load = () => import("../../views/shell/root-overlays");',
+            'import { registerContextCommands as add } from "../../lib/palette"; add(commands);',
+            'import { IncomingCallHost as Call } from "../../views/assistant/IncomingCallHost"; const view = <Call />;',
+            'const entry = { role: "root-overlay", region: "core/shell.side-panel" };',
+            'ReactDOM.createPortal(<Reminder />, document.body)',
+            'createRoot(document.body).render(<Reminder />)',
+        ):
+            with self.subTest(code=code):
+                self.assertIn("root-overlays", str(self.page_diff({}, {page: code})))
+        self.assertFalse(self.page_diff({}, {page: 'const local = <Dialog title="Mail" />; openPalette("jump");'}))
+
+    def test_composer_requires_the_live_projection_and_preserves_control_paths(self):
+        for file, old, new in (
+            ("composer-layout/resolve.ts", "shellPlacements(snapshot, factor)", "[]"),
+            ("Composer.tsx", "composerPlacements.trailingActions.has(offeredAction.placementId)", "true"),
+            ("Composer.tsx", "const toolbar = composerPlacements.inComposer", "const toolbar = allTools"),
+            ("Composer.tsx", "const showStop = working", "const showStop = optional && working"),
+            ("Composer.tsx", "disabled={!canSend}", "disabled={!canSend || hidden}"),
+            ("Composer.tsx", "onClick={() => void submit()}", "onClick={() => {}}"),
+            ("Composer.tsx", "showStop && <StopButton", "optional && showStop && <StopButton"),
+            ("ChatView.tsx", "!chromePlacements.showRunningStatusBar || Boolean(wait)", "Boolean(wait)"),
+            ("ChatView.tsx", "{running && <div", "{showTools && running && <div"),
+            ("ChatView.tsx", "onSend={send}", "onSend={hidden ? undefined : send}"),
+            ("ChatView.tsx", "!showDecision && pendingCards", "showTools && !showDecision && pendingCards"),
+            ("ChatView.tsx", "stoppedLine && !stoppedTakeover", "showTools && stoppedLine && !stoppedTakeover"),
+            ("ChatView.tsx", "chromePlacements.showQueueStrip && session", "session"),
+            ("AgentStatusLine.tsx", "wants(COMPOSER_STATUS_WORKSPACE)", "true"),
+            ("RefinedAgentStatusLine.tsx", "wants(COMPOSER_STATUS_SOURCE)", "true"),
+            ("RunningStatusBar.tsx", "working && onStop && (", "working && showTools && onStop && ("),
+            ("StoppedAgentLine.tsx", "onClick={onTerminal}", "hidden={hidden} onClick={onTerminal}"),
+            ("ReadOnlyAgentLine.tsx", "canResume && <Button", "optional && canResume && <Button"),
+            ("ContextRestartNotice.tsx", "disabled={starting}", "disabled={hidden || starting}"),
+        ):
+            with self.subTest(file=file, old=old):
+                path = CHAT + file
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
+
+    def test_display_projection_cannot_be_replaced_with_an_unconditional_mode(self):
+        for path, old, new in (
+            (CHAT + "message-display-mode.ts", "chrome.showLeaderTimeline", "true"),
+            (CHAT + "message-display-mode.ts", 'placements.visibility[id] === "pinned"', "true"),
+            (CHAT + "ChatView.tsx", "main: isMain, leaderTimelineMode,", 'main: isMain, leaderTimelineMode: "full",'),
+            (CHAT + "SegmentView.tsx", "useMessageProcessBlocks()", "DEFAULT_MESSAGE_PROCESS_BLOCKS"),
+            (CHAT + "MessageActions.tsx", "showsTurnUsage(footerPlacements)", "true"),
+            (CHAT + "ReplyBar.tsx", "showsTurnUsage(placements)", "override || showsTurnUsage(placements)"),
+            (CHAT + "LeaderTimelineBar.tsx", "</Button>", "</Button><Button onClick={expand}>Extra</Button>"),
+            ("web/src/lib/turns.ts", "mainFullFold || leaderFold", "true"),
+        ):
+            with self.subTest(path=path, old=old):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
+
+    def test_message_hosts_reject_extra_buttons_even_with_a_borrowed_id(self):
+        button = '<button data-ui-placement="core/message.share-image" onClick={share} />'
+        for file, component in (("MessageActions", "MessageActions"), ("SelectionMenu", "SelectionMenu"),
+                                ("Picking", "PickBar"), ("ExportDialog", "ExportDialogView"),
+                                ("ExportImage", "ExportImage")):
+            path = CHAT + file + ".tsx"
+            with self.subTest(path=path):
+                source = 'function ' + component + '() { return <div>%s</div> }'
+                if file == "MessageActions":
+                    source += " function messageActions() { return [] } function messageContextActions() { return [] }"
+                before = {path: source % ""}
+                self.assertFalse(self.page_diff(before, {path: source % '<span className="title">Share</span>'}))
+                self.assertTrue(self.page_diff(before, {path: source % button}))
+
+    def test_message_action_sources_and_export_launches_are_not_interchangeable(self):
+        for file, old, new in (
+            ("message-action-model.ts", "project(usePublicUIPlacements(),", "project(undefined,"),
+            ("message-action-model.ts", ': key]] !== "hidden"', ': key]] === "hidden"'),
+            ("ChatView.tsx", "const openExport = () =>", "openExport(); const openExport = () =>"),
+            ("MessageActions.tsx", "placements={footerPlacements}", "placements={undefined}"),
+            ("ReplyBar.tsx", 'placements.visibility[id] !== "hidden"', "true"),
+            ("Picking.tsx", "visibleActions.map", "actions.map"),
+            ("CommentBar.tsx", "selectionMenuEntries(selectionPlacements.visible", "selectionMenuEntries(all"),
+            ("SelectionMenu.tsx", "rows.map", "unfiltered.map"),
+            ("ExportImage.tsx", "useCanPickMessages()", "true"),
+            ("ForwardDialog.tsx", "drafts.length === 1 && canPick", "drafts.length === 1"),
+            ("share-image.ts", "mountShareImage(source);", "mountShareImage(source); mountShareImage(source);"),
+        ):
+            with self.subTest(file=file):
+                path = CHAT + file
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                self.assertTrue(self.page_diff({path: source}, {path: source.replace(old, new, 1)}))
 
     def test_banner_registration_needs_the_registry_and_both_hidden_defaults(self):
         files = {path: (ROOT / path).read_text(encoding="utf-8") for path in (guard.CHROME, guard.parity.WEB)}
@@ -181,17 +369,435 @@ class WebHostTests(unittest.TestCase):
             with self.subTest(edit=edit[:90]):
                 self.assertTrue(compare(before, source.replace(choice, edit)))
 
+    PROJECTION_HOST = "web/src/views/assistant/TaskOutcomesProbe.tsx"
+    PROJECTION_BINDING = "web/src/views/assistant/task-outcomes-placements.ts"
+    PROJECTION_ENTRY = "core/usage.task-outcomes.filters"
+
+    def _projection_files(self, host_button, binding_extra="", gate_field="filtersVisible",
+                          const="TASK_OUTCOMES_FILTERS", project="projectTaskOutcomes",
+                          binding_default="hidden"):
+        binding = f'''import type {{ PublicPlacements }} from "../../lib/ui-placements-client";
+import {{ projectUIPlacements, webUIPlacementScope }} from "../../lib/ui-placements-projection";
+export const TASK_OUTCOMES_REGION = "core/usage.task-outcomes";
+export const {const} = "{self.PROJECTION_ENTRY}";
+export const taskOutcomesPlacementBinding = {{
+  region: TASK_OUTCOMES_REGION,
+  entries: {{ [{const}]: {{ defaultVisibility: "{binding_default}" }} }},
+}} as const;
+export function {project}(placements: PublicPlacements | undefined) {{
+  const bucket = projectUIPlacements(placements?.layout, placements?.recommendation, webUIPlacementScope("regular"))
+    .find((item) => item.region_id === TASK_OUTCOMES_REGION);
+  const vis = new Map();
+  for (const entry of bucket?.entries ?? []) if (entry.visibility) vis.set(entry.id, entry.visibility);
+  return {{ {gate_field}: vis.get({const}) !== "hidden" }};
+}}
+{binding_extra}
+'''
+        host = f'''import {{ {project}, {const} }} from "./task-outcomes-placements";
+export function TaskOutcomesProbe({{ p, setFilter }}) {{
+  const projected = {project}(undefined);
+  return <section>{{ projected.{gate_field} && ({host_button}) }}</section>;
+}}
+'''
+        return {self.PROJECTION_HOST: host, self.PROJECTION_BINDING: binding}
+
+    def _projection_facts(self, host=None, hidden=True, entry=None, const=None):
+        key = entry or self.PROJECTION_ENTRY
+        return {key: {"hidden": hidden,
+                      "hosts": frozenset({host or self.PROJECTION_HOST}),
+                      "region": "core/usage.task-outcomes"}}
+
+    def test_registered_projection_control_is_credited_one_to_one(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        button = ('<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
+                  'onClick={() => setFilter("all")}>All</button>')
+        files = self._projection_files(button)
+        facts = self._projection_facts()
+        old, _ = guard.page_entries({}, self.parse, owners, catalog, projection_facts=facts)
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        self.assertEqual(guard.violations(old, new), [])
+
+    def test_projection_credit_rejects_each_failure_shape(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        good = ('<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
+                'onClick={() => setFilter("all")}>All</button>')
+        cases = {
+            # No binding attribute at all: bare control.
+            "bare": '<button type="button" onClick={() => setFilter("all")}>All</button>',
+            # Fabricated string id that the trusted facts do not know.
+            "fabricated": ('<button type="button" data-ui-placement="core/usage.task-outcomes.bogus" '
+                          'onClick={() => setFilter("all")}>All</button>'),
+            # Negated gate would show the control when the entry is hidden by default.
+            "negated-gate": good.replace("projected.filtersVisible &&", "!projected.filtersVisible &&"),
+            # Widened condition: an unrelated always-true sibling gate.
+            "widened-gate": good,
+        }
+        # Build each variant with the exact gate text the host uses.
+        variant_files = {}
+        for name, button in cases.items():
+            if name == "negated-gate":
+                files = self._projection_files(button)
+                files[self.PROJECTION_HOST] = files[self.PROJECTION_HOST].replace(
+                    "projected.filtersVisible &&", "!projected.filtersVisible &&")
+            elif name == "widened-gate":
+                files = self._projection_files(
+                    '<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
+                    'onClick={() => setFilter("all")}>All</button>')
+                files[self.PROJECTION_HOST] = files[self.PROJECTION_HOST].replace(
+                    "projected.filtersVisible && (",
+                    "true && projected.filtersVisible && (")
+            else:
+                files = self._projection_files(button)
+            variant_files[name] = files
+        facts = self._projection_facts()
+        for name, files in variant_files.items():
+            with self.subTest(shape=name):
+                old, _ = guard.page_entries({}, self.parse, owners, catalog, projection_facts=facts)
+                new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+                self.assertTrue(guard.violations(old, new), name)
+
+    def test_projection_credit_rejects_duplicate_mount_and_wrong_host_or_default(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        button = ('<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
+                  'onClick={() => setFilter("all")}>All</button>')
+        facts = self._projection_facts()
+        # Two mount sites for one entry: the second occurrence must still fail.
+        files = self._projection_files("<>{" + button + "}{" + button + "}</>")
+        old, _ = guard.page_entries({}, self.parse, owners, catalog, projection_facts=facts)
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        self.assertTrue(guard.violations(old, new))
+        # A host outside the registered migratedHosts is not authorized.
+        other = "web/src/views/assistant/OtherPage.tsx"
+        files = self._projection_files(button)
+        old, _ = guard.page_entries({}, self.parse, owners, catalog, projection_facts=facts)
+        new, _ = guard.page_entries(files, self.parse, owners, catalog,
+                                    projection_facts=self._projection_facts(host=other))
+        self.assertTrue(guard.violations(old, new))
+        # Trusted default is not hidden (exposed by the owner or catalog drift): no credit.
+        old, _ = guard.page_entries({}, self.parse, owners, catalog,
+                                    projection_facts=self._projection_facts(hidden=False))
+        new, _ = guard.page_entries(files, self.parse, owners, catalog,
+                                    projection_facts=self._projection_facts(hidden=False))
+        self.assertTrue(guard.violations(old, new))
+        # Typed binding itself says pinned while the trusted facts say hidden: mismatch fails.
+        files = self._projection_files(button, binding_default="pinned")
+        old, _ = guard.page_entries({}, self.parse, owners, catalog, projection_facts=facts)
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        self.assertTrue(guard.violations(old, new))
+
+    def test_two_credentialed_entries_cannot_offset_eight_raw_controls(self):
+        # The spike's real shape: eight new raw controls plus two fully credentialed
+        # entries. The two registrations must offset only their own two controls; the
+        # eight raw controls must all still fail.
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        filters_entry = self.PROJECTION_ENTRY
+        detail_entry = "core/usage.task-outcomes.open-detail"
+        credited_filters = ('<button type="button" data-ui-placement={TASK_OUTCOMES_FILTERS} '
+                           'onClick={() => setFilter("all")}>All</button>')
+        credited_detail = ('<button type="button" data-ui-placement={TASK_OUTCOMES_OPEN_DETAIL} '
+                          'onClick={() => open(row)}>Open</button>')
+        raw_controls = "".join(
+            f'<button type="button" onClick={{() => run{i}()}}>Raw{i}</button>' for i in range(8))
+        binding = f'''export const TASK_OUTCOMES_REGION = "core/usage.task-outcomes";
+export const TASK_OUTCOMES_FILTERS = "{filters_entry}";
+export const TASK_OUTCOMES_OPEN_DETAIL = "{detail_entry}";
+export const taskOutcomesPlacementBinding = {{
+  region: TASK_OUTCOMES_REGION,
+  entries: {{
+    [TASK_OUTCOMES_FILTERS]: {{ defaultVisibility: "hidden" }},
+    [TASK_OUTCOMES_OPEN_DETAIL]: {{ defaultVisibility: "hidden" }},
+  }},
+}} as const;
+export function projectTaskOutcomes() {{
+  return {{
+    filtersVisible: vis.get(TASK_OUTCOMES_FILTERS) !== "hidden",
+    openDetailVisible: vis.get(TASK_OUTCOMES_OPEN_DETAIL) !== "hidden",
+  }};
+}}
+'''
+        host = (f'import {{ projectTaskOutcomes, TASK_OUTCOMES_FILTERS, TASK_OUTCOMES_OPEN_DETAIL }} '
+                f'from "./task-outcomes-placements";\n'
+                f'export function S({{ setFilter, open, run0, run1, run2, run3, run4, run5, run6, run7 }}) {{\n'
+                f'  const projected = projectTaskOutcomes();\n'
+                f'  return <section>'
+                f'{{projected.filtersVisible && ({credited_filters})}}'
+                f'{{projected.openDetailVisible && ({credited_detail})}}'
+                f'{raw_controls}</section>;\n'
+                f'}}')
+        files = {self.PROJECTION_HOST: host, self.PROJECTION_BINDING: binding}
+        facts = self._projection_facts()
+        facts[detail_entry] = {"hidden": True,
+                                "hosts": frozenset({self.PROJECTION_HOST}),
+                                "region": "core/usage.task-outcomes"}
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        failures = guard.violations([], new)
+        raw_failures = [f for f in failures if any(f"Raw{i}" in f or f"run{i}" in f for i in range(8))]
+        self.assertEqual(len(raw_failures), 8, failures)
+        self.assertFalse(any("projection control" in f for f in failures), failures)
+
+    def test_credentialed_row_component_covers_map_instances_but_not_static_duplicates(self):
+        # A row component owns one registered drill-down identity. Every data-driven
+        # map instance (two lists here) is the same credentialed definition; a static
+        # duplicate mount or a wrong host must still fail.
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        host = '''import { projectTaskOutcomes, TASK_OUTCOMES_OPEN_DETAIL } from "./task-outcomes-placements";
+export function OutcomeRow({ task, onOpen }) {
+  const projected = projectTaskOutcomes(undefined);
+  return projected.openDetailVisible ? (
+    <button type="button" data-ui-placement={TASK_OUTCOMES_OPEN_DETAIL} onClick={() => onOpen(task)}>{task.title}</button>
+  ) : <div data-task-row={task.id} />;
+}
+export function List({ tasks, onOpen }) {
+  return (
+    <section>
+      <div>{tasks.filter((t) => t.kind !== "open").map((task) => (
+        <OutcomeRow key={task.id} task={task} onOpen={onOpen} />
+      ))}</div>
+      <div>{tasks.filter((t) => t.kind === "open").map((task) => (
+        <OutcomeRow key={task.id} task={task} onOpen={onOpen} />
+      ))}</div>
+    </section>
+  );
+}
+'''
+        binding = f'''export const TASK_OUTCOMES_REGION = "core/usage.task-outcomes";
+export const TASK_OUTCOMES_OPEN_DETAIL = "core/usage.task-outcomes.open-detail";
+export const taskOutcomesPlacementBinding = {{
+  region: TASK_OUTCOMES_REGION,
+  entries: {{ [TASK_OUTCOMES_OPEN_DETAIL]: {{ defaultVisibility: "hidden" }} }},
+}} as const;
+export function projectTaskOutcomes() {{
+  return {{ openDetailVisible: vis.get(TASK_OUTCOMES_OPEN_DETAIL) !== "hidden" }};
+}}
+'''
+        files = {self.PROJECTION_HOST: host, self.PROJECTION_BINDING: binding}
+        facts = self._projection_facts(const="TASK_OUTCOMES_OPEN_DETAIL",
+                                       entry="core/usage.task-outcomes.open-detail")
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        self.assertEqual(guard.violations([], new), [])
+
+    def test_credentialed_row_rejects_bypassed_gate_and_wrong_host(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        base_row = ('<button type="button" data-ui-placement={TASK_OUTCOMES_OPEN_DETAIL} '
+                    'onClick={() => onOpen(task)}>{task.title}</button>')
+        binding = '''export const TASK_OUTCOMES_REGION = "core/usage.task-outcomes";
+export const TASK_OUTCOMES_OPEN_DETAIL = "core/usage.task-outcomes.open-detail";
+export const taskOutcomesPlacementBinding = {
+  region: TASK_OUTCOMES_REGION,
+  entries: { [TASK_OUTCOMES_OPEN_DETAIL]: { defaultVisibility: "hidden" } },
+} as const;
+export function projectTaskOutcomes() {
+  return { openDetailVisible: vis.get(TASK_OUTCOMES_OPEN_DETAIL) !== "hidden" };
+}
+'''
+        facts = self._projection_facts(const="TASK_OUTCOMES_OPEN_DETAIL",
+                                       entry="core/usage.task-outcomes.open-detail")
+        # Bypassed gate: the button is unconditional inside the row definition.
+        host_bypass = f'''import {{ TASK_OUTCOMES_OPEN_DETAIL }} from "./task-outcomes-placements";
+export function OutcomeRow({{ task, onOpen }}) {{
+  return {base_row};
+}}
+export function List({{ tasks, onOpen }}) {{
+  return <div>{{tasks.map((task) => <OutcomeRow key={{task.id}} task={{task}} onOpen={{onOpen}} />)}}</div>;
+}}
+'''
+        files = {self.PROJECTION_HOST: host_bypass, self.PROJECTION_BINDING: binding}
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        self.assertTrue(guard.violations([], new))
+        # Wrong host: the file is not an authorized migratedHost.
+        other = "web/src/views/assistant/OtherRows.tsx"
+        files = {other: host_bypass.replace(self.PROJECTION_HOST, other), self.PROJECTION_BINDING: binding}
+        new, _ = guard.page_entries(files, self.parse, owners, catalog,
+                                    projection_facts=self._projection_facts(
+                                        host=other, const="TASK_OUTCOMES_OPEN_DETAIL",
+                                        entry="core/usage.task-outcomes.open-detail"))
+        self.assertTrue(guard.violations([], new))
+
+    def test_component_with_only_atomic_actions_is_not_a_new_control(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        # Same-file component whose only non-mount action is the atomic retry target:
+        # the imported-child path already ignored this; the direct mount path must agree.
+        path = "web/src/views/assistant/DetailBody.tsx"
+        source = '''export function DetailBody({ failed, retry }) {
+  if (!failed) return <div>ok</div>;
+  return <Button icon="retry" onClick={retry}>Retry</Button>;
+}
+export function DetailDialog({ taskId }) {
+  return <Dialog open={!!taskId}>{taskId && <DetailBody taskId={taskId} />}</Dialog>;
+}
+'''
+        old, _ = guard.page_entries({}, self.parse, owners, catalog)
+        new, _ = guard.page_entries({path: source}, self.parse, owners, catalog)
+        self.assertEqual(guard.violations(old, new), [])
+        # A non-atomic action inside the same component still counts.
+        source_action = source.replace("onClick={retry}", "onClick={() => publish()}")
+        new, _ = guard.page_entries({path: source_action}, self.parse, owners, catalog)
+        self.assertTrue(guard.violations(old, new))
+
+    def test_registered_conversation_host_uses_shell_only_atomic_rule(self):
+        # A slot-registered conversation host such as MessageStream is a managed core shell host:
+        # the broad callback-name exemption must not hide a retry action, either directly or through
+        # a same-file or imported child component. Only close/dismiss stay name-atomic there.
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        host = "web/src/views/chat/MessageStream.tsx"
+        ordinary = "web/src/views/assistant/DetailBody.tsx"
+
+        def violations_for(path, source, read=None):
+            old, _ = guard.page_entries({}, self.parse, owners, catalog, read=read)
+            new, _ = guard.page_entries({path: source}, self.parse, owners, catalog, read=read)
+            return guard.violations(old, new)
+
+        direct_retry = 'export function MessageStream({ onRetry }) {\n  return <Button onClick={onRetry}>Retry</Button>;\n}\n'
+        failures = violations_for(host, direct_retry)
+        self.assertTrue(any("onRetry" in f for f in failures), failures)
+
+        # A retry owned by a same-file local component reached through a mount is a sub-action too.
+        local_child = (
+            'function RetryBar({ onRetry }) {\n  return <Button onClick={onRetry}>Retry</Button>;\n}\n'
+            'export function MessageStream() {\n  return <div><RetryBar /></div>;\n}\n')
+        self.assertTrue(violations_for(host, local_child))
+
+        # The imported-child reachability check must apply the same narrow rule to the managed host.
+        child = "web/src/views/chat/RetryControl.tsx"
+        imported = ('import { RetryControl } from "./RetryControl";\n'
+                    'export function MessageStream() { return <RetryControl />; }\n')
+        child_retry = 'export function RetryControl({ onRetry }) {\n  return <Button onClick={onRetry}>Retry</Button>;\n}\n'
+
+        def read_retry(paths):
+            return {child: child_retry} if child in paths else {}
+
+        failures = violations_for(host, imported, read=read_retry)
+        self.assertTrue(any("RetryControl" in f for f in failures), failures)
+
+        # close/dismiss remain the sole name-atomic operations inside the managed host.
+        direct_close = 'export function MessageStream({ onClose }) {\n  return <Button onClick={onClose}>Close</Button>;\n}\n'
+        self.assertEqual(violations_for(host, direct_close), [])
+        child_close = 'export function RetryControl({ onDismiss }) {\n  return <Button onClick={onDismiss}>Dismiss</Button>;\n}\n'
+
+        def read_close(paths):
+            return {child: child_close} if child in paths else {}
+
+        self.assertEqual(violations_for(host, imported, read=read_close), [])
+
+        # An ordinary unregistered page keeps the broad verb-name exemption for retry.
+        ordinary_retry = 'export function DetailBody({ retry }) {\n  return <Button onClick={retry}>Retry</Button>;\n}\n'
+        self.assertEqual(violations_for(ordinary, ordinary_retry), [])
+
+    def test_options_of_credentialed_select_are_enumeration_data(self):
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        binding = '''export const TASK_OUTCOMES_REGION = "core/usage.task-outcomes";
+export const TASK_OUTCOMES_TYPE_FILTER = "core/usage.task-outcomes.type-filter";
+export const taskOutcomesPlacementBinding = {
+  region: TASK_OUTCOMES_REGION,
+  entries: { [TASK_OUTCOMES_TYPE_FILTER]: { defaultVisibility: "hidden" } },
+} as const;
+export function projectTaskOutcomes() {
+  return { typeFilterVisible: visById.get(TASK_OUTCOMES_TYPE_FILTER) !== "hidden" };
+}
+'''
+        host = '''import { projectTaskOutcomes, TASK_OUTCOMES_TYPE_FILTER } from "./task-outcomes-placements";
+export function TypeSelect({ types, value, onChange }) {
+  const projected = projectTaskOutcomes();
+  return projected.typeFilterVisible ? (
+    <select value={value} data-ui-placement={TASK_OUTCOMES_TYPE_FILTER} onChange={(e) => onChange(e.target.value)}>
+      <option value="all">All</option>
+      {types.map((ty) => <option key={ty} value={ty}>{ty}</option>)}
+    </select>
+  ) : null;
+}
+'''
+        files = {self.PROJECTION_HOST: host, self.PROJECTION_BINDING: binding}
+        facts = self._projection_facts(entry="core/usage.task-outcomes.type-filter")
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        self.assertEqual(guard.violations([], new), [])
+        # An option carrying its own handler is an independent control, not enumeration data.
+        hostile = host.replace('<option value="all">All</option>',
+                               '<option value="all" onClick={() => publish()}>All</option>')
+        files = {self.PROJECTION_HOST: hostile, self.PROJECTION_BINDING: binding}
+        new, _ = guard.page_entries(files, self.parse, owners, catalog, projection_facts=facts)
+        self.assertTrue(guard.violations([], new))
+
+    def test_projection_facts_correlate_registry_with_go_defaults(self):
+        registry = '''export const WEB_UI_PLACEMENT_REGISTRY = {
+  "shell.usage": [
+    {
+      ...items("core/usage.task-outcomes",
+        "core/usage.task-outcomes.filters", "core/usage.task-outcomes.open-detail"),
+      migratedHosts: ["web/src/views/assistant/TokenUsagePage.tsx"],
+    },
+  ],
+} as const;'''
+        from ui_governance.parity import Default
+        go = {("core/usage.task-outcomes", "core/usage.task-outcomes.filters"): Default(True, "hidden"),
+              ("core/usage.task-outcomes", "core/usage.task-outcomes.open-detail"): Default(True, "hidden")}
+        facts = guard.projection_facts(registry, go)
+        self.assertEqual(facts["core/usage.task-outcomes.filters"]["hidden"], True)
+        self.assertIn("web/src/views/assistant/TokenUsagePage.tsx",
+                      facts["core/usage.task-outcomes.filters"]["hosts"])
+
     def test_declared_script_owners_have_live_actions(self):
+        from test_ui_binding_anchors import NON_SURFACE_BINDING_ANCHORS, binding_anchor_is_live
+
         catalog = slots.local()
         owners = guard.discovery.Ownership((ROOT / guard.discovery.CLASSIFICATION).read_text(encoding="utf-8"))
         for path, roles in catalog.roles.items():
             if slots.native_source(path) or not path.endswith(guard.discovery.SCRIPTS):
                 continue
             with self.subTest(path=path):
-                entries, _ = guard.page_entries({path: (ROOT / path).read_text(encoding="utf-8")}, self.parse, owners, catalog)
+                source = (ROOT / path).read_text(encoding="utf-8")
+                entries, filters = guard.page_entries({path: source}, self.parse, owners, catalog)
                 surfaces = {entry.surface for entry in entries}
+                # Message renderers can compose content without owning an action. Require a real JSX mount.
+                mounts = {e["owner"] for e in self.parse(path, source)["entries"] if e["kind"] == "mount"}
                 for name in set.union(*roles.values()):
-                    self.assertIn(catalog.location(path, name), surfaces)
+                    root = catalog.root_hosts.get(path, {})
+                    module = catalog.module_hosts.get(path, {})
+                    if name in module.get("bindings", ()):
+                        self.assertTrue(any(e.identity == name and e.registered for e in entries) or
+                                        any(value.startswith(name + ":module binding ") for _, value in filters), name)
+                    elif name in module.get("builders", ()) or name in module.get("containers", ()):
+                        self.assertIn((path, name + ":module host"), filters)
+                    elif name in root.get("builders", ()):
+                        self.assertTrue(any(value.startswith(name + ":root ") for _, value in filters), name)
+                    elif name in root.get("bindings", ()):
+                        self.assertTrue(any(e.identity == name and e.registered and "root-overlays" in e.surface
+                                            for e in entries), name)
+                    elif name in catalog.essential_controls.get(path, {}):
+                        self.assertTrue(any(value.startswith(name + ":essential ") for _, value in filters), name)
+                    elif name in catalog.composer_hosts.get(path, ()) and len(catalog.locations[path, name]) == 1:
+                        self.assertTrue(catalog.location(path, name) in surfaces or name in mounts or
+                                        any(value.startswith(name + ":") for _, value in filters), name)
+                    elif name in catalog.message_hosts.get(path, ()):
+                        self.assertIn(name, mounts)
+                    elif path in (CHAT + "message-action-model.ts", CHAT + "message-display-mode.ts", "web/src/lib/turns.ts"):
+                        # A projection can own an authorization check without rendering a control.
+                        self.assertTrue(any(value.startswith(name + ":") for _, value in filters), name)
+                    else:
+                        location = catalog.location(path, name)
+                        if (location not in surfaces
+                                and (path, name) in NON_SURFACE_BINDING_ANCHORS
+                                and binding_anchor_is_live(source, name)):
+                            # Explicitly classified handler/resolver anchors have no JSX/DOM
+                            # surface; a declaration plus a value reference is their liveness proof.
+                            continue
+                        self.assertIn(location, surfaces)
+
+    def test_message_marks_cannot_borrow_a_placement_or_disguise_a_badge_as_prose(self):
+        for path in ("web/src/ui/MessageBody.tsx", "web/src/views/chat/MessageStream.tsx"):
+            before = {path: 'const Note = () => <span>Example</span>'}
+            for attr in ('data-badge="new"', 'role="status"', 'placementId={MESSAGE_ANSWER_BODY}'):
+                with self.subTest(path=path, attr=attr):
+                    self.assertTrue(self.page_diff(before, {path: before[path].replace("<span>", f"<span {attr}>")}))
+            self.assertFalse(self.page_diff(before, {path: 'const Note = () => <em className="prose">New text</em>'}))
 
     def test_conversation_marks_keep_their_projection_and_multiplicity(self):
         path = "web/src/views/ConversationRowDecorations.tsx"
@@ -421,10 +1027,17 @@ class WebHostTests(unittest.TestCase):
             return files
 
         guard.snapshot(read, self.parse)
+        # The parser is snapshot-fed (it never reads disk), so the guard must additionally load the typed-seam
+        # module that defines the host alias; its ChatView target is HOST and is already excluded above.
+        seam_sources = {"web/src/views/chat/chat-surface.tsx"}
+        # ChatView statically mounts SwarmBoardSlot, which lazy-mounts SwarmBoardBar; the lazy edge is resolved
+        # from the same snapshot and both modules are part of the real header reachability graph (#34453).
+        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |
-                         (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])))
+                         (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])) |
+                         seam_sources | lazy_sources)
 
     def test_fragments_conditions_and_duplicate_mounts(self):
         before = {HOST: header('<FooToggle />')}
@@ -446,6 +1059,85 @@ class WebHostTests(unittest.TestCase):
         }
         self.check(before, {CHILD: '''export const Shell = () => <><IconButton icon="pin" />
             <div onClick={openPanel} /></>;'''}, "IconButton", "openPanel")
+
+    def test_shell_rejects_renamed_callback_wash(self):
+        # Managed shell graph uses the narrow dismiss-only name rule: the broad verb family can no
+        # longer launder a new business action by naming the callback onConfirm/onStop/expand.
+        for action in ("onConfirm", "onStop", "expand", "onRetry", "sendMessage", "onCancel"):
+            with self.subTest(action=action):
+                self.check({HOST: header()}, {HOST: header(f"<button onClick={{{action}}} />")}, action)
+        # Only close/dismiss remain name-atomic inside the shell.
+        for action in ("close", "onDismiss"):
+            with self.subTest(action=action):
+                self.check({HOST: header()}, {HOST: header(f"<button onClick={{{action}}} />")})
+
+    def test_lazy_action_bar_alias_wash_is_reached_from_the_snapshot(self):
+        # An already-mounted lazy bar gaining a new verb-named action must be inspected through the
+        # lazy edge and blocked, not hidden by the atomic name exemption. The reader is the pure
+        # in-memory snapshot (guard.compare never falls back to disk).
+        lazy = 'const ExtraBar = lazy(() => import("./ExtraBar").then((m) => ({ default: m.ExtraBar })));'
+        host = header("<Suspense><ExtraBar /></Suspense>", imports=lazy)
+        bar = 'export function ExtraBar() { return <div><button onClick={already}>Old</button></div>; }'
+        for added in ("onConfirm", "onStop", "expand"):
+            with self.subTest(added=added):
+                after_bar = bar.replace(
+                    "</div>", f'<button onClick={{{added}}}>New</button></div>')
+                failures = guard.compare({HOST: host, CHAT + "ExtraBar.tsx": bar},
+                                         {HOST: host, CHAT + "ExtraBar.tsx": after_bar})
+                self.assertTrue(any(added in failure for failure in failures), failures)
+        # A genuine dismiss action added inside the same lazy bar stays exempt.
+        dismiss_bar = bar.replace("</div>", '<button onClick={close}>X</button></div>')
+        self.assertEqual(guard.compare({HOST: host, CHAT + "ExtraBar.tsx": bar},
+                                       {HOST: host, CHAT + "ExtraBar.tsx": dismiss_bar}), [])
+
+    def test_new_lazy_action_bar_and_direct_named_return_are_caught(self):
+        base = {HOST: header()}
+        # Bare lazy() with a default export mounts an unregistered control bar.
+        bare = 'const ExtraBar = lazy(() => import("./ExtraBar"));'
+        default_bar = 'export default function ExtraBar() { return <button onClick={exportAll} />; }'
+        failures = guard.compare(base, {HOST: header("<ExtraBar />", imports=bare),
+                                        CHAT + "ExtraBar.tsx": default_bar})
+        self.assertTrue(any("ExtraBar" in f for f in failures), failures)
+        self.assertTrue(any("exportAll" in f for f in failures), failures)
+        # The direct `.then(m => m.ExtraBar)` named-return form must resolve the named child too.
+        named = 'const ExtraBar = lazy(() => import("./ExtraBar").then((m) => m.ExtraBar));'
+        named_bar = 'export function ExtraBar() { return <button onClick={exportAll} />; }'
+        failures = guard.compare(base, {HOST: header("<ExtraBar />", imports=named),
+                                        CHAT + "ExtraBar.tsx": named_bar})
+        self.assertTrue(any("exportAll" in f for f in failures), failures)
+
+    def test_lazy_import_edge_is_parsed_without_a_disk_tree(self):
+        # CI archives only the guard package into $RUNNER_TEMP and runs the parser with cwd there and
+        # no adjacent web/src tree. The lazy dynamic import edge must still be reported from the
+        # inline snapshot so the Python host reachability can resolve its target.
+        host = "web/src/views/chat/ShellHost.tsx"
+        host_source = (
+            'import React from "react";\n'
+            'const ExtraBar = React.lazy(() => import("./ExtraBar").then((m) => ({ default: m.ExtraBar })));\n'
+            "export function ShellHost() { return <ExtraBar />; }\n")
+        config = guard.host_config(slots.local().web, slots.local())
+        config.update({"sidebarPlacements": guard.SIDEBAR, "chromePlacements": guard.CHROME})
+        request = {"config": config, "path": host, "files": {host: host_source}, "optional": False}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package_dir = root / "scripts/ci/ui_governance"
+            package_dir.mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/ci/ui_governance/web_ast.mjs", package_dir / "web_ast.mjs")
+            self.assertFalse((root / "web/src").exists())
+            process = subprocess.Popen(
+                ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                process.stdin.write(json.dumps(request) + "\n")
+                process.stdin.flush()
+                response = json.loads(process.stdout.readline())
+                self.assertNotIn("error", response, response)
+                summary = response["files"][host]
+                self.assertEqual(summary["imports"]["ExtraBar"], ["./ExtraBar", "ExtraBar"])
+            finally:
+                process.stdin.close()
+                process.wait(timeout=10)
+                process.stdout.close()
 
     def test_nested_reexport_and_reachable_component_only(self):
         before = {
@@ -559,6 +1251,80 @@ class WebHostTests(unittest.TestCase):
                 at = source.index('\n', source.index(f'function {name}('))
                 extra = source[:at] + '\n  if (extra) return <button onClick={launch} />;' + source[at:]
                 self.check({HOST: header(), path: source}, {path: extra}, 'launch')
+
+    @unittest.skipUnless(TYPESCRIPT.is_file(), "requires npm ci in web (the scripts-only lane has no Web install)")
+    def test_seam_aliases_resolve_from_snapshot_without_disk_tree(self):
+        # Reproduce the CI layout: the guard package is archived into $RUNNER_TEMP and run with cwd there, with no
+        # adjacent web/src tree. The parser must resolve seam aliases purely from the inline snapshot files.
+        catalog = slots.local()
+        config = guard.host_config(catalog.web, catalog)
+        config.update({"sidebarPlacements": guard.SIDEBAR, "chromePlacements": guard.CHROME})
+        caller = "web/src/views/SeamCaller.tsx"
+        seam = "web/src/views/chat/chat-surface.tsx"
+        caller_source = (
+            'import { useChatSurface } from "./chat/chat-surface";\n'
+            "export function Screen() { const { ChatView } = useChatSurface(); return <ChatView />; }\n")
+
+        def request(target):
+            host = f"web/src/views/chat/{target}.tsx"
+            files = {
+                caller: caller_source,
+                seam: f'export {{ ChatView }} from "./{target}";\n',
+                host: "export function ChatView() { return null; }\n",
+            }
+            return {"config": config, "path": caller, "files": files, "optional": False}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package_dir = root / "scripts/ci/ui_governance"
+            package_dir.mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/ci/ui_governance/web_ast.mjs", package_dir / "web_ast.mjs")
+            self.assertFalse((root / "web/src").exists())
+            process = subprocess.Popen(
+                ["node", str(package_dir / "web_ast.mjs"), str(TYPESCRIPT), ""],
+                cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                aliases = {}
+                for target in ("SeamBaseHost", "SeamMergedHost"):
+                    process.stdin.write(json.dumps(request(target)) + "\n")
+                    process.stdin.flush()
+                    response = json.loads(process.stdout.readline())
+                    self.assertNotIn("error", response, response)
+                    summary = response["files"][caller]
+                    self.assertEqual(summary["missingSeams"], [])
+                    aliases[target] = summary["hookAliases"]["ChatView"]
+            finally:
+                process.stdin.close()
+                process.wait(timeout=10)
+                process.stdout.close()
+            # One long-lived process serves both snapshots; a process-global path cache would leak base into merged.
+            self.assertEqual(aliases["SeamBaseHost"], "web/src/views/chat/SeamBaseHost.tsx")
+            self.assertEqual(aliases["SeamMergedHost"], "web/src/views/chat/SeamMergedHost.tsx")
+            self.assertNotEqual(aliases["SeamBaseHost"], aliases["SeamMergedHost"])
+
+    def test_seam_enrichment_keeps_base_and_merged_snapshots_isolated(self):
+        caller = "web/src/views/SeamCaller.tsx"
+        seam = "web/src/views/chat/chat-surface.tsx"
+        caller_source = (
+            'import { useChatSurface } from "./chat/chat-surface";\n'
+            "export function Screen() { const { ChatView } = useChatSurface(); return <ChatView />; }\n")
+
+        def resolve(target):
+            host = f"web/src/views/chat/{target}.tsx"
+            tree = {
+                seam: f'export {{ ChatView }} from "./{target}";\n',
+                host: "export function ChatView() { return null; }\n",
+            }
+
+            def read(paths):
+                return {path: tree[path] for path in paths if path in tree}
+
+            return guard.enrich_seam_module(self.parse, read, caller, caller_source)
+
+        base = resolve("SeamBaseHost")
+        merged = resolve("SeamMergedHost")
+        self.assertEqual(base["hookAliases"]["ChatView"], "web/src/views/chat/SeamBaseHost.tsx")
+        self.assertEqual(merged["hookAliases"]["ChatView"], "web/src/views/chat/SeamMergedHost.tsx")
 
     def test_real_callers_remain_roots_when_only_the_supplied_child_changes(self):
         caller = 'web/src/views/PersonaAssistant.tsx'

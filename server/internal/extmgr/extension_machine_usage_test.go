@@ -239,7 +239,7 @@ func TestMachineUsageProjection(t *testing.T) {
 	end := time.Now().UTC()
 	makeRecord := func(age time.Duration, session, key string) tokenuse.Record {
 		var record tokenuse.Record
-		record.Time, record.Agent, record.Session, record.Key = end.Add(-age), "codex", session, key
+		record.TimeNanos, record.Agent, record.Session, record.Key = end.Add(-age).UnixNano(), "codex", session, key
 		record.Model, record.Input = "/private/model", 1
 		return record
 	}

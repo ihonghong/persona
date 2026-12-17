@@ -73,6 +73,7 @@ func TestAcceptedReviewDeferredScope(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			reportCleanFindings(t, s, todo)
 			before := todoNow(s, todo.ID)
 			result, err := s.runTool(ctx, "server", "conv1", "task_review", reviewRaw(t, todo.ID, fields))
 			cur := todoNow(s, todo.ID)

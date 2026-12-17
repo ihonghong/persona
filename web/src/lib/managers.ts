@@ -19,6 +19,7 @@ export interface Manager {
   module_features?: string[];
   assistant_segments?: boolean;
   assistant_direction_clear?: boolean;
+  assistant_new_segment?: boolean;
   default?: boolean;
   /** The assistant the hub runs itself. */
   builtin?: boolean;

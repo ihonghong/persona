@@ -16,6 +16,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/tmux"
 )
@@ -65,6 +66,7 @@ type tuiBridge struct {
 	offset        int64                      // where the transcript's new lines start
 	path          string                     // the transcript, once found
 	rowAt         time.Time                  // when the transcript last grew
+	interruptMark steerrest.InterruptMarker  // latest Esc attempt bound to the next screen settle
 	taskInventory screen.ClaudeTaskInventory // last reported background-task key and refresh flag
 
 	clientOut  *tuiTail      // what the tmux client printed, last bytes

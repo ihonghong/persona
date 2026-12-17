@@ -31,6 +31,43 @@ func TestMemorySceneIsolation(t *testing.T) {
 	}
 }
 
+func TestMemorySceneNarrowRecallUnspacedVsSpace(t *testing.T) {
+	allQuery, ok := memrecall.ParseQuery("", "all", false, false)
+	if !ok {
+		t.Fatal("parse all query")
+	}
+	autoQuery, ok := memrecall.ParseQuery("deploy", "auto", false, false)
+	if !ok {
+		t.Fatal("parse auto query")
+	}
+	beta := Entry{record: wire.MemoryEntry{ID: "qa-beta", Text: "deploy beta", Subjects: []string{"scope:project:proj-beta"}, Status: "active"}}
+	alpha := Entry{record: wire.MemoryEntry{ID: "qa-alpha", Text: "deploy alpha", Subjects: []string{"scope:project:proj-alpha"}, Status: "active"}}
+
+	// Unspaced leader bound to proj-alpha: channel="all" without an explicit project clears default project scope.
+	unspacedAll := NewScene("", "", []string{"proj-alpha"}, "")
+	if !unspacedAll.NarrowRecall(allQuery, "") || !unspacedAll.Includes(beta) || !unspacedAll.Includes(alpha) {
+		t.Fatal("unspaced channel=all must include cross-project entries")
+	}
+	// Unspaced leader with explicit project on channel="all" stays scoped to that project.
+	unspacedExplicit := NewScene("", "", []string{"proj-alpha"}, "")
+	if !unspacedExplicit.NarrowRecall(allQuery, "proj-alpha") || unspacedExplicit.Includes(beta) || !unspacedExplicit.Includes(alpha) {
+		t.Fatal("unspaced channel=all with explicit project must exclude other projects")
+	}
+	// Unspaced leader with channel="auto" retains default project scope.
+	unspacedAuto := NewScene("", "", []string{"proj-alpha"}, "")
+	if !unspacedAuto.NarrowRecall(autoQuery, "proj-alpha") || unspacedAuto.Includes(beta) || !unspacedAuto.Includes(alpha) {
+		t.Fatal("unspaced auto recall must keep bound project scope")
+	}
+	// Named space bound to proj-alpha: channel="all" must NEVER widen out of the space's bound projects or domain.
+	spaced := NewScene("team", "work", []string{"proj-alpha"}, "track")
+	if !spaced.NarrowRecall(allQuery, "") || spaced.Includes(beta) || !spaced.Includes(alpha) {
+		t.Fatal("named space channel=all must preserve space project isolation")
+	}
+	if spaced.Includes(Entry{record: wire.MemoryEntry{ID: "p", Domain: "life", Text: "personal", Status: "active"}}) {
+		t.Fatal("named space channel=all must preserve space domain isolation")
+	}
+}
+
 func TestMemorySceneLimitedRequiresEvidence(t *testing.T) {
 	p := CurrentPlace(SystemPersona, "team", "", "session")
 	x := qaPlace(proto.AssistantEntryPlaceProject, "two")

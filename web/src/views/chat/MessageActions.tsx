@@ -23,14 +23,14 @@ import type { StarOrigin } from "../../lib/starred-rows";
 import type { MessagePinSource } from "../../lib/message-pins";
 import type { UserMessage } from "../../lib/turns";
 import type { Item } from "../../lib/types";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
-import { PHONE, useMedia as useViewportMedia } from "../../lib/viewport";
+import { indexFooterActions, useMessageFooter, type MessageActionKey } from "./message-action-model";
+import { showsTurnUsage } from "./message-display-mode";
 import { copyText, cx, type MenuItem } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { NO_HOVER, useMedia } from "../../ui/media-query";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { useChatActions, type ChatActions } from "./chat-actions";
-import { messageMoreVisibility, resolveMessageFooterPlacements, type MessageFooterEntryID } from "./message-footer-placements";
+import { messageMoreVisibility, type MessageFooterEntryID } from "./message-footer-placements";
 import { pickParts } from "./picking-parts";
 import { LatestReplyId, useIsLatestMessage } from "./latest-message-time";
 import { offersTranslation, useReplyTranslation, type ReplyTranslationSource } from "../../lib/reply-translation";
@@ -57,7 +57,7 @@ const ReplyTranslationStatus = lazy(() => loadTranslationView().then((m) => ({ d
 
 /** The actions of one message; empty when there is nothing to act on. */
 export interface Action extends Pick<MenuItem, "hint" | "disabled" | "danger" | "confirm" | "inline" | "children"> {
-  key: string;
+  key: MessageActionKey;
   label: string;
   icon: IconName;
   onSelect: () => void | Promise<unknown>;
@@ -241,13 +241,11 @@ export function MessageActions({
     return replyControls?.copyMessage(value) ?? replyBar().then(({ copyMessage }) => copyMessage(value), async () => copyText(await value));
   };
   const touch = useMedia(NO_HOVER);
-  const publicPlacements = usePublicUIPlacements();
-  const compactViewport = useViewportMedia(PHONE);
-  const footerPlacements = resolveMessageFooterPlacements(publicPlacements, compactViewport ? "compact" : "regular");
+  const footerPlacements = useMessageFooter();
   const translateVisibility = footerPlacements.visibility["core/message.translate"];
-  const turnUsageVisible = !footerPlacements.live || footerPlacements.visibility["core/message.turn-usage"] === "pinned";
-  const showTranslateButton = translateButton && (!footerPlacements.live || translateVisibility === "pinned");
-  const showTranslateInMenu = canTranslate && (!footerPlacements.live ? !translateButton : translateVisibility === "more" || (translateVisibility === "pinned" && !translateButton));
+  const turnUsageVisible = showsTurnUsage(footerPlacements);
+  const showTranslateButton = translateButton && translateVisibility === "pinned";
+  const showTranslateInMenu = canTranslate && (translateVisibility === "more" || (translateVisibility === "pinned" && !translateButton));
   const latest = useIsLatestMessage(ts);
   const latestReplyId = useContext(LatestReplyId);
   const forwarded = itemId ?? messageId;
@@ -284,9 +282,6 @@ export function MessageActions({
   const moreAnchor = menu?.more;
   const canFork = Boolean(itemId && chat?.fork && !itemId.startsWith("line") && itemId.includes("#"));
   const canRewindHere = Boolean(isUser && messageId && !chat?.viewingHistory && chat?.rewind && ((editText ?? text).trim() || (imageOnly && chat.rewind.editInPlace)));
-  const canRewindCode = Boolean(canRewindHere && chat?.rewind && chat.rewind.code !== false && !(chat.rewind.assistant ?? chat.assistant));
-  const canRewindFork = Boolean(canRewindHere && messageId && chat?.draftKey && chat.rewind?.checkpointFork);
-  const canShareImage = Boolean(chat?.shareImage && pick && !imageOnly && text.trim());
   const canSaveAsPrompt = Boolean(isUser && chat?.canCompose && !chat?.viewingHistory && text.trim());
   const canScrollToTop = Boolean(!side && !isUser && corner);
   const canSelectText = Boolean(!imageOnly && text.trim());
@@ -298,84 +293,55 @@ export function MessageActions({
   type SideBarEntry =
     | { kind: "action"; action: Action; placementId?: MessageFooterEntryID }
     | { kind: "extra"; placementId: MessageFooterEntryID };
-  const sideBarActions: SideBarEntry[] = footerPlacements.live
-    ? (() => {
-        const byId = new Map<MessageFooterEntryID, Action>();
-        for (const a of actions) {
-          if (a.key === "copy") byId.set("core/message.copy", a);
-          else if (a.key === "quote") byId.set("core/message.quote", a);
-          else if (a.key === "forward") byId.set("core/message.forward", a);
-          else if (a.key === "translate") byId.set("core/message.translate", a);
-          else if (a.key === "edit") byId.set("core/message.edit", a);
-          else if (a.key === "context") byId.set("core/message.use-as-context", a);
-        }
-        if (canScrollToTop) {
-          byId.set("core/message.scroll-to-top",
-            // scroll-to-top action bound by the message footer
-            {
-              key: "scroll-to-top",
-              label: t("chat-messageactions.scroll_to_top"),
-              icon: "arrowUp",
-              onSelect: scrollToTop,
-            },
-          );
-        }
-        const pinnedSide: SideBarEntry[] = [];
-        for (const id of footerPlacements.pinned) {
-          const matched = byId.get(id);
-          if (matched) {
-            pinnedSide.push({ kind: "action", action: matched, placementId: id });
-          } else if (
-            (id === "core/message.share-image" && canShareImage)
-            || (id === "core/message.save-as-prompt" && canSaveAsPrompt)
-            || (id === "core/message.pin" && Boolean(pinSource && !imageOnly && text.trim()))
-            || (id === "core/message.star" && Boolean(starAvailable === "write" && starSource))
-            || (id === "core/message.fork" && canFork)
-            || (id === "core/message.select-text" && canSelectText)
-            || (id === "core/message.rewind-conversation" && canRewindHere)
-            || (id === "core/message.rewind-code" && canRewindCode)
-            || (id === "core/message.rewind-fork" && canRewindFork)
-            || (id === "core/message.delete" && Boolean(onDelete))
-          ) {
-            pinnedSide.push({ kind: "extra", placementId: id });
-          }
-        }
-        if (!side && !footerPlacements.adopted.has("core/message.use-as-context")) {
-          const contextAction = actions.find((a) => a.key === "context");
-          if (contextAction) pinnedSide.push({ kind: "action", action: contextAction });
-        }
-        return pinnedSide;
-      })()
-    : actions
+  const projectSideBar = (): { entries: SideBarEntry[]; overflow: boolean } => {
+    if (!footerPlacements.live) {
+      const entries = actions
         .filter((a) => !(side && (a.key === "forward" || a.key === "context")))
-        .map((action) => ({ kind: "action", action }));
-  const canPickInMore = Boolean(pick && chat?.forward && !chat.pick
+        .map((action) => ({ kind: "action" as const, action }));
+      const overflow = Boolean((starAvailable === "write" && starSource) || (pinSource && canSelectText) || canFork || onDelete ||
+        ((side || isUser) && !imageOnly && chat?.canCompose) || (side && !imageOnly && (chat?.forward || chat?.shareImage) && pick) || canRewindHere);
+      return { entries, overflow };
+    }
+    const byId = indexFooterActions(actions);
+    if (canScrollToTop) {
+      byId.set("core/message.scroll-to-top", {
+        key: "scroll-to-top",
+        label: t("chat-messageactions.scroll_to_top"),
+        icon: "arrowUp",
+        onSelect: scrollToTop,
+      });
+    }
+    // Eligibility for the lazy controls is shared by the pinned row and its More trigger.
+    const extras: Partial<Record<MessageFooterEntryID, boolean>> = {
+      "core/message.share-image": Boolean(chat?.shareImage && pick && canSelectText),
+      "core/message.save-as-prompt": canSaveAsPrompt,
+      "core/message.pin": Boolean(pinSource && canSelectText),
+      "core/message.star": Boolean(starAvailable === "write" && starSource),
+      "core/message.fork": canFork,
+      "core/message.select-text": canSelectText,
+      "core/message.rewind-conversation": canRewindHere,
+      "core/message.rewind-code": Boolean(canRewindHere && chat?.rewind && chat.rewind.code !== false && !(chat.rewind.assistant ?? chat.assistant)),
+      "core/message.rewind-fork": Boolean(canRewindHere && chat?.draftKey && chat.rewind?.checkpointFork),
+      "core/message.delete": Boolean(onDelete),
+    };
+    const pinnedSide: SideBarEntry[] = [];
+    for (const id of footerPlacements.pinned) {
+      const action = byId.get(id);
+      if (action) pinnedSide.push({ kind: "action", action, placementId: id });
+      else if (extras[id]) pinnedSide.push({ kind: "extra", placementId: id });
+    }
+    const inlineContext = !side && !footerPlacements.adopted.has("core/message.use-as-context");
+    const context = byId.get("core/message.use-as-context");
+    if (inlineContext && context) pinnedSide.push({ kind: "action", action: context });
+    const overflow = footerPlacements.more.some(id =>
+      id !== "core/message.translate" && id !== "core/message.select-text" &&
+      !(id === "core/message.use-as-context" && inlineContext) && (byId.has(id) || extras[id]))
+      || Boolean(extras["core/message.pin"] && messageMoreVisibility(footerPlacements, "core/message.read-side-threads", "side") !== "hidden");
+    return { entries: pinnedSide, overflow };
+  };
+  const { entries: sideBarActions, overflow } = projectSideBar();
+  const hasMore = overflow || Boolean(pick && chat?.forward && !chat.pick
     && messageMoreVisibility(footerPlacements, "core/message.pick-for-forward", "side") !== "hidden");
-  const hasMore = canPickInMore || (footerPlacements.live
-    ? Boolean(
-        (footerPlacements.visibility["core/message.copy"] === "more" && actions.some((a) => a.key === "copy"))
-        || (footerPlacements.visibility["core/message.quote"] === "more" && actions.some((a) => a.key === "quote"))
-        || (footerPlacements.visibility["core/message.forward"] === "more" && actions.some((a) => a.key === "forward"))
-        || (footerPlacements.visibility["core/message.edit"] === "more" && actions.some((a) => a.key === "edit"))
-        || (footerPlacements.visibility["core/message.use-as-context"] === "more"
-          && (side || footerPlacements.adopted.has("core/message.use-as-context"))
-          && actions.some((a) => a.key === "context"))
-        || (footerPlacements.visibility["core/message.scroll-to-top"] === "more" && canScrollToTop)
-        || (footerPlacements.visibility["core/message.share-image"] === "more" && canShareImage)
-        || (footerPlacements.visibility["core/message.pin"] === "more" && pinSource && !imageOnly && text.trim())
-        || (footerPlacements.visibility["core/message.star"] === "more" && starAvailable === "write" && starSource)
-        || (footerPlacements.visibility["core/message.fork"] === "more" && canFork)
-        || (footerPlacements.visibility["core/message.save-as-prompt"] === "more" && canSaveAsPrompt)
-        || (footerPlacements.visibility["core/message.delete"] === "more" && Boolean(onDelete))
-        || (canRewindHere && (
-          footerPlacements.visibility["core/message.rewind-conversation"] === "more"
-          || (canRewindCode && footerPlacements.visibility["core/message.rewind-code"] === "more")
-          || (canRewindFork && footerPlacements.visibility["core/message.rewind-fork"] === "more")
-        ))
-        || (pinSource && !imageOnly && text.trim() && messageMoreVisibility(footerPlacements, "core/message.read-side-threads", "side") !== "hidden"),
-      )
-    : Boolean((starAvailable === "write" && starSource) || (pinSource && !imageOnly && text.trim()) || canFork || onDelete || ((side || isUser) && !imageOnly && chat?.canCompose) ||
-        (side && !imageOnly && (chat?.forward || chat?.shareImage) && pick) || canRewindHere));
   // Your bubble's hover bar sits to its left; in a narrow window a wide bubble leaves no room there and the bar fell
   // off the screen, its buttons still reached by Tab (audit item 73). Measured when the pointer comes or focus moves in
   // (not for every bubble as the chat opens): with no room, the same buttons sit under the bubble instead, so the one
@@ -426,6 +392,7 @@ export function MessageActions({
   return (
     <div
       ref={rootRef}
+      data-message-overlay={interactive && (menu || selecting) ? "" : undefined}
       className={cx("group/msg", (side || corner || PickRow || (interactive && (starAvailable || Boolean(pinSource)))) && "relative", PickRow && (side ? "isolate" : "isolate pl-7"), className)}
       onPointerEnter={interactive && side ? (e) => e.pointerType !== "touch" && placeBar(e.currentTarget) : undefined}
       onFocus={interactive && side ? (e) => placeBar(e.currentTarget) : undefined}

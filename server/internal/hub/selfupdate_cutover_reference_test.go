@@ -528,7 +528,7 @@ func readDrillGET(client *http.Client, url string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	req.Header.Set("Authorization", "Bearer "+cutoverToken)
+	req.Header = http.Header{"Authorization": {"Bearer " + cutoverToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -543,7 +543,7 @@ func drillRequest(t *testing.T, client *http.Client, url, body string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+cutoverToken)
+	req.Header = http.Header{"Authorization": {"Bearer " + cutoverToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	res, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)

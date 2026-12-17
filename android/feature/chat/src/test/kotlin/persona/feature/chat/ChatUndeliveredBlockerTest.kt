@@ -168,6 +168,8 @@ class ChatUndeliveredBlockerTest {
             }
         }
         assertFalse(blockedMessage.canRetry)
+        rule.onNodeWithTag("undelivered-stop-background-msg-bg-1").assertIsEnabled()
+        rule.runOnIdle { placement.value = hiddenConversationLayout() }
         rule.onNodeWithTag("undelivered-stop-background-msg-bg-1").performClick()
         assertEquals(listOf(DeliveryAction.StopBackgroundAndSend), clicks)
         rule.onNodeWithContentDescription(blockedMessage.error!!).performClick()

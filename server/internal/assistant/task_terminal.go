@@ -37,7 +37,7 @@ func (s *Service) taskTerminalPlan(ctx context.Context, t Todo) (PlanTask, int, 
 }
 
 func (s *Service) taskTerminalRoute() {
-	s.handle("DELETE /api/v1/todos/{id}/terminal-cleanup", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWave0S1("DELETE /api/v1/todos/{id}/terminal-cleanup", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("only the owner can withdraw terminal cleanup"))
 			return

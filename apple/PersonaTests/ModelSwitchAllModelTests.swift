@@ -3,11 +3,35 @@ import PersonaWire
 import Testing
 @testable import Persona
 
+private actor ModelSwitchAllRequestGate {
+    private var entered = false
+    private var enteredContinuation: CheckedContinuation<Void, Never>?
+    private var releaseContinuation: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        entered = true
+        enteredContinuation?.resume()
+        enteredContinuation = nil
+        await withCheckedContinuation { releaseContinuation = $0 }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { enteredContinuation = $0 }
+    }
+
+    func release() {
+        releaseContinuation?.resume()
+        releaseContinuation = nil
+    }
+}
+
 @MainActor
 struct ModelSwitchAllModelTests {
     private static let sourcesJSON = """
     {
       "balanced": true,
+      "background_opt_in": true,
       "sources": [
         {
           "provider": "launcher.claude",
@@ -157,6 +181,7 @@ struct ModelSwitchAllModelTests {
         #expect(model.replaceBalancedTiers == false)
         #expect(model.clearRoutines == false)
         #expect(model.balancedSupported == true)
+        #expect(model.backgroundOptInSupported == true)
         #expect(model.groupedSources.count == 3)
         #expect(model.pinSources.map(\.provider) == ["launcher.claude", "launcher.codex", "launcher.managed"])
 
@@ -169,13 +194,24 @@ struct ModelSwitchAllModelTests {
         model.pickModel("gpt-5.5-codex")
         model.pickEffort("high")
 
-        // includeBackground defaults off and sends true once opted in.
-        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == false)
+        // includeBackground defaults off, omits include_background in JSON, and sends true only once opted in.
+        let defaultReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(defaultReq.includeBackground == nil)
+        let defaultDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(defaultReq)) as? [String: Any])
+        #expect(defaultDict["include_background"] == nil)
+
         model.setIncludeBackground(true)
         #expect(model.includeBackground == true)
-        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == true)
+        let optedInReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(optedInReq.includeBackground == true)
+        let optedInDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(optedInReq)) as? [String: Any])
+        #expect(optedInDict["include_background"] as? Bool == true)
+
         model.setIncludeBackground(false)
-        #expect(model.buildRequest(dryRun: true, revision: "rev-1").includeBackground == false)
+        let optedOutReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(optedOutReq.includeBackground == nil)
+        let optedOutDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(optedOutReq)) as? [String: Any])
+        #expect(optedOutDict["include_background"] == nil)
 
         // replaceBalancedTiers cannot turn on while includeTiers is off.
         model.setReplaceBalancedTiers(true)
@@ -194,7 +230,7 @@ struct ModelSwitchAllModelTests {
         #expect(model.buildRequest(dryRun: true, revision: "rev-1").tiersMode == nil)
     }
 
-    @Test func balancedPoolModeRequiresTwoLauncherOrManagedSourcesAndOmitsTiersMode() async {
+    @Test func balancedPoolModeRequiresTwoLauncherOrManagedSourcesAndOmitsTiersMode() async throws {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/model-config/switch-sources", json: Self.sourcesJSON)
         let model = ModelSwitchAllModel(deps: .init(api: { hub.client }))
@@ -215,12 +251,129 @@ struct ModelSwitchAllModelTests {
         #expect(req.provider == "launcher.claude")
         #expect(req.sources?.count == 2)
         #expect(req.sources?[0].model == "claude-sonnet-5-5")
-        #expect(req.includeBackground == false)
+        #expect(req.includeBackground == nil)
+        let defaultDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(req)) as? [String: Any])
+        #expect(defaultDict["include_background"] == nil)
         #expect(req.includeTiers == true)
         #expect(req.tiersMode == nil)
 
         model.setIncludeBackground(true)
-        #expect(model.buildRequest(dryRun: true, revision: "rev-9").includeBackground == true)
+        let optedInReq = model.buildRequest(dryRun: true, revision: "rev-9")
+        #expect(optedInReq.includeBackground == true)
+        let optedInDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(optedInReq)) as? [String: Any])
+        #expect(optedInDict["include_background"] as? Bool == true)
+    }
+
+    @Test func olderManagerRequiresConfirmationAndOmitsIncludeBackground() async throws {
+        let legacySourcesJSON = Self.sourcesJSON.replacingOccurrences(of: "\"background_opt_in\": true,\n", with: "")
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/model-config/switch-sources", json: legacySourcesJSON)
+        hub.on("POST", "/api/v1/model-config/switch-all") { req in
+            let dict = try JSONSerialization.jsonObject(with: req.body ?? Data()) as? [String: Any]
+            // Simulate an older Manager's strict RejectUnknownMembers(true) decoder.
+            if dict?["include_background"] != nil {
+                throw APIError(status: 400, message: "unknown field include_background")
+            }
+            return Data("""
+            {
+              "dry_run": \(dict?["dry_run"] as? Bool == true),
+              "applied": \(dict?["dry_run"] as? Bool != true),
+              "revision": "rev-1",
+              "target": {"provider": "launcher.codex", "provider_name": "Codex", "model": "gpt-5.5-codex"},
+              "changes": [{
+                "kind": "default",
+                "id": "assistant",
+                "name": "Conversation defaults",
+                "before": {"provider": "launcher.claude", "provider_name": "Claude Code"},
+                "after": {"provider": "launcher.codex", "provider_name": "Codex"}
+              }],
+              "skipped": [],
+              "conversations": [],
+              "undo_receipt": "legacy-receipt"
+            }
+            """.utf8)
+        }
+
+        let model = ModelSwitchAllModel(deps: .init(api: { hub.client }, revision: { "rev-1" }))
+        await model.loadSources()
+        #expect(model.backgroundOptInSupported == false)
+        #expect(model.needsLegacyBackgroundConfirmation == true)
+
+        // The confirmation is separate from the new-manager opt-in and is required before Apply.
+        model.setIncludeBackground(true)
+        #expect(model.includeBackground == false)
+
+        // Preview omits include_background and succeeds against strict older Manager.
+        model.pickSource("launcher.codex")
+        let singleReq = model.buildRequest(dryRun: true, revision: "rev-1")
+        #expect(singleReq.includeBackground == nil)
+        let singleDict = try #require(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(singleReq)) as? [String: Any])
+        #expect(singleDict["include_background"] == nil)
+        #expect(await model.runPreview() == true)
+        #expect(model.canApply == false)
+        #expect(await model.runApply() == false)
+        #expect(hub.sent("POST", "/api/v1/model-config/switch-all").count == 1)
+
+        model.confirmLegacyBackgroundSwitch(true)
+        #expect(model.legacyBackgroundConfirmed == true)
+        #expect(model.canApply == false) // The acknowledgment invalidates an earlier preview.
+        #expect(await model.runPreview() == true)
+        #expect(model.canApply == true)
+        #expect(await model.runApply() == true)
+        let requests = hub.sent("POST", "/api/v1/model-config/switch-all")
+        #expect(requests.count == 3)
+        for request in requests {
+            let payload = try #require(try JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])
+            #expect(payload["include_background"] == nil)
+        }
+        #expect(model.applied?.undoReceipt?.rawValue == "legacy-receipt")
+
+        model.confirmLegacyBackgroundSwitch(true)
+        model.close()
+        #expect(model.legacyBackgroundConfirmed == false)
+        #expect(model.preview == nil)
+        #expect(model.canApply == false)
+
+        model.confirmLegacyBackgroundSwitch(true)
+        await model.loadSources(force: true)
+        #expect(model.legacyBackgroundConfirmed == false)
+
+        model.confirmLegacyBackgroundSwitch(true)
+        model.owner = .manager("another")
+        #expect(model.legacyBackgroundConfirmed == false)
+        #expect(model.sources == nil)
+    }
+
+    @Test func closingDuringPreviewDiscardsTheLateResponse() async throws {
+        let hub = FakeHub()
+        let gate = ModelSwitchAllRequestGate()
+        hub.on("GET", "/api/v1/model-config/switch-sources", json: Self.sourcesJSON)
+        hub.onAsync("POST", "/api/v1/model-config/switch-all") { _ in
+            await gate.pause()
+            return Data("""
+            {
+              "dry_run": true,
+              "applied": false,
+              "revision": "rev-1",
+              "target": {"provider": "launcher.codex", "provider_name": "Codex", "model": "gpt-5.5-codex"},
+              "changes": [],
+              "skipped": [],
+              "conversations": []
+            }
+            """.utf8)
+        }
+        let model = ModelSwitchAllModel(deps: .init(api: { hub.client }, revision: { "rev-1" }))
+        await model.loadSources()
+        model.pickSource("launcher.codex")
+
+        let pending = Task { await model.runPreview() }
+        await gate.waitUntilEntered()
+        model.close()
+        await gate.release()
+        #expect(await pending.value == false)
+        #expect(model.preview == nil)
+        #expect(model.busy == nil)
+        #expect(model.error == nil)
     }
 
     @Test func previewPartitionsPinnedSkipsAndFormatsFriendlyConversationRows() async throws {

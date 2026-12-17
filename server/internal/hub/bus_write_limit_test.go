@@ -44,7 +44,7 @@ func TestHubBusWriteLimitKeepsManagerAndMachinesOnline(t *testing.T) {
 	machineOnline := func() bool {
 		req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/machines", nil)
 		requireNoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := srv.Client().Do(req)
 		requireNoError(t, err)
 		defer resp.Body.Close()

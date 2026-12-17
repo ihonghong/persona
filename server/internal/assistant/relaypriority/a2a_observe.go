@@ -2,6 +2,7 @@ package relaypriority
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
@@ -15,12 +16,52 @@ type a2aTurnView struct {
 	reply, end                                 string
 }
 
+func a2aItemPrefix(id string) string {
+	if i := strings.LastIndexByte(id, '#'); i > 0 {
+		return id[:i]
+	}
+	return ""
+}
+
+func isA2AUserInput(item proto.Item) bool {
+	return item.Role == "user" && item.Kind != proto.KindToolResult && item.ToolUseID == ""
+}
+
+func sameA2AInputPart(opening, cur proto.Item) bool {
+	if !isA2AUserInput(cur) || cur.Queued != opening.Queued || cur.Wake || cur.Injected != nil {
+		return false
+	}
+	op, cp := a2aItemPrefix(opening.ID), a2aItemPrefix(cur.ID)
+	if opening.Seq > 0 || cur.Seq > 0 {
+		if opening.Seq <= 0 || cur.Seq != opening.Seq {
+			return false
+		}
+		if op != "" && cp != "" && op != cp {
+			return false
+		}
+	} else if op == "" || op != cp || opening.ID == cur.ID {
+		return false
+	}
+	if cur.ClientMsgID != "" {
+		return cur.ClientMsgID == opening.ClientMsgID
+	}
+	if cur.Kind != proto.KindImage || prompts.RelayMessageID(cur.Text) != "" {
+		return false
+	}
+	curSrc := prompts.ItemSource(cur)
+	if curSrc == nil {
+		return true
+	}
+	openingSrc := prompts.ItemSource(opening)
+	return openingSrc != nil && *curSrc == *openingSrc
+}
+
 // a2aTurn binds only the exchange after the exact input. A completed older exchange can be recovered after restart
 // if the transcript closed that turn.
 func a2aInputStart(items []proto.Item, id string) int {
 	start := -1
 	for i, item := range items {
-		user := item.Role == "user" && item.Kind != proto.KindToolResult
+		user := isA2AUserInput(item)
 		if user || item.Wake || item.Injected != nil {
 			if user && (item.ClientMsgID == id || prompts.RelayMessageID(item.Text) == id) {
 				start = i
@@ -40,11 +81,15 @@ func a2aBoundary(items []proto.Item, i int, episode bool) bool {
 		key, _ := transcript.LastTurnEnd(items[:i])
 		return key != ""
 	}
-	return item.Role == "user" && item.Kind != proto.KindToolResult || !episode && (item.Wake || item.Injected != nil)
+	return isA2AUserInput(item) || !episode && (item.Wake || item.Injected != nil)
 }
 
 func a2aEnd(items []proto.Item, start int, episode bool) int {
-	for i := start + 1; i < len(items); i++ {
+	i := start + 1
+	for i < len(items) && sameA2AInputPart(items[start], items[i]) {
+		i++
+	}
+	for ; i < len(items); i++ {
 		if a2aBoundary(items, i, episode) {
 			return i
 		}
@@ -161,7 +206,7 @@ func approvalContinuation(items []proto.Item, inputID string, ids []string) (a2a
 	}
 	found, state := -1, ""
 	for i := begin; i < len(items); i++ {
-		if items[i].Role != "user" {
+		if !isA2AUserInput(items[i]) {
 			continue
 		}
 		id, approvalState := prompts.ApprovalResultIdentity(items[i].Text)

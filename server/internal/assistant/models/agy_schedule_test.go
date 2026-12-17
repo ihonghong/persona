@@ -49,6 +49,9 @@ func TestAgyProfileFallbackOrderAndRevalidation(t *testing.T) {
 	}
 	current := ConversationExecution{Machine: "l4", Launcher: "agy@work"}
 	configured := []string{"claude", "agy@spare", "codex", "agy@home"}
+	allowedNow := func(name string, row proto.Session) (bool, bool) {
+		return component.LimitFallbackStillAllowed(t.Context(), current, ConversationExecution{Machine: current.Machine, Launcher: name}, row)
+	}
 	for _, test := range []struct {
 		mode     assistantwire.AgyPoolMode
 		kind     string
@@ -66,11 +69,17 @@ func TestAgyProfileFallbackOrderAndRevalidation(t *testing.T) {
 		if !slices.Equal(got, test.expected) {
 			t.Errorf("%s %s: order %v, want %v", test.mode, test.kind, got, test.expected)
 		}
-		allowed, known := component.AgyFallbackStillAllowed(t.Context(), current.Machine, "agy@home", row)
+		allowed, known := allowedNow("agy@home", row)
 		if allowed != test.allowed || known != (test.mode != "") {
 			t.Errorf("%s %s: allowed %t, known %t", test.mode, test.kind, allowed, known)
 		}
 	}
+	profiles.PoolMode = assistantwire.AgyPoolAutoFallback
+	profiles.Profiles[1].SignedIn = proto.BoolFalse
+	if allowed, known := allowedNow("agy@home", proto.Session{Launcher: current.Launcher, TurnError: "failed", TurnErrorKind: proto.TurnErrorUsageLimit}); !known || allowed {
+		t.Fatal("a signed-out account remained eligible")
+	}
+	profiles.Profiles[1].SignedIn = proto.BoolTrue
 	for _, mode := range []assistantwire.AgyPoolMode{assistantwire.AgyPoolAutoFallback, assistantwire.AgyPoolPooled} {
 		profiles.PoolMode = mode
 		for _, kind := range []string{proto.TurnErrorModelRoute, proto.TurnErrorTransient} {
@@ -82,7 +91,7 @@ func TestAgyProfileFallbackOrderAndRevalidation(t *testing.T) {
 					t.Errorf("%s %s: order %v, want %v", mode, kind, got, saved)
 				}
 				for _, target := range []string{"agy@home", "agy@spare"} {
-					allowed, known := component.AgyFallbackStillAllowed(t.Context(), current.Machine, target, row)
+					allowed, known := allowedNow(target, row)
 					if !known || allowed != slices.Contains(saved, target) {
 						t.Errorf("%s %s: %s allowed=%t known=%t with %v", mode, kind, target, allowed, known, saved)
 					}

@@ -302,3 +302,137 @@ func TestMergeLeavesALockedSummary(t *testing.T) {
 		t.Fatalf("status %q", p.Status)
 	}
 }
+
+func TestPromptContextCache(t *testing.T) {
+	e := testEngine(t, nil)
+	s := e.Store
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if e.PromptContext(ctx, 1, 1) != "" || s.prompt.Load() != nil {
+		t.Fatal("canceled scan published a digest")
+	}
+	if err := s.PutProject(&Project{Slug: "sample", Name: "Sample project", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	first := e.Prompt(1, 1)
+	hit := s.prompt.Load()
+	if !strings.Contains(first, "Sample project") || e.PromptContext(t.Context(), 1, 1) != first || hit != s.prompt.Load() {
+		t.Fatal("digest was not reused")
+	}
+	if err := s.PutSummary(KindProject, "sample", "Updated"); err != nil {
+		t.Fatal(err)
+	}
+	if hit == s.prompt.Load() {
+		t.Fatal("summary write retained digest")
+	}
+	e.Prompt(1, 1)
+	if _, err := e.DeleteProject("sample", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(e.Prompt(1, 1), "Sample project") {
+		t.Fatal("deleted project still present")
+	}
+	if err := s.PutChat(&Chat{ID: "sample", Name: "Sample chat"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(e.Prompt(1, 1), "Sample chat") || strings.Contains(e.Prompt(1, 0), "Sample chat") {
+		t.Fatal("chat write or limit ignored")
+	}
+}
+
+// Cancel on the requested scan checkpoint, or when the contended lock selects on Done.
+type promptCancel struct {
+	context.Context
+	cancel    context.CancelFunc
+	remaining int
+}
+
+func (c *promptCancel) Err() error {
+	c.remaining--
+	if c.remaining == 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+func (c *promptCancel) Done() <-chan struct{} {
+	c.cancel()
+	return c.Context.Done()
+}
+
+func TestPromptCancellationDuringRead(t *testing.T) {
+	e := testEngine(t, nil)
+	s := e.Store
+	for _, slug := range []string{"first", "second", "third"} {
+		if err := s.PutProject(&Project{Slug: slug, Name: slug, Status: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, limit := range []int{4, -1} {
+		ctx, cancel := context.WithCancel(t.Context())
+		probe := &promptCancel{ctx, cancel, limit}
+		before := s.prompt.Load()
+		if limit < 0 {
+			s.metaMu.Lock()
+		}
+		got := e.PromptContext(probe, 3, 0)
+		if limit < 0 {
+			s.metaMu.Unlock()
+		}
+		canceled := ctx.Err() != nil
+		cancel()
+		if !canceled || got != "" || s.prompt.Load() != before {
+			t.Fatalf("checkpoint %d published partial digest %q", limit, got)
+		}
+	}
+}
+
+func TestPromptEvidenceInvalidation(t *testing.T) {
+	e := testEngine(t, nil)
+	s := e.Store
+	if err := s.PutProject(&Project{Slug: "sample", Name: "Sample", Status: "active", OneLine: "Summary"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, write func() error) {
+		t.Helper()
+		e.PromptContext(t.Context(), 1, 0)
+		old := s.prompt.Load()
+		if old == nil || old.expires.IsZero() {
+			t.Fatal("digest not cached")
+		}
+		if err := write(); err != nil {
+			t.Fatal(err)
+		}
+		if s.prompt.Load() == old {
+			t.Fatalf("%s retained the old digest", name)
+		}
+		e.PromptContext(t.Context(), 1, 0)
+		if next := s.prompt.Load(); next == old || next.expires.IsZero() {
+			t.Fatalf("%s failed to refresh", name)
+		}
+	}
+	now := time.Now().UTC()
+	check("append", func() error {
+		return e.AppendProjectMemoryBatch("sample", []ProjectMemoryRecord{{ID: "record", RecordedAt: now.Format(time.RFC3339Nano)}})
+	})
+	check("settle", func() error {
+		return e.SettleAcceptedProjectMemory("sample", NewAcceptedProjectMemoryInput("task", "agent", now, "Completed", nil, nil))
+	})
+	put := func() error {
+		return s.PutMomentPost(&MomentPost{ID: "note", Source: "sample", At: now, Text: "Update"}, nil)
+	}
+	check("post", put)
+	check("prune", func() error {
+		if s.PruneMoments(now.Add(time.Hour)) != 1 {
+			t.Fatal("post not pruned")
+		}
+		return nil
+	})
+	check("repost", put)
+	check("forget", func() error {
+		out, err := e.ForgetSourceWithIndex("sample", nil, nil)
+		if len(out.Posts) != 1 {
+			t.Fatalf("posts %v: %v", out.Posts, err)
+		}
+		return err
+	})
+}

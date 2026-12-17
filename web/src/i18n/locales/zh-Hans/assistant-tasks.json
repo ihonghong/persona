@@ -234,6 +234,7 @@
   "start_cause_timed_out": "启动超时",
   "start_cause_not_allowed": "该电脑未允许此操作",
   "start_cause_needs_update": "该电脑上的 Persona 需要更新",
+  "start_cause_incompatible": "所选模型与启动器无法搭配使用",
   "start_failed_short": "未能启动。",
   "start_failed_details": "未能启动，请打开查看详情。",
   "dispatch_reason_first": "预设 {tier}：第 {candidate} 候选",

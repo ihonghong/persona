@@ -7,7 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agyprofile"
+	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -119,7 +119,7 @@ func (n *Node) drainAgyProfile(id string) error {
 			peers = append(peers, host.peer)
 		}
 	}
-	return agyprofile.DrainPeers(ctx, peers, agyProfilePrefix+id)
+	return profile.DrainPeers(ctx, peers, agyProfilePrefix+id)
 }
 
 func (pool *agyModelRunPool) stopProfile(id string) {

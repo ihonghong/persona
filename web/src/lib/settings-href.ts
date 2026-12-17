@@ -29,7 +29,7 @@ export function settingsHref(tab: Tab, id: string | null, phone: boolean, manage
 }
 
 export type IntegrationFilter = "all" | import("./integrations-projection-wire").IntegrationFilterCapability;
-export type DataFlowTab = "overview" | "rules" | "sources";
+export type DataFlowTab = "overview" | "rules" | "sources" | "inbox-automation";
 export type IntegrationScope = { kind: "current" } | { kind: "owned"; manager: string };
 
 export type IntegrationView =

@@ -25,7 +25,7 @@ import { DeleteSessionDialog, RenameDialog } from "../chat/SessionDialogs";
 import { lazyDialog } from "../LazyOverlay";
 import { NoComputers, useAddComputer } from "../machines/AddComputerEntry";
 import { HISTORY_ICON } from "../SidebarParts";
-import { unreadShown } from "../SidebarRows";
+import { unreadShown } from "../../lib/session-unread";
 import {
   AGENTS_DIR_FILTERS,
   AGENTS_DIR_NEW_AGENT,

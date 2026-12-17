@@ -51,6 +51,12 @@ type Plugin struct {
 	// avatarDial opens an avatar session (avatar_livekit.go; tests put a fake in its place).
 	avatarCalls sync.Map // string -> *conversation
 	avatarDial  avatarDialer
+	// listenDial opens a call's listen-only session (avatar_listen.go; nil: dialUpstream, as the call's own);
+	// listenAfter and listenStart stand in for its timers and its start's limit in tests (nil, 0: time.AfterFunc,
+	// listenStartMost).
+	listenDial  listenDialer
+	listenAfter func(d time.Duration, f func()) func() bool
+	listenStart time.Duration
 	// posters is the avatar's poster (avatar_poster.go; nil without an avatar).
 	posters *avatarPosters
 	// avatarLooks are the looks the avatar service's last session declared when it had more than one (nil: none

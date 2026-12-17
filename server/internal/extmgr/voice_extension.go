@@ -35,6 +35,10 @@ import (
 // voiceExtensionID is its id when hub.json has no entry of it.
 const voiceExtensionID = "voice"
 
+// deepSeekSpeechID is the built-in DeepSeek Speech extension whose settings and key give the voice extension its
+// DeepSeek pipeline upstream.
+const deepSeekSpeechID = "deepseek-speech"
+
 // voiceSecretKey is the secret holding the settings' upstream's key, sent to it as Authorization: Bearer.
 const voiceSecretKey = "key"
 
@@ -96,6 +100,15 @@ func voiceConfigSchema() json.RawMessage {
 		"maxLength":   128,
 		"pattern":     `^\S+$`,
 	})
+	// No default: an empty field keeps the format hub.json sets (openai when neither sets one), so a schema
+	// default would override a hub.json deepseek with openai (#34189 review).
+	sttFormat, _ := json.Marshal(field{
+		"type":        "string",
+		"title":       t("stt_format_title"),
+		"description": t("stt_format_description"),
+		"enum":        []string{"openai", "deepseek"},
+		"section":     "advanced",
+	})
 	ttsURL, _ := json.Marshal(field{
 		"type":        "string",
 		"title":       t("tts_url_title"),
@@ -108,6 +121,14 @@ func voiceConfigSchema() json.RawMessage {
 		"description": t("tts_model_description"),
 		"maxLength":   128,
 		"pattern":     `^\S+$`,
+	})
+	// No default, as stt_format.
+	ttsFormat, _ := json.Marshal(field{
+		"type":        "string",
+		"title":       t("tts_format_title"),
+		"description": t("tts_format_description"),
+		"enum":        []string{"openai", "deepseek"},
+		"section":     "advanced",
 	})
 	ttsDefaultVoice, _ := json.Marshal(field{
 		"type":        "string",
@@ -131,8 +152,10 @@ func voiceConfigSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{` + voiceBasePropertiesSchema() +
 		`,"stt_url":` + string(sttURL) +
 		`,"stt_model":` + string(sttModel) +
+		`,"stt_format":` + string(sttFormat) +
 		`,"tts_url":` + string(ttsURL) +
 		`,"tts_model":` + string(ttsModel) +
+		`,"tts_format":` + string(ttsFormat) +
 		`,"tts_default_voice":` + string(ttsDefaultVoice) +
 		`,"tts_sample_rate":` + string(ttsSampleRate) +
 		`,"tts_send_language":` + string(ttsSendLanguage) +
@@ -159,6 +182,11 @@ func voiceAvatarPropertiesSchema() string {
 			"pattern": `^wss?://[^/?#@\s]+(/[^?#\s]*)?$`}},
 		{"avatar_video", field{"type": "string", "title": t("video_title"), "description": t("video_description"),
 			"pattern": `^[0-9]{3,4}(x[0-9]{3,4})?@[0-9]{1,2}$`}},
+		// Hybrid listening (#33626): off by default, as it bills one more session by wall-clock time; only the models
+		// listed as verified silent open it.
+		{"avatar_listen", field{"type": "boolean", "title": t("listen_title"), "description": t("listen_description"), "default": false}},
+		{"avatar_listen_models", field{"type": "array", "title": t("listen_models_title"), "description": t("listen_models_description"),
+			"items": field{"type": "string", "pattern": `^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$`}, "uniqueItems": true, "maxItems": 16}},
 	} {
 		b, _ := json.Marshal(f.spec)
 		out += `,"` + f.name + `":` + string(b)
@@ -179,28 +207,32 @@ func voiceTranslations() extension.Translations {
 			Name:        t("name"),
 			Description: t("description"),
 			Configuration: map[string]*extension.FieldText{
-				"url":               {Title: ct("url_title"), Description: ct("url_description")},
-				"name":              {Title: ct("name_title"), Description: ct("name_description")},
-				"dialect":           {Title: ct("dialect_title"), Choices: map[string]string{"live": ct("dialect_choice_live"), "codex": ct("dialect_choice_codex"), "realtime": ct("dialect_choice_realtime"), "pipeline": ct("dialect_choice_pipeline")}},
-				"models":            {Title: ct("models_title"), Description: ct("models_description")},
-				"default_model":     {Title: ct("default_model_title")},
-				"input_rate":        {Title: ct("input_rate_title"), Description: ct("input_rate_description")},
-				"owner":             {Title: ct("owner_title")},
-				"notes":             {Title: ct("notes_title")},
-				"archive_machine":   {Title: ct("archive_machine_title"), Description: ct("archive_machine_description")},
-				"archive_dir":       {Title: ct("archive_dir_title"), Description: ct("archive_dir_description")},
-				"stt_url":           {Title: t("stt_url_title"), Description: t("stt_url_description")},
-				"stt_model":         {Title: t("stt_model_title"), Description: t("stt_model_description")},
-				"tts_url":           {Title: t("tts_url_title"), Description: t("tts_url_description")},
-				"tts_model":         {Title: t("tts_model_title"), Description: t("tts_model_description")},
-				"tts_default_voice": {Title: t("tts_default_voice_title"), Description: t("tts_default_voice_description")},
-				"tts_sample_rate":   {Title: t("tts_sample_rate_title"), Description: t("tts_sample_rate_description")},
-				"tts_send_language": {Title: t("tts_send_language_title"), Description: t("tts_send_language_description")},
-				"avatar_url":        {Title: t("avatar_url_title"), Description: t("avatar_url_description")},
-				"avatar_dialect":    {Title: t("avatar_dialect_title"), Description: t("avatar_dialect_description"), Choices: map[string]string{"generic": t("avatar_dialect_choice_generic")}},
-				"avatar_id":         {Title: t("avatar_id_title"), Description: t("avatar_id_description")},
-				"avatar_room_url":   {Title: t("avatar_room_url_title"), Description: t("avatar_room_url_description")},
-				"avatar_video":      {Title: t("avatar_video_title"), Description: t("avatar_video_description")},
+				"url":                  {Title: ct("url_title"), Description: ct("url_description")},
+				"name":                 {Title: ct("name_title"), Description: ct("name_description")},
+				"dialect":              {Title: ct("dialect_title"), Choices: map[string]string{"live": ct("dialect_choice_live"), "codex": ct("dialect_choice_codex"), "realtime": ct("dialect_choice_realtime"), "pipeline": ct("dialect_choice_pipeline")}},
+				"models":               {Title: ct("models_title"), Description: ct("models_description")},
+				"default_model":        {Title: ct("default_model_title")},
+				"input_rate":           {Title: ct("input_rate_title"), Description: ct("input_rate_description")},
+				"owner":                {Title: ct("owner_title")},
+				"notes":                {Title: ct("notes_title")},
+				"archive_machine":      {Title: ct("archive_machine_title"), Description: ct("archive_machine_description")},
+				"archive_dir":          {Title: ct("archive_dir_title"), Description: ct("archive_dir_description")},
+				"stt_url":              {Title: t("stt_url_title"), Description: t("stt_url_description")},
+				"stt_model":            {Title: t("stt_model_title"), Description: t("stt_model_description")},
+				"stt_format":           {Title: t("stt_format_title"), Description: t("stt_format_description")},
+				"tts_url":              {Title: t("tts_url_title"), Description: t("tts_url_description")},
+				"tts_model":            {Title: t("tts_model_title"), Description: t("tts_model_description")},
+				"tts_format":           {Title: t("tts_format_title"), Description: t("tts_format_description")},
+				"tts_default_voice":    {Title: t("tts_default_voice_title"), Description: t("tts_default_voice_description")},
+				"tts_sample_rate":      {Title: t("tts_sample_rate_title"), Description: t("tts_sample_rate_description")},
+				"tts_send_language":    {Title: t("tts_send_language_title"), Description: t("tts_send_language_description")},
+				"avatar_url":           {Title: t("avatar_url_title"), Description: t("avatar_url_description")},
+				"avatar_dialect":       {Title: t("avatar_dialect_title"), Description: t("avatar_dialect_description"), Choices: map[string]string{"generic": t("avatar_dialect_choice_generic")}},
+				"avatar_id":            {Title: t("avatar_id_title"), Description: t("avatar_id_description")},
+				"avatar_room_url":      {Title: t("avatar_room_url_title"), Description: t("avatar_room_url_description")},
+				"avatar_video":         {Title: t("avatar_video_title"), Description: t("avatar_video_description")},
+				"avatar_listen":        {Title: t("avatar_listen_title"), Description: t("avatar_listen_description")},
+				"avatar_listen_models": {Title: t("avatar_listen_models_title"), Description: t("avatar_listen_models_description")},
 			},
 			Secrets: map[string]*extension.SecretText{
 				voiceSecretKey:             {Title: "API Key", Description: ct("key_description")},
@@ -405,14 +437,18 @@ func (ps *extensions) voiceSpec(p *extension.Extension, s *host.Spec, standIn bo
 	}
 	raw := ps.voiceGatewaySpec(context.Background())
 	volc := ps.voiceVolcSpec(context.Background(), true)
+	deepseek := ps.voiceDeepSeekSpec(context.Background(), true)
 	ps.mu.Lock()
-	ps.voiceGatewaySent, ps.voiceVolcSent = string(raw), string(volc)
+	ps.voiceGatewaySent, ps.voiceVolcSent, ps.voiceDeepSeekSent = string(raw), string(volc), string(deepseek)
 	ps.mu.Unlock()
 	if len(raw) > 0 {
 		s.Env = append(s.Env, "PERSONA_VOICE_GATEWAY_CONFIG="+string(raw))
 	}
 	if len(volc) > 0 {
 		s.Env = append(s.Env, "PERSONA_VOICE_VOLC_CONFIG="+string(volc))
+	}
+	if len(deepseek) > 0 {
+		s.Env = append(s.Env, "PERSONA_VOICE_DEEPSEEK_CONFIG="+string(deepseek))
 	}
 }
 
@@ -453,6 +489,78 @@ func (ps *extensions) voiceVolcSpec(ctx context.Context, withKey bool) json.RawM
 		key = secrets[name]
 	}
 	b, _ := voice.VolcProvider(provider.Full.Name, key)
+	return b
+}
+
+// deepSeekSpeechForm is the DeepSeek Speech extension's settings form (its manifest's configuration).
+type deepSeekSpeechForm struct {
+	Voice     string `json:"voice"`
+	ChatModel string `json:"chat_model"`
+	Advanced  struct {
+		ChatURL     string          `json:"chat_url"`
+		ChatHeaders json.RawMessage `json:"chat_headers"`
+		ChatExtra   json.RawMessage `json:"chat_extra"`
+	} `json:"advanced"`
+}
+
+// trustedDeepSeekSpeech says whether provider is the built-in DeepSeek Speech extension (or its verified official
+// predecessor) with its speech and transcription contributions, so its settings and sealed keys may become the voice
+// extension's DeepSeek upstream.
+func trustedDeepSeekSpeech(provider *extension.Extension) bool {
+	return provider != nil && provider.Record.ID == deepSeekSpeechID && provider.Problem == "" && provider.PendingBuiltin == nil &&
+		provider.Full != nil && slices.Contains(provider.Full.Items("transcription"), "deepseek") &&
+		slices.Contains(provider.Full.Items("speech"), "deepseek") &&
+		(provider.Record.Source == extension.SourceBuiltin && provider.Record.UsesPublicRuntime() || provider.Record.TrustedBuiltin())
+}
+
+// voiceDeepSeekSpec is the upstream the built-in DeepSeek Speech extension's settings and key give the voice extension
+// (docs/extensions/deepseek-speech.md): a pipeline provider whose chat settings come from the form and whose STT and
+// TTS use the same key. withKey false only says whether there is one (keys as "set"), without unsealing them.
+func (ps *extensions) voiceDeepSeekSpec(ctx context.Context, withKey bool) json.RawMessage {
+	if ps == nil || ps.reg == nil {
+		return nil
+	}
+	provider, epoch := ps.reg.SnapshotExactWithSettingsEpoch(deepSeekSpeechID)
+	if !trustedDeepSeekSpeech(provider) || !provider.Record.Enabled {
+		return nil
+	}
+	secretsSet := ps.reg.SecretsSet(ctx, provider)
+	if !secretsSet["key"] {
+		return nil
+	}
+	key, chatKey := "set", ""
+	if withKey {
+		secrets, err := ps.programSecrets(ctx, provider.Record.ID)
+		if err != nil || ps.reg.SettingsMoved(provider.Record.ID, epoch) {
+			return nil
+		}
+		key, chatKey = strings.TrimSpace(secrets["key"]), strings.TrimSpace(secrets["chat_key"])
+		if key == "" {
+			return nil
+		}
+	} else if secretsSet["chat_key"] {
+		chatKey = "set"
+	}
+	var form deepSeekSpeechForm
+	_ = json.Unmarshal(ps.reg.Config(provider), &form)
+	payload := struct {
+		Key         string          `json:"key"`
+		ChatKey     string          `json:"chat_key,omitempty"`
+		Voice       string          `json:"voice,omitempty"`
+		ChatURL     string          `json:"chat_url,omitempty"`
+		ChatModel   string          `json:"chat_model,omitempty"`
+		ChatHeaders json.RawMessage `json:"chat_headers,omitempty"`
+		ChatExtra   json.RawMessage `json:"chat_extra,omitempty"`
+	}{
+		Key:         key,
+		ChatKey:     chatKey,
+		Voice:       form.Voice,
+		ChatURL:     form.Advanced.ChatURL,
+		ChatModel:   form.ChatModel,
+		ChatHeaders: form.Advanced.ChatHeaders,
+		ChatExtra:   form.Advanced.ChatExtra,
+	}
+	b, _ := json.Marshal(payload)
 	return b
 }
 
@@ -540,7 +648,8 @@ func (ps *extensions) voiceState(ctx context.Context, p *extension.Extension) (s
 	setup, warnings, err := voice.State(builtinext.VoiceSources{Form: ps.reg.Config(p), Key: key, STTKey: sttKey, TTSKey: ttsKey,
 		AvatarKey: avatar[voiceAvatarSecretKey], AvatarRoomAPIKey: avatar[voiceAvatarRoomKeySecret],
 		AvatarRoomAPISecret: avatar[voiceAvatarRoomSecretValue],
-		HubJSON:             ps.voiceHubJSON(), Gateway: ps.voiceGatewayState(ctx), Volc: ps.voiceVolcSpec(ctx, false)})
+		HubJSON:             ps.voiceHubJSON(), Gateway: ps.voiceGatewayState(ctx), Volc: ps.voiceVolcSpec(ctx, false),
+		DeepSeek: ps.voiceDeepSeekSpec(ctx, false)})
 	if err != nil {
 		return "", nil // the extension does not start and says why itself
 	}

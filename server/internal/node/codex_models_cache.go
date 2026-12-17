@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -430,17 +431,9 @@ func readCodexHomeModelEfforts(home string) (map[string]codexModelEfforts, bool)
 }
 
 // reconcileCodexEffort picks a valid effort on meta when a model switch leaves the previous effort incompatible.
+// The decision lives in agentexec/codex; this adapts the connection's unexported model record.
 func reconcileCodexEffort(meta codexModelEfforts) string {
-	if len(meta.levels) == 0 {
-		return ""
-	}
-	if meta.def != "" && slices.Contains(meta.levels, meta.def) {
-		return meta.def
-	}
-	if slices.Contains(meta.levels, "medium") {
-		return "medium"
-	}
-	return meta.levels[0]
+	return codex.ReconcileEffort(codex.NewModelEfforts(meta.levels, meta.def, meta.tiers))
 }
 
 func (n *Node) codexAppLauncherModels(ctx context.Context, refresh bool) (proto.LauncherModels, error) {

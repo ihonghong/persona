@@ -275,7 +275,7 @@ func hcNode(t *testing.T) (*Node, *fakeHerdr, *fakeHC, string) {
 	t.Helper()
 	n, f, home := herdrNode(t)
 	hc := newFakeHC(t)
-	n.hosts = host.NewRegistry(&herdrCoreHost{c: &herdrcore.Client{Socket: hc.sock}})
+	n.hosts = host.NewRegistry(newHerdrCoreHost(&herdrcore.Client{Socket: hc.sock}))
 	n.eng.name = proto.EngineHerdrCore
 	return n, f, hc, home
 }

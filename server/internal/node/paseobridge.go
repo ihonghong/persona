@@ -1,13 +1,10 @@
 package node
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,10 +15,10 @@ import (
 	"sync"
 	"time"
 
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
@@ -50,18 +47,6 @@ var (
 )
 
 // paseoHome is the Paseo home: PASEO_HOME, else ~/.paseo (as Paseo's own CLI).
-func paseoHome() string {
-	if h := strings.TrimSpace(os.Getenv("PASEO_HOME")); h != "" {
-		return proto.ExpandHome(h, userHome())
-	}
-	return filepath.Join(userHome(), ".paseo")
-}
-
-func userHome() string {
-	h, _ := os.UserHomeDir()
-	return h
-}
-
 // paseoPidFile is what a running Paseo daemon writes in its home: its process and the address it listens on.
 type paseoPidFile struct {
 	PID    int    `json:"pid"`
@@ -69,43 +54,8 @@ type paseoPidFile struct {
 }
 
 // readPaseoPid reads home's paseo.pid (false when Paseo is not running there).
-func readPaseoPid(home string) (paseoPidFile, bool) {
-	var p paseoPidFile
-	b, err := os.ReadFile(filepath.Join(home, "paseo.pid"))
-	if err != nil || json.Unmarshal(b, &p) != nil {
-		return paseoPidFile{}, false
-	}
-	return p, true
-}
-
 // paseoReachable: the Paseo daemon of home answers at the address its paseo.pid gives (a TCP or unix connection
 // opens). Only there, as Paseo's own CLI: a default port may be another home's daemon.
-func paseoReachable(ctx context.Context, home string) bool {
-	p, ok := readPaseoPid(home)
-	if !ok || p.Listen == "" {
-		return false
-	}
-	listen := p.Listen
-	network, addr := "tcp", listen
-	if rest, ok := strings.CutPrefix(listen, "unix:"); ok {
-		network, addr = "unix", strings.TrimPrefix(rest, "//")
-	} else if host, port, err := net.SplitHostPort(listen); err == nil {
-		if host == "0.0.0.0" || host == "" {
-			host = "127.0.0.1"
-		} else if host == "::" {
-			host = "::1"
-		}
-		addr = net.JoinHostPort(host, port)
-	}
-	d := net.Dialer{Timeout: time.Second}
-	c, err := d.DialContext(ctx, network, addr)
-	if err != nil {
-		return false
-	}
-	_ = c.Close()
-	return true
-}
-
 // jsRuntime is a JavaScript runtime to run the bridge with: node, or an Electron app's binary run as node.
 type jsRuntime struct {
 	Path     string
@@ -197,43 +147,11 @@ func paseoDaemonRuntime(ctx context.Context, home string) (js jsRuntime, why str
 }
 
 // isNodeBinary: the file is a node (by name), not an app binary that runs as node only with ELECTRON_RUN_AS_NODE.
-func isNodeBinary(path string) bool {
-	b := strings.ToLower(filepath.Base(path))
-	return b == "node" || b == "node.exe" || strings.HasPrefix(b, "node-") || strings.HasPrefix(b, "nodejs")
-}
-
 // isElectronApp: the file is an Electron app's binary, which runs as Node.js with ELECTRON_RUN_AS_NODE, told by what
 // every Electron app ships: on a Mac, Electron's framework in the app bundle the file is in (the app's own binary or
 // one of its helpers inside it), elsewhere the app's resources/app.asar (or resources/app) beside it.
-func isElectronApp(path string) bool {
-	dir := filepath.Dir(path)
-	if st, err := os.Stat(filepath.Join(dir, "resources", "app.asar")); err == nil && !st.IsDir() {
-		return true
-	}
-	if dirExists(filepath.Join(dir, "resources", "app")) {
-		return true
-	}
-	for d := dir; ; d = filepath.Dir(d) {
-		if filepath.Base(d) == "Contents" && strings.HasSuffix(filepath.Dir(d), ".app") &&
-			dirExists(filepath.Join(d, "Frameworks", "Electron Framework.framework")) {
-			return true
-		}
-		if filepath.Dir(d) == d {
-			return false
-		}
-	}
-}
-
 // paseoAppPaths are where Paseo's desktop app keeps its binary on a Mac (the system's Applications folder, then the
 // user's); nothing elsewhere. The app runs its daemon on that binary as Node.js.
-func paseoAppPaths(goos, home string) []string {
-	if goos != "darwin" {
-		return nil
-	}
-	const bin = "Paseo.app/Contents/MacOS/Paseo"
-	return []string{filepath.Join("/Applications", bin), filepath.Join(home, "Applications", bin)}
-}
-
 // commonNodePaths are where Node.js installers put node, newest nvm/fnm version first.
 func commonNodePaths() []string {
 	home := userHome()
@@ -539,11 +457,6 @@ func writePackageWithReservation(dir string, pkg *runtimepkg.Package, reserve bo
 	return final, nil
 }
 
-func dirExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
-}
-
 // paseoBridge runs the bridge for a runtime host while the engine wants it.
 type paseoBridge struct {
 	// lifecycleMu serializes start/stop transitions across unlocked waits (<-done); always acquired before mu.
@@ -806,99 +719,20 @@ func paseoFailure(err error) string {
 // nodeErrorHead is the first line of an error as Node.js prints one it was not given to handle ("SyntaxError: …",
 // "Error [ERR_MODULE_NOT_FOUND]: …", "DOMException [AbortError]: …"), and as the bridge prints one ("uncaught: Error:
 // …", bridge.mjs).
-var nodeErrorHead = lazyre.New(`^(uncaught: )?[A-Z]?\w*(Error|Exception)( \[\w+\])?: `)
-
 // bridgeNoise: a line of a bridge's output that says nothing of why it stopped: blank, a stack frame, the source
 // line and caret Node.js shows above an error, the properties it shows after one, and its version and hint below.
-func bridgeNoise(line string) bool {
-	t := strings.TrimSpace(line)
-	return t == "" || strings.HasPrefix(t, "at ") || strings.Trim(t, "^ ") == "" || t == "{" || t == "}" ||
-		strings.HasPrefix(t, "Node.js v") || strings.HasPrefix(t, "(Use `node --trace") ||
-		strings.HasPrefix(line, "  ") && strings.Contains(t, ": ") && !nodeErrorHead.MatchString(t)
-}
-
 // bridgeErrorLines is what a bridge that exited said about it: the last error it printed (nodeErrorHead) with the
 // rest of that error's message (up to three lines in all, the stack left out), else its last line that is not noise;
 // "" when it printed nothing else. Clipped for a note.
-func bridgeErrorLines(lines []string) string {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !nodeErrorHead.MatchString(lines[i]) {
-			continue
-		}
-		said := []string{strings.TrimSpace(lines[i])}
-		for _, l := range lines[i+1:] {
-			if len(said) == 3 || bridgeNoise(l) {
-				break
-			}
-			said = append(said, strings.TrimSpace(l))
-		}
-		return clipNote(strings.Join(said, " "))
-	}
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !bridgeNoise(lines[i]) {
-			return clipNote(strings.TrimSpace(lines[i]))
-		}
-	}
-	return ""
-}
-
 // lastBridgeLine is the last line a running bridge printed, clipped for a note ("" before it printed any).
-func lastBridgeLine(lines []string) string {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if t := strings.TrimSpace(lines[i]); t != "" {
-			return clipNote(t)
-		}
-	}
-	return ""
-}
-
 // clipNote is s cut to what a note under an engine shows (the apps show one line, the web the rest on hover).
-func clipNote(s string) string {
-	const most = 300
-	if r := []rune(s); len(r) > most {
-		return string(r[:most]) + "…"
-	}
-	return s
-}
-
 // logLines hands each line of r to f (long lines cut), until r ends. A line longer than the buffer is cut too and
 // its rest dropped, and the lines after it still come: nothing else reads r, and a program whose log nobody reads
 // is stuck on its next write once the pipe is full (#3959).
-func logLines(r io.Reader, f func(string)) {
-	br := bufio.NewReaderSize(r, 64<<10)
-	for {
-		b, err := br.ReadSlice('\n')
-		line := strings.TrimRight(string(b), "\r\n") // copied: the next read reuses b
-		long := errors.Is(err, bufio.ErrBufferFull)
-		for errors.Is(err, bufio.ErrBufferFull) {
-			_, err = br.ReadSlice('\n')
-		}
-		if len(b) > 0 {
-			if long || len(line) > 2000 {
-				line = line[:min(len(line), 2000)] + "…"
-			}
-			f(line)
-		}
-		if err != nil {
-			return
-		}
-	}
-}
-
 // paseoMinVersion is the oldest Paseo Persona is tested with: older ones have known problems (0.14 cancels a turn when
 // a message comes while it starts). One still runs, with a note asking to update it.
-var paseoMinVersion = [3]int{0, 15, 0}
-
 // paseoVersionNote is node.info's note on a Paseo of version v: one asking to update it when v is older than
 // paseoMinVersion, "" for a newer one or a version it cannot read.
-func paseoVersionNote(v string) string {
-	if !versionAtLeast(v, [3]int{}) || versionAtLeast(v, paseoMinVersion) {
-		return ""
-	}
-	least := fmt.Sprintf("%d.%d.%d", paseoMinVersion[0], paseoMinVersion[1], paseoMinVersion[2])
-	return i18n.T(i18n.Default, "node-engine.paseo_outdated", i18n.Args{"version": v, "minimum": least})
-}
-
 // paseoEngine is the Paseo engine as found on this machine for node.info: available when the bridge is connected or
 // the Paseo daemon answers; its version is Paseo's (what the bridge said in its hello). note asks to update a Paseo
 // older than paseoMinVersion, or says why the bridge is not connected while Paseo answers (paseoBridgeNote).
@@ -924,3 +758,40 @@ func (n *Node) paseoEngine(ctx context.Context) proto.Engine {
 	}
 	return e
 }
+
+// Thin delegation shims for the local companion mechanics extracted to
+// server/internal/agentexec/light/companion.go. The RuntimeHost supervision loops and the runtime-package store stay
+// here; these wrappers keep the existing node call sites and tests unchanged.
+
+func userHome() string { return light.Home() }
+
+func dirExists(p string) bool { return light.DirExists(p) }
+
+func logLines(r io.Reader, f func(string)) { light.LogLines(r, f) }
+
+func isNodeBinary(p string) bool { return light.IsNodeBinary(p) }
+
+func isElectronApp(p string) bool { return light.IsElectronApp(p) }
+
+func paseoHome() string { return light.PaseoHome() }
+
+func readPaseoPid(home string) (paseoPidFile, bool) {
+	p, ok := light.ReadPid(home)
+	return paseoPidFile{PID: p.PID, Listen: p.Listen}, ok
+}
+
+func paseoReachable(ctx context.Context, home string) bool { return light.Reachable(ctx, home) }
+
+func paseoAppPaths(goos, home string) []string { return light.AppPaths(goos, home) }
+
+func bridgeNoise(line string) bool { return light.BridgeNoise(line) }
+
+func bridgeErrorLines(lines []string) string { return light.BridgeErrorLines(lines) }
+
+func lastBridgeLine(lines []string) string { return light.LastBridgeLine(lines) }
+
+func clipNote(s string) string { return light.ClipNote(s) }
+
+func paseoVersionNote(v string) string { return light.PaseoVersionNote(v) }
+
+var paseoMinVersion = light.MinPaseoVersion

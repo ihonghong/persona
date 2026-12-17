@@ -217,8 +217,11 @@ func (c *Component) Classify(ctx context.Context, machine, session, rawLevel, ow
 			HeldReason:  assistantwire.PushHeldDecisionGate,
 		}
 	}
-	// 1. Server-verified owner-subscribed scheduled or watch task (category 7).
-	if _, ok := c.ownerSubscribedScheduledTask(ctx, machine, session, now); ok || c.host.OwnerSubscribedExternalWatch(ctx, machine, session, now) {
+	// 1. Server-verified owner-subscribed scheduled or watch task (category 7): a schedule task/run, an external
+	// watch wake, or a real hit of a parked command/condition watch on the to-do this conversation belongs to.
+	if _, ok := c.ownerSubscribedScheduledTask(ctx, machine, session, now); ok ||
+		c.host.OwnerSubscribedExternalWatch(ctx, machine, session, now) ||
+		c.ownerSubscribedParkWatch(ctx, machine, session, now) {
 		return Decision{
 			GateClass:   assistantwire.PushGateSubscribed,
 			CardSource:  c.scheduledCard,

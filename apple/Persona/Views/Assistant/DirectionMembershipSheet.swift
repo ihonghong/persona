@@ -82,7 +82,7 @@ struct DirectionRowIndicator: View {
         isVisible(
             isDirection: isDirection,
             orthogonal: model.conversationPinsOrthogonal,
-            projection: model.hub?.uiPlacementProjection(in: SidebarConversationPlacement.region.id)
+            projection: model.hub?.sidebarShellPlacements.sidebar
         )
     }
 

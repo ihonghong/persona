@@ -125,6 +125,37 @@ func TestCoversWithTitle(t *testing.T) {
 			gapText:       "Production validation on a real release cluster",
 			want:          false,
 		},
+		{
+			name:         "empty gapText fails closed when criterion is unrelated",
+			scope:        "Unrelated typo cleanup",
+			followUpID:   "todo_follow",
+			gapText:      "",
+			gapCriterion: "Verify canary rollback drill",
+			want:         false,
+		},
+		{
+			name:         "whitespace gapText fails closed when criterion is unrelated",
+			scope:        "Unrelated typo cleanup",
+			followUpID:   "todo_follow",
+			gapText:      "   \t\n  ",
+			gapCriterion: "Verify canary rollback drill",
+			want:         false,
+		},
+		{
+			name:         "empty gapText still matches explicit gapCriterion",
+			scope:        "Verify canary rollback drill",
+			followUpID:   "todo_follow",
+			gapText:      "",
+			gapCriterion: "Verify canary rollback drill",
+			want:         true,
+		},
+		{
+			name:       "empty gapText and empty criterion fail closed",
+			scope:      "Post-merge release follow-up",
+			followUpID: "todo_follow",
+			gapText:    "",
+			want:       false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := CoversWithTitle(tc.scope, tc.followUpID, tc.followUpTitle, tc.followUp, tc.gapText, tc.gapCriterion)

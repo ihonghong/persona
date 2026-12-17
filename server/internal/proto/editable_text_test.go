@@ -119,7 +119,12 @@ func TestDraftSHA256AndVoiceLintWire(t *testing.T) {
 	}
 	ix.LintReport = nil
 	ix.ToolName = "message_send"
+	if AutonomousApprovalEligible(ix) {
+		t.Fatal("AutonomousApprovalEligible must fail closed for message_send without verified bot SenderOptions")
+	}
+	ix.SenderOptions = []SenderOption{{Key: "larkcli:bot", Identity: OutboundIdentityBot}}
+	ix.DefaultSender = "larkcli:bot"
 	if !AutonomousApprovalEligible(ix) {
-		t.Fatal("AutonomousApprovalEligible should allow clean message_send permission without hard blocks")
+		t.Fatal("AutonomousApprovalEligible should allow clean message_send permission with verified enabled bot sender and no hard blocks")
 	}
 }

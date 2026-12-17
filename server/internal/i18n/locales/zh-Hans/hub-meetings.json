@@ -1,0 +1,23 @@
+{
+  "forbidden": "只有你自己登录的设备才能让 Persona 参加会议。",
+  "err_off": "这台服务器现在不能让 Persona 参加线上会议。请先连接会议服务，并在它的设置里打开参加会议。",
+  "err_input": "这不是 Persona 能参加的会议链接或会议号，或者预约信息不完整。请检查后再试。",
+  "err_not_found": "这个会议或预约已经不在了。请刷新后再试。",
+  "err_calendar": "没能读取你的日历。稍后再试，或直接粘贴会议链接。",
+  "err_grant_unavailable": "这台服务器不能设置读取你的日历。请直接粘贴会议链接。",
+  "meeting_titled": "「{title}」",
+  "meeting_number": "会议 {number}",
+  "booking_skipped_overlap": "Persona 跳过了{meeting}：它和更早开始的{other}时间重叠，而 Persona 一次只能参加一个会议。",
+  "booking_skipped_rule": "Persona 不会参加{meeting}（由你的自动参会规则选中）：它和你亲自预约的{other}时间重叠，而 Persona 一次只能参加一个会议。",
+  "booking_series_ended": "{meeting}已不在你的日历里重复（已结束、被删除或你已退出），Persona 已移除这个预约。",
+  "booking_event_gone": "{meeting}已不在你的日历里，Persona 已移除这个预约，不会参加。",
+  "err_unavailable": "Persona 服务器暂时无法读取或保存你的预约，或会议账号正在变更。没有做任何改动，请稍后重试。",
+  "err_changed": "这个预约在显示后有了变化。请重新查看后再取消。",
+  "err_limit": "保留的预约或同一系列中跳过的会议太多了，请先取消一些。",
+  "join_busy": "Persona 正在等待或参加另一场会议，同一时间只能参加一场。请先停止那一场。",
+  "booking_skipped_busy": "Persona 跳过了{meeting}：那时它已在{other}中，同一时间只能参加一场会议。",
+  "booking_passcode_unreadable": "Persona 没有加入{meeting}：为它保存的会议密码已无法读取。请带上密码重新预约。",
+  "booking_not_joinable": "Persona 没有加入{meeting}：它的会议链接或会议号不是 Persona 能参加的。",
+  "booking_no_answer": "Persona 没有加入{meeting}：会议结束前，会议服务一直没有回应。",
+  "meeting_unnamed": "你的会议"
+}

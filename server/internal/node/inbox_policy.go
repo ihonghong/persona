@@ -1211,17 +1211,17 @@ func inboxReadDenyRule(path string, directory bool) string {
 // inboxLarkOutbound says whether a parsed command can make a Lark change or is too opaque to prove read-only. It runs
 // before configured allows, bypass-safe bot send/reply, and phone confirmation: none of those is an Inbox confirmation.
 func inboxLarkOutbound(cfg proto.AssistantLark, v larkVerdict, command string) bool {
-	for _, c := range v.calls {
+	for _, c := range v.Calls {
 		if !larkCallRead(cfg.Gates, c) {
 			return true
 		}
 	}
-	if v.cliWrite || v.unknown {
+	if v.CliWrite || v.Unknown {
 		return true
 	}
 	if _, write := gateWrite(cfg.Gates, command); write {
 		return true
 	}
 	// A command substitution or unparsed fragment associated with a gated call cannot be shown to be read-only.
-	return (v.unsure || v.unparsed) && (len(v.calls) > 0 || larkCLIRe.MatchString(command))
+	return (v.Unsure || v.Unparsed) && (len(v.Calls) > 0 || larkCLIRe.MatchString(command))
 }

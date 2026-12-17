@@ -943,6 +943,110 @@ describe('antigravity transcript and tool mapping', () => {
     assert.equal(lastText, 'Opened [notes.md](/work/notes.md#L12) and ![img](/work/img.png).')
   })
 
+  it('strips standalone Swarm TUI open_board hints while protecting fenced code, inline prose, and streaming chunks', () => {
+    const HINT = 'Run /swarm board (default shortcut alt+s) to open the live board.'
+    const cases = [
+      ['trailing blank line + standalone hint', `Started a 5-worker read-only Swarm.\n\n${HINT}`, 'Started a 5-worker read-only Swarm.'],
+      ['single newline + standalone hint', `Summary.\n${HINT}`, 'Summary.'],
+      ['multiple blank lines + trailing spaces/tabs + CRLF', `Line 1\r\nLine 2\r\n\r\n  \t${HINT}\t  \r\n\r\n`, 'Line 1\r\nLine 2'],
+      ['whitespace-only blank line before hint', `Summary.\n   \n${HINT}\n`, 'Summary.'],
+      ['standalone hint at start removes leading blank lines', `${HINT}\n\nHello world.`, 'Hello world.'],
+      ['standalone hint between paragraphs collapses extra blank line', `Para 1.\n\n${HINT}\n\nPara 2.`, 'Para 1.\n\nPara 2.'],
+      ['standalone hint between paragraphs with CRLF', `Para 1.\r\n\r\n${HINT}\r\n\r\nPara 2.`, 'Para 1.\r\n\r\nPara 2.'],
+      ['standalone hint between adjacent lines keeps adjacency', `Para 1.\n${HINT}\nPara 2.`, 'Para 1.\nPara 2.'],
+      ['duplicate standalone hints at end', `Done.\n\n${HINT}\n\n${HINT}\n`, 'Done.'],
+      ['hint-only reply becomes empty', `  \n  ${HINT}  \r\n`, ''],
+      ['4-space/tab indented standalone hint stripped', `Done.\n\n    ${HINT}`, 'Done.'],
+      ['tab indented standalone hint stripped', `Done.\n\n\t${HINT}\t`, 'Done.'],
+      ['combined with file:// link rewrite', `See [notes.md](file:///work/notes.md).\n\n${HINT}`, 'See [notes.md](/work/notes.md).'],
+      ['backtick fenced code block protected', `Example:\n\n\`\`\`sh\n${HINT}\n\`\`\``, `Example:\n\n\`\`\`sh\n${HINT}\n\`\`\``],
+      ['tilde fenced code block protected', `Example:\n\n~~~text\n${HINT}\n~~~`, `Example:\n\n~~~text\n${HINT}\n~~~`],
+      ['4-backtick outer fence with nested 3-backtick fence protected', `\`\`\`\`md\n\`\`\`\n\`\`\`\n${HINT}\n\`\`\`\``, `\`\`\`\`md\n\`\`\`\n\`\`\`\n${HINT}\n\`\`\`\``],
+      ['blockquote fenced code block protected', `> \`\`\`\n> ${HINT}\n> \`\`\``, `> \`\`\`\n> ${HINT}\n> \`\`\``],
+      ['fenced code block protected while trailing standalone hint outside fence is stripped', `\`\`\`sh\n${HINT}\n\`\`\`\n\n~~~\n${HINT}\n~~~\n\n${HINT}`, `\`\`\`sh\n${HINT}\n\`\`\`\n\n~~~\n${HINT}\n~~~`],
+      ['indented code block continuation protected while hint after exit is stripped', `Example:\n\n    # CLI usage\n    ${HINT}\n\n${HINT}`, `Example:\n\n    # CLI usage\n    ${HINT}`],
+      ['inline prose quote protected', `You can run "${HINT}" in CLI`, `You can run "${HINT}" in CLI`],
+      ['inline code span protected', `Use \`${HINT}\` in terminal.`, `Use \`${HINT}\` in terminal.`],
+      ['blockquote line protected', `> ${HINT}`, `> ${HINT}`],
+      ['list item line protected', `- ${HINT}`, `- ${HINT}`],
+      ['trailing text on same line protected', `${HINT} (TUI shortcut)`, `${HINT} (TUI shortcut)`],
+      ['prefix text on same line protected', `Tip: ${HINT}`, `Tip: ${HINT}`],
+      ['ordinary text trailing blank lines untouched when no hint present', 'Hello world.\n\n', 'Hello world.\n\n'],
+      ['file:// rewrite without hint preserves trailing blank lines', '[notes](file:///work/notes.md)\n\n', '[notes](/work/notes.md)\n\n'],
+    ]
+    for (const [name, input, expected] of cases) {
+      assert.equal(cleanAssistantText(input), expected, name)
+    }
+
+    // Streaming chunk-boundary holdback: never leaks any partial hint while keeping zero latency for normal prose.
+    for (const full of [
+      `Done.\n\n${HINT}`,
+      `Done.\r\n\r\n  ${HINT}  \r\n`,
+    ]) {
+      let acc = ''
+      for (const ch of full) {
+        acc += ch
+        const cleaned = cleanAssistantText(acc, true)
+        assert.ok(!cleaned.includes('Run /swarm'), `stream leaked partial hint at ${JSON.stringify(acc)} -> ${JSON.stringify(cleaned)}`)
+        assert.ok(!cleaned.includes('/swarm board'), `stream leaked board cmd at ${JSON.stringify(acc)}`)
+        if (acc === 'D') assert.equal(cleaned, 'D', 'first token latency preserved')
+        if (acc === 'Done.') assert.equal(cleaned, 'Done.', 'body preserved immediately')
+      }
+      assert.equal(cleanAssistantText(acc, true), 'Done.')
+      assert.equal(cleanAssistantText(acc, false), 'Done.')
+    }
+
+    // Streaming prefix that later diverges from the hint flushes intact immediately.
+    assert.equal(cleanAssistantText('Done.\n\nRun /swarm ', true), 'Done.')
+    assert.equal(cleanAssistantText('Done.\n\nRun /swarm status to inspect.', true), 'Done.\n\nRun /swarm status to inspect.')
+    // Streaming full hint followed by inline prose on the same line flushes intact once prose arrives.
+    assert.equal(cleanAssistantText(`Done.\n\n${HINT}`, true), 'Done.')
+    assert.equal(cleanAssistantText(`Done.\n\n${HINT} is the TUI command.`, true), `Done.\n\n${HINT} is the TUI command.`)
+    // Partial prefix inside an unclosed fenced code block is never held back during streaming.
+    assert.equal(cleanAssistantText('```sh\nRun /swarm ', true), '```sh\nRun /swarm ')
+    // Non-hint partial reply is preserved when finalized (streaming=false).
+    assert.equal(cleanAssistantText('Run', true), '')
+    assert.equal(cleanAssistantText('Run', false), 'Run')
+
+    // Cold history mapping (full + summaryOnly): strips from PLANNER_RESPONSE only, guards empty reply, keeps tool/user/thinking intact.
+    const steps = [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: HINT },
+      {
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        thinking: HINT,
+        content: `Workers ready, see [report.md](file:///work/report.md).\n\n\`\`\`\n${HINT}\n\`\`\`\n\n${HINT}`,
+        tool_calls: [{ name: 'swarm', args: { action: 'add' } }],
+      },
+      {
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        content: `{"status":"added","open_board":"${HINT}"}`,
+      },
+      {
+        step_index: 3,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        content: `  ${HINT}  `,
+      },
+    ]
+    const mapped = stepsToItems(steps)
+    const summary = stepsToItems(steps, { summaryOnly: true })
+    const expectedReply = `Workers ready, see [report.md](/work/report.md).\n\n\`\`\`\n${HINT}\n\`\`\``
+    assert.equal(mapped.items[0].text, HINT, 'user input untouched')
+    assert.equal(mapped.items[1].text, HINT, 'thinking untouched')
+    assert.equal(mapped.items[2].text, expectedReply, 'assistant reply cleaned while preserving fenced code & file link')
+    assert.equal(mapped.items[4].text, `{"status":"added","open_board":"${HINT}"}`, 'GENERIC tool result untouched')
+    assert.equal(mapped.items.filter((it) => it.role === 'assistant' && it.kind === 'text').length, 1, 'hint-only step emits no empty text bubble')
+    assert.equal(mapped.lastText, summary.lastText, 'full and summaryOnly lastText stay identical')
+    assert.ok(mapped.lastText.startsWith('Workers ready, see [report.md](/work/report.md).'), 'hint-only later step does not clobber lastText')
+  })
+
   it('maps modes between Persona and Antigravity ACP', () => {
     assert.equal(personaModeToAgy('plan'), 'plan')
     assert.equal(personaModeToAgy('acceptEdits'), 'accept-edits')
@@ -1123,14 +1227,39 @@ describe('antigravity transcript and tool mapping', () => {
     const cpMapped = stepsToItems(withCheckpoint, { turnEnded: true })
     assert.deepEqual(cpMapped.items.map((it) => [it.seq, it.kind]), [[1, 'text'], [2, 'text'], [2, 'turn_duration'], [3, 'notice']])
 
-    // Open tool calls, tool results, and errors never emit turn_duration even with turnEnded: true.
+    // Open tool calls and tool results never emit turn_duration even with turnEnded: true.
     for (const openSteps of [
       [turn1[0], { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Running', tool_calls: [{ name: 'run_command', args: {} }] }],
       [turn1[0], { step_index: 1, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: at, content: 'Output' }],
-      [turn1[0], { step_index: 1, source: 'MODEL', type: 'ERROR_MESSAGE', status: 'DONE', created_at: at, content: 'Boom' }],
     ]) {
       assert.equal(stepsToItems(openSteps, { turnEnded: true }).items.some((it) => it.kind === 'turn_duration'), false)
     }
+
+    // Error-ended turns emit agy_turn_end when turnEnded: true (and omit it while turnEnded is unset/false).
+    const errTurn = [turn1[0], { step_index: 1, source: 'MODEL', type: 'ERROR_MESSAGE', status: 'DONE', created_at: at, content: 'Boom' }]
+    assert.equal(stepsToItems(errTurn).items.some((it) => it.kind === 'turn_duration'), false)
+    const errEnded = stepsToItems(errTurn, { turnEnded: true })
+    assert.equal(errEnded.items.at(-1).kind, 'turn_duration')
+    assert.equal(errEnded.items.at(-1).turn_duration.source, 'agy_turn_end')
+    assert.equal(errEnded.turnError?.turn_error, 'Boom')
+
+    // Stream interruption after partial assistant text still emits the native "已中断" notice.
+    const interruptedAfterText = stepsToItems([
+      turn1[0],
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Half done' },
+      { step_index: 2, source: 'MODEL', type: 'ERROR_MESSAGE', status: 'DONE', created_at: at, content: 'The stream was interrupted.' },
+    ], { turnEnded: true })
+    assert.equal(interruptedAfterText.items.at(-1).kind, 'notice')
+    assert.equal(interruptedAfterText.items.at(-1).text, '已中断')
+
+    // Cancelled tool or planner step emits "已中断" when turnEnded: true.
+    const cancelledTool = stepsToItems([
+      turn1[0],
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: at, content: 'Run', tool_calls: [{ name: 'run_command', args: {} }] },
+      { step_index: 2, source: 'MODEL', type: 'RUN_COMMAND', status: 'CORTEX_STEP_STATUS_CANCELLED', created_at: at, content: '' },
+    ], { turnEnded: true })
+    assert.equal(cancelledTool.items.at(-1).kind, 'notice')
+    assert.equal(cancelledTool.items.at(-1).text, '已中断')
 
     // Starting turn 2 keeps turn 1's turn_duration stable while turn 2 stays open until turnEnded: true.
     const turn2Open = [
@@ -1174,7 +1303,8 @@ describe('antigravity transcript and tool mapping', () => {
     })
     assert.equal(multi.toolName, 'MultiEdit')
     assert.equal(multi.toolInput.file_path, '/tmp/work/app.go')
-    assert.deepEqual(multi.toolInput.ReplacementChunks, [{ TargetContent: 'a', ReplacementContent: 'b' }])
+    assert.deepEqual(multi.toolInput.edits, [{ old_string: 'a', new_string: 'b' }])
+    assert.equal(multi.toolInput.ReplacementChunks, undefined)
 
     const multiTitle = mapPermissionToolCall({
       name: 'multi_replace_file_content',
@@ -1739,5 +1869,220 @@ describe('antigravity transcript and tool mapping', () => {
     const fifoResults = fifo.items.filter((it) => it.kind === 'tool_result')
     assert.equal(fifoResults[0].tool_use_id, fifoUses[0].tool_use_id)
     assert.equal(fifoResults[1].tool_use_id, fifoUses[1].tool_use_id)
+  })
+
+  it('normalizes default_api:-prefixed built-in and Persona MCP tools while preserving unmapped names and spoof guards', () => {
+    assert.equal(mapToolName('default_api:run_command'), 'Bash')
+    assert.equal(mapToolName(' default_api:view_file '), 'Read')
+    assert.equal(mapToolName('default_api:write_file'), 'Write')
+    assert.equal(mapToolName('default_api:multi_replace_file_content'), 'MultiEdit')
+    assert.equal(mapToolName('default_api:notebook_edit'), 'NotebookEdit')
+    assert.equal(mapToolName('default_api:invoke_subagent'), 'Agent')
+    assert.equal(mapToolName('default_api:mcp_persona_notify_user'), 'mcp__persona__notify_user')
+    // Unmapped default_api: names and Run-title spoofs must remain untouched.
+    assert.equal(mapToolName('default_api:custom_tool'), 'default_api:custom_tool')
+    assert.equal(mapToolName('default_api:Run mcp_persona_todo_decisions'), 'default_api:Run mcp_persona_todo_decisions')
+
+    assert.deepEqual(
+      mapToolCall('default_api:run_command', { CommandLine: 'go test ./...', toolSummary: 'Run tests' }),
+      { toolName: 'Bash', toolInput: { command: 'go test ./...', description: 'Run tests' } },
+    )
+    assert.deepEqual(
+      mapToolCall('default_api:view_file', { AbsolutePath: '/repo/a.go' }),
+      { toolName: 'Read', toolInput: { file_path: '/repo/a.go' } },
+    )
+    assert.deepEqual(
+      mapToolCall('default_api:multi_replace_file_content', {
+        TargetFile: '/repo/b.go',
+        ReplacementChunks: [{ TargetContent: 'a', ReplacementContent: 'b' }],
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/b.go',
+          edits: [{ old_string: 'a', new_string: 'b' }],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapToolCall('default_api:notebook_edit', { TargetFile: '/repo/n.ipynb', cell_number: 1 }),
+      { toolName: 'NotebookEdit', toolInput: { TargetFile: '/repo/n.ipynb', cell_number: 1, notebook_path: '/repo/n.ipynb' } },
+    )
+    assert.deepEqual(
+      mapToolCall('default_api:mcp_persona_persona_call', { name: 'kb_get', arguments: { id: 'doc-9' } }),
+      { toolName: 'mcp__persona__kb_get', toolInput: { id: 'doc-9' } },
+    )
+
+    assert.deepEqual(
+      mapPermissionToolCall({ name: 'default_api:run_command', kind: 'execute', title: 'git status', rawInput: {} }),
+      { toolName: 'Bash', toolInput: { command: 'git status', description: '' } },
+    )
+    assert.deepEqual(
+      mapPermissionToolCall({
+        name: 'default_api:run_command',
+        kind: 'execute',
+        title: 'default_api:run_command',
+        rawInput: { CommandLine: 'ls' },
+      }),
+      { toolName: 'Bash', toolInput: { command: 'ls', description: '' } },
+    )
+    assert.deepEqual(
+      mapPermissionToolCall({
+        _meta: { toolName: 'default_api:write_file' },
+        kind: 'edit',
+        title: 'File /repo/out.txt',
+        rawInput: { Content: 'hello' },
+      }),
+      { toolName: 'Write', toolInput: { file_path: '/repo/out.txt', content: 'hello' } },
+    )
+    assert.deepEqual(
+      mapPermissionToolCall({
+        name: 'default_api:view_file',
+        kind: 'read',
+        title: 'File /repo/in.txt',
+        rawInput: {},
+      }),
+      { toolName: 'Read', toolInput: { file_path: '/repo/in.txt' } },
+    )
+
+    const { items } = stepsToItems([
+      {
+        step_index: 0,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-10T10:00:00Z',
+        tool_calls: [
+          { name: 'default_api:run_command', args: { CommandLine: 'echo ok' } },
+          { name: 'default_api:view_file', args: { AbsolutePath: '/repo/main.go' } },
+        ],
+      },
+    ])
+    assert.deepEqual(
+      items.map((it) => [it.tool_name, it.tool_input]),
+      [
+        ['Bash', { command: 'echo ok', description: '' }],
+        ['Read', { file_path: '/repo/main.go' }],
+      ],
+    )
+  })
+
+  it('normalizes multi_replace_file_content ReplacementChunks and edit_file batch Edits to canonical MultiEdit edits', () => {
+    assert.deepEqual(
+      mapToolCall('multi_replace_file_content', {
+        TargetFile: '/repo/app.go',
+        ReplacementChunks: [
+          { TargetContent: 'old1\nline2', ReplacementContent: 'new1', StartLine: 1, EndLine: 2 },
+          { TargetContent: '', ReplacementContent: 'added' },
+        ],
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [
+            { old_string: 'old1\nline2', new_string: 'new1' },
+            { old_string: '', new_string: 'added' },
+          ],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapToolCall('multi_replace_file_content', {
+        TargetFile: '/repo/app.go',
+        ReplacementChunks: JSON.stringify([{ TargetContent: 'x', ReplacementContent: 'y' }]),
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [{ old_string: 'x', new_string: 'y' }],
+        },
+      },
+    )
+    // Unparseable / truncated ReplacementChunks stays intact so downstream clipped() marks counts inexact.
+    assert.deepEqual(
+      mapToolCall('multi_replace_file_content', {
+        TargetFile: '/repo/app.go',
+        ReplacementChunks: '[{"TargetContent":"x","ReplacementContent":"long\n…（已截断，共 40 字节）',
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          ReplacementChunks: '[{"TargetContent":"x","ReplacementContent":"long\n…（已截断，共 40 字节）',
+        },
+      },
+    )
+    // edit_file with batch Edits becomes MultiEdit with canonical edits; single edit_file stays Edit.
+    assert.deepEqual(
+      mapToolCall('edit_file', {
+        Path: '/repo/app.go',
+        Edits: [
+          { Target: 'foo', Replacement: 'bar' },
+          { Target: 'baz', Replacement: '' },
+        ],
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [
+            { old_string: 'foo', new_string: 'bar' },
+            { old_string: 'baz', new_string: '' },
+          ],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapPermissionToolCall({
+        name: 'default_api:edit_file',
+        rawInput: {
+          Path: '/repo/app.go',
+          Edits: JSON.stringify([{ Target: 'a', Replacement: 'b' }]),
+        },
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/app.go',
+          edits: [{ old_string: 'a', new_string: 'b' }],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapPermissionToolCall({
+        rawInput: {
+          Path: '/repo/inferred.go',
+          Edits: [{ Target: 'a', Replacement: 'b' }],
+        },
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: {
+          file_path: '/repo/inferred.go',
+          edits: [{ old_string: 'a', new_string: 'b' }],
+        },
+      },
+    )
+    assert.deepEqual(
+      mapToolCall('edit_file', { Path: '/repo/single.go', Target: 'old', Replacement: 'new' }),
+      {
+        toolName: 'Edit',
+        toolInput: { file_path: '/repo/single.go', old_string: 'old', new_string: 'new' },
+      },
+    )
+    assert.deepEqual(
+      mapToolCall('edit_file', {
+        Path: '/repo/nullable.go',
+        Target: null,
+        Replacement: null,
+        Edits: [{ Target: 'old', Replacement: 'new' }],
+      }),
+      {
+        toolName: 'MultiEdit',
+        toolInput: { file_path: '/repo/nullable.go', edits: [{ old_string: 'old', new_string: 'new' }] },
+      },
+    )
   })
 })

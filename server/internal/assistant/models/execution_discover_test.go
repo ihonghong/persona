@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,14 +85,22 @@ func TestDiscoveryBoundaries(t *testing.T) {
 		})
 	}
 	t.Run("total_size", func(t *testing.T) {
-		calls := 0
+		var calls atomic.Int32
 		gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			calls++
-			fmt.Fprintf(w, `{"data":[{"id":"m%d"}],"has_more":%t,"last_id":"m%d","padding":"%s"}`, calls, calls == 1, calls, strings.Repeat("x", discoveryMaxBytes/2))
+			if r.URL.Query().Get("limit") == "" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			n := calls.Add(1)
+			fmt.Fprintf(w, `{"data":[{"id":"m%d"}],"has_more":%t,"last_id":"m%d","padding":"%s"}`, n, n == 1, n, strings.Repeat("x", discoveryMaxBytes/2))
 		}))
 		defer gateway.Close()
-		if _, err := fetchDiscoveredModels(t.Context(), gateway.Client(), gateway.URL, "", "", ""); err != errModelDiscovery || calls != 2 {
-			t.Fatalf("cumulative response budget: calls=%d err=%v", calls, err)
+		client := gateway.Client()
+		tr := client.Transport.(*http.Transport).Clone()
+		tr.DisableKeepAlives = true
+		client.Transport = tr
+		if _, err := fetchDiscoveredModels(t.Context(), client, gateway.URL, "", "", ""); err != errModelDiscovery || calls.Load() != 2 {
+			t.Fatalf("cumulative response budget: calls=%d err=%v", calls.Load(), err)
 		}
 	})
 	t.Run("timeout", func(t *testing.T) {

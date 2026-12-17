@@ -466,10 +466,7 @@ func TestVoiceForwardedThroughMeshMember(t *testing.T) {
 			{"member_tok_voices", memberTok, "/api/v1/extensions/voice/voices?model=live/live-1", `"alloy"`},
 		} {
 			req, _ := http.NewRequest("GET", memberPub.URL+tc.path, nil)
-			req.Header.Set("Authorization", "Bearer "+tc.tok)
-			req.Header.Set("Origin", "https://member.example.com")
-			req.Header.Set("Accept-Language", "en")
-			req.Header.Set("Accept-Encoding", "gzip")
+			req.Header = http.Header{"Authorization": {"Bearer " + tc.tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Origin": {"https://member.example.com"}, "Accept-Language": {"en"}, "Accept-Encoding": {"gzip"}}
 			resp, err := h2Client.Do(req)
 			if err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
@@ -486,7 +483,7 @@ func TestVoiceForwardedThroughMeshMember(t *testing.T) {
 
 		// Answer-only device token must be rejected with 403.
 		req, _ := http.NewRequest("GET", memberPub.URL+"/api/v1/extensions/voice/info", nil)
-		req.Header.Set("Authorization", "Bearer "+answerTok)
+		req.Header = http.Header{"Authorization": {"Bearer " + answerTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := h2Client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -512,9 +509,7 @@ func TestVoiceForwardedThroughMeshMember(t *testing.T) {
 
 	t.Run("streaming_speak", func(t *testing.T) {
 		req, _ := http.NewRequest("POST", memberPub.URL+"/api/v1/extensions/voice/speak", strings.NewReader(`{"text":"hello"}`))
-		req.Header.Set("Authorization", "Bearer "+memberTok)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept-Encoding", "gzip")
+		req.Header = http.Header{"Authorization": {"Bearer " + memberTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Encoding": {"gzip"}}
 		resp, err := h2Client.Do(req)
 		if err != nil {
 			t.Fatalf("speak: %v", err)
@@ -546,8 +541,10 @@ func TestVoiceForwardedThroughMeshMember(t *testing.T) {
 		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 			HTTPClient: h1Client,
 			HTTPHeader: http.Header{
-				"Authorization": {"Bearer " + memberTok},
-				"Origin":        {"https://member.example.com"},
+				"Authorization":              {"Bearer " + memberTok},
+				"X-Persona-Client-Protocol":  {"2"},
+				"X-Persona-Min-Hub-Protocol": {"1"},
+				"Origin":                     {"https://member.example.com"},
 			},
 			CompressionMode: websocket.CompressionContextTakeover,
 		})
@@ -650,7 +647,7 @@ func TestVoiceForwardedThroughMeshMember(t *testing.T) {
 		wsURL := "wss" + strings.TrimPrefix(memberPub.URL, "https") + "/api/v1/extensions/voice/ws"
 		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 			HTTPClient: h1Client,
-			HTTPHeader: http.Header{"Authorization": {"Bearer " + memberTok}},
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + memberTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}},
 		})
 		if err != nil {
 			t.Fatalf("dial voice dictation: %v", err)
@@ -676,7 +673,7 @@ func TestVoiceForwardedThroughMeshMember(t *testing.T) {
 		// Answer-only device must be rejected before reaching the assistant.
 		_, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 			HTTPClient: h1Client,
-			HTTPHeader: http.Header{"Authorization": {"Bearer " + answerTok}},
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + answerTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}},
 		})
 		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
 			status := 0
@@ -689,7 +686,7 @@ func TestVoiceForwardedThroughMeshMember(t *testing.T) {
 		// Full device upgrades cleanly through member -> center -> assistant.Service.
 		conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 			HTTPClient: h1Client,
-			HTTPHeader: http.Header{"Authorization": {"Bearer " + memberTok}},
+			HTTPHeader: http.Header{"Authorization": {"Bearer " + memberTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}},
 		})
 		if err != nil {
 			t.Fatalf("dial assistant dictation via member: %v", err)

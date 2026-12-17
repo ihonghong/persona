@@ -214,7 +214,7 @@ func TestBlankDesktopCreationRetriesImportWithoutCreatingAnotherSession(t *testi
 	app.noImport = false
 	app.mu.Unlock()
 	s, err := startDesktop(t, n, map[string]any{"cwd": dir, "launcher": claudeDesktopLauncher, "resume_session_id": id})
-	if err != nil || s.SessionID != id || len(app.seeded()) != 1 || readClaudeDesktopIndex(home).about[id].local == "" {
+	if err != nil || s.SessionID != id || len(app.seeded()) != 1 || readClaudeDesktopIndex(home).About[id].Local == "" {
 		t.Fatalf("same-session import recovery failed: %+v, %v, seeds=%v", s, err, app.seeded())
 	}
 	if len(app.opened()) != 2 || app.inbox(id) != nil {

@@ -244,6 +244,11 @@ func sourcesOf(translate func(string, ...arguments) string, loc *time.Location, 
 	for _, day := range inputs.digests {
 		sum.Words, sum.Agents, sum.ChatDays = sum.Words+day.Words, sum.Agents+day.Agents, sum.ChatDays+day.ChatDays
 		sum.Lines, sum.Meetings = sum.Lines+day.Lines, sum.Meetings+day.Meetings
+		for _, source := range day.Missing {
+			if !slices.Contains(sum.Missing, source) {
+				sum.Missing = append(sum.Missing, source)
+			}
+		}
 	}
 	var digestErr error
 	if len(inputs.digests) == 0 {
@@ -251,7 +256,7 @@ func sourcesOf(translate func(string, ...arguments) string, loc *time.Location, 
 	}
 	content := func(source reviewSource, on bool, total int, name, detail string) reviewSourceUse {
 		usage := use(source, on, digestErr, total, name, detail)
-		if on && errors.Is(inputs.digestErr, errIncompleteActivity) {
+		if on && slices.Contains(sum.Missing, source) {
 			usage.Note = translate("source_incomplete")
 			page.Items[len(page.Items)-1].Detail = usage.Note
 		} else if on && errors.Is(inputs.digestErr, errSummarize) {

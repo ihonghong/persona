@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,6 +72,9 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
     val res = androidx.compose.ui.platform.LocalContext.current.resources
+    DisposableEffect(model) {
+        onDispose { model.close() }
+    }
     LaunchedEffect(model) {
         model.loadSources()
         model.loadPins()
@@ -362,12 +366,26 @@ private data class SwitchOptionRow(
 
 private fun LazyListScope.switchAllOptions(state: ModelSwitchAllState, model: ModelSwitchAllModel) {
     val choice = state.choice
+    if (state.needsLegacyBackgroundConfirmation) {
+        item("legacy-background-warning") {
+            JNotice(
+                stringResource(R.string.settings_switch_all_legacy_background_warning),
+                Modifier.padding(top = Tokens.Space.s).testTag("switch-all-legacy-background-warning"),
+                status = Status.NeedsYou,
+            )
+        }
+    }
     item("options-header") { JSectionHeader(stringResource(R.string.settings_switch_all_options)) }
     val rows = buildList {
-        add(SwitchOptionRow("background", "switch-all-include-background", R.string.settings_switch_all_include_background,
-            choice.includeBackground, subtitleRes = R.string.settings_switch_all_include_background_hint) { on ->
-            model.choose { it.copy(includeBackground = on) }
-        })
+        if (state.backgroundOptInSupported) {
+            add(SwitchOptionRow("background", "switch-all-include-background", R.string.settings_switch_all_include_background,
+                choice.includeBackground, subtitleRes = R.string.settings_switch_all_include_background_hint,
+                onToggle = model::setIncludeBackground))
+        } else if (state.needsLegacyBackgroundConfirmation) {
+            add(SwitchOptionRow("legacy-background-confirm", "switch-all-legacy-background-confirm",
+                R.string.settings_switch_all_legacy_background_confirm, state.legacyBackgroundConfirmed,
+                onToggle = model::confirmLegacyBackgroundSwitch))
+        }
         add(SwitchOptionRow("overrides", "switch-all-option-0", R.string.settings_switch_all_include_overrides,
             choice.includeOverrides) { on -> model.choose { it.copy(includeOverrides = on) } })
         add(SwitchOptionRow("tiers", "switch-all-option-1", R.string.settings_switch_all_include_tiers,

@@ -40,6 +40,8 @@ type report struct {
 	// ProxyAlways: proxy-only mode is set in link.json (persona-link proxy --always).
 	ProxyAlways bool `json:"proxy_always,omitempty"`
 	ProxyFirst  bool `json:"proxy_first,omitempty"`
+	// Via: the entry hubs the hub named that Link can tunnel through, tried after the outbound proxy (link.json's via).
+	Via []link.Entry `json:"via,omitempty"`
 	// Trust: how the hub is checked, "pin" (its key, from the pairing) | "system" (behind an HTTPS reverse proxy:
 	// the system's CAs and the host name).
 	Trust string `json:"trust,omitempty"`
@@ -90,6 +92,7 @@ func gather(e *env) report {
 		r.Paired, r.Machine, r.HubID, r.HubName, r.Endpoints = true, c.Machine, c.Hub, c.HubName, link.Ranked(c.Endpoints)
 		r.MachineName = c.MachineName
 		r.SSH = c.SSH
+		r.Via = c.EntryHubs()
 		r.Trust = "pin"
 		if c.SystemTrust() {
 			r.Trust = link.TrustSystem
@@ -304,7 +307,7 @@ func (r report) text(now time.Time, user string) string {
 			}
 			for _, ep := range r.Endpoints {
 				var notes []string
-				if inUse != "" && inUse != link.KindSSH && inUse != link.KindProxy && st.Address == ep.URL {
+				if inUse != "" && inUse != link.KindSSH && inUse != link.KindProxy && inUse != link.KindEntry && st.Address == ep.URL {
 					notes = append(notes, terminalText("link-cli.note_in_use"))
 				}
 				if ep.Manual {
@@ -320,6 +323,20 @@ func (r report) text(now time.Time, user string) string {
 			}
 			if !proxyOnly && !proxyFirst {
 				proxyLine() // after the direct addresses, as it is tried
+			}
+			// The hub's entry hubs: after this computer's own proxy, before the SSH tunnel.
+			for _, e := range r.Via {
+				var notes []string
+				if inUse == link.KindEntry && st.Address == e.URL {
+					notes = append(notes, terminalText("link-cli.note_in_use"))
+				}
+				if r.SSH != nil && r.SSH.Always {
+					notes = append(notes, terminalText("link-cli.note_skip_direct"))
+				}
+				if proxyOnly {
+					notes = append(notes, terminalText("link-cli.note_skip_proxy_only"))
+				}
+				line("%s", terminalText("link-cli.candidate_endpoint", i18n.Args{"kind": kindName(link.KindEntry), "address": e.URL, "notes": notesText(notes)}))
 			}
 			if r.SSH != nil && !r.SSH.Always {
 				sshLine()
@@ -488,6 +505,7 @@ func (r report) serviceText(line func(string, ...any), user string) {
 
 var kindNames = map[string]string{
 	"lan": "link-errors.kind_lan", "ipv6": "link-errors.kind_ipv6", "name": "link-errors.kind_name", "ipv4": "link-errors.kind_ipv4", link.KindProxy: "link-errors.kind_proxy",
+	link.KindEntry: "link-errors.kind_entry",
 }
 
 func kindName(kind string) string {

@@ -118,7 +118,7 @@ func categoryTestServer(t *testing.T) (h *Hub, srv *httptest.Server, post func(t
 	post = func(token, body string) (int, map[string]any) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/notify", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

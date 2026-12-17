@@ -2,6 +2,8 @@ package voice
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -126,6 +128,32 @@ func (c *catalog) provider(id string) *Provider {
 		}
 	}
 	return nil
+}
+
+// providerForModelID returns the provider a model id names ("<provider>/<model>"), or the default provider (the
+// default model's provider, else the first provider) when id is empty. ok is false when none matches.
+func (c *catalog) providerForModelID(id string) (p *Provider, model string, ok bool) {
+	if id != "" {
+		pid, m, parsed := splitModel(id)
+		if !parsed {
+			return nil, "", false
+		}
+		if p := c.provider(pid); p != nil {
+			return p, m, true
+		}
+		return nil, "", false
+	}
+	if c.cfg.Default != "" {
+		if pid, m, parsed := splitModel(c.cfg.Default); parsed {
+			if p := c.provider(pid); p != nil {
+				return p, m, true
+			}
+		}
+	}
+	if len(c.cfg.Providers) > 0 {
+		return &c.cfg.Providers[0], "", true
+	}
+	return nil, "", false
 }
 
 type providerModels struct {
@@ -268,31 +296,52 @@ func (c *catalog) resolve(ctx context.Context, id string) (*Provider, string, er
 	return p, model, nil
 }
 
-// voices is GET /voices?model=: when a streaming TTS endpoint is configured, its voice list (GET <voices URL>,
-// #17843); otherwise the realtime service's list (live dialect, GET <url>/voices), else the dialect's built-in one.
-// While the service's list cannot be read it answers with the last good one for that model, else the built-in one,
-// marked Stale (#2411): a call can still pick a voice, and the app asks again later. Only a model id that names no
-// provider, or no upstream at all, is an error.
+// voices is GET /voices?model=: when the model's provider resolves a streaming TTS endpoint (Config.TTSFor), its
+// voice list (GET <voices URL>, #17843); otherwise the realtime service's list (live dialect, GET <url>/voices), else
+// the dialect's built-in one. While the service's list cannot be read it answers with the last good one for that
+// model, else the built-in one, marked Stale (#2411): a call can still pick a voice, and the app asks again later.
+// Only a model id that names no provider, or no upstream at all, is an error.
 func (c *catalog) voices(ctx context.Context, id string) (voiceList, error) {
-	if tts := c.cfg.TTS(); tts.Configured() {
-		return c.ttsVoices(ctx, tts), nil
+	p, model, ok := c.providerForModelID(id)
+	if !ok {
+		var err error
+		p, model, err = c.resolve(ctx, id)
+		if err != nil {
+			if tts := c.cfg.TTS(); tts.Configured() {
+				return c.ttsVoices(ctx, tts), nil
+			}
+			if id != "" || errors.Is(err, errNoUpstream) || errors.Is(err, errNoProvider) {
+				return voiceList{}, err
+			}
+			// The default model could not be found (the service's model list was never read): the first upstream's voices
+			// all the same, the last good list of any of its models, else its dialect's.
+			p = &c.cfg.Providers[0]
+			if v, ok := c.last(lastVoicesKey(p.ID)); ok {
+				return stale(v.(voiceList)), nil
+			}
+			return stale(builtinVoices(p.Dialect)), nil
+		}
 	}
-	p, model, err := c.resolve(ctx, id)
+	tts, err := c.cfg.TTSFor(ctx, p)
 	if err != nil {
-		if id != "" || errors.Is(err, errNoUpstream) || errors.Is(err, errNoProvider) {
-			return voiceList{}, err
-		}
-		// The default model could not be found (the service's model list was never read): the first upstream's voices
-		// all the same, the last good list of any of its models, else its dialect's.
-		p = &c.cfg.Providers[0]
-		if v, ok := c.last(lastVoicesKey(p.ID)); ok {
-			return stale(v.(voiceList)), nil
-		}
-		return stale(builtinVoices(p.Dialect)), nil
+		c.logf("voices: provider %s: %s", p.ID, fetchFailure(fmt.Errorf("%w: %w", errCredential, err)))
+	} else if tts.Configured() {
+		return c.ttsVoices(ctx, tts), nil
 	}
 	switch p.Dialect {
 	case DialectCodex, DialectRealtime, DialectFake, DialectVolc, DialectPipeline:
 		return builtinVoices(p.Dialect), nil
+	}
+	if model == "" {
+		old := p
+		p2, m2, err := c.resolve(ctx, id)
+		if err != nil {
+			if v, ok := c.last(lastVoicesKey(old.ID)); ok {
+				return stale(v.(voiceList)), nil
+			}
+			return stale(builtinVoices(old.Dialect)), nil
+		}
+		p, model = p2, m2
 	}
 	key := "voices:" + p.ID + "/" + model
 	v, wasStale, err := c.getOrLast(key, func() (any, error) {
@@ -336,16 +385,26 @@ func (c *catalog) voices(ctx context.Context, id string) (voiceList, error) {
 // lastVoicesKey keeps the latest list a provider gave for any of its models.
 func lastVoicesKey(provider string) string { return "voices-latest:" + provider }
 
-const ttsVoicesCacheKey = "voices:tts"
+const ttsVoicesCacheKeyPrefix = "voices:tts"
+
+// ttsVoicesCacheKey names one TTS endpoint's cached voice list without putting the endpoint URL in a log line.
+func ttsVoicesCacheKey(tts TTSEndpoint) string {
+	sum := sha256.Sum256([]byte(tts.SpeechURL() + "\x00" + tts.Format() + "\x00" + tts.DefaultVoice()))
+	return ttsVoicesCacheKeyPrefix + ":" + hex.EncodeToString(sum[:8])
+}
 
 // ttsVoicesTimeout bounds GET <voices URL> to the TTS endpoint so a slow or unreachable endpoint does not stall the app.
 var ttsVoicesTimeout = 5 * time.Second
 
 // ttsVoices reads the configured TTS endpoint's optional GET .../v1/audio/voices list (#17843), cached for catalogTTL
-// (10 minutes). A 404/405/501 means the endpoint has no voice list (default voice only, not stale); any other failure
+// (10 minutes). DeepSeek's format has no voices endpoint: its fixed voice list is returned without any network
+// request. A 404/405/501 means the endpoint has no voice list (default voice only, not stale); any other failure
 // serves the last good list marked stale, or the default voice alone marked stale when no list was ever read.
 func (c *catalog) ttsVoices(ctx context.Context, tts TTSEndpoint) voiceList {
-	v, wasStale, err := c.getOrLast(ttsVoicesCacheKey, func() (any, error) {
+	if tts.Format() == SpeechFormatDeepSeek {
+		return deepSeekVoiceList(tts.DefaultVoice())
+	}
+	v, wasStale, err := c.getOrLast(ttsVoicesCacheKey(tts), func() (any, error) {
 		raw, err := getTTSVoices(ctx, tts)
 		if err != nil {
 			var status *httpStatusError
@@ -371,6 +430,20 @@ func ttsDefaultOnly(defaultVoice string) voiceList {
 		return voiceList{Voices: []VoiceChoice{}}
 	}
 	return voiceList{Voices: []VoiceChoice{{ID: defaultVoice}}, Default: defaultVoice}
+}
+
+// deepSeekVoiceList is DeepSeek's fixed voice list: stella (default, female) and tide (male).
+func deepSeekVoiceList(defaultVoice string) voiceList {
+	if defaultVoice != deepSeekDefaultVoice && defaultVoice != deepSeekTideVoice {
+		defaultVoice = deepSeekDefaultVoice
+	}
+	return voiceList{
+		Default: defaultVoice,
+		Voices: []VoiceChoice{
+			{ID: deepSeekDefaultVoice, Name: "Stella", Gender: "female"},
+			{ID: deepSeekTideVoice, Name: "Tide", Gender: "male"},
+		},
+	}
 }
 
 func getTTSVoices(ctx context.Context, tts TTSEndpoint) ([]byte, error) {

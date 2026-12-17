@@ -514,7 +514,7 @@ func testTaskSilentTurnFailsAndRetriesOnce(t *testing.T, prompt string, selected
 		t.Fatalf("the task prompt was not sent: %q", sent)
 	}
 	n.setItems(proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: sent},
-		proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText})
+		proto.Item{ID: "a1", Role: "assistant", Kind: proto.KindText}, turnDurationItem())
 	// The turn ends after the first poll saw it working.
 	waitFor(t, "the watcher to read the turn working", func() bool { return n.watcherReadAfter(from, "s1") != "" })
 	n.mu.Lock()
@@ -560,7 +560,7 @@ func verifyReferenceOnlyRetryStops(t *testing.T, h *Service, n *fakeHub, taskID,
 	n.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking, Assistant: true,
 		Cwd: "/home/me/.persona/assistant"})
 	n.setItems(proto.Item{ID: "u2", Role: "user", Kind: proto.KindText, Text: retry},
-		proto.Item{ID: "a2", Role: "assistant", Kind: proto.KindText})
+		proto.Item{ID: "a2", Role: "assistant", Kind: proto.KindText}, turnDurationItem())
 	// The retry's watcher must see its turn working before it ends (waitTurnEnd), or the end reads as a start that
 	// failed at once: wait for its poll after the change.
 	from := n.callCount()

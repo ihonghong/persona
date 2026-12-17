@@ -35,7 +35,7 @@ func TestInlinePythonHigherOrderOperatorRequiresApproval(t *testing.T) {
 				t.Error("higher-order operator chain was classified as inert")
 			}
 			v := classifyLark(command, nil, "", nil)
-			if !v.unknown {
+			if !v.Unknown {
 				t.Errorf("higher-order operator chain is not unknown: %+v", v)
 			}
 			assertAssistantBypassClassification(t, command, 1)
@@ -56,7 +56,7 @@ func TestInlinePythonSafeOperatorRemainsInert(t *testing.T) {
 				t.Error("safe control was not classified as inert")
 			}
 			v := classifyLark(command, nil, "", nil)
-			if v.unknown {
+			if v.Unknown {
 				t.Errorf("safe control is unknown: %+v", v)
 			}
 			assertAssistantBypassClassification(t, command, 0)

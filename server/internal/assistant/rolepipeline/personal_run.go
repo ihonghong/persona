@@ -14,13 +14,33 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
+// Startup recovery only needs to read the current stage. It must never dispatch a turn.
+type personalStageReader interface {
+	On(ctx context.Context) bool
+	Load(ctx context.Context) (*assistantwire.RolePipeline, error)
+}
+
+// PreservePersonalStart reports whether a plan with no terminal request should stay
+// out of interrupted-start recovery. A recorded turn, even one waiting for the owner,
+// belongs to the personal stage. An active stage that stopped before ClaimTurn has
+// nothing to poll and still needs the interrupted-start warning.
+func PreservePersonalStart(ctx context.Context, h personalStageReader) (bool, error) {
+	if !h.On(ctx) {
+		return true, nil
+	}
+	p, err := h.Load(ctx)
+	if err != nil || p == nil || p.Current < 0 || p.Current >= len(p.Stages) || p.Stages[p.Current].PersonalAgent == nil {
+		return false, err
+	}
+	return p.PersonalTurn != nil || !PersonalStage(p), nil
+}
+
 // PersonalHost is what running a personal stage needs from the manager that owns one to-do's pipeline: its durable
 // document, the Labs switch, the stage's handoff text and a connector call made on the owner's behalf.
 type PersonalHost interface {
 	Connector
-	Load(ctx context.Context) (*assistantwire.RolePipeline, error)
+	personalStageReader
 	Save(ctx context.Context, p *assistantwire.RolePipeline, expected int64, now time.Time) (*assistantwire.RolePipeline, error)
-	On(ctx context.Context) bool
 	Title() string
 	Message(ctx context.Context, p *assistantwire.RolePipeline) string
 	// Send calls a personal Agent tool with the originating device (empty for a background lease).

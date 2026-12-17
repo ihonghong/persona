@@ -72,7 +72,7 @@ func (h autofreshHost) ConversationSwitchBusy(machine string, id string, row pro
 func (h autofreshHost) Convswitch() *convswitch.Component { return h.s.convswitch() }
 
 func (h autofreshHost) ExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) models.ConversationExecution {
-	return conversationExecutionNow(machine, row, c)
+	return models.ExecutionNow(machine, row, c)
 }
 
 func (h autofreshHost) HasPendingMainInteraction(machine string, sid string) bool {

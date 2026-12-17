@@ -53,7 +53,7 @@ type Lane struct {
 	running bool // only the loop's goroutine reads and writes these two
 	due     bool
 
-	// unconfigured: the model uses (kb.topics, inbox.triage, ...) the lane's runs found no model set up for, each said
+	// unconfigured: the model uses (kb, kb.topics, ...) the lane's runs found no model set up for, each said
 	// once in the log; only the lane's own runs, one at a time, read and write it.
 	unconfigured map[string]bool
 }

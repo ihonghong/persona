@@ -384,7 +384,7 @@ func (s *Service) channelsReport() *ChannelsReport {
 	busy := map[[2]string]bool{}
 	for _, r := range c.st.Runs {
 		k := [2]string{r.MachineID, r.SessionID}
-		if !busy[k] {
+		if !r.ReceiptPending && !busy[k] {
 			busy[k] = true
 			out.Turns = append(out.Turns, ChannelTurn{MachineID: k[0], SessionID: k[1]})
 		}

@@ -62,7 +62,7 @@ def rows(stream, since, until):
             if not re.fullmatch(r"[a-z_]{1,48}", row["event"]) or not re.fullmatch(r"[a-z_-]{1,48}", row["action"]):
                 continue
             row["tagged"] = all(key in row for key in ("source", "platform_basis", "source_basis"))
-            if row.get("platform") not in ("ios", "android", "web", "watchos", "macos", "visionos", "unknown"):
+            if row.get("platform") not in ("ios", "android", "harmony", "web", "watchos", "macos", "visionos", "unknown"):
                 row["platform"] = "unknown"
             if row.get("source") not in ("app", "widget", "liveactivity", "diagnostic", "unknown"):
                 row["source"] = "unknown"

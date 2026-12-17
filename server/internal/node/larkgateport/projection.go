@@ -21,11 +21,11 @@ func FileProjection(words []string, prior []shellcmd.Segment, safePath func(stri
 	}
 	switch words[0] {
 	case "head":
-		if len(words) != 4 || words[1] != "-c" && words[1] != "-n" || !headCount.MatchString(words[2]) {
+		if !boundedHeadProjection(words) {
 			return false
 		}
 	case "jq":
-		if !shellread.StreamFilter(words[:len(words)-1]) {
+		if !shellread.JqFilterWithExpr(words[:len(words)-1]) {
 			return false
 		}
 	default:
@@ -36,6 +36,24 @@ func FileProjection(words []string, prior []shellcmd.Segment, safePath func(stri
 		return false
 	}
 	return safePath(path) || literalLoopOutput(path, prior, safePath)
+}
+
+func boundedHeadProjection(words []string) bool {
+	switch len(words) {
+	case 4:
+		switch words[1] {
+		case "-c", "-n", "--bytes", "--lines":
+			return headCount.MatchString(words[2])
+		}
+	case 3:
+		opt := words[1]
+		for _, prefix := range []string{"-c", "-n", "--bytes=", "--lines=", "-"} {
+			if v, ok := strings.CutPrefix(opt, prefix); ok && headCount.MatchString(v) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // A loop can split each literal row with `set -- $row`. Check the saved

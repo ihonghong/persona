@@ -34,7 +34,7 @@ class IOSCoreOnlyHubProofTests(unittest.TestCase):
         return {
             "schema": 1, "run_id": run_id, "edition": edition,
             "device_credential_issued": True, "current_device_confirmed": True, "paired_devices": 1,
-            "core_reads": {"sessions": 0, "inbox_items": 0, "todos": 0},
+            "core_reads": {"sessions": 0, "inbox_items": 0, "tasks": 0},
             "registry": {"active": sorted(["health", "screen-share", "voice"] if full else []),
                          "off_by_hub": [] if full else ["health", "screen-share", "voice"]},
             "module_flags": ["modules"] + [f"module.{name}" for name in DRIVER.smoke.module_ids()] if full else ["modules"],

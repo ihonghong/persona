@@ -248,9 +248,9 @@ func TestHerdrSendEvictsMissingPaneFromBusyNamedSession(t *testing.T) {
 	if a, ok := n.agent(sidA); !ok || a.PaneID != "@build:w1:p1" {
 		t.Fatalf("initial named placement = %+v, %v", a, ok)
 	}
-	build := h.named.lookup(t.Context(), "build")
-	build.busy.Store(true)
-	t.Cleanup(func() { build.busy.Store(false) })
+	build := h.NamedSessions().Lookup(t.Context(), "build")
+	build.Busy.Store(true)
+	t.Cleanup(func() { build.Busy.Store(false) })
 	fs.build.reply("pane.read", herdrFail{Code: "pane_not_found"})
 	fs.review.reset()
 
@@ -291,9 +291,9 @@ func TestHerdrPaneEvictionPreservesMigratedBinding(t *testing.T) {
 	moved.PaneID = "@build:w1:p2"
 	previous := &host.Layout{Agents: []host.Agent{old, moved}, Panes: []host.Agent{old, moved},
 		PaneIndex: map[string]int{old.PaneID: 0, moved.PaneID: 1}}
-	build := &herdrSession{layout: previous}
-	named := &herdrSessions{sessions: map[string]*herdrSession{"build": build}}
-	n.hosts = host.NewRegistry(&herdrHost{named: named})
+	build := &herdrSession{Layout: previous}
+	named := &herdrSessions{Sessions: map[string]*herdrSession{"build": build}}
+	n.hosts = host.NewRegistry(newTestHerdrHostNamed(nil, named))
 	n.agents[sidA] = moved
 	n.agentsGen = 1
 	n.panes = map[string]string{old.PaneID: sidA, moved.PaneID: sidA}
@@ -307,7 +307,7 @@ func TestHerdrPaneEvictionPreservesMigratedBinding(t *testing.T) {
 	if n.hasPane(old.PaneID) || !n.hasPane(moved.PaneID) || n.panes[old.PaneID] != "" {
 		t.Fatal("eviction did not remove just the old pane")
 	}
-	cached, ok := build.lastLayout()
+	cached, ok := build.LastLayout()
 	if !ok || len(cached.Agents) != 1 || cached.Agents[0].PaneID != moved.PaneID || len(cached.PaneIndex) != 1 {
 		t.Fatalf("named session cached layout = %+v, want only the new pane", cached)
 	}

@@ -30,6 +30,9 @@ var volcVoices = []VoiceChoice{
 
 // VolcProvider is the upstream the built-in Volcengine Speech extension's key gives the voice extension (the manager
 // hands it over as PERSONA_VOICE_VOLC_CONFIG, as it does a quota gateway's): false without a key.
+// ExternalTTS is false because Seeduplex speaks with its own voice end to end: a globally configured streaming TTS
+// endpoint (tts_url) must not turn Volcengine calls text-only or replace its audio. This is the one provider whose
+// default differs from a global tts_url (docs/assistant/voice.md "Volcengine upstream").
 func VolcProvider(name, key string) (Provider, bool) {
 	key = strings.TrimSpace(key)
 	if key == "" {
@@ -38,8 +41,9 @@ func VolcProvider(name, key string) (Provider, bool) {
 	if name = strings.TrimSpace(name); name == "" {
 		name = "Volcengine"
 	}
+	externalTTS := false
 	return Provider{ID: VolcProviderID, Name: name, URL: volcURL, Dialect: DialectVolc, Key: key,
-		Models: []string{volcModel}, DefaultModel: volcModel, InputRate: 16000}, true
+		Models: []string{volcModel}, DefaultModel: volcModel, InputRate: 16000, ExternalTTS: &externalTTS}, true
 }
 
 // volcWire speaks Seeduplex. The key goes as X-Api-Key, never as a Bearer (dialUpstream). The service answers by

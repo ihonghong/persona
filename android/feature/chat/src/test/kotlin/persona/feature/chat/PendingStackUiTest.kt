@@ -2,6 +2,7 @@ package persona.feature.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
@@ -42,6 +43,7 @@ import persona.core.contracts.api.*
 import persona.core.designsystem.PersonaTheme
 import persona.core.domain.sort.SessionRenamer
 import persona.core.domain.tasks.TasksStore
+import persona.core.moduleapi.LocalUIPlacementState
 
 /**
  * The stack above the composer in the real chat page (#4210 T6, #4339 C10): the composer stays usable while a card waits
@@ -72,7 +74,8 @@ class PendingStackUiTest {
 
     private fun settle() { Snapshot.sendApplyNotifications(); rule.waitForIdle() }
 
-    private fun agentChat(requests: List<Interaction>, dark: Boolean = false) {
+    private fun agentChat(requests: List<Interaction>, dark: Boolean = false, layout: UIPlacementEditorState? = null) {
+        val placements = layout?.let { MutableStateFlow(it) }
         val sessions = object : SessionsRepository {
             override val machines = MutableStateFlow(listOf(Machine(key.machineId, "Computer A", online = true)))
             override val sessions = MutableStateFlow(listOf(Session(key.machineId, key.sessionId, title = "Fix the importer retry",
@@ -97,7 +100,9 @@ class PendingStackUiTest {
         rule.setContent {
             PersonaTheme(darkTheme = dark, reduceMotion = true) {
                 Box(Modifier.fillMaxSize()) {
-                    ChatScreen(key, chats, sender, interactions, sessions, onBack = {}, chrome = ChatChromeBindings(renamer = renamer))
+                    CompositionLocalProvider(LocalUIPlacementState provides placements) {
+                        ChatScreen(key, chats, sender, interactions, sessions, onBack = {}, chrome = ChatChromeBindings(renamer = renamer))
+                    }
                 }
             }
         }
@@ -118,14 +123,14 @@ class PendingStackUiTest {
         rule.onNodeWithTag("pending-card-perm").assertExists()
     }
 
-    private fun assertPreparedCardAnswers(dark: Boolean) {
+    private fun assertPreparedCardAnswers(dark: Boolean, layout: UIPlacementEditorState? = null) {
         // The original window has ended; this is the replacement snapshot with the server's current lifetime.
         val retained = JsonCodec.decodeFromString<Interaction>(
             """{"id":"prepared","machine_id":"${key.machineId}","session_id":"${key.sessionId}",""" +
                 """"kind":"permission","tool_name":"Bash","expires_at":"${java.time.Instant.now().plusSeconds(3_600)}",""" +
                 """"can_clarify":true}""",
         )
-        agentChat(listOf(retained), dark = dark)
+        agentChat(listOf(retained), dark = dark, layout = layout)
         val inCard = hasAnyAncestor(hasTestTag("pending-card-prepared"))
         rule.onNode(hasText("Allow") and inCard).assertIsEnabled().performClick()
         settle()
@@ -134,6 +139,9 @@ class PendingStackUiTest {
         settle()
         assertEquals(listOf(retained.id to Resolution(allow = true)), answers)
     }
+
+    @Test fun hidingEveryPlacementKeepsApprovalAndConfirmationUsable() =
+        assertPreparedCardAnswers(dark = false, layout = hiddenConversationLayout())
 
     @Test fun aPreparedCardStillAnswersAfterItsOriginalWindow() = assertPreparedCardAnswers(dark = false)
 

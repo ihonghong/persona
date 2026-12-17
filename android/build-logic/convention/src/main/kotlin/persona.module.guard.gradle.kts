@@ -2,9 +2,14 @@
 // project of the build, not only the app's.
 import persona.buildlogic.ModuleGuardTask
 
+// Keep the compiler off the plugin classpath. Only the isolated guard worker needs the lexer.
+val guardLexer = configurations.detachedConfiguration(
+    dependencies.create("org.jetbrains.kotlin:kotlin-compiler-embeddable:$embeddedKotlinVersion"),
+)
+
 tasks.register<ModuleGuardTask>("moduleGuard") {
     group = "verification"
-    description = "Fails when a core project depends on a module, or on a feature, platform or the app, beyond the baseline."
+    description = "Checks project dependencies and production references to shell hosts."
     // Every project is configured before the task graph is built; only strings reach the task (configuration cache).
     val graph = rootProject.subprojects.flatMap { project ->
         project.configurations.flatMap { configuration ->
@@ -13,7 +18,14 @@ tasks.register<ModuleGuardTask>("moduleGuard") {
     }.distinct().sorted()
     edges.set(graph)
     root.set(rootProject.layout.projectDirectory)
-    appSources.from(fileTree("src") { include("**/*.kt", "**/*.java") })
+    lexer.from(guardLexer)
+    sources.from(rootProject.fileTree(".") {
+        include("app/src/**/*.kt", "app/src/**/*.java")
+        for (group in listOf("module", "feature")) {
+            include("$group/*/src/**/*.kt", "$group/*/src/**/*.java")
+            exclude("$group/*/src/test*/**", "$group/*/src/androidTest*/**")
+        }
+    })
     baseline.set(rootProject.layout.projectDirectory.file("module-guard-baseline.txt"))
     report.set(layout.buildDirectory.file("reports/module-guard.txt"))
 }

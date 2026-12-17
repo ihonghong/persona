@@ -1,7 +1,8 @@
 import type { PublicPlacements } from "../../../lib/ui-placements-client";
-import { effectiveUIPlacements } from "../../../lib/ui-placements-effective";
-import { webUIPlacementScope, type UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
-import type { UIPlacementBucket, UIPlacementEntry, UIPlacementVisibility } from "../../../lib/ui-placements-wire";
+import { shellPlacements, type ShellProjection } from "../../../core/ui-contracts";
+import { orderPlacementGroup } from "../../../lib/ui-placements-effective";
+import type { UIPlacementFormFactor } from "../../../lib/ui-placements-projection";
+import type { UIPlacementVisibility } from "../../../lib/ui-placements-wire";
 import {
   COMPOSER_ACTIONS_DEFAULTS, COMPOSER_ACTIONS_ENTRY_IDS, COMPOSER_ACTIONS_REGION,
   type ComposerActionEntryID, type ComposerPlusMenuEntryID,
@@ -15,8 +16,9 @@ import { attachmentsMenuPlacementBinding, composerTrailingPlacementBinding, fixe
 const meter = "core/composer.context-meter";
 const trigger = "core/composer.open-attachments";
 const permission = "core/composer.permission-mode";
-const statusIds = [COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_WORKSPACE, COMPOSER_STATUS_QUOTA] as const;
-const known = new Set<string>([...statusIds, ...COMPOSER_ACTIONS_ENTRY_IDS]);
+const statusIds: readonly ComposerEntryID[] = [COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_WORKSPACE, COMPOSER_STATUS_QUOTA];
+const adoptedOrder = [...statusIds, ...COMPOSER_ACTIONS_ENTRY_IDS];
+const originalOrder = [COMPOSER_STATUS_WORKSPACE, ...COMPOSER_ACTIONS_ENTRY_IDS, COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_QUOTA] as const;
 
 export type ComposerEntryID = ComposerActionEntryID | ComposerStatusBarEntryID;
 export type ComposerScene = "agent" | "assistant" | "standalone";
@@ -47,7 +49,7 @@ export function isMenuAction(id: ComposerEntryID): id is ComposerPlusMenuEntryID
 }
 
 export function isStatusControl(id: ComposerEntryID) {
-  return id === meter || id === COMPOSER_STATUS_SOURCE || id === COMPOSER_STATUS_WORKSPACE || id === COMPOSER_STATUS_QUOTA;
+  return id === meter || statusIds.includes(id);
 }
 
 export function meterVariant(value?: string) {
@@ -55,26 +57,23 @@ export function meterVariant(value?: string) {
 }
 
 export function resolveComposerLayout(snapshot: PublicPlacements | undefined, factor: UIPlacementFormFactor, scene: ComposerScene = "agent") {
-  return planComposerBuckets(effectiveUIPlacements(snapshot, webUIPlacementScope(factor)), scene, Boolean(snapshot?.effective));
+  return planComposerBuckets(shellPlacements(snapshot, factor), scene, Boolean(snapshot?.effective));
 }
 
-export function planComposerBuckets(buckets: readonly UIPlacementBucket[], scene: ComposerScene, unified: boolean): ComposerLayoutPlan {
+// Only optional tools participate. Input, delivery, interruption and recovery belong to the host.
+export function planComposerBuckets(buckets: readonly ShellProjection[], scene: ComposerScene, unified: boolean): ComposerLayoutPlan {
   const actions = buckets.find((bucket) => bucket.region_id === COMPOSER_ACTIONS_REGION);
   const status = buckets.find((bucket) => bucket.region_id === COMPOSER_STATUS_BAR_REGION);
-  const accepted = new Map<ComposerEntryID, UIPlacementEntry>();
+  const accepted = new Map<string, NonNullable<ShellProjection["entries"]>[number]>();
   for (const bucket of [status, actions]) {
     for (const entry of bucket?.entries ?? []) {
-      if (entry.binding?.hosts.includes("web") && entry.visibility && known.has(entry.id)) {
-        accepted.set(entry.id as ComposerEntryID, entry);
+      if (entry.binding?.hosts.includes("web") && entry.visibility) {
+        accepted.set(entry.id, entry);
       }
     }
   }
-  const adoptedStatus = statusIds.some((id) => accepted.has(id));
-  const defaults: ComposerEntryID[] = adoptedStatus || scene === "assistant"
-    ? [...statusIds, ...COMPOSER_ACTIONS_ENTRY_IDS]
-    : [COMPOSER_STATUS_WORKSPACE, ...COMPOSER_ACTIONS_ENTRY_IDS, COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_QUOTA];
-  const ranked = accepted.keys();
-  const order = defaults.map((id) => accepted.has(id) ? ranked.next().value! : id);
+  const adoptedStatus = scene === "assistant" || statusIds.some((id) => accepted.has(id));
+  const order = orderPlacementGroup(adoptedStatus ? adoptedOrder : originalOrder, accepted);
   const visibility = { ...COMPOSER_ACTIONS_DEFAULTS } as Record<ComposerEntryID, UIPlacementVisibility>;
   const variants: Partial<Record<ComposerEntryID, string>> = {};
   const inComposer: ComposerEntry[] = [];
@@ -84,16 +83,17 @@ export function planComposerBuckets(buckets: readonly UIPlacementBucket[], scene
   let remaining = actions?.limit ?? Infinity;
   for (const id of order) {
     const entry = accepted.get(id);
-    const historicalStatus = isStatusControl(id) && id !== meter;
+    const historicalStatus = statusIds.includes(id);
+    const statusControl = historicalStatus || id === meter;
     let mode = entry?.visibility ?? visibility[id] ?? "pinned";
     if (historicalStatus && !unified && mode === "more") mode = "pinned";
     if (!historicalStatus && mode === "pinned" && remaining-- <= 0) mode = "more";
     visibility[id] = mode;
     if (scene === "assistant" && (id === COMPOSER_STATUS_WORKSPACE || id === COMPOSER_STATUS_QUOTA)) continue;
-    const nativeSlot = isStatusControl(id) ? "bottom-bar" : "in-composer";
-    const movable = isStatusControl(id) || id === permission || id === "core/composer.model";
+    const movable = statusControl || id === permission || id === "core/composer.model";
     const requested: string | undefined = unified && movable && scene !== "standalone" ? entry?.slot : undefined;
-    const slot = requested === "bottom-bar" || requested === "in-composer" ? requested : nativeSlot;
+    const slot = requested === "bottom-bar" || requested === "in-composer" ? requested
+      : statusControl ? "bottom-bar" : "in-composer";
     if (unified && entry?.variant) variants[id] = entry.variant;
     const resolved: ComposerEntry = { id, visibility: mode, slot, variant: variants[id] };
     if (mode === "hidden") hidden.push(resolved);

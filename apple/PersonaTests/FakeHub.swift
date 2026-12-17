@@ -35,8 +35,19 @@ final class FakeHub: @unchecked Sendable {
         lock.withLock { asyncRoutes["\(method) \(path)"] = make }
     }
 
+    /// Task/module route capabilities this fake hub advertises in its hello, deciding canonical versus legacy routes.
+    var taskRouteFeatures: Set<String> = []
+    /// Per-manager route capabilities from the hub's roster (`GET /api/v1/managers`), by Manager id; when set they
+    /// gate per-target routes instead of the hello aggregate.
+    var taskRouteManagers: [String: TaskRouteFeatures] = [:]
+    var taskRouteDefaultManager: String?
+
     var client: APIClient {
         var c = APIClient(config: ServerConfig(url: url, token: "t"))
+        TaskRouteCapabilities.apply(taskRouteFeatures, to: &c)
+        if !taskRouteManagers.isEmpty {
+            TaskRouteCapabilities.apply(managers: taskRouteManagers, defaultManager: taskRouteDefaultManager, to: &c)
+        }
         c.transport = { [self] req in try await self.answer(req) }
         return c
     }

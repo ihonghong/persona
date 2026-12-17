@@ -10,5 +10,9 @@
   "declined_title": "Call declined: {title}",
   "rule_add": "Call you about: {text}",
   "rule_update": "Change \"{old}\" to: {text}",
-  "rule_remove": "Stop calling you about: {text}"
+  "rule_remove": "Stop calling you about: {text}",
+  "oncall_title": "{severity} oncall: {chat}",
+  "oncall_push_body": "{severity} oncall notice in {chat}. If unhandled, Persona will call in {minutes} min.",
+  "oncall_opening": "Calling about a {severity} oncall notice in {chat}. {summary}",
+  "generic_opening": "Calling about {title}. {summary}"
 }

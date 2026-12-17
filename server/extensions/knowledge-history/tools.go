@@ -627,7 +627,7 @@ func releaseDeferredChats(ctx context.Context, e Assets, source string, p Plan, 
 			return released, err
 		}
 		d.recordChatProgress(r.chat.FiledAs, r.chat.ID, st)
-		released = append(released, historyWork{chat: r.chat, id: id, need: r.need})
+		released = append(released, queued(historyWork{chat: r.chat, id: id, need: r.need}, st, false))
 	}
 	return released, nil
 }

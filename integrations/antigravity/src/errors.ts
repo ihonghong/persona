@@ -214,7 +214,8 @@ function nativeErrorStep(
   const err = step.errorMessage?.error;
   if (!err) return null;
   const specificFallback = [err.shortError, err.modelErrorMessage].find(
-    (candidate): candidate is string => typeof candidate === "string" && Boolean(candidate.trim()),
+    (candidate): candidate is string =>
+      typeof candidate === "string" && Boolean(candidate.trim()) && !GENERIC_AGENT_ERROR_RE.test(candidate.trim()),
   );
   let message = err.userErrorMessage || err.modelErrorMessage || err.shortError;
   if (typeof message === "string" && GENERIC_AGENT_ERROR_RE.test(message.trim()) && specificFallback) {
@@ -266,6 +267,12 @@ function nativeErrorStep(
 
 function streamedErrorInfo(text: unknown): TurnErrorInfo | null {
   const trimmed = typeof text === "string" ? text.trim() : "";
+  // The warning prefix distinguishes a terminal signal from quoted prose.
+  // With no native cause, do not guess that it is safe to replay the input.
+  const warning = /^⚠\uFE0F?\s+([^\n]+)$/.exec(trimmed)?.[1];
+  if (warning && GENERIC_AGENT_ERROR_RE.test(warning)) {
+    return { turn_error: warning, turn_error_kind: "user" };
+  }
   const match = trimmed ? STREAMED_ERROR_RE.exec(trimmed) : null;
   if (match?.[1]) {
     const turnError: TurnErrorInfo = { turn_error: match[1] };

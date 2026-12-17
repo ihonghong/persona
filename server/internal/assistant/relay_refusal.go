@@ -2,18 +2,15 @@ package assistant
 
 import (
 	"context"
-	"errors"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // relayFailure classifies a failed relay send (#11393).
@@ -45,26 +42,11 @@ func sendNotTaken(err error) bool {
 	return supervisequeue.SendNotTaken(err, int(relayFailureOf(err)), code, CodeMachineOffline)
 }
 
-// relayErrCode is err's code as the node or the hub gave it: an rpc.Error's, or the one of an error the bus gave back
-// its kind (busError). coded is false for an error with neither: the manager's own.
-func relayErrCode(err error) (code string, coded bool) {
-	var ce *codedError
-	if errors.As(err, &ce) {
-		return ce.code, true
-	}
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return re.Code, true
-	}
-	return "", false
-}
+var relayErrCode = supervisequeue.ErrorCode
 
 // roleChangeBusy is the node's specific refusal to replace a still-working process after its task-follow-up role
 // changed. Other busy codes (compaction, an adapter, a hand-over) keep their ordinary retry behavior.
-func roleChangeBusy(err error) bool {
-	code, _ := relayErrCode(err)
-	return code == assistantwire.CodeConversationBusy
-}
+func roleChangeBusy(err error) bool { return supervisequeue.IsConversationBusy(err) }
 
 // refusedForGood: the relay send failed with err, and the conversation will never take the message.
 func refusedForGood(err error) bool {

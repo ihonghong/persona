@@ -434,7 +434,7 @@ func (s *Service) autonomyRollbackHooks() autonomy.RollbackHooks {
 		func(ctx context.Context, action, taskID string, beforeRaw json.RawMessage, expectedAfterDigest string) error {
 			return s.schedule().RollbackTask(ctx, action, taskID, beforeRaw, expectedAfterDigest)
 		},
-	).WithExtensionConfig(s.ext)
+	).WithExtensionConfig(s.ext).WithLayout(s.layoutSetting().Restore)
 }
 
 // setOrchestrationPolicy is assistant.orchestration_policy's persona_settings write. A write of the retired model_led

@@ -199,7 +199,7 @@ func TestClaudeDesktopIndexFollowsChanges(t *testing.T) {
 	_, third := useDesktopDirs(t)
 	const id = "eeeeeeee-0000-4000-8000-000000000001"
 	present := map[string]bool{id: true}
-	hidden := func() bool { return readClaudeDesktopIndex("").hidden(id, present) }
+	hidden := func() bool { return readClaudeDesktopIndex("").Hidden(id, present) }
 	p := writeDesktopEntry(t, third, "s", id, false, nil, "")
 	if hidden() {
 		t.Fatal("an unarchived session is hidden")
@@ -284,12 +284,12 @@ func TestClaudeDesktopWindowsIndexLocations(t *testing.T) {
 	claudeDesktopDirs = func(home string) []string { return claudeDesktopDataDirs(home, "windows", "", "") }
 	t.Cleanup(func() { claudeDesktopDirs = old })
 	x := readClaudeDesktopIndex(home)
-	if !x.listed(current) || !x.listed(packaged) || x.listed(archived) || !x.hidden(archived, nil) {
-		t.Fatalf("desktop visibility = %v", x.visible)
+	if !x.Listed(current) || !x.Listed(packaged) || x.Listed(archived) || !x.Hidden(archived, nil) {
+		t.Fatalf("desktop visibility = %v", x.Visible)
 	}
-	if !x.hidden(prior, map[string]bool{current: true}) || x.about[current].cwd != cwd ||
-		x.about[current].originCwd != filepath.Join(home, "work") || x.about[current].local != "local_"+current {
-		t.Fatalf("desktop entry = %+v, prior = %v", x.about[current], x.earlier[prior])
+	if !x.Hidden(prior, map[string]bool{current: true}) || x.About[current].Cwd != cwd ||
+		x.About[current].OriginCwd != filepath.Join(home, "work") || x.About[current].Local != "local_"+current {
+		t.Fatalf("desktop entry = %+v, prior = %v", x.About[current], x.Earlier[prior])
 	}
 }
 

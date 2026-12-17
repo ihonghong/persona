@@ -16,7 +16,7 @@ import { getState, hubHas, refreshAssistant } from "../../lib/store";
 import { reportError } from "../../lib/error-hook";
 import type { AssistantInfo, Session } from "../../lib/types";
 import { t } from "../../i18n";
-import type { Outgoing } from "../chat/Composer";
+import type { Outgoing } from "../../lib/composer-outgoing";
 
 export { StartPending } from "./StartPending";
 

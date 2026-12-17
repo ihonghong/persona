@@ -33,10 +33,12 @@ import persona.core.moduleapi.ComposerStarterAction
 /**
  * Trailing controls of [ChatComposer]: optional dictation microphone, an optional module-contributed trailing
  * action (for example a voice-call starter button), and Send / Stop / BlockedSend.
+ * Only the microphone takes a position from the optional toolbar. Draft and run state own the primary action.
  */
 @Composable
 internal fun RowScope.ComposerTrailingControls(
-    tools: ComposerToolLayout,
+    micInTrailingSlot: Boolean,
+    micVisible: Boolean,
     dictate: DictationControl?,
     enabled: Boolean,
     sending: Boolean,
@@ -53,7 +55,7 @@ internal fun RowScope.ComposerTrailingControls(
     onStop: () -> Unit,
     trailingAction: ComposerStarterAction?,
 ) {
-    if (tools.micInTrailingSlot) {
+    if (micInTrailingSlot) {
         DictationMic(requireNotNull(dictate), stringResource(R.string.chat_composer_dictate), enabled = !sending)
     }
     if (blockedLabel != null && enabled) {
@@ -73,7 +75,7 @@ internal fun RowScope.ComposerTrailingControls(
                 hasContent && (!compactShell || enabled) -> ComposerAction(SendKind.Send, enabled = canSend, loading = sending)
                 working && canInterrupt && (!compactShell || enabled) ->
                     ComposerAction(SendKind.Stop, enabled = !sending && !interruptPending && hasService)
-                !tools.micVisible && (!compactShell || enabled && sending) -> ComposerAction(SendKind.Send, enabled = false, loading = sending)
+                !micVisible && (!compactShell || enabled && sending) -> ComposerAction(SendKind.Send, enabled = false, loading = sending)
                 else -> null
             },
             onSend = onSend,

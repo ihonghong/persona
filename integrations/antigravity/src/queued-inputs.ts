@@ -868,7 +868,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
     return false;
   }
 
-  async function reconcile(rawId: string, steps: readonly NativeStep[], stopped: () => boolean) {
+  async function reconcile(rawId: string, steps: readonly NativeStep[], stopped: () => boolean, readCtrl?: unknown) {
     const state = journal.state(rawId);
     if (!state || isCheckedFresh(state, steps)) return;
     const byId = new Map<string, QueuedInput>(), byOrdinal = new Map<number, QueuedInput | null>();
@@ -1110,7 +1110,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
     async function loadFullSteps() {
       if (fullCache === undefined) {
         fullSig = companionSig(fullPath);
-        const res = await readTranscriptAsync(brain, true);
+        const res = await readTranscriptAsync(brain, true, readCtrl ? { priority: "low", _parentCtrl: readCtrl } : { priority: "low" });
         fullCache = res.compact ? null : (res.steps as readonly NativeStep[]);
       }
       return fullCache;
@@ -1118,7 +1118,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity, op
     async function loadCompactSteps() {
       if (compactCache === undefined) {
         compactSig = companionSig(compactPath);
-        const res = await readTranscriptAsync(brain, false);
+        const res = await readTranscriptAsync(brain, false, readCtrl ? { priority: "low", _parentCtrl: readCtrl } : { priority: "low" });
         compactCache = res.steps.length ? (res.steps as readonly NativeStep[]) : null;
       }
       return compactCache;

@@ -67,7 +67,8 @@ func (host settingsHost) CurrentModuleSnapshot() settings.ModuleSnapshot {
 func (s *Service) loadModules(mods []modapi.Module, off []string) {
 	s.backgroundComponents.briefing = s.newBriefing(briefingadapt.Installed(func() any { return s.ext }))
 	s.origins.publishing = webpublishadapt.Bind(webPublishHost{viewsHost{s, s, s, s}}, func() any { return s.ext }, s.appCall)
-	s.moduleChanges = settings.NewModuleChanges(func(_ context.Context, sw ModuleSwitch) error {
+	s.moduleChanges = settings.NewModuleChanges(func(ctx context.Context, sw ModuleSwitch) error {
+		before := s.moduleRuntime.Current()
 		return s.moduleRuntime.Publish(sw, func(toolsChanged bool) {
 			if ext, ok := s.ext.(interface{ SyncModules(moduleswitch.Set) }); ok {
 				ext.SyncModules(s.moduleRuntime.Current().Switch())
@@ -75,7 +76,10 @@ func (s *Service) loadModules(mods []modapi.Module, off []string) {
 			if toolsChanged {
 				s.mcpChanges.Notify()
 			}
-			if hub, ok := s.hub.(interface{ PublishManagerStatus() }); ok {
+			if !slices.Equal(before.Kernel().Modules(), s.moduleRuntime.Current().Kernel().Modules()) {
+				broadcastSettingsChanged(ctx, s)
+			}
+			if hub, ok := s.currentHub().(interface{ PublishManagerStatus() }); ok {
 				hub.PublishManagerStatus()
 			}
 		})

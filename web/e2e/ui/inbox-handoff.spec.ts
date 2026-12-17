@@ -8,7 +8,9 @@ const item: MockInboxItem = {
   count: 1, updated_at: AT, tier: "action", version: "v-mail-1",
 };
 
-const conversations = ["Release planning", "Design review", "Community ideas", "Newsletter planning", "Event schedule"].map((title, i) => ({
+// Seven destinations keep a real overflow: #33496 shows five per group in the desktop menu and the phone half-sheet,
+// with More revealing the rest.
+const conversations = ["Release planning", "Design review", "Community ideas", "Newsletter planning", "Event schedule", "Archive alpha", "Archive beta"].map((title, i) => ({
   machine_id: MACHINE.id, session_id: `conversation-${i + 1}`, title, active_at: `2026-11-${28 - i}T08:00:00Z`,
 }));
 
@@ -29,14 +31,16 @@ for (const { size, width, mobile } of [
             if (shots) await page.screenshot({ path: join(shots, `${shotGroup}-${state}.png`) });
           };
           const writes: { path: string; body: Record<string, unknown> }[] = [];
-          let overflowReads = 0;
+          // #33496 loads the full conversation list (handoff_conversations=all) when the picker opens and pages the
+          // first five rows client-side; "More" expands the rest without another request.
+          let allReads = 0;
           await openApp({ theme, viewport: { width, height: 800 }, path: "/inbox", inboxItems: [item] });
           await page.route((url) => url.pathname.endsWith(`/api/v1/inbox/${item.id}`), (route) => {
             const all = new URL(route.request().url()).searchParams.get("handoff_conversations") === "all";
-            if (all) overflowReads++;
+            if (all) allReads++;
             return route.fulfill({ json: { ...item, handoff: {
               presets: [{ id: "background", title: "Look into it", ask: "Check the event dates." }], targets: [], more: 0,
-              conversations: all ? conversations : conversations.slice(0, 3), more_conversations: all ? 0 : 2,
+              conversations: all ? conversations : conversations.slice(0, 3), more_conversations: all ? 0 : conversations.length - 3,
             } } });
           });
           // A current hub takes the hand-off on its queue route and answers with the turn's receipt (#22192); the
@@ -54,32 +58,59 @@ for (const { size, width, mobile } of [
           const target = page.locator("[data-handoff-target]");
           await expect(target).toHaveAccessibleName("Hand to: Main chat");
           await target.click();
-          const topChoice = page.getByRole("menuitemradio", { name: "Release planning", exact: true });
+          // #33496 shows up to five conversations per group: desktop keeps the menu's menuitemradio rows, the phone
+          // opens a half-height sheet whose embedded rows are plain radios.
+          const choiceRole = mobile ? "radio" : "menuitemradio";
+          const topChoice = page.getByRole(choiceRole, { name: "Release planning", exact: true });
           await expect(topChoice).toBeVisible();
-          await expect(page.getByRole("menuitemradio", { name: "Design review", exact: true })).toBeVisible();
-          await expect(page.getByRole("menuitemradio", { name: "Community ideas", exact: true })).toHaveCount(0);
-          expect(overflowReads).toBe(0);
-          if (mobile) expect((await topChoice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+          await expect(page.getByRole(choiceRole, { name: "Design review", exact: true })).toBeVisible();
+          await expect(page.getByRole(choiceRole, { name: "Community ideas", exact: true })).toBeVisible();
+          await expect(page.getByRole(choiceRole, { name: "Event schedule", exact: true })).toBeVisible();
+          // Opening the picker already fetched the full list once; More expands the remaining rows locally.
+          await expect.poll(() => allReads).toBe(1);
+          if (mobile) {
+            await expect(page.locator("[data-handoff-sheet]")).toHaveAttribute("data-handoff-sheet", "half");
+            expect((await topChoice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+          }
           await shot("menu");
 
-          await page.getByRole("menuitem", { name: "More conversations…", exact: true }).click();
-          const extra = page.getByRole("menuitemradio", { name: "Event schedule", exact: true });
+          const more = mobile
+            ? page.locator("[data-handoff-sheet]").getByRole("button", { name: "More conversations…", exact: true })
+            : page.getByRole("menuitem", { name: "More conversations…", exact: true });
+          await more.click();
+          // More turns the sheet into its full search view on phones and swaps the desktop menu to the overflow rows.
+          if (mobile) await expect(page.locator("[data-handoff-sheet]")).toHaveAttribute("data-handoff-sheet", "full");
+          const extra = page.getByRole(choiceRole, { name: "Archive beta", exact: true });
           await expect(extra).toBeVisible();
           await expectInsideViewport(extra);
-          expect(overflowReads).toBe(1);
+          expect(allReads).toBe(1);
           await shot("overflow");
           await extra.click();
-          await expect(target).toHaveAccessibleName("Hand to: Event schedule");
+          await expect(target).toHaveAccessibleName("Hand to: Archive beta");
 
           await page.getByRole("button", { name: "More", exact: true }).last().click();
           await page.getByRole("menuitem", { name: "Hand to AI…", exact: true }).click();
           const dialog = page.getByRole("dialog", { name: "Hand to AI" });
           await expect(dialog).toBeVisible();
-          await dialog.getByRole("button", { name: "More conversations…", exact: true }).click();
-          const newsletter = dialog.getByRole("radio", { name: "Newsletter planning", exact: true });
+          if (mobile) {
+            // The phone dialog folds its destinations into the same half sheet; open it before choosing.
+            await dialog.locator("[data-handoff-destination]").click();
+          }
+          // Newsletter planning is inside the first five now, so it is a direct row (the dialog rows are radios;
+          // on a phone the sheet is portaled outside the dialog).
+          const newsletter = mobile
+            ? page.locator("[data-handoff-sheet]").getByRole("radio", { name: "Newsletter planning", exact: true })
+            : dialog.getByRole("radio", { name: "Newsletter planning", exact: true });
+          await expect(newsletter).toHaveAttribute("aria-checked", "false");
           await newsletter.click();
-          await expect(newsletter).toHaveAttribute("aria-checked", "true");
-          await expectInsideViewport(newsletter);
+          if (mobile) {
+            // Choosing a row dismisses the phone sheet; the dialog's destination field keeps the choice.
+            await expect(page.locator("[data-handoff-sheet]")).toBeHidden();
+            await expect(dialog.locator("[data-handoff-destination]")).toHaveText("Hand to Newsletter planning");
+          } else {
+            await expect(newsletter).toHaveAttribute("aria-checked", "true");
+            await expectInsideViewport(newsletter);
+          }
           await expectNoHorizontalOverflow(page, '[role="dialog"]');
           await shot("dialog");
 
@@ -135,10 +166,18 @@ for (const { size, width, mobile } of [
           if (textSize === "standard") {
             await target.click();
             await expect(target).toHaveAttribute("aria-expanded", "true");
-            await expect(page.getByRole("menuitemradio", { name: "Main chat" })).toHaveAttribute("aria-checked", "true");
-            await page.getByRole("menuitemradio", { name: "New chat" }).click();
+            if (mobile) {
+              // The phone picker is the half-height sheet with embedded radios, not the desktop menu.
+              await expect(page.locator("[data-handoff-sheet]")).toHaveAttribute("data-handoff-sheet", "half");
+              await expect(page.getByRole("radio", { name: "Main chat", exact: true })).toHaveAttribute("aria-checked", "true");
+              await page.getByRole("radio", { name: "New chat", exact: true }).click();
+              await expect(page.locator("[data-handoff-sheet]")).toBeHidden();
+            } else {
+              await expect(page.getByRole("menuitemradio", { name: "Main chat" })).toHaveAttribute("aria-checked", "true");
+              await page.getByRole("menuitemradio", { name: "New chat" }).click();
+              await expect(page.getByRole("menu")).toBeHidden();
+            }
             await expect(target).toHaveAccessibleName("Hand to: New chat");
-            await expect(page.getByRole("menu")).toBeHidden();
             await target.blur();
             if (shots) await page.screenshot({ path: join(shots, `${size}-${theme}-layout.png`) });
             await quick.getByRole("button", { name: "Look into it" }).click();

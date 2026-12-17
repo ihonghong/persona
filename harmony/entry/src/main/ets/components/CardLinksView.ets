@@ -119,7 +119,7 @@ export struct CardLinksView {
 
         SymbolGlyph($r('sys.symbol.arrow_up_right'))
           .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
-          .fontColor([Colors.tertiary])
+          .fontColor([Colors.secondary])
           .accessibilityLevel('no')
       }
       .alignItems(VerticalAlign.Center)

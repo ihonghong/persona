@@ -93,7 +93,7 @@ func TestRelayHTTPDeviceIDHeaderAntiSpoofing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations", strings.NewReader(`{"prompt":"hi"}`))
 			r.RemoteAddr = "127.0.0.1:12345"
-			r.Header.Set("Authorization", "Bearer "+tc.token)
+			r.Header = http.Header{"Authorization": {"Bearer " + tc.token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			r.Header.Set(assistantwire.DeviceIDHeader, tc.forged)
 			r.Header["X-Persona-Device-ID"] = []string{tc.forged + "-upper"}
 			r.Header["x-persona-device-id"] = []string{tc.forged + "-lower"}

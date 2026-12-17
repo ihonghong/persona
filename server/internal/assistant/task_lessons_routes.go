@@ -157,7 +157,7 @@ func (s *Service) taskLessonRoutes(engine func(http.ResponseWriter, *http.Reques
 			}
 			rec := old
 			rec.ID, rec.SupersedesID, rec.Conclusion = "lesson-edit-"+randomHex(8), old.ID, text
-			rec.Verification, rec.RecordedAt, rec.LastSeenAt = kb.ProjectMemoryOwner, now, now
+			rec.Verification, rec.Origin, rec.RecordedAt, rec.LastSeenAt = kb.ProjectMemoryOwner, kb.OriginHuman, now, now
 			return rec, true
 		})
 	})
@@ -165,7 +165,7 @@ func (s *Service) taskLessonRoutes(engine func(http.ResponseWriter, *http.Reques
 		change(w, r, func(old kb.ProjectMemoryRecord, now string) (kb.ProjectMemoryRecord, bool) {
 			return kb.ProjectMemoryRecord{ID: "lesson-retired-" + randomHex(8), Type: kb.ProjectMemoryLessonRetired,
 				SupersedesID: old.ID, Kind: old.Kind, Conclusion: old.Conclusion, TodoID: old.TodoID,
-				Verification: kb.ProjectMemoryOwner, RecordedAt: now}, true
+				Verification: kb.ProjectMemoryOwner, Origin: kb.OriginHuman, RecordedAt: now}, true
 		})
 	})
 }

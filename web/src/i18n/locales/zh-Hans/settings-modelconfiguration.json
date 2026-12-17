@@ -250,6 +250,8 @@
   "switch_all_keep_effort": "保持各自的档位",
   "switch_all_include_background": "同时切换后台处理模型",
   "switch_all_include_background_hint": "默认不切换：后台处理调用频率高，切到登录式订阅启动器容易触发风控或限流。",
+  "switch_all_legacy_background_warning": "此旧版无法保持后台处理模型不变。应用后也会切换这些模型。",
+  "switch_all_legacy_background_confirm": "我已了解，并同意同时切换后台处理模型。",
   "switch_all_background_skipped": "默认保留后台处理（{count}）",
   "switch_all_background_kept_badge": "默认保留",
   "switch_all_include_overrides": "同时切换单独指定了模型的用途",

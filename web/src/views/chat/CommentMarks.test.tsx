@@ -7,6 +7,8 @@ import { setToken } from "../../lib/api";
 import { anchorOf, jumpToComment } from "../../lib/comment-marks";
 import { textQuote } from "../../lib/comments";
 import { addQuote, getQuotes, removeQuote, setQuotes, storedQuotes } from "../../lib/drafts";
+import { SELECTION_AUTOFOCUS_KEY } from "../../lib/labs";
+import * as viewport from "../../lib/viewport";
 import { LinkManager } from "../../lib/manager-choice";
 import { revealMarkdownRange } from "../session/files/markdown-anchor";
 import { ChatActionsContext, type ChatActions } from "./chat-actions";
@@ -221,6 +223,7 @@ describe("selected transcript text actions", () => {
 
   afterEach(() => {
     setQuotes(draftKey, []);
+    localStorage.removeItem(SELECTION_AUTOFOCUS_KEY);
     setToken("");
     document.getSelection()?.removeAllRanges();
     vi.unstubAllGlobals();
@@ -259,6 +262,49 @@ describe("selected transcript text actions", () => {
     });
     return host;
   }
+
+  it.each([
+    { gesture: "default", focus: false },
+    { gesture: "mouse", focus: true },
+    { gesture: "touch", focus: false },
+    { gesture: "coarse", focus: false },
+    { gesture: "right click", focus: false },
+    { gesture: "cancel", focus: false },
+    { gesture: "keyboard", focus: false },
+  ])("only focuses on opted-in mouse release ($gesture)", async ({ gesture, focus }) => {
+    if (gesture !== "default") localStorage.setItem(SELECTION_AUTOFOCUS_KEY, "1");
+    const fine = vi.spyOn(viewport, "hasFinePointer").mockReturnValue(gesture !== "coarse");
+    try {
+      const { host } = mountPane(<ChatPane draftKey={draftKey} itemId="reply" text="Selected words" />);
+      host.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
+      const p = host.querySelector("p")!;
+      const pointer = (type: string) => p.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, pointerId: 1, pointerType: gesture === "touch" ? "touch" : "mouse", button: gesture === "right click" ? 2 : 0,
+      }));
+      await act(async () => {
+        if (gesture !== "keyboard") pointer("pointerdown");
+        document.getSelection()!.selectAllChildren(p);
+        document.dispatchEvent(new Event("selectionchange"));
+        await new Promise(requestAnimationFrame);
+      });
+      if (gesture === "mouse") expect(document.querySelector("[data-comment-bar]")).toBeNull();
+      await act(async () => {
+        if (gesture !== "keyboard") pointer(gesture === "cancel" ? "pointercancel" : "pointerup");
+        document.dispatchEvent(new Event("selectionchange"));
+        await new Promise(requestAnimationFrame);
+      });
+      const field = document.querySelector("[data-comment-bar] textarea");
+      expect(field).not.toBeNull();
+      expect(document.activeElement === field).toBe(focus);
+      if (focus) {
+        act(() => { field!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+        expect(document.querySelector("[data-comment-bar]")).toBeNull();
+        expect(getQuotes(draftKey).list).toEqual([]);
+      }
+    } finally {
+      fine.mockRestore();
+    }
+  });
 
   it.each([
     { mode: "native", action: "save" },

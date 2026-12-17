@@ -2,8 +2,6 @@ package node
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/spacedoc/spacedocadapt"
 )
 
 // A track's directory (#13472, nodeproto.TrackSpaces, docs/assistant/health.md "Tracks and kinds"): the manager
@@ -111,6 +110,5 @@ func writeIfChanged(path string, b []byte) error {
 
 // digestOf is the hex SHA-256 of s.
 func digestOf(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
+	return spacedocadapt.Read(s).Digest
 }

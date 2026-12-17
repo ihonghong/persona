@@ -24,7 +24,7 @@ const (
 	ownerActionBatchTool   = "owner_action_batch"
 	// A proposal must fit in one Feishu card without safeCard replacing its
 	// contents. Larger operations retain the ordinary approval flow.
-	ownerActionMaxDisplay = 12000
+	ownerActionMaxDisplay = ownercard.MaxDisplay
 )
 
 func (s *Service) ownerActions() (*ownerActionBook, error) {
@@ -74,27 +74,6 @@ func ownerActionProposal(ix proto.Interaction) bool {
 
 func persistentOwnerProposal(ix proto.Interaction) bool {
 	return ownerActionProposal(ix) && ix.Resumable && ix.NoExpiry
-}
-
-func ownerActionDisplay(item ownerActionItem) (string, error) {
-	if len(item.Canonical) > ownerActionMaxDisplay {
-		return "", errors.New("owner-action item is too large to display in full; use its ordinary approval card")
-	}
-	// RedactArgs is the existing channel privacy boundary. Secret values still
-	// participate in the fingerprint, so changing one requires fresh approval,
-	// but they are not copied into a chat card.
-	redacted := proto.RedactArgs(json.RawMessage(item.Canonical))
-	if redacted == "" {
-		return "", errors.New("owner-action input cannot be displayed")
-	}
-	var out bytes.Buffer
-	if err := json.Indent(&out, []byte(redacted), "", "  "); err != nil {
-		return "", err
-	}
-	if out.Len() > ownerActionMaxDisplay {
-		return "", errors.New("owner-action item is too large to display in full; use its ordinary approval card")
-	}
-	return out.String(), nil
 }
 
 // registerOwnerAction waits only for registration, not for the proposal's
@@ -153,20 +132,7 @@ func ownerActionItemDecisionClass(item ownerActionItem) proto.DecisionClass {
 	}
 }
 
-func ownerActionItemDisplay(item ownerActionItem) (string, error) {
-	arguments, err := ownerActionDisplay(item)
-	if err != nil {
-		return "", err
-	}
-	if item.Display == "" {
-		return arguments, nil
-	}
-	text := item.Display + "\n\nCanonical arguments:\n" + arguments
-	if len(text) > ownerActionMaxDisplay {
-		return "", errors.New("built-in before/after and canonical arguments are too large to display in full")
-	}
-	return text, nil
-}
+func ownerActionItemDisplay(item ownerActionItem) (string, error) { return ownercard.ItemDisplay(item) }
 
 func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self string, args json.RawMessage) (string, error) {
 	cfg := s.settings(ctx)

@@ -61,11 +61,12 @@ type Topic struct {
 	Parent string `json:"parent,omitempty"`
 	Points int    `json:"points"` // how many points points.json holds
 	// Projects and Chats: the entries the points came from (most points first), shown as the topic's links.
-	Projects []string  `json:"projects,omitempty"`
-	Chats    []string  `json:"chats,omitempty"`
-	Dirty    bool      `json:"dirty,omitempty"` // has candidates not merged yet
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
+	Projects      []string  `json:"projects,omitempty"`
+	Chats         []string  `json:"chats,omitempty"`
+	Dirty         bool      `json:"dirty,omitempty"` // has candidates not merged yet
+	SummaryOrigin string    `json:"summary_origin,omitempty"`
+	Created       time.Time `json:"created"`
+	Updated       time.Time `json:"updated"`
 	Tagging
 }
 
@@ -136,6 +137,7 @@ func (s *Store) writeTopic(t *Topic, f topicFile, now time.Time) error {
 	t.Points = len(f.Points)
 	t.Projects, t.Chats = topicLinks(f.Points)
 	t.Dirty = len(f.Pending) > 0
+	t.SummaryOrigin = OriginAgent
 	t.Updated = now
 	if t.Created.IsZero() {
 		t.Created = now

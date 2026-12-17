@@ -41,7 +41,7 @@ func trustScopeRequest(t *testing.T, srv *httptest.Server, method, path, manager
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if manager != "" {
 		r.Header.Set(ManagerHeader, manager)
 	}

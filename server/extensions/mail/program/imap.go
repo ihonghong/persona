@@ -33,6 +33,9 @@ func (s *Service) accountLock(id string) accountLock {
 
 func (s *Service) Mailboxes(ctx context.Context, id string) ([]Mailbox, error) {
 	out, err := s.imap().Mailboxes(ctx, id)
+	s.mu.Lock()
+	delete(s.intake, id)
+	s.mu.Unlock()
 	return out, hostError(err)
 }
 

@@ -10,5 +10,9 @@
   "declined_title": "拒否した通話：{title}",
   "rule_add": "今後、次のようなことで電話します：{text}",
   "rule_update": "「{old}」を次に変更：{text}",
-  "rule_remove": "今後、次のようなことでは電話しません：{text}"
+  "rule_remove": "今後、次のようなことでは電話しません：{text}",
+  "oncall_title": "{severity} オンコール：{chat}",
+  "oncall_push_body": "{chat} で {severity} オンコール通知があります。未対応の場合、{minutes}分後に Persona から電話します。",
+  "oncall_opening": "{chat} の {severity} オンコール通知でお電話しました。{summary}",
+  "generic_opening": "「{title}」の件でお電話しました。{summary}"
 }

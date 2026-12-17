@@ -91,13 +91,19 @@ export function AgentStatusLine(props: AgentStatusLineProps) {
   return plan ? line : <StandaloneLayout scene={props.assistant || props.session.assistant ? "assistant" : "agent"}>{line}</StandaloneLayout>;
 }
 
-function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompact, compactBlocked, onJumpToItem, entry, leading, trailing }: AgentStatusLineProps) {
-  const plan = useContext(ComposerLayout)!;
-  const entries = entry ? [entry] : plan.bottomBar;
+// Both status styles consume the same ordered controls. A moved control renders alone in its new slot.
+export function useStatusControls(entry?: ComposerEntry) {
+  const { bottomBar, variants } = useContext(ComposerLayout)!;
+  const entries = entry ? [entry] : bottomBar;
   const wants = (id: ComposerEntryID) => entries.some((item) => item.id === id);
+  return { entries, variants, wants };
+}
+
+function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompact, compactBlocked, onJumpToItem, entry, leading, trailing }: AgentStatusLineProps) {
+  const { entries, variants, wants } = useStatusControls(entry);
   const isAssistant = Boolean(assistant || session.assistant);
   const source = wants(COMPOSER_STATUS_SOURCE) && showSource && sourceSubtitle(session)
-    ? <ComposerSource session={session} assistant variant={plan.variants[COMPOSER_STATUS_SOURCE]} /> : null;
+    ? <ComposerSource session={session} assistant variant={variants[COMPOSER_STATUS_SOURCE]} /> : null;
   const place = wants(COMPOSER_STATUS_WORKSPACE) && !isAssistant ? workingLocation(session) : null;
   const hasContext = wants("core/composer.context-meter") && (currentContextTokens(session) > 0 || hasSessionTokenUsage(items));
   const needQuota = !isAssistant && wants(COMPOSER_STATUS_QUOTA);
@@ -105,8 +111,8 @@ function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompac
   const now = useNow(30_000, needQuota && accounts.length > 0);
   const quota = needQuota ? sessionQuota(accounts, session, now) : null;
   const externalTrigger = !entry && Boolean(session.botmux_external_trigger);
-  const placeVariant = plan.variants[COMPOSER_STATUS_WORKSPACE];
-  const quotaVariant = plan.variants[COMPOSER_STATUS_QUOTA];
+  const placeVariant = variants[COMPOSER_STATUS_WORKSPACE];
+  const quotaVariant = variants[COMPOSER_STATUS_QUOTA];
   const placeLabel = place && [place.folder || place.name, place.branch].filter(Boolean).join(" · ");
   const placeContent = place && (
     <>
@@ -153,7 +159,7 @@ function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompac
   const contextNode = hasContext ? (
     <ContextMeter session={session} items={items} assistant={isAssistant} onCompact={onCompact} compactBlocked={compactBlocked}
       menuLabel={entry?.visibility === "more" ? t("chat-agent-status.item_context") : undefined}
-      onJumpToItem={onJumpToItem} variant={meterVariant(plan.variants["core/composer.context-meter"])} />
+      onJumpToItem={onJumpToItem} variant={meterVariant(variants["core/composer.context-meter"])} />
   ) : null;
   const controls: Partial<Record<ComposerEntryID, ReactNode>> = {
     [COMPOSER_STATUS_WORKSPACE]: placeNode,

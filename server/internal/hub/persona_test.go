@@ -42,7 +42,7 @@ func personaFilesOK() map[string]string {
 func getPersonas(t *testing.T, srv *httptest.Server, token string) []personaInfo {
 	t.Helper()
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/personas", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("list: %v %v", err, resp.Status)
@@ -60,7 +60,7 @@ func getPersonas(t *testing.T, srv *httptest.Server, token string) []personaInfo
 func getPersonaFile(t *testing.T, srv *httptest.Server, token, p string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/personas/"+p, nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

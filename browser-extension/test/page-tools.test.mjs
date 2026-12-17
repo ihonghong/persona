@@ -156,3 +156,28 @@ test("a cached pre-update worker cannot present implicit defaults as saved choic
   assert.equal(p.message("persona.startAnnotationFromPopup").ok, false);
   assert.equal(p.hosts.size, 0);
 });
+
+test("a late settings reply cannot re-enable injection after all page tools are turned off", async () => {
+  const first = Promise.withResolvers();
+  let reads = 0;
+  const p = await page({}, area => reads++ ? readState(area) : first.promise);
+  const keys = ["showSelectionButton", "inPageHotkeys", "annotateEnabled", "contextMenusEnabled"];
+  for (const key of keys) await p.set("persona." + key, true);
+  assert.equal(p.select(), true);
+  assert.equal(p.key("e"), true);
+  assert.equal(p.hosts.size, 1);
+  for (const key of keys) await p.set("persona." + key, false);
+  const before = p.requests.length;
+  first.resolve(Object.fromEntries(keys.map(k => [k, true])));
+  await new Promise(setImmediate);
+  assert.equal(p.select(), false);
+  assert.equal(p.key("e"), false);
+  assert.equal(p.key("p"), false);
+  for (const type of ["persona.startAnnotation", "persona.startAnnotationFromPopup", "persona.openPopover"]) {
+    assert.equal(p.message(type).reason, "disabled");
+  }
+  assert.equal(p.message("persona.unregistered"), undefined);
+  assert.equal(p.message("persona.commentSelection").reason, "no-selection");
+  assert.equal(p.requests.length, before);
+  assert.equal(p.hosts.size, 0);
+});

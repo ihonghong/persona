@@ -37,22 +37,16 @@ func fileCommandOptions(command string) (short, valuedShort string, long, valued
 	case "mkdir":
 		return "pv", "m", []string{"--parents", "--verbose"}, []string{"--mode"}
 	case "rm":
-		return "fdiIrRv", "", []string{"--force", "--recursive", "--interactive", "--verbose", "--one-file-system", "--preserve-root"}, nil
+		return "fdiIrRv", "", []string{"--force", "--recursive", "--interactive", "--verbose", "--one-file-system", "--preserve-root", "--dir"}, nil
 	case "rmdir":
 		return "v", "", []string{"--verbose", "--ignore-fail-on-non-empty"}, nil
 	case "cp":
-		return "aPfinprRv", "", []string{"--archive", "--force", "--interactive", "--no-clobber", "--recursive", "--verbose"}, nil
+		return "aPfinprRuv", "", []string{"--archive", "--force", "--interactive", "--no-clobber", "--recursive", "--verbose", "--update", "--no-dereference", "--remove-destination"}, nil
 	case "mv":
-		return "finv", "", []string{"--force", "--interactive", "--no-clobber", "--verbose"}, nil
+		return "finuv", "", []string{"--force", "--interactive", "--no-clobber", "--verbose", "--update"}, nil
 	default:
 		return "", "", nil, nil
 	}
-}
-
-// fileOperandsWithShortArgs additionally accepts valued short options in valuedShort
-// (either attached, e.g. -k2,2n / -t: / -L2, or consuming the next argument).
-func fileOperandsWithShortArgs(args []shellWord, short, valuedShort string, long []string) ([]shellWord, bool) {
-	return fileOperandsWithArgs(args, short, valuedShort, long, nil)
 }
 
 // fileOperandsWithArgs additionally accepts valued long options in valuedLong
@@ -502,7 +496,8 @@ func (c *shellCheck) sed(args []shellWord, state *shellState) {
 			case arg.text == "--":
 				options = false
 				continue
-			case arg.text == "--quiet" || arg.text == "--silent" || arg.text == "--regexp-extended" || arg.text == "--unbuffered":
+			case arg.text == "--quiet" || arg.text == "--silent" || arg.text == "--regexp-extended" || arg.text == "--unbuffered" ||
+				arg.text == "--null-data" || arg.text == "--posix" || arg.text == "--sandbox":
 				continue
 			case arg.text == "-e" || arg.text == "--expression":
 				i++
@@ -529,7 +524,7 @@ func (c *shellCheck) sed(args []shellWord, state *shellState) {
 				flags := arg.text[1:]
 				for j := 0; j < len(flags); j++ {
 					switch flags[j] {
-					case 'n', 'E', 'r', 'u':
+					case 'n', 'E', 'r', 'u', 'z':
 					case 'i':
 						inPlace = true
 						if j+1 < len(flags) {

@@ -4,6 +4,7 @@ Spawn an Agent for one bounded part of your assignment in your directory, with t
 {
   "type": "object",
   "properties": {
+    "read_scopes": {{template "shared/read_scopes_schema" .}},
     "title": {
       "type": "string",
       "description": "Short title for this part of the existing task"

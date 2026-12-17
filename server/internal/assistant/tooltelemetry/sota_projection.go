@@ -79,10 +79,10 @@ func (c Catalog) projectSOTASurface(scene toolfold.Scene, p pins, declared func(
 			sizes[tool.Name], definitions[tool.Name] = weighted(tool), tool
 		}
 	}
-	state := toolfold.SelectSurface(scene, requested, client.BudgetBytes, metaBytes, nil)
+	state := toolfold.SelectSurfaceLimits(scene, requested, client.BudgetBytes, metaBytes, nil, c.startupBudget, 0)
 	defaultState := state
 	if len(p) > 0 {
-		defaultState = toolfold.SelectSurface(scene, defaults, client.BudgetBytes, metaBytes, nil)
+		defaultState = toolfold.SelectSurfaceLimits(scene, defaults, client.BudgetBytes, metaBytes, nil, c.startupBudget, 0)
 	}
 	budget := assistantwire.CapabilityBudgetProjection{Source: source, Unit: assistantwire.CapabilityWeightedBytes}
 	if source == assistantwire.CapabilityBudgetSession {
@@ -90,9 +90,14 @@ func (c Catalog) projectSOTASurface(scene toolfold.Scene, p pins, declared func(
 		profile.LastAdvertised = c.mainBudget.advertisement
 		budget.Profiles = []assistantwire.CapabilityBudgetProfile{profile}
 	} else {
+		antigravity, claudeCode := 26_000, 40_000
+		if c.discoveryBudget > 0 {
+			antigravity = min(antigravity, c.discoveryBudget)
+			claudeCode = c.discoveryBudget
+		}
 		budget.Profiles = []assistantwire.CapabilityBudgetProfile{
-			budgetProfile(assistantwire.CapabilityBudgetAntigravity, 26_000, state),
-			budgetProfile(assistantwire.CapabilityBudgetClaudeCode, 40_000, state),
+			budgetProfile(assistantwire.CapabilityBudgetAntigravity, antigravity, state),
+			budgetProfile(assistantwire.CapabilityBudgetClaudeCode, claudeCode, state),
 		}
 	}
 	return compactProjection{state: state, defaultState: defaultState, sizes: sizes, definitions: definitions, visibility: visibility, budget: budget}

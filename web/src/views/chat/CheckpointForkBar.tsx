@@ -1,11 +1,13 @@
 // The minimal action bar at the top of a checkpoint fork candidate (Labs: workspace_checkpoint_rewind): adopt the
 // candidate or discard it and remove its managed worktree (with a second confirmation). Loaded lazily only when the
 // Labs switch is on, so a default install makes no request and adds no UI.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { Button, Dialog, toast } from "../../ui/atoms";
 import { DisclosureButton, DisclosurePanel } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
+import { NARROW_QUERY, useMedia } from "../../ui/overlay";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import {
   checkpointForkFailure,
   loadCheckpointFork,
@@ -13,6 +15,11 @@ import {
   type CheckpointFork,
 } from "../../lib/checkpoint-fork";
 import { navigate } from "../../lib/router";
+import {
+  CHECKPOINT_FORK_ADOPT,
+  CHECKPOINT_FORK_DISCARD,
+  projectCheckpointFork,
+} from "./checkpoint-fork-placements";
 
 export interface CheckpointForkBarProps {
   mid: string;
@@ -36,6 +43,12 @@ export function CheckpointForkBar({ mid, sid }: CheckpointForkBarProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
+  const publicPlacements = usePublicUIPlacements();
+  const narrow = useMedia(NARROW_QUERY);
+  const forkPlacement = useMemo(
+    () => projectCheckpointFork(publicPlacements, narrow ? "compact" : "regular"),
+    [publicPlacements, narrow],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -57,7 +70,7 @@ export function CheckpointForkBar({ mid, sid }: CheckpointForkBarProps) {
 
   if (!fork || fork.state !== "active") return null;
 
-  const onConfirm = async () => {
+  const adoptFork = async () => {
     if (busy) return;
     setBusy("adopt");
     setError("");
@@ -72,7 +85,7 @@ export function CheckpointForkBar({ mid, sid }: CheckpointForkBarProps) {
     }
   };
 
-  const confirm = () => {
+  const requestDiscard = () => {
     setError("");
     setConfirmOpen(true);
   };
@@ -81,7 +94,8 @@ export function CheckpointForkBar({ mid, sid }: CheckpointForkBarProps) {
     if (!busy) setConfirmOpen(false);
   };
 
-  const onStop = async () => {
+  // Final, explicitly confirmed discard inside the second-step dialog.
+  const confirm = async () => {
     if (busy) return;
     setBusy("discard");
     setError("");
@@ -129,12 +143,18 @@ export function CheckpointForkBar({ mid, sid }: CheckpointForkBarProps) {
             {error && !confirmOpen && <p role="alert" className="mt-1 text-label break-words text-red">{error}</p>}
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-sm:w-full max-sm:justify-end">
-            <Button tone="primary" size="sm" busy={busy === "adopt"} disabled={busy !== null} onClick={() => void onConfirm()}>
-              {t("rewind.fork_adopt")}
-            </Button>
-            <Button tone="danger" size="sm" busy={busy === "discard"} disabled={busy !== null} onClick={confirm}>
-              {t("rewind.fork_discard")}
-            </Button>
+            {forkPlacement.showAdopt && (
+              <Button tone="primary" size="sm" busy={busy === "adopt"} disabled={busy !== null}
+                data-ui-placement={CHECKPOINT_FORK_ADOPT} onClick={() => void adoptFork()}>
+                {t("rewind.fork_adopt")}
+              </Button>
+            )}
+            {forkPlacement.showDiscard && (
+              <Button tone="danger" size="sm" busy={busy === "discard"} disabled={busy !== null}
+                data-ui-placement={CHECKPOINT_FORK_DISCARD} onClick={requestDiscard}>
+                {t("rewind.fork_discard")}
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -147,7 +167,7 @@ export function CheckpointForkBar({ mid, sid }: CheckpointForkBarProps) {
             {/* keeps the candidate and closes the discard confirmation */}
             <Button tone="quiet" disabled={busy !== null} onClick={close}>{t("common.cancel")}</Button>
             {/* stops the candidate session and removes its managed worktree */}
-            <Button tone="danger" busy={busy === "discard"} disabled={busy !== null} onClick={() => void onStop()}>
+            <Button tone="danger" busy={busy === "discard"} disabled={busy !== null} onClick={() => void confirm()}>
               {t("rewind.fork_discard_confirm_action")}
             </Button>
           </>

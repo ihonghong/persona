@@ -289,8 +289,8 @@ func TestCompactRecoveryOrdinaryConversationScope(t *testing.T) {
 	putTodo(s, Todo{ID: "todo_room", Title: "ROOM_TODO", Origin: "room", UpdatedAt: time.Now()})
 	putTodo(s, Todo{ID: "todo_main", Title: "MAIN_TODO", Origin: "main", UpdatedAt: time.Now()})
 	f.setItems(proto.Item{ID: "latest", Seq: 3, Role: "user", Kind: proto.KindText, Text: "ROOM_LATEST_WORDS"})
-	got := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "room", RecoveryID: "room-checkpoint"})
-	for _, want := range []string{"room-checkpoint", "ROOM_TODO"} {
+	got := s.Context(ctx, ContextParams{MachineID: "server", SessionID: "room", RecoveryID: "room-checkpoint", Checkpoint: `{"profile":"open_discussion","Question":["ROOM_SCOPE"],"Corrections":["ROOM_CORRECTION"]}`})
+	for _, want := range []string{"room-checkpoint", "ROOM_TODO", "ROOM_SCOPE", "ROOM_CORRECTION"} {
 		if !strings.Contains(got.Recovery, want) {
 			t.Errorf("room recovery lacks %q: %s", want, got.Recovery)
 		}

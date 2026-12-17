@@ -22,9 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// stoppedRefusal is agent_send's answer for a stopped agent without resume: nothing was sent, and how to choose.
-func stoppedRefusal(c proto.Session) error { return taskapp.StoppedRefusal(agentLabel(c)) }
-
 // resumePrecheck checks stop cause, resume_why, reachability, and compactability without requiring an open to-do yet.
 func (s *Service) resumePrecheck(ctx context.Context, self string, am Device, c proto.Session, why string, review resumeReview) error {
 	cause := proto.StopUnknown
@@ -81,6 +78,9 @@ func (s *Service) resumeAllowed(ctx context.Context, self string, am Device, c p
 				closedID = closed.ID
 			}
 		}
+		if c.Archived && closedID != "" {
+			return taskapp.ArchivedClosedTodoResumeRefusal(agentLabel(c), closedID, c.ArchiveSource())
+		}
 		return taskapp.NoOpenTaskResumeRefusal(agentLabel(c), s.supervises(ctx, self), closedID)
 	}
 	if err := othersTask(c, t, self); err != nil {
@@ -124,8 +124,7 @@ func (s *Service) checkResumeTodo(ctx context.Context, self string, am Device, c
 		otherID = other.ID
 	}
 	picked, needsReopen, err := taskapp.CheckResumeTodoAgent(
-		t.ID, self, t.Origin, supervisorOf(t), t.DoneAt != nil,
-		agentLabel(c), am.ID, c.SessionID,
+		t.ID, self, t.Origin, supervisorOf(t), t.DoneAt != nil, c.Archived, c.ArchiveSource(), agentLabel(c), am.ID, c.SessionID,
 		c.State == proto.StateNeedsYou || c.PendingInteractions > 0,
 		otherID, resumeTodoCandidates(t),
 	)
@@ -284,10 +283,8 @@ func compactable(c proto.Session) bool {
 const codexAppSpace = "codex_app"
 
 func compactFailed(c proto.Session, am Device, err error, resumed bool) error {
-	return taskapp.CompactFailed(agentLabel(c), am.Name, err, resumed, agentQuit(err))
+	return taskapp.CompactFailed(agentLabel(c), am.Name, err, resumed, taskapp.AgentQuit(err))
 }
-
-func agentQuit(err error) bool { return taskapp.AgentQuit(err) }
 
 const compactSendWait = 15 * time.Minute
 
@@ -295,11 +292,7 @@ func resumeFailed(c proto.Session, am Device, err error) error {
 	return taskapp.ResumeFailed(agentLabel(c), am.Name, err)
 }
 
-func resumeParams(c proto.Session, text string) map[string]any {
-	return taskapp.ResumeParams(c.SessionID, text)
-}
-
-// resumeAndSend resumes stopped agent c of am with params' text as its first message (resumeParams) and says so in
+// resumeAndSend resumes stopped agent c of am with params' text as its first message (taskapp.ResumeParams) and says so in
 // conversation self: on task's card when the send made or found one, else on the open task of self's it is on.
 // handed is what the receipt says of the attachments. The text is noted before it goes, as any agent_send's
 // (noteAgentSend, #7539).
@@ -332,7 +325,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 			goalBeforeText = goalBeforeText || dispatchguard.WakeRequired(waiting, knownPark, goalPaused)
 		}
 	}
-	startParams := resumeParams(c, text)
+	startParams := taskapp.ResumeParams(c.SessionID, text)
 	if full || goalBeforeText {
 		// Resumed without a first message, then the text sent with compact_if_full: the node compacts it with its own
 		// /compact first and sends once that is done (#11137). A managed Codex wake uses the second send too,

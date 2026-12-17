@@ -87,7 +87,7 @@ export interface SummaryStateStore {
   printMode(rawId: string, modified: unknown): boolean;
   lineage(rawId: string, modified: unknown): SummaryLineage | undefined;
   probe(): void;
-  invalidate(): void;
+  invalidate(rawId?: string): void;
   close(): void;
   stamp(): string;
   readonly stats: SummaryStoreStats;
@@ -444,10 +444,14 @@ export function createSummaryStateStore(dbPath: string): SummaryStateStore {
     return { parentId: meta.parentId, rootId: meta.rootId, printMode: meta.mode === NON_INTERACTIVE };
   }
 
-  function invalidate(): void {
+  function invalidate(rawId?: string): void {
     snapshot = undefined;
     snapshotStamp = undefined;
-    modes.clear();
+    if (rawId === undefined) {
+      modes.clear();
+    } else {
+      modes.delete(rawId);
+    }
   }
 
   function close(): void {

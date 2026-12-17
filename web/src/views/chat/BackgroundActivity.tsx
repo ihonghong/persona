@@ -4,7 +4,7 @@ import { chatLines } from "../../lib/turns";
 import { loadFeed, loadedFrom, retainFeedConversation, useEarlierFeed, useFeed, type FeedItem } from "../../lib/feed";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { useStore } from "../../lib/store";
-import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
+import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { t } from "../../i18n";
 import { Button, Dialog, Loading } from "../../ui/atoms";
 import { CardConversation } from "../../ui/AssistantCard";

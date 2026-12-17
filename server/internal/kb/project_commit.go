@@ -100,6 +100,7 @@ func (e *Engine) commitProject(snapshot *Project, input projectInput, d projectD
 			}
 		}
 		summary = string(next)
+		current.SummaryOrigin = OriginAgent
 		current.recordProjectField("summary", summary, "persona", "kb.project", &input)
 	}
 	if wroteOneLine {

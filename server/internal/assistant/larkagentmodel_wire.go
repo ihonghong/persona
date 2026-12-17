@@ -69,7 +69,7 @@ type larkagentmodelHost struct {
 var _ larkagentmodel.Host = larkagentmodelHost{}
 
 func (h larkagentmodelHost) ConversationExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) models.ConversationExecution {
-	return conversationExecutionNow(machine, row, c)
+	return models.ExecutionNow(machine, row, c)
 }
 
 func (h larkagentmodelHost) ConversationSwitchResolver(defaultMachine string) convswitch.Resolver {

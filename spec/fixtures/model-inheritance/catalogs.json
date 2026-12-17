@@ -1021,6 +1021,158 @@
         "revision": 3
       },
       {
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "inbox.triage.item",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Sorting one item",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
+        "can_disable": true,
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "inbox.triage.group",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Grouping messages into events",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
+        "can_disable": true,
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "inbox.triage.recheck",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Checking if handled elsewhere",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
+        "can_disable": true,
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "inbox.triage.promise",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Spotting your promised follow-ups",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
+        "can_disable": true,
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "inbox.triage.title",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Merged item titles",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "inbox.triage.route",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Routing outside updates",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
+        "can_disable": true,
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "agent.naming",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Agent session names",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
         "category_id": "kb",
         "effective": {"model": "claude-sonnet-5-5", "provider": "launcher.screening"},
         "fields": [],
@@ -1355,6 +1507,27 @@
         "parent": "kb",
         "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
         "revision": 2
+      },
+      {
+        "category_id": "kb",
+        "effective": {"model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Processing",
+        "id": "outbound.compose",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "kb",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Outbound message composition",
+        "override": {},
+        "parent": "kb",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
       },
       {
         "category_id": "assistant",

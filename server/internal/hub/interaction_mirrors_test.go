@@ -458,8 +458,7 @@ func TestApprovalMirrorsRequireClientCapabilityEverywhere(t *testing.T) {
 	}{{"", 1}, {"android/test", 2}, {"ios/test", 1}} {
 		r := httptest.NewRequest(http.MethodGet, "https://example.com/api/v1/interactions", nil)
 		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		r.Header.Set("X-Persona-Client", tc.header)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Client": {tc.header}}
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, r)
 		var body struct {
@@ -591,8 +590,7 @@ func TestApprovalMirrorRESTBindsWebCapabilityToClientInstance(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "https://example.com/api/v1/interactions", nil)
 			r.RemoteAddr = "127.0.0.1:1234"
-			r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			r.Header.Set("X-Persona-Client", "web/1")
+			r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Client": {"web/1"}}
 			if tc.instance != "" {
 				r.Header.Set("X-Persona-Client-Instance", tc.instance)
 			}
@@ -774,8 +772,7 @@ func TestDisplayMirrorOperationReceiptUsesAuthoritativeTarget(t *testing.T) {
 			request := func(id string) *httptest.ResponseRecorder {
 				r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+id+"/"+tc.action, strings.NewReader(tc.body))
 				r.RemoteAddr = "127.0.0.1:12345"
-				r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-				r.Header.Set("X-Persona-Op-Id", tc.op)
+				r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {tc.op}}
 				w := httptest.NewRecorder()
 				routes.ServeHTTP(w, r)
 				return w
@@ -842,8 +839,7 @@ func TestDisplayMirrorOperationReceiptSurvivesWithdrawal(t *testing.T) {
 					}
 					r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+url.PathEscape(id)+"/"+tc.action, strings.NewReader(tc.body))
 					r.RemoteAddr = "127.0.0.1:12345"
-					r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-					r.Header.Set("X-Persona-Op-Id", fmt.Sprintf("00000000-0000-4000-8000-%012d", opNumber))
+					r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {fmt.Sprintf("00000000-0000-4000-8000-%012d", opNumber)}}
 					w := httptest.NewRecorder()
 					routes.ServeHTTP(w, r)
 					return w
@@ -913,7 +909,7 @@ func TestDisplayMirrorActionsEscapeOpaqueAuthoritativeID(t *testing.T) {
 			h.reported.interactions = map[string]proto.Interaction{origin.ID: origin, mirror.ID: mirror}
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+mirror.ID+"/"+tc.action, strings.NewReader(tc.body))
 			r.RemoteAddr = "127.0.0.1:12345"
-			r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			w := httptest.NewRecorder()
 			h.routes().ServeHTTP(w, r)
 			if w.Code != http.StatusOK {
@@ -943,8 +939,7 @@ func TestDisplayMirrorRecordedReceiptRejectsArbitraryAlias(t *testing.T) {
 	request := func(id string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+url.PathEscape(id)+"/resolve", strings.NewReader(`{"allow":true}`))
 		r.RemoteAddr = "127.0.0.1:12345"
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		r.Header.Set("X-Persona-Op-Id", "00000000-0000-4000-8000-000000000099")
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {"00000000-0000-4000-8000-000000000099"}}
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, r)
 		return w
@@ -1024,7 +1019,7 @@ func TestDisplayMirrorActionsRelayTheAuthoritativePath(t *testing.T) {
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+mirror.ID+"/"+tc.action, strings.NewReader(tc.body))
 		r.RemoteAddr = "127.0.0.1:12345"
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {

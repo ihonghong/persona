@@ -923,6 +923,7 @@ export function formatAgentDisplayName(key: string, notSplitLabel: string): stri
   if (clean === 'codex') return 'Codex';
   if (clean === 'gemini') return 'Gemini';
   if (clean === 'antigravity' || clean === 'agy') return 'Antigravity';
+  if (clean === 'cursor' || clean === 'cursor-agent' || clean === 'cursor_agent' || clean === 'cursoragent') return 'Cursor';
   if (clean === 'opencode') return 'OpenCode';
   return key.trim();
 }

@@ -107,12 +107,22 @@ nonisolated enum TodoDecisionsLogic {
             : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
+    /// The canonical Core Task decisions route (#34278).
     static func listPath(todoID: String) -> String {
-        "/api/v1/todos/\(TodosLogic.pathComponent(todoID))/decisions"
+        "/api/v1/tasks/\(TodosLogic.pathComponent(todoID))/decisions"
     }
 
     static func path(todoID: String, id: String) -> String {
         "\(listPath(todoID: todoID))/\(TodosLogic.pathComponent(id))"
+    }
+
+    /// The legacy to-do decisions route, for a Hub before the Core Task route.
+    static func legacyListPath(todoID: String) -> String {
+        "/api/v1/todos/\(TodosLogic.pathComponent(todoID))/decisions"
+    }
+
+    static func legacyPath(todoID: String, id: String) -> String {
+        "\(legacyListPath(todoID: todoID))/\(TodosLogic.pathComponent(id))"
     }
 }
 
@@ -147,7 +157,11 @@ extension APIClient {
 
     /// Every decision of a todo, oldest first, the revised ones included (`all=1`).
     func todoDecisions(todoID: String) async throws -> [TodoDecision] {
-        try await get(TodoDecisionsLogic.listPath(todoID: todoID), query: ["all": "1"], as: TodoDecisionsResponse.self).decisions ?? []
+        try await TaskRouteFallback.read(canonical: taskWriteRoutes) {
+            try await get(TodoDecisionsLogic.listPath(todoID: todoID), query: ["all": "1"], as: TodoDecisionsResponse.self).decisions ?? []
+        } legacy: {
+            try await get(TodoDecisionsLogic.legacyListPath(todoID: todoID), query: ["all": "1"], as: TodoDecisionsResponse.self).decisions ?? []
+        }
     }
 
     /// Records a decision; with `supersedesID`, one that revises that earlier decision. An empty reason is not sent.
@@ -158,13 +172,21 @@ extension APIClient {
                                           choice: choice.trimmingCharacters(in: .whitespacesAndNewlines),
                                           reason: reason.isEmpty ? nil : reason,
                                           supersedesID: supersedesID.isEmpty ? nil : supersedesID)
-        return try await post(TodoDecisionsLogic.listPath(todoID: todoID), body: body, as: TodoDecisionResponse.self).decision
+        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await post(TodoDecisionsLogic.listPath(todoID: todoID), body: body, as: TodoDecisionResponse.self).decision
+        } legacy: {
+            try await post(TodoDecisionsLogic.legacyListPath(todoID: todoID), body: body, as: TodoDecisionResponse.self).decision
+        }
     }
 
     /// Marks decision `id` as revising the earlier `supersedesID`; "" undoes it.
     func setTodoDecisionSupersedes(todoID: String, id: String, supersedesID: String) async throws -> TodoDecision {
-        let data = try await request("PATCH", TodoDecisionsLogic.path(todoID: todoID, id: id),
-                                     body: TodoDecisionSupersedesRequest(supersedesID: supersedesID))
+        let body = TodoDecisionSupersedesRequest(supersedesID: supersedesID)
+        let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("PATCH", TodoDecisionsLogic.path(todoID: todoID, id: id), body: body)
+        } legacy: {
+            try await request("PATCH", TodoDecisionsLogic.legacyPath(todoID: todoID, id: id), body: body)
+        }
         return try JSON.decoder.decode(TodoDecisionResponse.self, from: data).decision
     }
 }

@@ -13,6 +13,10 @@ import { getState, reset } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { ContextRestartNotice } from "./ContextRestartNotice";
 
+const segment = vi.hoisted(() => ({ open: vi.fn(), disabled: false, available: true }));
+vi.mock("../assistant/AssistantChat", () => ({
+  useAssistantMenu: () => ({ newSegment: segment.available ? segment : undefined, dialogs: <div data-segment-host /> }),
+}));
 vi.mock("../../lib/router", async (original) => ({
   ...(await original<typeof import("../../lib/router")>()),
   navigate: vi.fn(),
@@ -42,6 +46,8 @@ const action = (label: string) => [...notice()!.querySelectorAll("button")].find
 beforeEach(() => {
   reset();
   vi.clearAllMocks();
+  segment.disabled = false;
+  segment.available = true;
   localStorage.clear();
   resetManagerChoice();
   getState().features = ["assistant_main_new"];
@@ -67,6 +73,47 @@ describe("post-compaction context usage notice", () => {
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain(t("assistant-assistantchat.new_main_title"));
     expect(dialog?.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  const direction = { ...main, session_id: "travel", assistant: true };
+  const showDirection = () => act(async () => root.render(
+    <ContextRestartNotice session={direction} assistant isMain={false} isDirectionLeader />,
+  ));
+
+  it("opens the direction’s in-place segment dialog only when ready", async () => {
+    getState().features = ["assistant_new_segment"];
+    segment.disabled = true;
+    await showDirection();
+    const start = () => action(t("chat-contextrestart.new_segment"));
+    expect(notice()?.textContent).toContain(t("chat-contextrestart.direction"));
+    expect(action(t("chat-contextrestart.continue"))).toBeUndefined();
+    expect(start().disabled).toBe(true);
+    segment.disabled = false;
+    await showDirection();
+    await act(async () => start().click());
+    expect(segment.open).toHaveBeenCalledOnce();
+    expect(host.querySelector("[data-segment-host]")).not.toBeNull();
+    expect(apiOp).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each(["hub", "client"])("keeps the direction open when the %s lacks segment support", async (missing) => {
+    if (missing === "client") {
+      getState().features = ["assistant_new_segment"];
+      segment.available = false;
+    }
+    await showDirection();
+    expect(notice()?.textContent).toContain(t("chat-contextrestart.direction_unavailable"));
+    expect(action(t("chat-contextrestart.continue"))).toBeUndefined();
+    const start = action(t("chat-contextrestart.new_segment"));
+    expect(start.disabled).toBe(true);
+    await act(async () => start.click());
+    expect(host.querySelector("[data-segment-host]")).toBeNull();
+    await act(async () => notice()!.querySelector<HTMLButtonElement>("button[aria-label]")!.click());
+    expect(notice()).toBeNull();
+    expect(segment.open).not.toHaveBeenCalled();
+    expect(apiOp).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 

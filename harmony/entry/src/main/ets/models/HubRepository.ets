@@ -17,6 +17,7 @@ import { ResourceRow, Wire, ChatMessage, Decision, DecisionField, SessionLaunche
 import { LocalStore } from '../platform/LocalStore';
 import { MutationStore, MutationRecord } from './MutationStore';
 import type { PersonalTodoRequest } from '../core/PersonalTodos';
+import type { CallFirstStartOptions } from '../core/StarterCallCoordinator';
 import type { UIPlacementPatch } from './UIPlacementsWire';
 
 const REPO_FEED_FULL_FEATURE: string = 'feed_full';
@@ -336,11 +337,28 @@ export class HubRepository {
     rows.forEach((row: ResourceRow) => row.path = kind); return rows;
   }
   async conversations(): Promise<ResourceRow[]> { return this.list('/api/v1/assistant', 'conversations', 'conversation'); }
-  async newConversation(main: boolean, op: string, machineId: string = ''): Promise<ResourceRow> {
+  async newConversation(
+    main: boolean,
+    op: string,
+    machineId: string = '',
+    options?: CallFirstStartOptions
+  ): Promise<ResourceRow> {
+    const cleanMachine = (options?.machineId || machineId || '').trim();
     const body = Wire.payload(['main', 'prompt'], [main, '']);
-    const cleanMachine = (machineId || '').trim();
     if (cleanMachine) body['machine_id'] = cleanMachine;
-    const data = await this.call('/api/v1/assistant/conversations', 'POST', body, op);
+    const launcher = (options?.launcher || '').trim();
+    if (launcher) body['launcher'] = launcher;
+    const modelName = (options?.model || '').trim();
+    if (modelName) body['model'] = modelName;
+    const effort = (options?.effort || '').trim();
+    if (effort) body['effort'] = effort;
+    const tier = (options?.serviceTier || '').trim();
+    if (tier) body['service_tier'] = tier;
+    const defer = (options?.deferStartId || '').trim();
+    const path = defer
+      ? '/api/v1/assistant/conversations?defer_start=' + segment(defer)
+      : '/api/v1/assistant/conversations';
+    const data = await this.call(path, 'POST', body, op);
     const row = ResourceRow.from(Wire.object(data, 'session'), 'conversation');
     if (cleanMachine && !row.machine) row.machine = cleanMachine;
     row.session = row.id; row.manager = this.owner; return row;

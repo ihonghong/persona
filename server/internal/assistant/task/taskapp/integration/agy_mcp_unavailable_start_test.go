@@ -117,7 +117,7 @@ func TestAgyMCPUnavailableFailsFastInsteadOfNoRoomQueue(t *testing.T) {
 				if plan.Tasks[0].Queue != nil {
 					return true // wrongly parked in queue — stop waiting so assertion fails immediately
 				}
-				if plan.Tasks[0].TodoID == "" {
+				if plan.Tasks[0].TodoID == "" || plan.Tasks[0].ErrorCode == "" {
 					return false
 				}
 				tCode, tBody := resumeHTTPJSON(t, s, http.MethodGet, "/api/v1/todos", nil)

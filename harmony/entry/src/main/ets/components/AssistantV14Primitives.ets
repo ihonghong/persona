@@ -333,7 +333,7 @@ export struct AssistantDiagramView {
     return resolveDiagram(this.item, currentDataModel(this.model));
   }
 
-  @Monitor('model.dataModelRevision', 'item', 'env.dark')
+  @Monitor('item', 'env.dark')
   redrawOnStateChange(): void {
     if (this.canvasReady) {
       this.drawDiagram();

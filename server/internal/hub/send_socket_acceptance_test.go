@@ -314,9 +314,7 @@ func TestSendReceiptOverHTTPAndWebSocket(t *testing.T) {
 		trace := proto.SendTraceID(id)
 		raw, _ := json.Marshal(map[string]any{"text": "Isolated acceptance prompt", "client_msg_id": id, "launcher": "claude"})
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v1/sessions/box/"+target.sid+"/messages", strings.NewReader(string(raw)))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Persona-Op-Id", id)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "X-Persona-Op-Id": {id}}
 		start := time.Now()
 		times.mark(trace, "client.click", start)
 		res, err := srv.Client().Do(req)

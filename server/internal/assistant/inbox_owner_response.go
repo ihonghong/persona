@@ -232,14 +232,14 @@ func (s *Service) judgeOwnerResponse(ctx context.Context, it *InboxItem) (*inbox
 	}
 	verdict, ok := s.askSettledVerdict(ctx, title, summary, context, []prompts.InboxSettledLine{line})
 	if !ok {
-		return nil, false // a failed call is asked again once settleEvery has passed
+		return nil, false // a failed call is asked again once the recheck interval has passed
 	}
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !ownerResponseCandidate(it) || *it.OwnerResponse != r || suggestionVersion(it) != sugVer {
 		// Moved (or a fresh draft replaced the card) while the model was asked: the answer is for what it held then.
-		// The next pass looks again rather than settleEvery later, which would leave a new reply unjudged for that long.
+		// The next pass looks again rather than a recheck interval later, which would leave a new reply unjudged for that long.
 		s.logf("inbox: %s moved while its owner's response was judged; again on the next pass", it.ID)
 		b.settleAgain(it)
 		return nil, false
@@ -265,7 +265,7 @@ func (s *Service) judgeOwnerResponse(ctx context.Context, it *InboxItem) (*inbox
 	return w, tell
 }
 
-// settleAgain lets the next settle pass take it again instead of after settleEvery. Under b.mu.
+// settleAgain lets the next settle pass take it again instead of after the recheck interval. Under b.mu.
 func (b *inboxBook) settleAgain(it *InboxItem) {
 	delete(b.settleAsked, it.ID)
 }

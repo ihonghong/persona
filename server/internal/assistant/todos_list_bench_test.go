@@ -509,6 +509,9 @@ func taskStepEvents(tb testing.TB, f *fakeHub) (s *Service, steps []string, even
 	step("task_review rework")
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	step("the agent starts its turn")
+	if _, err := s.reportToSupervisor(context.Background(), "box", todo.Agents[0].SessionID, json.RawMessage(`{"kind":"done","text":"Merged","findings":[]}`), time.Now()); err != nil {
+		tb.Fatalf("report clean findings: %v", err)
+	}
 	agentTurn(s, f, proto.StatusDone, "Merged https://github.com/o/r/pull/901 into main.", 0)
 	waitFor(tb, "pending review again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
 	step("its turn ends: judged, waits for review")

@@ -1,6 +1,6 @@
 {
   "name": "agent_start",
-  "description": "Start a development Agent with cwd and prompt. Returns session ID and machine. Launcher failure may relocate both Agent and home-relative path. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions.\n\nReuse the Agent or replace via task_plan `continues`. Separate work needs distinct_from. Link supervised work by todo_id or one accessible todo_… in the prompt.\n\nPick `runtime`/`channel` with optional model, effort, speed, capability or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.\n\nFor parallel work use worktree.branch for a visible engine checkout, never ask the Agent to run git worktree add. Reuse a free branch or create one from workspace HEAD. Busy branches are refused.\n\nClaude Code only: `secret_env` maps variable names to secret references (`op://vault/item/field`), never values. Values under 16 bytes are refused: put non-secrets (account names) in the prompt. The owner approves first. Only this Agent gets them, and the receipt lists grant status. Tell it the names, never ask it to print values.\n\nGive `ultracode: true` for a large task spanning many files or needing several review angles. Claude Code runs substantial steps as a multi-agent workflow: slower and costlier; off for small work. Never write \"ultracode\" into the prompt instead. Requires Claude Code 2.1.284+ on a current node; otherwise it starts without it and says so. After confirmation, agents_list shows `ultracode=on`. If organization policy keeps the conversation read-only, the call is refused: do not retry.\n\n`wait_seconds` observes up to 50 seconds after dispatch and appends `Inline observation` JSON: `completed` (this input's `reply`), `question` (pending `interaction_id`), or `timeout`/`cancelled`/`unavailable`/`interrupted`/`failed`, with known input/session ids. It never answers questions, accepts tasks, resends or cancels work; normal supervision/`task_review` applies. Older nodes may time out instead of returning an unrelated reply.",
+  "description": "Start a development Agent with cwd and prompt. Returns session ID and machine. Launcher failure may relocate both Agent and home-relative path. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions.\n\nReuse the Agent or replace via task_plan `continues`. Separate work needs distinct_from. Link supervised work by todo_id or one accessible todo_… in the prompt.\n\nPick `runtime`/`channel` with optional model, effort, speed, capability or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.\n\nParallel work uses worktree.branch from workspace HEAD or a free branch. Never run git worktree add. Busy branches fail.\n\nClaude Code: secret_env maps names to owner-approved references (op://vault/item/field), never values. Only this Agent gets them. Check receipt and never print them. Values under 16 bytes fail.\n\nFor large tasks set ultracode: true (costlier multi-agent work), never in the prompt. Requires Claude Code 2.1.284+ and node support. Check receipt or agents_list for fallback. Respect org readonly. Do not retry refusals.\n\nwait_seconds observes ≤50s. Inline observation JSON includes known input/session IDs and completed (this input’s reply), question (interaction_id), timeout/cancelled/unavailable/interrupted/failed. Older nodes can time out. No answers, acceptance, resend or cancellation. Keep supervising with task_review.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -8,6 +8,35 @@
       "prompt"
     ],
     "properties": {
+      "read_scopes": {
+        "type": "object",
+        "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chat_scope": {
+            "type": "object",
+            "properties": {
+              "allowed_chats": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "distinct_from": {
         "type": "array",
         "items": {

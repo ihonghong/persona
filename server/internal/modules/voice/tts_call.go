@@ -10,9 +10,9 @@ import (
 
 // Call-side streaming TTS integration (#17843, docs/assistant/voice.md "Streaming TTS").
 //
-// When Config.HasTTS() is true, every speaking call (bound calls, meeting calls and protocol 1 calls;
-// not dictation, not POST /speak read-aloud, not meeting transcription) requests text-only output from
-// the realtime upstream (with refusal fallback dropping upstream audio), feeds the model's text to a
+// When the call's provider resolves a TTS endpoint (Config.TTSFor), every speaking call (bound calls, meeting calls
+// and protocol 1 calls; not dictation, not POST /speak read-aloud, not meeting transcription) requests text-only
+// output from the realtime upstream (with refusal fallback dropping upstream audio), feeds the model's text to a
 // per-call ttsBridge, and sends the bridge's 20 ms PCM16 frames to the app at a fixed output rate
 // (24000 Hz, or 16000 Hz when tts_sample_rate is 16000).
 
@@ -83,6 +83,7 @@ func (c *conversation) newCallTTSBridge(tts TTSEndpoint, outRate int) *ttsBridge
 		speechURL:   tts.SpeechURL(),
 		apiKey:      tts.Key(),
 		model:       tts.Model(),
+		format:      tts.Format(),
 		voice:       tts.DefaultVoice(),
 		defaultRate: tts.SampleRate(),
 		noLanguage:  !tts.SendLanguage(),

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
@@ -51,7 +50,7 @@ func (s *Component) ObserveCompactions(machine string, rows []proto.Session) {
 		}
 		ref := segmentrotate.NewRef(machine, row.SessionID)
 		at := compactionTime(row.Compaction)
-		if s.host.Convswitch().Rotations().ClaimCompaction(ref, at) {
+		if !at.IsZero() && s.host.Convswitch().Rotations().ClaimCompaction(ref, at) {
 			go s.recoverCompaction(ref, at)
 		}
 	}
@@ -63,6 +62,5 @@ func (s *Component) recoverCompaction(ref segmentrotate.Ref, at time.Time) {
 	if !s.Ready(ctx) {
 		return
 	}
-	auto := &convswitch.ConversationSwitchAutoFresh{Reason: "compact_failed_recovery", CompactionAt: &at}
-	s.startAutoFreshSegment(ctx, ref, s.host.Convswitch().Rotations().Now(), s.Policy(), auto)
+	s.start(ctx, ref, s.host.Convswitch().Rotations().Now(), s.Policy(), segmentrotate.Trigger{}, &at)
 }

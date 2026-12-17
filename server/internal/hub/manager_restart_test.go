@@ -26,7 +26,7 @@ func managerRestartRequest(t *testing.T, srv *httptest.Server, token, id string,
 		t.Fatal(err)
 	}
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	}
 	resp, err := srv.Client().Do(req)
 	if err != nil {

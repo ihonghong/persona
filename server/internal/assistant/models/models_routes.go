@@ -53,6 +53,9 @@ func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, pr
 		p.Override = assistantwire.ModelBinding{}
 	}
 	p.Effective = resolution.effective
+	if p.CanDisable = assistantwire.PurposeCanDisable(id); p.CanDisable {
+		p.Disabled = c.PurposeDisabled(ctx, id)
+	}
 	p.InheritedFrom = inheritedLabel(c.RequestCtxLang(ctx), p, resolution, providers)
 	if isExtensionPurpose(p.ID) && !readOnly {
 		p.Candidates = c.purposeCandidates(ctx, p.ID, r.Candidates, p.Effective)
@@ -152,7 +155,7 @@ func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, pr
 				p.Status, p.Limit = pause.Text(), pause
 			}
 		}
-		if circuit := c.purposeHealth.PurposeSnapshot(p.ID, p.Effective.Provider, cmp.Or(config.Model, p.Effective.Model)); circuit != nil {
+		if circuit := c.circuitFor(ctx, p, config); circuit != nil {
 			p.Circuit = circuit
 			if p.Status == ModelUnverified {
 				switch circuit.State {
@@ -194,6 +197,9 @@ func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, pr
 				p.Status = Mc(l, "status_node_outdated")
 			}
 		}
+	}
+	if p.Disabled { // switched off (triage_operations.go): nothing runs, so no warning about how it would run
+		p.Status, p.Limit, p.Circuit, p.APIWarning = ModelUnverified, nil, nil, ""
 	}
 	if readOnly {
 		p.Fields = []string{}
@@ -512,6 +518,21 @@ func (c *Component) ModelConfigRoutes() {
 				return
 			}
 		}
+		var disable *bool
+		if in.Disabled != nil {
+			var v bool
+			if string(in.Disabled) != "null" {
+				if err := json.Unmarshal(in.Disabled, &v); err != nil {
+					apierr.Write(w, 400, i18n.Err("assistant-models.err_disabled_type"))
+					return
+				}
+			}
+			if v && !assistantwire.PurposeCanDisable(id) {
+				apierr.Write(w, 400, i18n.Err("assistant-models.err_cannot_disable"))
+				return
+			}
+			disable = &v
+		}
 		var poolPatch *proto.ExecutionPoolID
 		if in.Pool != nil {
 			if poolPatch, err = c.patchPurposePool(ctx, id, in.Pool); err != nil {
@@ -519,48 +540,13 @@ func (c *Component) ModelConfigRoutes() {
 				return
 			}
 		}
-		if p.Kind == "launcher" { // passed to an agent as --model: a model id (#1644)
-			if err := CheckModelID(b.Model); err != nil {
-				apierr.Write(w, 400, err)
-				return
-			}
-		}
-		effective, err := c.ResolveModelEdit(ctx, p, b)
-		if err != nil {
-			if !c.writeTriageError(ctx, w, err) {
-				status := http.StatusInternalServerError
-				if ExternalProvider(effective.Provider) {
-					status = http.StatusBadRequest
-				}
-				apierr.Write(w, status, err)
-			}
+		// A request that only switches the use off or on saves the record as it is, unchecked: a connection removed since
+		// the record was saved must not keep the owner from switching it off.
+		switchOnly := disable != nil && b == p.Override && in.Candidates == nil && poolPatch == nil
+		if !switchOnly && c.refuseModelEdit(ctx, w, p, in, b, providers) {
 			return
 		}
-		if in.Effort != nil && string(in.Effort) != "null" && p.Kind == "api" {
-			config, e := c.ApiConfig(ctx, effective)
-			if e != nil {
-				apierr.Write(w, 400, e)
-				return
-			}
-			if !MessagesAPI(config.API) && config.API != "responses" && config.API != "chat" {
-				apierr.Write(w, 400, i18n.Err("assistant-models.err_api_effort"))
-				return
-			}
-		}
-		clearsOverride := len(modelOverrideFields(p.Override)) != 0 && len(modelOverrideFields(b)) == 0
-		switch {
-		case clearsOverride:
-			if err = c.validateClearedOverride(ctx, p, b, effective, providers); err != nil {
-				apierr.Write(w, http.StatusBadRequest, err)
-				return
-			}
-		case b != (assistantwire.ModelBinding{}):
-			if err = c.ValidateModel(ctx, p, effective, providers); err != nil {
-				apierr.Write(w, 400, err)
-				return
-			}
-		}
-		if err = c.WriteModelRecord(ctx, id, p.Revision, b, candidates, in.Candidates != nil, poolPatch); err != nil {
+		if err = c.writeModelRecordSwitch(ctx, id, p.Revision, b, candidates, in.Candidates != nil, poolPatch, disable); err != nil {
 			status := 500
 			if errors.Is(err, ErrModelConflict) {
 				status = 409
@@ -586,4 +572,51 @@ func (c *Component) ModelConfigRoutes() {
 	c.host.Handle(assistantwire.RouteModelDirectionPinPut, c.serveDirectionPinPut)
 	c.host.Handle(assistantwire.RouteModelDirectionPinDelete, c.serveDirectionPinDelete)
 	c.registerTerminalCooldownRoutes()
+}
+
+// refuseModelEdit checks edit b of purpose p (the request in) before it is saved and writes the refusal; false when
+// b may be saved. The caller holds models.Mu.
+func (c *Component) refuseModelEdit(ctx context.Context, w http.ResponseWriter, p ModelPurpose, in ModelPatch, b assistantwire.ModelBinding, providers []ModelProvider) bool {
+	if p.Kind == "launcher" { // passed to an agent as --model: a model id (#1644)
+		if err := CheckModelID(b.Model); err != nil {
+			apierr.Write(w, 400, err)
+			return true
+		}
+	}
+	effective, err := c.ResolveModelEdit(ctx, p, b)
+	if err != nil {
+		if !c.writeTriageError(ctx, w, err) {
+			status := http.StatusInternalServerError
+			if ExternalProvider(effective.Provider) {
+				status = http.StatusBadRequest
+			}
+			apierr.Write(w, status, err)
+		}
+		return true
+	}
+	if in.Effort != nil && string(in.Effort) != "null" && p.Kind == "api" {
+		config, e := c.ApiConfig(ctx, effective)
+		if e != nil {
+			apierr.Write(w, 400, e)
+			return true
+		}
+		if !MessagesAPI(config.API) && config.API != "responses" && config.API != "chat" {
+			apierr.Write(w, 400, i18n.Err("assistant-models.err_api_effort"))
+			return true
+		}
+	}
+	clearsOverride := len(modelOverrideFields(p.Override)) != 0 && len(modelOverrideFields(b)) == 0
+	switch {
+	case clearsOverride:
+		if err = c.validateClearedOverride(ctx, p, b, effective, providers); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return true
+		}
+	case b != (assistantwire.ModelBinding{}):
+		if err = c.ValidateModel(ctx, p, effective, providers); err != nil {
+			apierr.Write(w, 400, err)
+			return true
+		}
+	}
+	return false
 }

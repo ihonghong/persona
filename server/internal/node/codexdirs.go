@@ -169,9 +169,7 @@ func (n *Node) setBlockedCodexDirs(patterns []string) {
 		c.close()
 	}
 	if len(prunedHomes) > 0 {
-		for _, h := range prunedHomes {
-			codexNativeQueueCache.Delete(h)
-		}
+		codexNativeQueueCache.Delete(prunedHomes...)
 		r.index.mu.Lock()
 		for _, h := range prunedHomes {
 			delete(r.index.homes, h)

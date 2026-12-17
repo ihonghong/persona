@@ -3,7 +3,7 @@ import { assistantEntries, type AssistantEntries } from "../../lib/assistant-ent
 import { isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
 import { directUserInteraction, directUserWaiting, directWaitingCount, projectDirectWaiting } from "../../lib/direct-waiting";
 import { directionCounts } from "../../lib/direction-names";
-import { agentRef, taskAgents, type Direction } from "../../lib/direction-tree";
+import { agentRef, leaderDirections, taskAgents, type Direction, type DirectionTree } from "../../lib/direction-tree";
 import { loadFeed, retainFeedConversation, useFeed, type FeedItem } from "../../lib/feed";
 import { useShownManager } from "../../lib/manager-choice";
 import { taskSessionLookup, useStore } from "../../lib/store";
@@ -71,6 +71,12 @@ export function useMainWaiting(main?: Session) {
   return { waiting, ownAsks, count };
 }
 
+/** Only rows the sidebar lists can take a request out of Main. A leader without a chat or
+ *  an external row may still be in the tree, and ordinary homes only exist in tree mode. */
+export function sidebarHomes(tree: DirectionTree | null | undefined, conversations: readonly Direction[], visible: ReadonlySet<string>, background?: string) {
+  return [...leaderDirections(tree), ...conversations].filter((home) => home.id !== background && visible.has(home.id));
+}
+
 /** The sidebar shows the union of the chat's direct requests and the tasks behind its disclosure. */
 export function mainDirectionCounts(node: Direction | undefined, { waiting, ownAsks, count }: ReturnType<typeof useMainWaiting>, conversations: readonly Direction[] = []) {
   const counts = directionCounts(node);
@@ -79,7 +85,7 @@ export function mainDirectionCounts(node: Direction | undefined, { waiting, ownA
   const agentIds = new Set(tasks.flatMap(taskAgents).map(agentRef));
   const directAsks = projectDirectWaiting(waiting, ownAsks).ownAsks;
   // An older snapshot may have only a scalar; its anonymous requests can be the same ones as the tree's.
-  if (!(waiting.length || directAsks.length) || (counts.needs_you > 0 && tasks.length === 0)) {
+  if (!(waiting.length || directAsks.length)) {
     return { ...counts, needs_you: Math.max(counts.needs_you, count) };
   }
 
@@ -89,9 +95,10 @@ export function mainDirectionCounts(node: Direction | undefined, { waiting, ownA
   conversationTasks.flatMap(taskAgents).forEach((agent) => agentIds.add(agentRef(agent)));
   conversations.flatMap((home) => home.sessions ?? []).forEach((session) => agentIds.add(agentRef(session)));
   const outsideTree = waiting.filter((item) => {
-    if (item.kind === "task") return !todoIds.has(item.todo.id);
+    if (item.kind === "task") return !todoIds.has(item.todo.id) &&
+      !(item.asks.length && item.asks.every((ask) => agentIds.has(agentRef(ask))));
     if (item.kind === "agent") return !agentIds.has(agentRef(item.session)) && !todoIds.has(item.session.todo?.id ?? "");
-    if (item.kind === "plan" && node) return item.plan.conversation === node.id;
+    if (item.kind === "plan") return !conversations.some((home) => home.id === item.plan.conversation);
     return true;
   });
   const uniqueKey = (ask: Interaction) => JSON.stringify([ask.manager ?? "", ask.mirror_of || ask.id]);
@@ -101,5 +108,6 @@ export function mainDirectionCounts(node: Direction | undefined, { waiting, ownA
   }
   const countedAsks = seenAsks.size;
   directAsks.forEach((ask) => seenAsks.add(uniqueKey(ask)));
-  return { ...counts, needs_you: counts.needs_you + outsideTree.length + seenAsks.size - countedAsks };
+  const remaining = outsideTree.length + seenAsks.size - countedAsks;
+  return { ...counts, needs_you: tasks.length ? counts.needs_you + remaining : Math.max(counts.needs_you, remaining) };
 }

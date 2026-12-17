@@ -978,7 +978,7 @@ describe("模型服务出错中断的任务 (#1516)", () => {
   });
 
   it("没有输出的一轮说 hub 的原话，不说模型请求失败 (#10187)", () => {
-    for (const kind of ["no_output", "stopped"]) {
+    for (const kind of ["no_output", "stopped", "user_stopped"]) {
       const s = mockSession("mac-1", "s1", "unread", { turn_error: "随对话一起停下了，这一轮还没有任何输出", turn_error_kind: kind });
       expect(interruption(s)).toEqual({ reason: "随对话一起停下了，这一轮还没有任何输出", canContinue: true });
       expect(todoStatus(todo, makeSessionLookup([s]))).toBe("interrupted");

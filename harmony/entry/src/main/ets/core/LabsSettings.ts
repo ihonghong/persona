@@ -14,6 +14,7 @@ export type TodosV2AutoSeen = 'off' | 'subtasks' | 'all_autonomous';
 export type VisualAnswersDensity = 'auto' | 'compact' | 'text_only';
 
 export const LAB_ID_TIMELINE_HIGHLIGHTS: string = 'timeline_highlights';
+export * from './CollabGroups.ts';
 export const LAB_ID_INTELLIGENT_UI_V1: string = 'intelligent_ui_v1';
 export const LAB_ID_OWNER_WORDS_TRIAGE: string = 'owner_words_triage_enabled';
 export const LAB_ID_VERIFY_DRAWER: string = 'verify_drawer';

@@ -970,6 +970,7 @@
         "preview_media": {"type": "array", "items": {"$ref": "#/$defs/ConnectorThreadMedia"}},
         "preview": {"type": "string"},
         "last_text": {"type": "string", "maxLength": 4000, "description": "The newest message's full text, at most 4000 characters, for matching watch-rule keywords; preview stays the short display line. Without it the hub matches against preview."},
+        "mentioned": {"type": "boolean", "description": "The thing's new messages @-mention the owner by the owner's own identity, which watch rules and source pre-filters match with the mention term \"me\". An @all alone, a mention of a bot, or a mention of someone with the owner's display name is not one. Optional: an older hub ignores it."},
         "context": {"type": "string", "description": "The thread as text, for triage, drafting and the AI twin."},
         "at": {"type": "string", "format": "date-time"},
         "last": {"type": "string", "description": "Marks the newest move: a different last adds to the open item."},
@@ -984,6 +985,8 @@
         "tier": {"type": "string", "description": "ConnectorTier, or empty for the model."},
         "why": {"type": "string"},
         "owner_assigned": {"type": "boolean", "description": "The selected card names the current user in a responsibility role. The built-in Lark source uses it to override sender mutes only; chat mutes and an already handled state still apply."},
+        "oncall": {"$ref": "#/$defs/ConnectorOncallSignal"},
+        "oncall_candidate": {"$ref": "#/$defs/ConnectorOncallSourceCandidate"},
         "rules": {"type": "string", "maxLength": 4000, "description": "The user's own triage rules for this source or account; when set the model gets them instead of the hub's."},
         "done": {"type": "string", "description": "ConnectorDone: ends the open item."},
         "read": {"type": "boolean"},
@@ -1071,6 +1074,39 @@
       "type": "string",
       "x-id": "ConnectorLarkMessageID",
       "description": "A Lark message's ID."
+    },
+    "ConnectorOncallSeverity": {
+      "description": "Structured severity of an oncall notice extracted from a verified built-in Feishu card.",
+      "type": "string",
+      "enum": ["P0", "P1"],
+      "x-enum": "closed"
+    },
+    "ConnectorOncallSignal": {
+      "description": "Structured oncall alert attributes extracted from a verified built-in Feishu card. Only the built-in lark-cli source sends it; the hub ignores it from third-party extensions.",
+      "type": "object",
+      "properties": {
+        "severity": {"$ref": "#/$defs/ConnectorOncallSeverity"},
+        "sender_app": {"type": "string", "description": "App identifier of the bot that sent the card."},
+        "sender_name": {"type": "string", "description": "Display name of the bot that sent the card."},
+        "chat_id": {"type": "string", "x-id": "ConnectorLarkChatID", "description": "The group chat the card was posted in."},
+        "chat_name": {"type": "string", "description": "Display name of the group chat."},
+        "ticket_ref": {"type": "string", "description": "Ticket or incident reference extracted from the card, when present."},
+        "assigned": {"type": "boolean", "description": "Whether the card explicitly assigns the owner in a responsibility role."},
+        "mentioned": {"type": "boolean", "description": "Whether the card directly mentions the owner."},
+        "sent_at": {"type": "string", "format": "date-time", "description": "When the alert card was sent, when known."}
+      },
+      "required": ["severity"]
+    },
+    "ConnectorOncallSourceCandidate": {
+      "description": "A Feishu bot that recently sent the owner a structured P0/P1 card, used only to pre-fill trusted source options in Settings without enabling calls automatically.",
+      "type": "object",
+      "properties": {
+        "sender_app": {"type": "string", "description": "App identifier of the candidate bot."},
+        "sender_name": {"type": "string", "description": "Display name of the candidate bot."},
+        "chat_id": {"type": "string", "x-id": "ConnectorLarkChatID", "description": "The group chat where the candidate card was seen."},
+        "chat_name": {"type": "string", "description": "Display name of the group chat."}
+      },
+      "required": ["sender_app"]
     },
     "ConnectorTag": {
       "type": "object",

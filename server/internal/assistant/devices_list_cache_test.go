@@ -187,17 +187,21 @@ func TestDevicesListCacheBusUpdates(t *testing.T) {
 	params := json.RawMessage(`{}`)
 	requireCachedDevice(t, s, cached, "first", true)
 	name = "after config"
-	b.Client().OnConnecting()(devicewire.EventConfig, params)
+	events, _ := b.Client().OnConnecting()
+	events(devicewire.EventConfig, params)
 	requireCachedDevice(t, s, cached, name, true)
 	name = "after update"
-	if err := b.event(ctx, busEvent{name: assistantwire.EventUpdated, params: params}); err != nil {
+	if err := b.event(ctx, busEvent{name: assistantwire.EventUpdated, params: json.RawMessage(`{"assistant":{"machines":["machine"]}}`)}); err != nil {
 		t.Fatal(err)
 	}
 	requireCachedDevice(t, s, cached, name, true)
 	name = "after hello"
-	if err := b.onHello(params); err != nil {
+	_, hello := b.Client().OnConnecting()
+	if err := hello(params); err != nil {
 		t.Fatal(err)
 	}
+	requireCachedDevice(t, s, cached, name, true)
+	events(devicewire.EventConfig, params) // late configuration on the retired connection
 	requireCachedDevice(t, s, cached, name, true)
 	if got := h.reads.Load(); got != 4 {
 		t.Fatalf("devices.list calls = %d; want one read per inventory state", got)

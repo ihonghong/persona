@@ -81,9 +81,11 @@ func PickResumeTodoAgent(done bool, agents []ResumeTodoCandidate) (picked Resume
 
 // CheckResumeTodoAgent validates whether caller self may resume stopped Agent (targetMachine, targetSession)
 // onto todoID (open or closed). It returns the matched binding and whether todoID must be reopened first.
+// archived is the target session's archive flag; archive is its provenance (nil when unknown).
 func CheckResumeTodoAgent(
 	todoID, self, origin, supervisor string,
-	done bool,
+	done, archived bool,
+	archive *proto.ArchiveSource,
 	agentLabel, targetMachine, targetSession string,
 	waitingForUser bool,
 	otherOpenTodoID string,
@@ -112,7 +114,29 @@ func CheckResumeTodoAgent(
 		}
 		return ResumeTodoCandidate{}, false, fmt.Errorf("todo_id %s: this Agent is not the to-do's latest released Agent; resume onto a to-do only with the Agent that last worked on it", todoID)
 	}
+	if done && archived {
+		return ResumeTodoCandidate{}, false, ArchivedClosedTodoResumeRefusal(agentLabel, todoID, archive)
+	}
 	return picked, done, nil
+}
+
+// ArchivedClosedTodoResumeRefusal is the fast, non-card answer for resuming an archived Agent onto its already closed
+// to-do (the task_retired dead end: the to-do was accepted and the Agent automatically archived). It must not reach the
+// owner reopen card, which a supervisor's synchronous tool call would block on until its client times out.
+func ArchivedClosedTodoResumeRefusal(agentLabel, todoID string, archive *proto.ArchiveSource) error {
+	kind := "archived"
+	if archive != nil && archive.Kind != "" {
+		kind = string(archive.Kind)
+	}
+	retired := ""
+	if archive != nil && archive.Kind == proto.ArchiveSourceTaskRetired {
+		retired = " It was retired automatically after that task was accepted and closed."
+	}
+	return fmt.Errorf("%s is archived (%s)%s and its to-do %s is already done: a supervisor resume cannot wake an archived Agent onto a closed, accepted task. "+
+		"Nothing was started or sent. Send the rework as new work instead: start a replacement with task_plan using \"continues\": %q and \"continues_why\", "+
+		"or call agent_send again with \"resume\": true and a new \"task\" (it adopts this same session onto a new supervised task). "+
+		"If this exact session is required, the owner must first reopen %s with a plain todo_reopen (id %q, no resume), after which agent_send can resume it onto the open to-do",
+		agentLabel, kind, retired, todoID, todoID, todoID, todoID)
 }
 
 // ReopenRequest holds parsed todo_reopen / task_reopen arguments with optional atomic same-session resume intent.

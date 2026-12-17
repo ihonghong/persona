@@ -61,6 +61,7 @@ func TestAcceptedResearchWithIssueOnlyCloseout(t *testing.T) {
 			s.deploy.forge = githubForge{base: server.URL, client: server.Client()}
 			s.deploy.hubBuild = func(context.Context) (string, string, error) { return "dev", "", nil }
 			s.deploy.listPaths = []string{}
+			reportCleanFindings(t, s, todo, "Research complete; no PR opened.")
 			_, err := acceptReview(s, todo.ID, map[string]any{
 				"link":   "https://github.com/o/r/issues/4",
 				"checks": []ReviewCheck{{Criterion: criterion, Met: true, Evidence: "The research findings were reviewed"}},

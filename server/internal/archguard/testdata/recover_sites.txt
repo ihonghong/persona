@@ -12,6 +12,7 @@ internal/assistant/launcher_import_tool.go the launcher_import confidentiality b
 internal/assistant/managerhost/peers.go Manager reports an extension host construction, lifecycle or device callback panic without stopping Assistant or Devices
 internal/assistant/models/profile_trial.go a model-routing trial logs its panic, so a trial can never fail or alter the real dispatch
 internal/assistant/modruntime/routes.go register turns ServeMux's panic on a conflicting module route into the error that leaves the module out
+internal/assistant/outboundcomposeadapt/component.go detached shadow and async outbound compose goroutines log any panic with stack and fall back to publishing the baseline draft so outbound composition can never crash the assistant or drop an approval card
 internal/domainkit/defect/defect.go defect.Catch, the one recover() a site in catch_sites.txt defers
 internal/extension/sourcevalidate/child.go the disposable validator child refuses a source whose parse panics, answering only its fixed verdict
 internal/extmgr/extension_build.go the build checks' reporter stops a check by panicking with its own type, which run turns into an error; any other panic goes on

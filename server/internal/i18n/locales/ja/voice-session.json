@@ -3,5 +3,17 @@
   "ended_elsewhere": "この通話は、あなたの別のデバイスから終了されました。",
   "outbound_approval_on_screen": "これは送信元や本文の確認が必要な外部送信の承認カードです。音声では直接処理できないため、Web版または Lark カードで確認または拒否してください。",
   "sender_invalid": "選択された送信元は無効または利用できません。Web版または Lark カードで利用可能な送信元を選び直してください。",
-  "edited_text_invalid": "編集された本文はこの承認カードでは無効です。Web版または Lark カードで確認してから送信してください。"
+  "edited_text_invalid": "編集された本文はこの承認カードでは無効です。Web版または Lark カードで確認してから送信してください。",
+  "call_unverified": "この通話を確認できませんでした。",
+  "call_inactive": "この通話はすでに有効ではありません。",
+  "call_expired": "この通話の応答期限が切れました。",
+  "call_wrong_conversation": "この通話は別の会話のものです。",
+  "tool_search_knowledge": "ナレッジを検索",
+  "tool_kb_get": "ナレッジを確認",
+  "tool_todo_list": "タスクを確認",
+  "tool_schedule_list": "リマインダーを確認",
+  "tool_list_agents": "Agent を確認",
+  "tool_send_to_agent": "Agent に送信",
+  "tool_ask_persona": "Persona に依頼",
+  "tool_delegate_task": "会話に依頼"
 }

@@ -1,74 +1,42 @@
 package node
 
-// omp's stopped sessions on disk (docs/integrations/omp.md): the node lists the recent ones as offline rows. pi has a
-// companion process for this; omp does not need one — the node reads the head of what omp wrote:
-// <agent dir>/sessions/<encoded cwd>/<time>_<uuid>.jsonl, a title line and a session line with the id and cwd.
-//
-// Nothing of the conversation leaves this machine: a row carries the title, the cwd and the time, no words.
+// OMP's stopped-session disk scan. The parsing, caching and bounded scan live in
+// server/internal/agentexec/light (disk.go); this file keeps the node-owned cache field and the rules that need the
+// live pane map (a file a live omp pane may still be writing is hidden).
 
 import (
-	"encoding/json"
-	"io"
-	"os"
 	"path/filepath"
-	"sort"
-	"strings"
-	"sync"
 	"time"
 
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
-	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
 const (
-	ompDiskEvery = 15 * time.Second // a list this soon after the last scan reuses it
-	ompDiskDays  = 7                // how old a session file may be
-	ompDiskMax   = 80               // the most rows listed
-	ompDiskHead  = 8 << 10          // the head read for the title and the session line (over-long lines skipped)
+	ompDiskEvery = light.DiskEvery
+	ompDiskDays  = light.DiskDays
+	ompDiskMax   = light.DiskMax
+	ompDiskHead  = light.DiskHead
 )
 
-// ompDiskTimeout is one scan's reading. A slower disk keeps the last list and what this scan read, so the next scan
-// goes on from there (a var for tests).
-var ompDiskTimeout = 3 * time.Second
+// ompDiskTimeout is one scan's reading budget; a var for tests. It is applied to the node's scan store on each list.
+var ompDiskTimeout = light.DefaultDiskTimeout
 
 // ompDiskSession is one stopped session as its file tells it.
-type ompDiskSession struct {
-	ID       string    // the session id (session line, a UUID)
-	Path     string    // the session file
-	Cwd      string    // the session's working directory
-	Title    string    // the title (the session line's, else the title line's)
-	Modified time.Time // the file's mtime: when it was last used
-}
+type ompDiskSession = light.DiskSession
 
-// ompDiskEntry is what a file's head and tail said, kept until its mtime or size changes.
-type ompDiskEntry struct {
-	mtime time.Time
-	size  int64
-	s     ompDiskSession
-}
+// ompDiskState is the node's recent-scan cache (node.go holds one on Node).
+type ompDiskState = light.DiskStore
 
-// ompDiskState is the scan's cache: entries by path, the sessions by id, and when it last ran.
-type ompDiskState struct {
-	mu      sync.Mutex
-	dir     string
-	files   map[string]ompDiskEntry
-	byID    map[string]ompDiskSession
-	order   []ompDiskSession
-	at      time.Time
-	reads   int // files read in all, a test's cache-hit count
-	scanned time.Time
-}
-
-// ompAgentDir is omp's agent directory, the one omp and its Persona extension use (integrations/omp/lib/compat.js):
-// PI_CODING_AGENT_DIR when it is set, whatever its name, else <home>/.omp/agent.
-func ompAgentDir(home string) string { return usagemeterlocal.PiAgentDir(home, "omp") }
+// ompAgentDir is omp's agent directory.
+func ompAgentDir(home string) string { return light.AgentDir(home) }
 
 // omps is this node's scan state, made on first use (tests build Nodes by hand).
 func (n *Node) omps() *ompDiskState {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.ompDisk == nil {
-		n.ompDisk = &ompDiskState{}
+		n.ompDisk = light.NewDiskStore()
 	}
 	return n.ompDisk
 }
@@ -77,22 +45,9 @@ func (n *Node) omps() *ompDiskState {
 // time keeps the last result.
 func (n *Node) ompSessions() []ompDiskSession {
 	d := n.omps()
+	d.SetTimeout(ompDiskTimeout)
 	dir := filepath.Join(ompAgentDir(n.home), "sessions")
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.dir == dir && time.Since(d.at) < ompDiskEvery {
-		return d.order
-	}
-	if d.dir != dir {
-		d.files, d.order = nil, nil
-	}
-	if d.files == nil {
-		d.files = map[string]ompDiskEntry{}
-	}
-	d.dir = dir
-	d.scanLocked()
-	d.at = time.Now()
-	return d.order
+	return d.Sessions(dir)
 }
 
 // ompDiskSession is the recent session id on disk, live or not.
@@ -163,107 +118,5 @@ func (n *Node) ompOfflineRows(seen map[string]bool) []proto.Session {
 	return out
 }
 
-// scanLocked walks the session files (newest ompDiskMax within ompDiskDays) and parses the ones that changed.
-func (d *ompDiskState) scanLocked() {
-	files, err := filepath.Glob(filepath.Join(d.dir, "*", "*.jsonl"))
-	if err != nil {
-		return
-	}
-	type cand struct {
-		path string
-		st   os.FileInfo
-	}
-	var cands []cand
-	now := time.Now()
-	for _, p := range files {
-		st, err := os.Stat(p)
-		if err != nil || now.Sub(st.ModTime()) > ompDiskDays*24*time.Hour {
-			continue
-		}
-		cands = append(cands, cand{p, st})
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].st.ModTime().After(cands[j].st.ModTime()) })
-	if len(cands) > ompDiskMax {
-		cands = cands[:ompDiskMax]
-	}
-	kept := make(map[string]ompDiskEntry, len(cands))
-	seen := map[string]bool{}
-	var order []ompDiskSession
-	deadline := time.Now().Add(ompDiskTimeout)
-	full, read := true, 0
-	for _, c := range cands {
-		var s ompDiskSession
-		if e, ok := d.files[c.path]; ok && e.mtime.Equal(c.st.ModTime()) && e.size == c.st.Size() {
-			s = e.s
-		} else {
-			if read > 0 && time.Now().After(deadline) {
-				full = false // a slow disk: the rest next time, from what this scan read
-				break
-			}
-			read++
-			d.reads++
-			s = readOmpSession(c.path)
-			s.Modified = c.st.ModTime()
-		}
-		kept[c.path] = ompDiskEntry{mtime: c.st.ModTime(), size: c.st.Size(), s: s}
-		if s.ID == "" || seen[s.ID] {
-			continue // no session, or the same session in two directories: the newest file is the one above
-		}
-		seen[s.ID] = true
-		order = append(order, s)
-	}
-	if !full {
-		// The last list stands until a scan finishes; the heads read here are kept, so each scan reads only files it
-		// has not seen and a slow disk still gets through them.
-		if d.files == nil {
-			d.files = map[string]ompDiskEntry{}
-		}
-		for p, e := range kept {
-			d.files[p] = e
-		}
-		return
-	}
-	d.files = kept
-	d.order = order
-}
-
 // readOmpSession reads the head for the session and its title.
-func readOmpSession(path string) ompDiskSession {
-	s := ompDiskSession{Path: path}
-	f, err := os.Open(path)
-	if err != nil {
-		return s
-	}
-	defer f.Close()
-	head := make([]byte, ompDiskHead)
-	n, _ := io.ReadFull(f, head)
-	head = head[:n]
-	var titleLine string
-	for _, line := range strings.Split(string(head), "\n") {
-		var e struct {
-			Type  string `json:"type"`
-			Title string `json:"title"`
-			ID    string `json:"id"`
-			Cwd   string `json:"cwd"`
-		}
-		if json.Unmarshal([]byte(line), &e) != nil {
-			continue
-		}
-		switch {
-		case e.Type == "title" && titleLine == "":
-			titleLine = e.Title
-		case e.Type == "session" && e.ID != "" && s.ID == "":
-			s.ID, s.Cwd, s.Title = e.ID, e.Cwd, e.Title
-		}
-	}
-	if s.ID == "" {
-		s.ID = strings.TrimSuffix(filepath.Base(path), ".jsonl")
-		if i := strings.LastIndexByte(s.ID, '_'); i >= 0 {
-			s.ID = s.ID[i+1:]
-		}
-	}
-	if s.Title == "" {
-		s.Title = titleLine
-	}
-	return s
-}
+func readOmpSession(path string) ompDiskSession { return light.ReadSession(path) }

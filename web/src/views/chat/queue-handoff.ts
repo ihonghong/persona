@@ -70,28 +70,40 @@ export function setQueuedRemoving<T extends HandoffTrackable>(pending: readonly 
   return changed ? next : (pending as T[]);
 }
 
-/** Permanently drop entries explicitly removed (Delete / Pull-back) by the user. */
+function withdrawnIdSet(ids?: readonly string[]): Set<string> | null {
+  if (!ids?.length) return null;
+  const set = new Set<string>();
+  for (const raw of ids) {
+    const norm = raw.trim().toLowerCase();
+    if (norm) set.add(norm);
+  }
+  return set.size ? set : null;
+}
+
+/** Permanently drop entries explicitly removed (Delete / Pull-back) or withdrawn from a native queue (#32509). */
 export function removeWithdrawnQueuedIds<T extends Pick<HandoffTrackable, "id">>(pending: readonly T[], ids: readonly string[]): T[] {
-  if (!ids.length) return pending as T[];
-  const set = new Set(ids);
-  const next = pending.filter((p) => !set.has(p.id));
+  const set = withdrawnIdSet(ids);
+  if (!set) return pending as T[];
+  const next = pending.filter((p) => !set.has(p.id.toLowerCase()));
   return next.length === pending.length ? (pending as T[]) : next;
 }
 
-/** Promote `queueAccepted` entries that have left `ownQueued` (and are not mid-removal) to local `handoff` bubbles. */
+/** Promote `queueAccepted` entries that have left `ownQueued` (and are not mid-removal or withdrawn) to local `handoff` bubbles. */
 export function promoteDequeuedToHandoff<T extends HandoffTrackable>(
   pending: readonly T[],
   ownQueued: readonly string[],
   now: number,
+  withdrawnIds?: readonly string[],
 ): { nextPending: T[]; promotedIds: string[] } {
-  if (!pending.some((p) => p.queueAccepted && !p.removing)) {
+  const withdrawn = withdrawnIdSet(withdrawnIds);
+  if (!pending.some((p) => p.queueAccepted && !p.removing && !withdrawn?.has(p.id.toLowerCase()))) {
     return { nextPending: pending as T[], promotedIds: [] };
   }
   const claimed = claimedInOwnQueue(pending, ownQueued);
   const promotedIds: string[] = [];
   let changed = false;
   const nextPending = pending.map((p) => {
-    if (!p.queueAccepted || p.removing || claimed.has(p.id)) return p;
+    if (!p.queueAccepted || p.removing || withdrawn?.has(p.id.toLowerCase()) || claimed.has(p.id)) return p;
     changed = true;
     promotedIds.push(p.id);
     return {
@@ -111,19 +123,21 @@ export function partitionPendingForRender<T extends HandoffTrackable>(
   pending: readonly T[],
   ownQueued: readonly string[],
   state: string,
+  withdrawnIds?: readonly string[],
 ): {
   optimisticQueue: T[];
   shownPending: T[];
   inQueueIds: Set<string>;
   expiringPending: T[];
 } {
+  const withdrawn = withdrawnIdSet(withdrawnIds);
   const claimed = claimedInOwnQueue(pending, ownQueued);
   const optimisticQueue: T[] = [];
   const expiringPending: T[] = [];
   const inQueueIds = new Set<string>();
   const working = state === "working";
   for (const p of pending) {
-    if (p.removing) {
+    if (p.removing || withdrawn?.has(p.id.toLowerCase())) {
       inQueueIds.add(p.id);
       continue;
     }

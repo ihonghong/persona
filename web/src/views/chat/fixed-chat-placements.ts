@@ -1,15 +1,16 @@
-import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
+import type { ShellContribution, ShellProjection } from "../../core/ui-contracts";
 import type { MenuItem } from "../../ui/menu-model";
-import type { UIPlacementBucket } from "../../lib/ui-placements-wire";
 
 // Fixed controls keep their native position. Only previously shipped keys have a fallback
 // before adoption (including on older hubs). An accepted visibility always wins.
 type FixedBinding = {
-  region: WebUIPlacementRegionID;
-  entries: Partial<Record<WebUIPlacementEntryID, { key: string; defaultVisibility: "hidden"; shipped?: "pinned" | "more" }>>;
-};
+  [R in ShellContribution["region"]]: {
+    region: R;
+    entries: Partial<Record<Extract<ShellContribution, { region: R }>["id"], { key: string; defaultVisibility: "hidden"; shipped?: "pinned" | "more" }>>;
+  }
+}[ShellContribution["region"]];
 
-export function fixedChatKeys(sheet: readonly UIPlacementBucket[], binding: FixedBinding): ReadonlySet<string> {
+export function fixedChatKeys(sheet: readonly ShellProjection[], binding: FixedBinding): ReadonlySet<string> {
   const bucket = sheet.find((item) => item.region_id === binding.region);
   const keys = new Set<string>();
   for (const [id, entry] of Object.entries(binding.entries)) {

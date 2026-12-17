@@ -68,6 +68,18 @@ const (
 	auditBotMeetingJoin = "bot_meeting_join"
 	// {}: the owner asked to let the bot's app read their Feishu calendar (bots_meeting_join.go).
 	auditBotMeetingCalendarGrant = "bot_meeting_calendar_grant"
+	// {provider, state, reason?, calendar}: the owner sent the assistant into a meeting now (meetings_api.go). Never the
+	// meeting's number, link, title or passcode.
+	auditMeetingsJoin = "meetings_join"
+	// {provider, repeat, calendar}: the owner booked the assistant into a meeting ahead (meetings_api.go).
+	auditMeetingsBook = "meetings_book"
+	// {}: the owner cancelled a booking (a whole series).
+	auditMeetingsBookCancel = "meetings_book_cancel"
+	// {provider}: the owner asked to let the hub read their calendar at a provider (meetings_api.go).
+	auditMeetingsCalendarGrant = "meetings_calendar_grant"
+	// {provider, on, include_private, include_unanswered}: the owner set their auto-join rules (meetings_api.go). Never
+	// the keywords.
+	auditMeetingsRules = "meetings_rules"
 )
 
 // botRecord is an audit record of the bot's, written once its lock is let go.

@@ -1,0 +1,15 @@
+{
+  "string": [
+    { "name": "scheduled_run_phase_accepted", "value": "受付済み" },
+    { "name": "scheduled_run_phase_running", "value": "実行中" },
+    { "name": "scheduled_run_phase_unconfirmed", "value": "結果未確認" },
+    { "name": "scheduled_run_phase_succeeded", "value": "完了" },
+    { "name": "scheduled_run_phase_failed", "value": "失敗" },
+    { "name": "scheduled_run_phase_skipped", "value": "スキップ" },
+    { "name": "scheduled_run_phase_legacy_ran", "value": "実行トリガー済み" },
+    { "name": "scheduled_run_phase_unknown", "value": "状態不明" },
+    { "name": "scheduled_run_open_chat", "value": "チャットを開く" },
+    { "name": "scheduled_run_open_source_chat", "value": "元のチャット" },
+    { "name": "schedule_execution_continue_chat", "value": "元のチャットを継続" }
+  ]
+}

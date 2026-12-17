@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -599,6 +600,7 @@ recovered:
 		proto.Item{ID: "tu-current", Seq: 4, TS: now.Add(2 * time.Second), Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "c-current"},
 		proto.Item{ID: "tr-current", Seq: 5, TS: now.Add(3 * time.Second), Role: "user", Kind: proto.KindToolResult, ToolUseID: "c-current", Text: "ok"},
 		proto.Item{ID: "a-final", Seq: 6, TS: now.Add(4 * time.Second), Role: "assistant", Kind: proto.KindText, Text: "All done."},
+		proto.Item{ID: "end-current", Seq: 7, TS: now.Add(5 * time.Second), Role: "system", Kind: TurnDurationKind, TurnDuration: &proto.TurnDuration{DurationMS: 100}},
 	)
 	select {
 	case <-watched:
@@ -823,6 +825,22 @@ func TestFinishTaskStateRunAcceptsFreshPromptReplacement(t *testing.T) {
 	}
 }
 
+func TestCurrentRunTerminalEvidenceDoesNotBorrowOrdinaryUserTurn(t *testing.T) {
+	now := time.Now().UTC()
+	task := Task{ID: "patrol", Title: "Patrol", Prompt: "Check status.", Repeat: RepeatInterval, EveryMinutes: 30, StateRunKey: "own-key"}
+	own := settlementPrompt(task, "own-key", now)
+	question := proto.Item{ID: "human-question", Role: "user", Kind: proto.KindText, Text: "a separate question"}
+	ownAnswer := proto.Item{ID: "own-answer", Role: "assistant", Kind: proto.KindText, Text: "scheduled answer"}
+	userAnswer := proto.Item{ID: "user-answer", Role: "assistant", Kind: proto.KindText, Text: "user turn answer"}
+	end := turnDurationItem()
+	if currentRunTerminalEvidence([]proto.Item{own, question, userAnswer, end}, "own-key") {
+		t.Fatal("a later ordinary user turn supplied the scheduled run's terminal evidence")
+	}
+	if !currentRunTerminalEvidence([]proto.Item{own, ownAnswer, end, question, userAnswer, end}, "own-key") {
+		t.Fatal("the scheduled run's own earlier terminal evidence was not preserved")
+	}
+}
+
 func TestFinishTaskStateRunExitsForHardStops(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -901,6 +919,99 @@ func TestWaitRunBackgroundTurnErrorWithMissingPromptExitsPromptly(t *testing.T) 
 	}
 }
 
+type pageEvidenceTurnHost struct {
+	*laggingTurnHost
+	status  string
+	writer  db.AssistantPageWriter
+	at      time.Time
+	version int64
+	calls   int
+}
+
+func (h *pageEvidenceTurnHost) PageRoutineRunEvidence(context.Context, Task, ScheduleRun) (string, db.AssistantPageWriter, time.Time, int64) {
+	h.calls++
+	return h.status, h.writer, h.at, h.version
+}
+func (h *pageEvidenceTurnHost) PageStatusChanged(string)       {}
+func (h *pageEvidenceTurnHost) Lang(context.Context) i18n.Lang { return i18n.En }
+
+func TestWatchScheduledRunPageEvidenceGatesSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      string
+		interrupted bool
+		wantOK      bool
+	}{
+		{name: "current", status: "current", wantOK: true},
+		{name: "missing", status: "missing"},
+		{name: "superseded", status: "superseded"},
+		{name: "unreadable", status: "unreadable"},
+		{name: "interrupted", status: "current", interrupted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			working := proto.Session{MachineID: "server", SessionID: "chat-page", Assistant: true, Status: proto.StatusWorking, State: proto.StateWorking}
+			host := &pageEvidenceTurnHost{laggingTurnHost: newLaggingHost(t, working), status: tc.status,
+				writer: db.AssistantPageWriter{Kind: db.AssistantPageByRoutine, Machine: "server", Session: "chat-page", RunID: "run-page"}, at: now, version: 3}
+			c := New(host)
+			c.SetTurnPoll(5 * time.Millisecond)
+			task := Task{ID: "patrol", Title: "Patrol", Prompt: "Check status.", Repeat: RepeatInterval, EveryMinutes: 30,
+				Enabled: true, MachineID: "server", SessionID: "chat-page", LastSessionID: "chat-page", PageID: "pg_test"}
+			c.sched.Loaded = true
+			c.sched.Tasks = []Task{task}
+			key := c.OpenTaskStateDraft()
+			task.StateRunKey = key
+			prompt := settlementPrompt(task, key, now)
+			run := ScheduleRun{ID: "run-page", Kind: "routine", RefID: task.ID, Title: task.Title, Due: now, At: now,
+				Status: RunOK, MachineID: "server", SessionID: "chat-page"}
+			c.sched.Runs = []ScheduleRun{run}
+			c.NoteRound("server", "chat-page", task.ID, "", now)
+			host.setItems(prompt, proto.Item{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: "Done"}, turnDurationItem())
+			if _, err := c.ToolScheduleStateSet(t.Context(), "server", "chat-page", json.RawMessage(`{"run_key":"`+key+`","text":"page-cursor"}`)); err != nil {
+				t.Fatal(err)
+			}
+			workingSeen := make(chan struct{}, 1)
+			host.script.onSession = func(session proto.Session) {
+				if session.Status == proto.StatusWorking {
+					select {
+					case workingSeen <- struct{}{}:
+					default:
+					}
+				}
+			}
+			watched := make(chan struct{})
+			go func() {
+				defer close(watched)
+				c.WatchScheduledRun(run, task, assistantwire.Device{ID: "server", Name: "Example computer", Online: true})
+			}()
+			<-workingSeen
+			final := proto.Session{MachineID: "server", SessionID: "chat-page", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle}
+			if tc.interrupted {
+				final.Status = proto.StatusInterrupted
+			}
+			host.setSession(final)
+			select {
+			case <-watched:
+			case <-time.After(3 * time.Second):
+				t.Fatal("page routine watcher did not settle")
+			}
+			c.sched.Mu.Lock()
+			note, outcome := c.sched.Tasks[0].StateNote, c.sched.Runs[0].Status
+			c.sched.Mu.Unlock()
+			if tc.wantOK {
+				if outcome != RunOK || note == nil || note.Text != "page-cursor" {
+					t.Fatalf("verified page run: status=%s state=%+v", outcome, note)
+				}
+			} else if outcome != RunFailed || note != nil {
+				t.Fatalf("non-current page run: status=%s state=%+v", outcome, note)
+			}
+			if host.calls == 0 && !tc.interrupted {
+				t.Fatal("page evidence was not checked")
+			}
+		})
+	}
+}
+
 type decisionLogHost struct {
 	*roundTrackingTestHost
 	lines []string
@@ -931,7 +1042,7 @@ func TestWatchDecisionLogHasEvidenceButNoPromptOrStateText(t *testing.T) {
 	line := host.lines[0]
 	for _, field := range []string{
 		"exit_reason=prompt_unknown_limit", "prompt_status=missing", "prompt_found=false",
-		"last_item_id=tu-last", "last_item_kind=tool_use", "staged=true", "items=2",
+		"last_item_id=tu-last", "last_item_kind=tool_use", "terminal=false", "staged=true", "items=2",
 	} {
 		if !strings.Contains(line, field) {
 			t.Fatalf("decision log %q does not contain %q", line, field)
@@ -939,5 +1050,149 @@ func TestWatchDecisionLogHasEvidenceButNoPromptOrStateText(t *testing.T) {
 	}
 	if strings.Contains(line, "private prompt contents") || strings.Contains(line, "private state contents") {
 		t.Fatalf("decision log leaked prompt or state text: %q", line)
+	}
+}
+
+func TestWatchScheduledRunNonConcreteNeedsYouWaitsForEvidenceOrCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runCtx, cancel := context.WithCancel(context.Background())
+		defer func() { cancel(); synctest.Wait() }()
+		now := time.Now().UTC()
+		working := proto.Session{MachineID: "mac", SessionID: "chat-wait", Assistant: true,
+			Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: now}
+		c, host, base := newTransientHarness(t, "patrol", runCtx, working)
+		c.SetTurnPoll(time.Second)
+		task := Task{ID: "patrol", Title: "Patrol", Prompt: "Check status.", Repeat: RepeatInterval, EveryMinutes: 30,
+			Enabled: true, MachineID: "mac", SessionID: "chat-wait", LastSessionID: "chat-wait"}
+		key := c.OpenTaskStateDraft()
+		task.StateRunKey = key
+		run := ScheduleRun{ID: "run-wait", Kind: "routine", RefID: task.ID, Title: task.Title, Due: now, At: now, Of: now,
+			Status: RunOK, Phase: assistantwire.ScheduleAccepted, MachineID: "mac", SessionID: "chat-wait"}
+		task.promptRunID = run.ID
+		c.sched.Tasks = []Task{task}
+		c.RecordRun(run)
+		prompt := settlementPrompt(task, key, now)
+		host.setItems(prompt)
+		c.noteRunRound("mac", "chat-wait", task.ID, "", run.ID, now)
+
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			c.WatchScheduledRun(run, task, assistantwire.Device{ID: "mac", Name: "Example computer", Online: true}, ScheduledRunWatch{Timeout: 90 * time.Second})
+		}()
+		<-time.After(2 * time.Second)
+		synctest.Wait()
+		base.SetSessions("mac", proto.Session{MachineID: "mac", SessionID: "chat-wait", Assistant: true,
+			Status: proto.StatusBlocked, State: proto.StateNeedsYou, Rev: 1, UpdatedAt: now})
+
+		// Cross both the turn watcher's and state settlement's 30-second non-concrete needs-you grace. Neither is
+		// current-run terminal evidence, so the phased run must still own its live round and draft.
+		<-time.After(65 * time.Second)
+		synctest.Wait()
+		select {
+		case <-watched:
+			t.Fatal("non-concrete needs-you without terminal evidence settled before the watch cap")
+		default:
+		}
+		if _, live := c.LiveRound("mac", "chat-wait", time.Now()); !live {
+			t.Fatal("non-concrete needs-you closed the live round")
+		}
+		if _, err := c.ToolScheduleStateSet(t.Context(), "mac", "chat-wait", stateSetArgs(key, "cursor-wait")); err != nil {
+			t.Fatalf("non-concrete needs-you closed the state draft: %v", err)
+		}
+
+		<-time.After(30 * time.Second)
+		synctest.Wait()
+		select {
+		case <-watched:
+		default:
+			t.Fatal("non-concrete needs-you did not settle at the hard watch cap")
+		}
+		got := c.sched.Runs[0]
+		if got.Status != RunFailed || got.Phase != assistantwire.ScheduleUnconfirmed {
+			t.Fatalf("watch-cap outcome = %+v, want unknown without a confirmed result", got)
+		}
+		if sends, _ := host.sendRecords(); len(sends) != 0 {
+			t.Fatalf("unknown needs-you outcome caused %d replacement sends", len(sends))
+		}
+	})
+}
+
+type newerDraftStore struct {
+	*stateCommitStore
+	afterSave func()
+}
+
+func (s *newerDraftStore) PutSetting(ctx context.Context, key string, value any) error {
+	if err := s.stateCommitStore.PutSetting(ctx, key, value); err != nil {
+		return err
+	}
+	if key == TasksKey && s.afterSave != nil {
+		after := s.afterSave
+		s.afterSave = nil
+		after()
+	}
+	return nil
+}
+
+func TestWatchScheduledRunStateCommitDoesNotDiscardNewerDraft(t *testing.T) {
+	now := time.Now().UTC()
+	working := proto.Session{MachineID: "mac", SessionID: "chat-state", Assistant: true,
+		Status: proto.StatusWorking, State: proto.StateWorking}
+	c, host, base := newTransientHarness(t, "patrol", t.Context(), working)
+	store := &newerDraftStore{stateCommitStore: &stateCommitStore{Store: base.MemStore()}}
+	base.SetStore(store)
+	c.SetTurnPoll(5 * time.Millisecond)
+	c.SetTransientRetryPolicy(1, 1, 5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond)
+
+	task := Task{ID: "patrol", Title: "Patrol", Prompt: "Check status.", Repeat: RepeatInterval, EveryMinutes: 30,
+		Enabled: true, MachineID: "mac", SessionID: "chat-state", LastSessionID: "chat-state"}
+	key := c.OpenTaskStateDraft()
+	task.StateRunKey = key
+	c.sched.Tasks = []Task{task}
+	prompt := settlementPrompt(task, key, now)
+	run := ScheduleRun{ID: "run-state", Kind: "routine", RefID: task.ID, Title: task.Title, Due: now, At: now,
+		Status: RunOK, MachineID: "mac", SessionID: "chat-state"}
+	c.sched.Runs = []ScheduleRun{run}
+	c.sched.Mu.Lock()
+	c.sched.StateDrafts[key] = TaskStateDraft{Machine: "mac", Session: "chat-state", Text: "cursor-before"}
+	c.sched.Mu.Unlock()
+	host.setItems(prompt, proto.Item{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: "Done"}, turnDurationItem())
+
+	store.afterSave = func() {
+		// SaveLocked holds the schedule lock through this call. Stage a newer value before the exact-snapshot deletion.
+		draft := c.sched.StateDrafts[key]
+		draft.Text = "cursor-after"
+		c.sched.StateDrafts[key] = draft
+	}
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		c.WatchScheduledRun(run, task, assistantwire.Device{ID: "mac", Name: "Example computer", Online: true})
+	}()
+	<-time.After(2 * c.TurnPoll())
+	base.SetSessions("mac", proto.Session{MachineID: "mac", SessionID: "chat-state", Assistant: true,
+		Status: proto.StatusDone, State: proto.StateIdle})
+	select {
+	case <-watched:
+	case <-time.After(3 * time.Second):
+		t.Fatal("watcher did not settle after the draft changed during its commit")
+	}
+
+	c.sched.Mu.Lock()
+	draft, open := c.sched.StateDrafts[key]
+	note, got := c.sched.Tasks[0].StateNote, c.sched.Runs[0]
+	c.sched.Mu.Unlock()
+	if !open || draft.Text != "cursor-after" {
+		t.Fatalf("the watcher's deferred cleanup discarded the newer draft: %+v, open=%t", draft, open)
+	}
+	if note == nil || note.Text != "cursor-before" {
+		t.Fatalf("the durably saved snapshot = %+v, want cursor-before", note)
+	}
+	if got.Status != RunFailed || got.Phase != assistantwire.ScheduleUnconfirmed {
+		t.Fatalf("a changed state snapshot became a confirmed outcome: %+v", got)
+	}
+	if sends, _ := host.sendRecords(); len(sends) != 0 {
+		t.Fatalf("the unknown state outcome caused %d replacement sends", len(sends))
 	}
 }

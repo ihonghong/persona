@@ -449,9 +449,11 @@ test('Wave 12: Widget card, HealthKit sync, Continuation, and Drag-Drop wiring f
   assert.match(healthPage, /health\.kit\.sync\.now/);
 
   const conv = readEts('components/Conversation.ets');
+  const convControllers = readEts('components/ConversationControllers.ets');
   assert.match(conv, /\.allowDrop\(/);
   assert.match(conv, /\.onDrop\(/);
-  assert.match(conv, /sanitizeDropRecords\(/);
+  assert.match(conv, /runConversationComposerDrop\(/);
+  assert.match(convControllers, /sanitizeDropRecords\(/);
 
   const moduleJson = JSON.parse(readFileSync(new URL('../entry/src/main/module.json5', import.meta.url), 'utf8'));
   const entryAbility = moduleJson.module.abilities.find((a) => a.name === 'EntryAbility');
@@ -636,10 +638,11 @@ test('Wave 16: TalkCapsule, ConversationTopics, NeedsYouTime, BottomToast, and S
   assert.match(toast, /bottomOffset/);
 
   const conv = readEts('components/Conversation.ets');
+  const convHost = readEts('components/ConversationInteractionHost.ets');
   assert.match(conv, /id\('chat\.turn\.prev'\)/);
   assert.match(conv, /id\('chat\.turn\.next'\)/);
   assert.match(conv, /id\('chat\.unread\.separator'\)/);
-  assert.match(conv, /id\('chat\.suggestion\.' \+ String\(index\)\)/);
+  assert.match(conv + '\n' + convHost, /id\('chat\.suggestion\.' \+ String\(index\)\)/);
 
   // Verify NativeUiSmoke selectors across components
   const firstRun = readEts('components/PhoneFirstRun.ets');

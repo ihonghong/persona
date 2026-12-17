@@ -20,7 +20,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
           },
           "url": {
             "type": "string",
-            "description": "Public HTTP(S) or abs .md/.markdown/.txt (file://) in manager scratch/artifact root/owner .scratch"
+            "description": "HTTP(S) or file:// .md/.txt in scratch/artifact roots"
           }
         }
       }
@@ -103,7 +103,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
     "visual_evidence": {
       "type": "object",
       "properties": {
-        "screenshots": {"type": "array", "maxItems": 4, "items": {"type": "object", "description": "{{if eq .Lang "en"}}One screenshot: label plus path, img_key or preview_url. Prefer writing captures under the task agent working directory or the hub manager scratch directory (~/.persona/assistant/.scratch); an absolute path outside those roots is accepted only when the owner enabled the arbitrary-path setting and must pass image magic-byte, 5 MiB, regular-file, no-symlink and credential-location checks. An unreadable or invalid path rejects the whole task_review before any card is sent, naming the item and reason.{{else if eq .Lang `ja`}}1 枚のスクリーンショット: label と path / img_key / preview_url。キャプチャはタスク Agent の作業ディレクトリまたはハブのスクラッチ（~/.persona/assistant/.scratch）に置くのが推奨。その外の絶対パスは所有者が任意パス設定を有効にした場合のみ受け付け、画像マジックバイト・5 MiB・通常ファイル・シンボリックリンク不可・資格情報場所の除外を通過する必要がある。読めない/不正なパスはカード送信前に task_review 全体を拒否し、項目と理由を返す。{{else}}一张截图：label 加 path、img_key 或 preview_url。优先把截图写到任务 Agent 工作目录或 hub 管理 scratch 目录（~/.persona/assistant/.scratch）；这两个根之外的绝对路径只有在所有者打开任意路径开关后才受理，且必须通过图片 magic bytes、5 MiB、普通文件、拒绝符号链接与凭据位置检查。路径不可读或不合规会在发卡前拒绝整个 task_review，并指明是哪一张、什么原因。{{end}}"}},
+        "screenshots": {"type": "array", "maxItems": 4, "items": {"type": "object"}},
         "metrics": {"type": "array", "maxItems": 8, "items": {"type": "object"}},
         "links": {"type": "array", "maxItems": 4, "items": {"type": "object"}}
       }
@@ -148,6 +148,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
           "label": {"type": "string"},
           "leads_to": {"type": "string", "maxLength": 80},
           "grants_execute": {"type": "boolean"},
+          "attests_delivery": {"type": "boolean"},
           "follow_up_message": {
             "type": "object",
             "required": ["channel", "identity", "target", "text"],

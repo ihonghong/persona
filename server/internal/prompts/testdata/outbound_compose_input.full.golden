@@ -1,0 +1,17 @@
+AUDIENCE_REGISTER: engineer
+COLD_START: true
+CONVERSATION: group (4 recipients)
+ASK: Please confirm whether to merge today
+
+AUTHORIZED_SLOTS (preserve exact ⟦rN⟧ tokens):
+- ⟦r1⟧ | mention | Alex
+- ⟦r2⟧ | link | docs.example.org/spec
+
+CONTEXT_SNIPPETS (in-scope decoding reference only):
+1. [todo_notes] SyncWorker clamps negative quotas to zero and exits early
+
+INTERNAL_SHORTHAND_TO_EXPAND (expand these internal shorthand terms into plain, clear wording using the provided context snippet rather than coining a new shorthand):
+1. zero-clamp -> SyncWorker clamps negative quotas to zero and exits early
+
+DRAFT:
+⟦r1⟧ SyncWorker hit zero-clamp at retry_limit=0; see ⟦r2⟧.

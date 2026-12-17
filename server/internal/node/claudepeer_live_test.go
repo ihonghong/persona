@@ -55,15 +55,15 @@ func TestLivePeerSend(t *testing.T) {
 	if text == "" {
 		text = "reply with OK"
 	}
-	p.fromMode = os.Getenv("PERSONA_LIVE_MODE")
+	mode := os.Getenv("PERSONA_LIVE_MODE")
 	if os.Getenv("PERSONA_LIVE_CLASSIFY") != "" {
 		n := &Node{hosts: host.NewRegistry(newTmuxHost()), bgScans: map[string]*bgScan{}, metas: map[string]quickMeta{}}
 		ownerCtx, _ := withOwnerDelivery(context.Background())
-		p.fromMode = n.peerAttest(ownerCtx, c, c.SessionID)
+		mode = n.peerAttest(ownerCtx, c, c.SessionID)
 	}
 	start := time.Now()
-	err = peerSend(context.Background(), p, c.SessionID, text)
-	t.Logf("peerSend from-mode %q: %v (%s)", p.fromMode, err, time.Since(start))
+	err = peerSend(context.Background(), p.WithFromMode(mode), c.SessionID, text)
+	t.Logf("peerSend from-mode %q: %v (%s)", mode, err, time.Since(start))
 	taken := peerTaken(context.Background(), find, offset, text, 30*time.Second)
 	t.Logf("taken: %v (%s) transcript found: %v", taken, time.Since(start), find() != "")
 	if !taken {

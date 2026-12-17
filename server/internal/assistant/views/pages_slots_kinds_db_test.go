@@ -47,7 +47,7 @@ func TestPageSlotChartRefresh(t *testing.T) {
 	web := &wire.UIContext{UIVersion: 10, Platform: "web"}
 	mustPage(t, service, id, wire.UIRequest{Action: "persona.overview", Values: map[string]string{"overview": "true"}, Context: web})
 
-	// The owner's menu names each chart, table and graph in words, and offers them all.
+	// The owner's menu names each field by its own words, or as the nth of its type, never by its key, and offers them all.
 	menu := mustPage(t, service, id, wire.UIRequest{Action: "persona.slots"}).View
 	var titles []string
 	var all string
@@ -57,12 +57,12 @@ func TestPageSlotChartRefresh(t *testing.T) {
 			all = button.Action.ID
 		}
 	}
-	for _, want := range []string{"total (number)", "budget (progress bar)", "stats (stats)", "spend (chart)", "top (table)", "flow (diagram)"} {
+	for _, want := range []string{"Spend this month (number)", "Budget used (progress bar)", "Services (stats)", "Allow only chart 1", "Allow only table 1", "Allow only diagram 1"} {
 		if !strings.Contains(strings.Join(titles, "\n"), want) {
 			t.Fatalf("menu %q lacks %q", titles, want)
 		}
 	}
-	if strings.Contains(strings.Join(titles, "\n"), "why") || all == "" {
+	if strings.Contains(strings.Join(titles, "\n"), "Why") || all == "" {
 		t.Fatalf("menu %q", titles)
 	}
 	mustPage(t, service, id, wire.UIRequest{Action: all, State: menu.State})

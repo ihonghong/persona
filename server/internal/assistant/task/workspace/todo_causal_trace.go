@@ -48,10 +48,26 @@ func (c *Component) CausalTraceRoutes() {
 	})
 }
 
-// JourneyRoutes registers the on-demand read projection through the same todo scope middleware as /trace.
+// JourneyRoutes registers the on-demand read projection through the same todo scope middleware as /trace. It also
+// binds the Wave 0 /tasks twins (#34278 S1) to the same handlers; these are full-credentials-only and the Task Kernel
+// is graduated on, so the core host registration is equivalent to the gated task entry for every admitted caller.
 func (c *Component) JourneyRoutes() {
-	c.host.Handle(assistantwire.RouteTodoVisual, todovisual.HTTPHandler(c.host.Store, c.host.TodoViewNow))
-	c.host.Handle(assistantwire.RouteTodoJourney, func(w http.ResponseWriter, r *http.Request) {
+	c.host.Handle(assistantwire.RouteTodoVisual, c.VisualHandler())
+	c.host.Handle(assistantwire.RouteTodoJourney, c.JourneyHandler())
+	c.host.Handle(assistantwire.RouteTaskVisual, c.VisualHandler())
+	c.host.Handle(assistantwire.RouteTaskJourney, c.JourneyHandler())
+}
+
+// VisualHandler is the adaptive visual write handler shared by the legacy /todos/{id}/visual route and its
+// /tasks/{id}/visual twin, so both entries run one implementation.
+func (c *Component) VisualHandler() http.HandlerFunc {
+	return todovisual.HTTPHandler(c.host.Store, c.host.TodoViewNow)
+}
+
+// JourneyHandler is the journey projection handler shared by the legacy /todos/{id}/journey route and its
+// /tasks/{id}/journey twin.
+func (c *Component) JourneyHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		todo, ok := c.todoTraceRead(w, r)
 		if !ok {
 			return
@@ -62,7 +78,7 @@ func (c *Component) JourneyRoutes() {
 			return
 		}
 		apierr.WriteJSON(w, resp)
-	})
+	}
 }
 
 func (c *Component) todoTraceRead(w http.ResponseWriter, r *http.Request) (TraceTask, bool) {

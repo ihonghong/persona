@@ -37,15 +37,18 @@ const (
 	kbGetCompactLogLines    = 8
 	kbGetDefaultLogLimit    = 30
 	kbGetMaxLogLimit        = 200
+	kbGetMemoryDefaultLimit = 30
+	kbGetMemoryMaxLimit     = 100
+	kbGetMemoryTextRunes    = 240
 )
 
 // KBGetRecentChars validates section and computes the recentChars budget passed to kb.Engine.Get.
 func KBGetRecentChars(section string, recentChars *int) (normalized string, chars int, err error) {
 	sec := strings.ToLower(strings.TrimSpace(section))
 	switch sec {
-	case "", "all", "compact", "meta", "summary", "log", "messages":
+	case "", "all", "compact", "meta", "summary", "log", "messages", "memory":
 	default:
-		return "", 0, fmt.Errorf("unknown section %q: one of all, compact, meta, summary, log, messages", section)
+		return "", 0, fmt.Errorf("unknown section %q: one of all, compact, meta, summary, log, messages, memory", section)
 	}
 	if recentChars != nil {
 		return sec, max(0, min(*recentChars, kbGetMaxRecentChars)), nil
@@ -105,6 +108,8 @@ func renderSection(
 		return FitKBGet(prefix+renderKBGetSummary(e, kind, d, limit, offset, minutesActions, recapActions), d.Path)
 	case "log":
 		return FitKBGet(prefix+renderKBGetLog(e, kind, d, limit, offset), d.Path)
+	case "memory":
+		return FitKBGet(renderKBGetMemory(e, kind, d, limit, offset, loc), d.Path)
 	case "messages":
 		return FitKBGet(prefix+renderKBGetMessages(kind, d, limit, offset, loc), d.Path)
 	case "compact":
@@ -426,6 +431,79 @@ func renderKBGetLog(e *kb.Engine, kind string, d *kb.Detail, limit, offset int) 
 		fmt.Fprintf(&b, "[more log entries available; pass section=\"log\", offset=%d, limit=%d]\n", offset+len(page), limit)
 	}
 	return b.String()
+}
+
+// renderKBGetMemory lists the project's currently effective outcome/decision/pitfall records with their exact ids,
+// newest first, so the model can name one in kb_update retire_memory (#33599). Superseded and retired records are
+// absent; the ids are what the retire tombstone points at.
+func renderKBGetMemory(e *kb.Engine, kind string, d *kb.Detail, limit, offset int, loc *time.Location) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Path: %s\n", d.Path)
+	if kind != kb.KindProject {
+		b.WriteString("\nmemory section is available only for kind=projects.\n")
+		return b.String()
+	}
+	if limit <= 0 {
+		limit = kbGetMemoryDefaultLimit
+	}
+	if limit > kbGetMemoryMaxLimit {
+		limit = kbGetMemoryMaxLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	entries := e.ProjectMemoryEffective(d.ID)
+	if len(entries) == 0 {
+		b.WriteString("\nmemory.jsonl has no effective outcomes, decisions or pitfalls.\n")
+		return b.String()
+	}
+	page := entries
+	more := false
+	if offset >= len(page) {
+		page = nil
+	} else {
+		end := min(offset+limit, len(page))
+		more = end < len(page)
+		page = page[offset:end]
+	}
+	fmt.Fprintf(&b, "\nproject memory (showing %d of %d effective record(s), newest first; pass offset=%d, limit=%d for more):\n",
+		len(page), len(entries), offset, limit)
+	for _, en := range page {
+		date := memoryEntryDate(en.RecordedAt, loc)
+		text := clipMemoryEntryText(en.Text)
+		fmt.Fprintf(&b, "- %s · %s · %s · %s\n", en.ID, en.Kind, date, text)
+	}
+	if more {
+		fmt.Fprintf(&b, "[more memory records; pass section=\"memory\", offset=%d, limit=%d]\n", offset+len(page), limit)
+	}
+	b.WriteString("Use kb_update with retire_memory=[{\"id\": \"<id>\", \"reason\": \"...\"}] to retire a stale record; ")
+	b.WriteString("retired records no longer reach snapshots or dispatches.\n")
+	return b.String()
+}
+
+func memoryEntryDate(recordedAt string, loc *time.Location) string {
+	if recordedAt == "" {
+		return "unknown date"
+	}
+	if t, err := time.Parse(time.RFC3339Nano, recordedAt); err == nil {
+		if loc != nil {
+			t = t.In(loc)
+		}
+		return t.Format("2006-01-02")
+	}
+	if len(recordedAt) >= 10 {
+		return recordedAt[:10]
+	}
+	return recordedAt
+}
+
+func clipMemoryEntryText(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	runes := []rune(text)
+	if len(runes) <= kbGetMemoryTextRunes {
+		return text
+	}
+	return string(runes[:kbGetMemoryTextRunes]) + "…"
 }
 
 func renderKBGetMessages(kind string, d *kb.Detail, limit, offset int, loc *time.Location) string {

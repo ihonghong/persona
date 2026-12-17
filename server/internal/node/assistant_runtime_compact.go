@@ -429,18 +429,18 @@ func (n *Node) agyRuntimeHandoffSummary(host *runtimeConn, id string, items []pr
 	}
 	defer root.Close()
 	h, _, err := n.agyRead(root, filepath.Join(dir, conversation), conversation, nil)
-	if err != nil || h.checkpointSummary == "" {
+	if err != nil || h.CheckpointSummary() == "" {
 		return "", 0
 	}
-	after := h.checkpointSeq
-	if h.checkpointSeqLatest {
+	after := h.CheckpointSeq()
+	if h.CheckpointSeqLatest() {
 		for _, it := range items {
 			if it.Compact != nil || (it.Kind == proto.KindNotice && it.Text == transcript.CompactedNotice) {
 				after = max(after, it.Seq)
 			}
 		}
 	}
-	return textfmt.ClipHandoffSummaryBytes(h.checkpointSummary, handoffSummaryMaxBytes), after
+	return textfmt.ClipHandoffSummaryBytes(h.CheckpointSummary(), handoffSummaryMaxBytes), after
 }
 
 func (n *Node) assistantHandoffRuntime(ctx context.Context, id string, skipBackground bool) (Handoff, error) {

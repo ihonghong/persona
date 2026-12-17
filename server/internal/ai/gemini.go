@@ -69,8 +69,15 @@ func (c *Client) geminiGenerateContentWithBreakdown(ctx context.Context, hc *htt
 			"parts": []any{map[string]any{"text": r.System}},
 		}
 	}
+	genCfg := map[string]any{}
 	if r.MaxTokens > 0 {
-		bodyMap["generationConfig"] = map[string]any{"maxOutputTokens": r.MaxTokens}
+		genCfg["maxOutputTokens"] = r.MaxTokens
+	}
+	if temp, ok := validTemperatureInRange(r.Temperature, 0.0, 2.0); ok {
+		genCfg["temperature"] = temp
+	}
+	if len(genCfg) > 0 {
+		bodyMap["generationConfig"] = genCfg
 	}
 	encoded, _ := json.Marshal(bodyMap)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, geminiEndpoint(c.cfg.BaseURL, c.cfg.Model), bytes.NewReader(encoded))

@@ -47,7 +47,7 @@ func modelsNode(t *testing.T, h *Hub, cfg MachineConfig, fn func(method string, 
 func modelsRequest(h *Hub, method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "https://example.com"+path, strings.NewReader(body))
 	r.RemoteAddr = netip.AddrFrom4([4]byte{127, 0, 0, 1}).String() + ":1234"
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, r)
 	return w

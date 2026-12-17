@@ -282,10 +282,7 @@ func TestSessionModesPartialUltracodeRefusalPreservesUnknownReceipt(t *testing.T
 			})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/box/s1/modes", strings.NewReader(`{"model":"opus","ultracode":true}`))
 			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept-Language", "en")
-			req.Header.Set("X-Persona-Op-Id", tc.opID)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Language": {"en"}, "X-Persona-Op-Id": {tc.opID}}
 			w := httptest.NewRecorder()
 			h.routes().ServeHTTP(w, req)
 			var out map[string]any
@@ -321,10 +318,7 @@ func TestSessionModesPartialUltracodeRefusalPreservesUnknownReceipt(t *testing.T
 		})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/box/s1/modes", strings.NewReader(`{"model":"opus","ultracode":true}`))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept-Language", "en")
-		req.Header.Set("X-Persona-Op-Id", opID)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Language": {"en"}, "X-Persona-Op-Id": {opID}}
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, req)
 		var out map[string]any
@@ -358,10 +352,7 @@ func TestSessionModesPartialUltracodeRefusalPreservesUnknownReceipt(t *testing.T
 		})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/box/s1/modes", strings.NewReader(`{"model":"opus","ultracode":true}`))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept-Language", "en")
-		req.Header.Set("X-Persona-Op-Id", opID)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Language": {"en"}, "X-Persona-Op-Id": {opID}}
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, req)
 		var out map[string]any
@@ -404,10 +395,7 @@ func TestSessionModesPartialUltracodeRefusalPreservesUnknownReceipt(t *testing.T
 			})
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/box/s1/modes", strings.NewReader(tc.body))
 			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept-Language", "en")
-			req.Header.Set("X-Persona-Op-Id", tc.opID)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Language": {"en"}, "X-Persona-Op-Id": {tc.opID}}
 			w := httptest.NewRecorder()
 			h.routes().ServeHTTP(w, req)
 			var out map[string]any
@@ -443,10 +431,7 @@ func TestSessionModesPartialUltracodeRefusalPreservesUnknownReceipt(t *testing.T
 		send := func(lang string) (int, map[string]any) {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/box/s1/modes", strings.NewReader(`{"effort":"high"}`))
 			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept-Language", lang)
-			req.Header.Set("X-Persona-Op-Id", opID)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Language": {lang}, "X-Persona-Op-Id": {opID}}
 			w := httptest.NewRecorder()
 			h.routes().ServeHTTP(w, req)
 			var out map[string]any

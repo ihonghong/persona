@@ -142,7 +142,7 @@ func TestTodoThreadRequests(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
 		id := e.create("发版").ID
 		// A read-only device cannot write, whatever it sends; an unknown todo is 404.
-		for _, c := range []struct{ method, path string }{{"PUT", "/api/v1/todos/" + id + "/thread"}, {"DELETE", "/api/v1/todos/" + id + "/thread"}} {
+		for _, c := range []struct{ method, path string }{{"PUT", "/api/v1/todos/" + id + "/thread"}, {"DELETE", "/api/v1/todos/" + id + "/thread"}, {"PUT", "/api/v1/tasks/" + id + "/thread"}, {"DELETE", "/api/v1/tasks/" + id + "/thread"}} {
 			if w := e.doAs("answer", c.method, c.path, `{"channel":"feishu","chat_id":"oc_test","thread_id":"omt_test_1"}`); w.Code != http.StatusForbidden {
 				t.Fatalf("%s as a read-only role: %d", c.method, w.Code)
 			}

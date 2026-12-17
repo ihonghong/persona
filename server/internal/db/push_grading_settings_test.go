@@ -98,7 +98,7 @@ func TestPushGradingLayerStoreConcurrentFirstClaim(t *testing.T) {
 	if succeeded != 1 {
 		t.Fatalf("successful first claims = %d, want exactly one", succeeded)
 	}
-	values, err := d.Settings(ctx, key)
+	values, err := d.Settings(ctx, []string{key})
 	if err != nil || len(values) != 1 {
 		t.Fatalf("consistent read after concurrent claims: values=%v err=%v", values, err)
 	}
@@ -184,7 +184,7 @@ func TestPushGradingLayerConflictLeavesMirrorUntouched(t *testing.T) {
 		t.Fatalf("claim: ok=%v err=%v", ok, err)
 	}
 	assertGradingTestMirror(t, d, true)
-	before, err := d.Settings(ctx, gradingTestLayerKey, gradingTestMirrorKey)
+	before, err := d.Settings(ctx, []string{gradingTestLayerKey, gradingTestMirrorKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestPushGradingLayerConflictLeavesMirrorUntouched(t *testing.T) {
 	if ok, err := d.DeletePushGradingLayer(ctx, gradingTestBaseKey, gradingTestLayerKey, gradingTestMirrorKey, "manager-a", "extension:one", 9); err != nil || ok {
 		t.Fatalf("stale delete: ok=%v err=%v", ok, err)
 	}
-	after, err := d.Settings(ctx, gradingTestLayerKey, gradingTestMirrorKey)
+	after, err := d.Settings(ctx, []string{gradingTestLayerKey, gradingTestMirrorKey})
 	if err != nil || string(after[gradingTestLayerKey]) != string(before[gradingTestLayerKey]) || string(after[gradingTestMirrorKey]) != string(before[gradingTestMirrorKey]) {
 		t.Fatalf("conflict changed state: before=%v after=%v err=%v", before, after, err)
 	}
@@ -492,7 +492,7 @@ func TestPushGradingSetSwitchAtomicity(t *testing.T) {
 	if err := d.SetPushGradingSwitch(ctx, gradingTestBaseKey, gradingTestMirrorKey, true); err != nil {
 		t.Fatal(err)
 	}
-	vals, err := d.Settings(ctx, gradingTestBaseKey, gradingTestMirrorKey)
+	vals, err := d.Settings(ctx, []string{gradingTestBaseKey, gradingTestMirrorKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +512,7 @@ func TestPushGradingSetSwitchAtomicity(t *testing.T) {
 	if err := d.SetPushGradingSwitch(ctx, gradingTestBaseKey, gradingTestMirrorKey, false); err != nil {
 		t.Fatal(err)
 	}
-	vals, err = d.Settings(ctx, gradingTestBaseKey, gradingTestMirrorKey)
+	vals, err = d.Settings(ctx, []string{gradingTestBaseKey, gradingTestMirrorKey})
 	if err != nil {
 		t.Fatal(err)
 	}

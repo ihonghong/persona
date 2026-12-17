@@ -69,12 +69,20 @@ func Rule(level, kind, tool string, persona, safeCommand bool) Record {
 
 // VerifiedRule also considers a native write verified by the executing node.
 func VerifiedRule(level, kind, tool string, persona, safeCommand, verified bool) Record {
+	return ScopedRule(level, kind, tool, persona, safeCommand, verified, false)
+}
+
+// ScopedRule treats only an authenticated Persona permission request with a live read grant as inspection.
+func ScopedRule(level, kind, tool string, persona, safeCommand, verified, delegated bool) Record {
 	l, f := outcome.Unpack(capability.ParseLevel(level))
 	if f != nil {
 		return Record{Verdict: verdictDefer}
 	}
 	var w verdictRecord
 	ix := interaction(kind, tool, persona, safeCommand)
+	if delegated && persona && kind == kindPermission {
+		ix = capability.InteractionInspect()
+	}
 	if verified && ix == capability.InteractionWrite() {
 		ix = capability.InteractionWorkspaceWrite()
 	}

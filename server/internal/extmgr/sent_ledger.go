@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/actionbatch"
 	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -559,6 +560,18 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 	through, err := nodeLetThrough(p.LetThrough)
 	if err != nil {
 		return nil, &rpc.Error{Code: "invalid_params", Message: "lark.sent: " + err.Error()}
+	}
+	if item := p.LetThrough.BatchItem; item != 0 {
+		store, ok := h.store.(nodeSentInteractionStore)
+		if !ok || item < 1 || item > actionbatch.MaxItems || p.LetThrough.Kind != proto.LarkThroughCard || p.LetThrough.AnsweredBy != "" || p.SessionID == "" {
+			return nil, errors.New("invalid batch attribution")
+		}
+		rec, err := store.InteractionRecord(ctx, p.LetThrough.InteractionID)
+		if err != nil || rec == nil || rec.Interaction.MachineID != machineID || rec.Interaction.SessionID != p.SessionID ||
+			!rec.Interaction.OwnerProposal || rec.Interaction.ToolName != actionbatch.Tool || rec.Resolution == nil || !rec.Resolution.UserAllowed() {
+			return nil, errors.New("unverified batch approval")
+		}
+		through["batch_item"] = item
 	}
 	if p.LetThrough.Kind == proto.LarkThroughRule && h.isUserLarkRule(p.LetThrough.Rule) {
 		through["user_rule"] = true

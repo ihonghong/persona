@@ -52,7 +52,7 @@ func TestProbeMetricsReadsHistoryPastOnePage(t *testing.T) {
 			base := platformtest.NewBase(t)
 			store := &probeStore{MemStore: base.MemStore(), history: &db.ConversationHistory{History: "h1", TailSeq: &tt.tail, Revision: 5}}
 			base.SetStore(store)
-			component := New(fakeHost{FakeBase: base})
+			component := New(&fakeHost{FakeBase: base})
 			seg := segmentrotate.NewActiveSegment(segmentrotate.NewRef("server", "physical"), 5, time.Now()).WithTaskBoundaryOnly(tt.boundaryOnly)
 			compactions, items, ok := component.ProbeMetrics(t.Context(), seg, policy)
 			if !ok || items != tt.tail || len(store.limits) != tt.wantReads || compactions != 3*tt.wantReads {
@@ -106,7 +106,7 @@ func TestLiveProbeCountsPastThePageLimit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			host := probeHost{fakeHost: fakeHost{FakeBase: platformtest.NewBase(t)}, history: logicalhistory.New(probeHistoryHost{t: t, page: tt.page})}
-			component := New(host)
+			component := New(&host)
 			seg := segmentrotate.NewActiveSegment(segmentrotate.NewRef("server", "physical"), 0, time.Now())
 			policy := (segmentrotate.Config{}).Resolve()
 			if _, items, ok := component.ProbeMetrics(t.Context(), seg, policy); !ok || items != tt.items {

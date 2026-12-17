@@ -2,6 +2,7 @@ import type { EntryPreferences } from "./entry-preferences.js";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, posix } from "node:path";
 import type { BrowserWindow, ContextMenuParams, MenuItemConstructorOptions } from "electron";
+import { FILE } from "./shell-actions.js";
 import type { DesktopStrings } from "./strings.js";
 import { localNodeMachineId } from "./terminal-local.js";
 import { connectPersonaNode } from "./terminal-node-path.js";
@@ -87,7 +88,7 @@ export function installFileMenu(
       if (!current()) return;
       const items: MenuItemConstructorOptions[] = [];
       const browser = target.browser;
-      if (browser) items.push({ label: strings.file_play_browser!, click: () => {
+      if (browser) items.push({ label: strings[FILE.browser]!, click: () => {
         if (current()) void shell.openExternal(browser).catch(failed);
       } });
       if (local) {
@@ -98,8 +99,8 @@ export function installFileMenu(
           if (!play) shell.showItemInFolder(target.path);
           else if (await shell.openPath(target.path)) failed();
         };
-        if (target.video) items.push({ label: strings.file_play_default!, click: () => { void open(true).catch(failed); } });
-        items.push({ label: strings.file_show_finder!, click: () => { void open(false).catch(failed); } });
+        if (target.video) items.push({ label: strings[FILE.player]!, click: () => { void open(true).catch(failed); } });
+        items.push({ label: strings[FILE.reveal]!, click: () => { void open(false).catch(failed); } });
       }
       if (!items.length) return;
       items.unshift({ label: basename(target.path), enabled: false }, { type: "separator" });

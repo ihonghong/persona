@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,14 +15,20 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// A page drawn only with charts, tables and markdown: nothing a routine may update.
+// A draft drawn only with stat grids, charts and markdown, without keys, as assistants drew one before drafts were given
+// keys: its stat grid and chart become display fields when Keep gives them keys (FillPageKeys).
 const sectionsOnlyView = `{"fallback":"Spending","sections":[{"items":[
 	{"type":"stat_grid","stats":[{"label":"This month","value":"120"}]},
 	{"type":"markdown","text":"Mostly shopping"},
 	{"type":"chart","kind":"bar","series":[{"name":"Spent","points":[{"label":"Nov","value":1317}]}]}]}]}`
 
+// A page of markdown and a button: nothing a routine may update.
+const nothingToUpdateView = `{"fallback":"Spending","sections":[{"items":[
+	{"type":"markdown","text":"Mostly shopping"},
+	{"type":"button","key":"why","title":"Why?","action":{"id":"why","reply":"Why?"}}]}]}`
+
 // keptRoutinePage is a page drafted with view and watch, bound to routine "routine" while a draft and kept as the
-// assistant's Keep does: the routine is granted the page's declared slots.
+// assistant's Keep does: the page's display fields get their keys and the routine is granted the declared slots.
 func keptRoutinePage(t *testing.T, database *db.DB, view, watch string) *db.AssistantPageRow {
 	t.Helper()
 	ctx := context.Background()
@@ -38,7 +45,7 @@ func keptRoutinePage(t *testing.T, database *db.DB, view, watch string) *db.Assi
 		t.Fatal(err)
 	}
 	row, _, err := database.KeepAssistantPage(ctx, db.AssistantPageKeep{OfferView: "view-" + id, Device: "phone", At: time.Now(),
-		RoutineSlots: func(p *db.AssistantPageRow) json.RawMessage { return PageJSON(declaredPageSlots(p)) }})
+		RoutineSlots: func(p *db.AssistantPageRow) json.RawMessage { return PageJSON(declaredPageSlots(p)) }, FillKeys: FillPageKeys})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +70,7 @@ func refusalKey(t *testing.T, err error) string {
 // app's tap is refused with that reason, not an unexplained failure.
 func TestPageRefreshNothingToUpdate(t *testing.T) {
 	_, host, database := pagesTestService(t)
-	page := keptRoutinePage(t, database, sectionsOnlyView, "")
+	page := keptRoutinePage(t, database, nothingToUpdateView, "")
 	service := New(slotHost{host, page.ID})
 	defer service.cancelPageRefresh(page.ID)
 
@@ -86,6 +93,32 @@ func TestPageRefreshNothingToUpdate(t *testing.T) {
 	}
 	if _, _, _, ok := service.PageRefreshOf(page.ID); ok {
 		t.Fatal("a refused refresh stays active")
+	}
+}
+
+// A draft drawn without keys and kept with its routine offers Refresh now: Keep gives its display fields keys and grants
+// them, and the routine may update them.
+func TestPageRefreshKeylessPage(t *testing.T) {
+	_, host, database := pagesTestService(t)
+	page := keptRoutinePage(t, database, sectionsOnlyView, "")
+	grants, err := database.AssistantPageGrants(context.Background(), page.ID)
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("grants %+v, %v", grants, err)
+	}
+	stored, err := database.AssistantPage(context.Background(), page.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots, err := EffectivePageSlots(stored, grants[0].Slots)
+	keys, kinds := generated(t, stored.View)
+	if err != nil || len(slots.Items) != 2 || !slices.Equal(kinds, []string{"stat_grid", "chart"}) || slots.Items[keys[0]] != "stat_grid" || slots.Items[keys[1]] != "chart" {
+		t.Fatalf("Keep granted %s: %+v, %v", grants[0].Slots, slots, err)
+	}
+	service := New(slotHost{host, page.ID})
+	defer service.cancelPageRefresh(page.ID)
+	v := mustPage(t, service, page.ID, wire.UIRequest{}).View
+	if b := pageItem(v, "persona.refresh"); b.Type != wire.ComponentButton || pageItem(v, "persona.refresh_note").Type != "" {
+		t.Fatalf("a keyless dashboard does not offer Refresh now: %+v", b)
 	}
 }
 
@@ -115,8 +148,9 @@ func TestPageHasRoutineData(t *testing.T) {
 		name, view, watch string
 		want              bool
 	}{
-		{"sections only", sectionsOnlyView, "", false},
-		{"unkeyed metric", `{"sections":[{"items":[{"type":"metric","label":"N","value":"1"}]}]}`, "", false},
+		{"sections only", sectionsOnlyView, "", true},
+		{"unkeyed metric", `{"fallback":"N","sections":[{"items":[{"type":"metric","label":"N","value":"1"}]}]}`, "", true},
+		{"markdown and a button", nothingToUpdateView, "", false},
 		{"keyed metric", `{"sections":[{"items":[{"type":"metric","key":"n","label":"N","value":"1"}]}]}`, "", true},
 		{"watch", "", `{"display":"number","question":"Count"}`, true},
 	} {

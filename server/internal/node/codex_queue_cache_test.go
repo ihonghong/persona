@@ -8,13 +8,7 @@ import (
 )
 
 func activeCodexQueueRefreshDone(n *Node, threadID string) <-chan struct{} {
-	q := n.codexQueueStore()
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if st := q.refreshing[threadID]; st != nil {
-		return st.done
-	}
-	return nil
+	return n.codexQueues.ActiveRefreshDone(threadID)
 }
 
 func waitCodexQueueRefreshDone(t *testing.T, done <-chan struct{}) {
@@ -31,13 +25,7 @@ func waitCodexQueueRefreshDone(t *testing.T, done <-chan struct{}) {
 
 func TestCodexQueueAppendDropsExpiredEntries(t *testing.T) {
 	n := remoteTestNode(t)
-	n.rememberCodexQueueTexts("thread-expired", []string{"stale-expired"})
-	n.codexQueueStore().mu.Lock()
-	n.codexQueueStore().m["thread-expired"] = codexQueueCacheEntry{
-		at:    time.Now().Add(-codexQueueCacheTTL - time.Second),
-		texts: []string{"stale-expired"},
-	}
-	n.codexQueueStore().mu.Unlock()
+	n.codexQueues.Remember("thread-expired", []string{"stale-expired"}, time.Now().Add(-codexQueueCacheTTL-time.Second))
 
 	n.appendCodexQueueText("thread-expired", "fresh-new")
 	want := []string{"fresh-new"}

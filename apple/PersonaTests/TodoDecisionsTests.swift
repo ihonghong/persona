@@ -22,7 +22,7 @@ struct TodoDecisionsTests {
           "created_at":"2026-11-06T10:00:00Z"}]}
         """#
 
-    private static let path = "/api/v1/todos/t1/decisions"
+    private static let path = "/api/v1/tasks/t1/decisions"
 
     private final class Sink {
         var errors: [String] = []
@@ -30,6 +30,7 @@ struct TodoDecisionsTests {
     }
 
     private func make(_ hub: FakeHub, _ sink: Sink = Sink()) -> TodoDecisionsModel {
+        hub.taskRouteFeatures.insert(TaskRouteCapabilities.writeRoutesFeature)
         let model = TodoDecisionsModel(deps: .init(api: { hub.client }, report: { sink.errors.append($0.localizedDescription) },
                                                    toast: { sink.toasts.append($0) }))
         model.select("t1")
@@ -38,6 +39,7 @@ struct TodoDecisionsTests {
 
     private func hub() -> FakeHub {
         let hub = FakeHub()
+        hub.taskRouteFeatures = [TaskRouteCapabilities.writeRoutesFeature]
         hub.on("GET", Self.path, json: Self.list)
         return hub
     }
@@ -86,6 +88,7 @@ struct TodoDecisionsTests {
         #expect(d.reason.isEmpty && d.source.isEmpty && d.supersedesID.isEmpty && d.isCurrent && d.createdAt == nil)
 
         let hub = FakeHub()
+        hub.taskRouteFeatures = [TaskRouteCapabilities.writeRoutesFeature]
         hub.on("GET", Self.path, json: #"{"decisions":null}"#)
         #expect(try await hub.client.todoDecisions(todoID: "t1").isEmpty)
     }
@@ -120,7 +123,7 @@ struct TodoDecisionsTests {
 
     @Test func pathsEncodeTheIDs() {
         #expect(TodoDecisionsLogic.listPath(todoID: "t1") == Self.path)
-        #expect(TodoDecisionsLogic.path(todoID: "a/b c", id: "d 1") == "/api/v1/todos/a%2Fb%20c/decisions/d%201")
+        #expect(TodoDecisionsLogic.path(todoID: "a/b c", id: "d 1") == "/api/v1/tasks/a%2Fb%20c/decisions/d%201")
     }
 
     @Test func todayShowsTheTimeAndAnotherDayTheDateToo() throws {

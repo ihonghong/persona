@@ -1,4 +1,7 @@
 import { MeetingAttendanceRow } from './MeetingAttendanceRow';
+import { MeetingsBookingSection } from './MeetingsBookingSection';
+import { MeetingsBookingModel } from '../models/MeetingsBookingModel';
+import { isMeetingsJoinSupported } from '../core/MeetingsBooking';
 import { ProjectMemoryCard } from './MemoryDreamingCard';
 import { phoneWhenText } from '../core/PhoneDate';
 import { isMeaningfulTime } from '../core/TimeRule';
@@ -302,6 +305,7 @@ export struct KnowledgeWorkspacePage {
   @Local meetingKind: string = 'meeting';
   @Local meetingPreferences:MeetingPreferences = new MeetingPreferences();
   @Local meetingSpeech:PhoneMeetingTranscription = new PhoneMeetingTranscription();
+  @Local meetingsBooking:MeetingsBookingModel = new MeetingsBookingModel();
   @Local meetingNetworkReady:boolean=false;
   @Local selectedAudioOwner:string='';
   @Local private speechSetupOpen:boolean=false;
@@ -321,6 +325,7 @@ export struct KnowledgeWorkspacePage {
     if (!this.pageAvailable || !this.visible || this.initialKind!=='recordings' || this.row) return;
     this.meetingPreferences.open(this.model);
     this.meetingSpeech.open(this.model);
+    void this.meetingsBooking.refresh(this.model);
     const model=this.model;
     if (model.connected && !model.demo) this.stopMeetingEvents=model.observeEvents((raw:string):void => {
       if (!this.pageAvailable || !this.visible || this.model!==model || raw.length>2*1024*1024) return;
@@ -1019,7 +1024,7 @@ export struct KnowledgeWorkspacePage {
           .padding({left:12,right:12,top:6,bottom:6})
           .backgroundColor(Colors.surface)
           .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:Tokens.radiusCapsule})
-          .responseRegion(ButtonStyles.touchRegion(36))
+          .responseRegion(ButtonStyles.barTouchRegion(36))
           .accessibilityText(tr('admin_memory'))
           .onClick(() => { Haptics.tap(); this.onOpenMemory(); })
           .id('knowledge.open_memory')
@@ -1336,6 +1341,13 @@ export struct KnowledgeWorkspacePage {
             .id('recordings.active.' + activeItem.id)
           }.margin({ top: 10 })
         }, (activeItem: ActiveHubRecording) => activeItem.id + ':' + activeItem.name + ':' + (this.activeRecordings.isStopping(activeItem.id) ? '1' : '0'))
+        if (isMeetingsJoinSupported(this.model.features) && this.meetingsBooking.isAvailable(this.model)) ListItem() {
+          MeetingsBookingSection({
+            model: this.model,
+            bookingsModel: this.meetingsBooking,
+            compact: this.listCompact()
+          })
+        }.margin({ top: 18 })
         if (this.visibleLocal().length) ListItem() { PhoneSectionTitle({text:tr('phone_record_local'),trailing:String(this.visibleLocal().length)}) }.margin({top:18})
         ForEach(this.visibleLocal(), (entry:KnowledgeRecordingEntry) => {
           ListItem() {

@@ -530,3 +530,114 @@ func TestReadOnlyRipgrepPasteStdinDuExplicitAndMultiFileFilterFalsePositives(t *
 		}
 	}
 }
+
+func TestReadOnlyJqBareStdinSedGrepRgFalsePositives(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.go", "a.json", "a.txt", ".env"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	allowed := []string{
+		"cat a.json | jq",
+		"cat a.json | jq -S",
+		"cat a.json | jq --unbuffered",
+		"cat a.json | jq --indent 2 .name",
+		"jq --indent 2 .name a.json",
+		"sed -z 's/a/b/g' a.txt",
+		"sed --sandbox '1,5p' a.txt",
+		"grep --context=2 '.env' a.go",
+		"grep --group-separator '===' -C 2 '.env' a.go",
+		"grep --no-group-separator -C 2 'func' a.go",
+		"grep --no-ignore-case 'func' a.go",
+		"cat a.go | rg --passthrough 'func'",
+		"cat a.go | rg --no-column --no-unicode 'func'",
+	}
+	for _, line := range allowed {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); !v.Allowed {
+			t.Errorf("dispatch %q = %+v, want allowed", line, v)
+		}
+		if !Safe(raw, root) {
+			t.Errorf("card %q = false, want true", line)
+		}
+	}
+
+	refused := []string{
+		"jq -S 'env' a.json",
+		"jq -S -- .name .env",
+		"jq -S .name .env",
+		"grep -e . --context .env",
+		"grep --group-separator '===' 'func' .env",
+		"sed -z '1p' .env",
+		"sed -z 's/a/b/e' a.txt",
+	}
+	for _, line := range refused {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); v.Allowed {
+			t.Errorf("dispatch %q = allowed, want denied", line)
+		}
+		if Safe(raw, root) {
+			t.Errorf("card %q = true, want false", line)
+		}
+	}
+}
+
+func TestReadOnlyGHTreeValuedLongFlagsFalsePositives(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "work")
+	secretDir := filepath.Join(base, "secret")
+	for _, d := range []string{filepath.Join(root, "src"), secretDir} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(secretDir, ".env"), []byte("KEY=1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	allowed := []string{
+		"tree --sort mtime src",
+		"tree --sort=size src",
+		"tree --filelimit 50 src",
+		"tree --filelimit=50 src",
+		"tree --charset ascii src",
+		"tree --timefmt %Y-%m-%d src",
+		"gh auth status",
+		"gh gist list -L 10",
+		"gh project list --owner @me --format json",
+		"gh ruleset list -o nwverse",
+		"gh cache list -R owner/repo",
+		"gh alias list",
+		"gh extension list",
+		"gh api repos/o/r/pulls/1 -H 'Accept: application/vnd.github.diff'",
+	}
+	for _, line := range allowed {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); !v.Allowed {
+			t.Errorf("dispatch %q = %+v, want allowed", line, v)
+		}
+		if !Safe(raw, root) {
+			t.Errorf("card %q = false, want true", line)
+		}
+	}
+
+	refused := []string{
+		"tree --sort mtime ../secret",
+		"tree --filelimit 50 ../secret",
+		"gh auth status --show-token",
+		"gh auth status -t",
+		"gh api repos/o/r -H 'Authorization: Bearer secret'",
+		"gh ruleset list --web",
+	}
+	for _, line := range refused {
+		raw, _ := json.Marshal(map[string]string{"command": line})
+		if v := EvaluateForDispatch(raw, root, nil); v.Allowed {
+			t.Errorf("dispatch %q = allowed, want denied", line)
+		}
+		if Safe(raw, root) {
+			t.Errorf("card %q = true, want false", line)
+		}
+	}
+}

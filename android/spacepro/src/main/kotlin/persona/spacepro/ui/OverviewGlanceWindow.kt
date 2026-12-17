@@ -37,6 +37,8 @@ import com.pico.spatial.ui.design.Icon
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import persona.spacepro.R
 import persona.spacepro.state.GlanceComputer
 import persona.spacepro.state.GlanceDue
@@ -44,6 +46,8 @@ import persona.spacepro.state.GlanceFollow
 import persona.spacepro.state.GlanceLoad
 import persona.spacepro.state.OverviewGlance
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.state.SpatialUiState
+import persona.spacepro.state.toOverviewWindowSlice
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -59,7 +63,11 @@ fun OverviewGlanceWindow(
     controller: SpatialAppController,
     modifier: Modifier = Modifier,
 ) {
-    val state by controller.state.collectAsState()
+    val initialSlice = remember(controller) { controller.state.value.toOverviewWindowSlice() }
+    val sliceFlow = remember(controller) {
+        controller.state.map(SpatialUiState::toOverviewWindowSlice).distinctUntilChanged()
+    }
+    val slice by sliceFlow.collectAsState(initial = initialSlice)
     val palette = LocalSpatialPalette.current
     var now by remember { mutableStateOf(Instant.now()) }
 
@@ -75,7 +83,7 @@ fun OverviewGlanceWindow(
         }
     }
 
-    val glance = remember(state, now) { OverviewGlance.from(state, now) }
+    val glance = remember(slice, now) { OverviewGlance.from(slice, now) }
 
     Column(
         modifier = modifier.fillMaxSize()
@@ -85,7 +93,7 @@ fun OverviewGlanceWindow(
     ) {
         OverviewHeader(
             glance = glance,
-            loading = state.hubParity.loading,
+            loading = slice.loading,
             onRefresh = controller::refreshHubParity,
         )
         if (!glance.connected) {

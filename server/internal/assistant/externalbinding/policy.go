@@ -190,24 +190,25 @@ func (t FilterTerms) Accept(v FilterTermsVisitor) {
 
 // PreFilter holds the alternatives for each type of condition. The zero PreFilter is an empty filter.
 type PreFilter struct {
+	kinds    FilterTerms
 	keywords FilterTerms
 	mentions FilterTerms
 	senders  FilterTerms
 }
 
 // NewPreFilter defines the conditions that may admit an item before routing.
-func NewPreFilter(keywords, mentions, senders FilterTerms) PreFilter {
-	return PreFilter{keywords: keywords, mentions: mentions, senders: senders}
+func NewPreFilter(kinds, keywords, mentions, senders FilterTerms) PreFilter {
+	return PreFilter{kinds: kinds, keywords: keywords, mentions: mentions, senders: senders}
 }
 
-// PreFilterVisitor is told the filter's three lists.
+// PreFilterVisitor is told the filter's four lists.
 type PreFilterVisitor interface {
-	VisitPreFilter(keywords, mentions, senders FilterTerms)
+	VisitPreFilter(kinds, keywords, mentions, senders FilterTerms)
 }
 
-// Accept tells v the filter's three lists.
+// Accept tells v the filter's four lists.
 func (f PreFilter) Accept(v PreFilterVisitor) {
-	v.VisitPreFilter(f.keywords, f.mentions, f.senders)
+	v.VisitPreFilter(f.kinds, f.keywords, f.mentions, f.senders)
 }
 
 // Policy supplies the overrides at one scope. The zero Policy is an override that inherits every field.

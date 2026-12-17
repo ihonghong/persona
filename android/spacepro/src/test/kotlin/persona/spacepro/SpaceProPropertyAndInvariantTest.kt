@@ -657,6 +657,7 @@ class SpaceProPropertyAndInvariantTest {
                 when (block) {
                     is SpatialMarkdownBlock.Heading -> assertTrue(block.level in 1..6)
                     is SpatialMarkdownBlock.BulletList -> assertTrue(block.items.isNotEmpty())
+                    is SpatialMarkdownBlock.TaskList -> assertTrue(block.items.isNotEmpty())
                     is SpatialMarkdownBlock.OrderedList -> assertTrue(block.items.isNotEmpty())
                     is SpatialMarkdownBlock.Paragraph -> assertTrue(block.text.isNotBlank())
                     is SpatialMarkdownBlock.BlockQuote -> assertTrue(block.text.isNotBlank())

@@ -383,37 +383,60 @@ func (c *Component) CandidateHeadroomAtFor(ctx context.Context, accounts []proto
 	return c.candidateHeadroom(ctx, accounts, machine, target, model, now, policy)
 }
 
-func (c *Component) candidateHeadroom(ctx context.Context, accounts []proto.UsageAccount, machine string, target proto.Launcher, model string, now time.Time, policy string) candidateHeadroom {
+// headroomSelection is what a launcher + model's quota is read from: the usage accounts that count for it, the
+// provider they are of and the model its windows are matched by.
+type headroomSelection struct {
+	accounts        []proto.UsageAccount
+	provider, model string
+	// requestedModel is the candidate's own model: the model above may be a channel's quota_pool name instead.
+	requestedModel string
+	pool           GatewayQuotaPool
+	pooled         bool
+	attributed     bool
+	customGateway  bool
+}
+
+// headroomSelectionFor resolves launcher + model on machine to its selection (CandidateHeadroomAt says how); false
+// when nothing can be attributed to it.
+func (c *Component) headroomSelectionFor(ctx context.Context, accounts []proto.UsageAccount, machine string, target proto.Launcher, model string) (headroomSelection, bool) {
 	launcher := target.Name
 	// resolvePoolProvider may replace the model with a channel model's quota_pool name, which groups usage windows
 	// and is not necessarily a model id. Keep the requested model for per-model inventory answers.
-	requestedModel := model
-	pool, pooled := c.GatewayPoolFor(ctx, machine, launcher)
-	var provider string
-	attributed := pooled
-	customGateway := false
-	if pooled {
+	sel := headroomSelection{requestedModel: model}
+	sel.pool, sel.pooled = c.GatewayPoolFor(ctx, machine, launcher)
+	sel.attributed = sel.pooled
+	if sel.pooled {
 		var ok bool
-		pool, model, ok = c.resolvePoolProvider(ctx, machine, launcher, model, pool)
+		sel.pool, model, ok = c.resolvePoolProvider(ctx, machine, launcher, model, sel.pool)
 		if !ok {
-			return candidateHeadroom{}
+			return headroomSelection{}, false
 		}
-		provider = pool.Provider
-		accounts = poolAccounts(accounts, pool.Source)
+		sel.provider = sel.pool.Provider
+		accounts = poolAccounts(accounts, sel.pool.Source)
 	} else {
-		provider = canonicalHeadroomProvider(cmp.Or(target.Agent, c.LauncherProvider(ctx, machine, launcher)))
-		customGateway = c.isCustomGatewayLauncher(ctx, machine, launcher)
-		if !customGateway {
-			accounts, attributed = c.machineLocalAccounts(ctx, accounts, machine, provider, target)
+		sel.provider = canonicalHeadroomProvider(cmp.Or(target.Agent, c.LauncherProvider(ctx, machine, launcher)))
+		sel.customGateway = c.isCustomGatewayLauncher(ctx, machine, launcher)
+		if !sel.customGateway {
+			accounts, sel.attributed = c.machineLocalAccounts(ctx, accounts, machine, sel.provider, target)
 		} else if target.QuotaScope != "" {
-			return candidateHeadroom{}
+			return headroomSelection{}, false
 		}
 	}
-	if provider == "" {
+	if sel.provider == "" {
+		return headroomSelection{}, false
+	}
+	sel.accounts, sel.model = accounts, model
+	return sel, true
+}
+
+func (c *Component) candidateHeadroom(ctx context.Context, accounts []proto.UsageAccount, machine string, target proto.Launcher, model string, now time.Time, policy string) candidateHeadroom {
+	sel, ok := c.headroomSelectionFor(ctx, accounts, machine, target, model)
+	if !ok {
 		return candidateHeadroom{}
 	}
-	h := headroomOfFor(accounts, provider, model, now, policy)
-	if !h.exhaustedUntil.IsZero() && (!attributed || pooled && c.host.DeviceLayer() != nil &&
+	accounts, provider, pool, pooled := sel.accounts, sel.provider, sel.pool, sel.pooled
+	h := headroomOfFor(accounts, provider, sel.model, now, policy)
+	if !h.exhaustedUntil.IsZero() && (!sel.attributed || pooled && c.host.DeviceLayer() != nil &&
 		!poolWindowsCoverInventory(accounts, c.host.DeviceLayer().UsageGatewayAccounts(), pool)) {
 		h.exhaustedUntil = time.Time{}
 	}
@@ -421,9 +444,9 @@ func (c *Component) candidateHeadroom(ctx context.Context, accounts []proto.Usag
 		return h
 	}
 	if pooled {
-		return inventoryHeadroom(c.host.DeviceLayer().UsageGatewayAccounts(), pool, requestedModel, now)
+		return inventoryHeadroom(c.host.DeviceLayer().UsageGatewayAccounts(), pool, sel.requestedModel, now)
 	}
-	if !customGateway {
+	if !sel.customGateway {
 		return h
 	}
 	return capacityHeadroom(c.CapacitySnapshot(ctx), provider)

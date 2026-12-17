@@ -83,6 +83,13 @@ func (d *DB) RecoverClientOps(ctx context.Context) error {
 }
 
 func (d *DB) CleanupClientOps(ctx context.Context, before time.Time) error {
+	// Use the existing Hub cleanup cycle. Start input echoes only need the
+	// one-day reconnect window, independently of the client operation TTL.
+	if d.sets&HubSet != 0 {
+		if _, err := d.pool.Exec(ctx, `DELETE FROM session_start_echoes WHERE created_at <= now() - interval '1 day'`); err != nil {
+			return err
+		}
+	}
 	_, err := d.pool.Exec(ctx, `DELETE FROM client_ops WHERE created_at < $1`, before)
 	return err
 }

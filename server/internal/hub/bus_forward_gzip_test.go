@@ -53,7 +53,7 @@ func TestBusForwardBodyGzip(t *testing.T) {
 	get := func(t *testing.T, path, accept, validator string) (*httptest.ResponseRecorder, exchange) {
 		t.Helper()
 		req := localRequest(http.MethodGet, path).WithContext(t.Context())
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		if accept != "" {
 			req.Header.Set("Accept-Encoding", accept)
 		}

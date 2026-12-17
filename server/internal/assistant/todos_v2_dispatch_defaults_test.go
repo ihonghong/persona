@@ -146,6 +146,7 @@ func TestTodosV2DispatchDefaultsAutoSeenEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeAccept, _ := s.todoNow(td.ID)
+	reportCleanFindings(t, s, beforeAccept)
 	origAgents := append([]TodoAgent(nil), beforeAccept.Agents...)
 	reviewPayload, _ := json.Marshal(map[string]any{"todo_id": td.ID, "verdict": reviewAccepted, "note": "Verified", "checks": []map[string]any{{"criterion": "tests pass", "met": true, "evidence": "ok"}}})
 	if out, err := s.toolTaskReview(ctx, "lead0001", reviewPayload); err != nil {

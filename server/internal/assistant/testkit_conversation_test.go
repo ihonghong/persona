@@ -677,6 +677,10 @@ type memConvSwitchTerminalStore struct {
 	feed     map[string][]db.FeedRow
 }
 
+func (s *memConvSwitchTerminalStore) UpdateSetting(ctx context.Context, key string, edit func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+	return s.Store.(*memStore).UpdateSetting(ctx, key, edit)
+}
+
 func (m *memConvSwitchTerminalStore) AppendFeed(_ context.Context, row db.FeedRow) error {
 	m.feedMu.Lock()
 	defer m.feedMu.Unlock()
@@ -1393,8 +1397,8 @@ func newNoticeBus(t *testing.T, s *Service) *noticeBus {
 
 func (n *noticeBus) hello() {
 	n.t.Helper()
-	n.b.client.OnConnecting()
-	if err := n.b.onHello(json.RawMessage(`{}`)); err != nil {
+	_, hello := n.b.client.OnConnecting()
+	if err := hello(json.RawMessage(`{}`)); err != nil {
 		n.t.Fatal(err)
 	}
 }

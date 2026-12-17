@@ -195,6 +195,12 @@ struct ModelConfigurationView: View {
             if collaborationRoleScope != nil { await app.modelRoles.load() }
         }
         .onChange(of: collaborationRoleScope) { _, _ in editingCollaborationRole = nil }
+        .onChange(of: owner) { _, nextOwner in
+            switchAll.owner = nextOwner
+            switchAll.revisionProvider = { page.overridesRevision }
+            switchAll.catalogReloader = { await reloadModelSettings() }
+            Task { await reloadModelSettings() }
+        }
         #if DEBUG
         .onChange(of: app.modelRoles.catalog, initial: true) { _, _ in openCollaborationRoleIfAsked() }
         #endif

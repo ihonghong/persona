@@ -132,11 +132,47 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
     expect(document.activeElement).not.toBe(input);
     expect(onSave).not.toHaveBeenCalled();
     act(() => input.focus());
-    expect(barButton(t("chat-comments.copy_selection"))).toBeNull();
-    expect(barButton(t("chat-comments.translate_selection"))).toBeNull();
+    expect(barButton(t("chat-comments.copy_selection"))).not.toBeNull();
+    expect(barButton(t("chat-comments.translate_selection"))).not.toBeNull();
     act(() => { setInputValue(input, " "); input.blur(); });
     expect(barButton(t("chat-comments.copy_selection"))).toBeNull();
     expect(barButton(t("chat-comments.translate_selection"))).toBeNull();
+  });
+
+  it("focuses a mounted bar on request and copies the passage unless note text is selected", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const render = (autoFocus: boolean) => act(() => root.render(
+      <CommentBar anchor={{ x: 200, top: 100, bottom: 120 }} selectionText="The passage" shortcutHint="C"
+        autoFocus={autoFocus} onSave={vi.fn()} onCancel={vi.fn()} />,
+    ));
+    render(false);
+    const bar = document.querySelector<HTMLElement>("[data-comment-bar]")!;
+    const input = bar.querySelector("textarea")!;
+    expect(bar.dataset.focused).toBe("false");
+    render(true);
+    expect(document.activeElement).toBe(input);
+    expect(bar.dataset.focused).toBe("true");
+    expect(bar.querySelector("[data-comment-shortcut]")).toBeNull();
+    expect(barButton(t("chat-comments.copy_selection"))).not.toBeNull();
+
+    const shortcut = (mod: KeyboardEventInit) => new KeyboardEvent("keydown", { key: "c", ...mod, bubbles: true, cancelable: true });
+    const setData = vi.fn();
+    const copy = () => Object.assign(new Event("copy", { bubbles: true, cancelable: true }), { clipboardData: { setData } });
+    await act(async () => {
+      expect(input.dispatchEvent(shortcut({ ctrlKey: true }))).toBe(false);
+      expect(input.dispatchEvent(shortcut({ metaKey: true }))).toBe(false);
+      expect(input.dispatchEvent(copy())).toBe(false);
+    });
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(writeText).toHaveBeenCalledWith("The passage");
+    expect(setData).toHaveBeenCalledExactlyOnceWith("text/plain", "The passage");
+    act(() => setInputValue(input, "My note"));
+    input.setSelectionRange(3, 7);
+    expect(input.dispatchEvent(shortcut({ ctrlKey: true }))).toBe(true);
+    expect(input.dispatchEvent(copy())).toBe(true);
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(setData).toHaveBeenCalledTimes(1);
   });
 
   it("renders Share as image only when onShareImage is provided on a text selection and hides it while typing (#26108)", () => {
@@ -149,10 +185,12 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
     expect(onShareImage).toHaveBeenCalledTimes(1);
     expect(onSave).not.toHaveBeenCalled();
 
-    // Hides when user focuses the comment input
     const input = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
     act(() => input.focus());
+    expect(barButton(t("chat-comments.share_image"))).not.toBeNull();
+    act(() => setInputValue(input, "A note"));
     expect(barButton(t("chat-comments.share_image"))).toBeNull();
+    act(() => setInputValue(input, ""));
 
     // Omitted when onShareImage is not passed (e.g. code line comments or pin edits)
     act(() => root.render(<CommentBar selectionText="Excerpt" onSave={onSave} onCancel={() => {}} />));
@@ -310,7 +348,7 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
     expect(sideQuestion.title).toBe(t("side-question.action"));
 
     act(() => note.focus());
-    expect(barButton(t("side-question.action"))).toBeNull();
+    expect(barButton(t("side-question.action"))).not.toBeNull();
     expect(bar.querySelector("[data-comment-bar-context]")?.textContent).toContain(excerpt);
     expect(barButton(t("chat-comments.cancel"))).not.toBeNull();
   });

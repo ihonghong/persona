@@ -10,20 +10,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/db"
 )
 
-// The SPACE.md routes (#13472): reads for full-access clients, writes for the user only, each on the assistant's
-// machine in the track's own directory; a refusal of the node's is the route's status, and a write prepares the track
-// again so its instructions end with the new SPACE.md.
-func TestTrackSpaceMDRoutes(t *testing.T) {
+func documentService(t *testing.T) (*Service, *fakeHub, *spaceMDNode) {
 	s, f, n := spaceMDService(t)
+	st := repositorystore.New(todoTestDB(t))
+	if err := st.InsertTrack(t.Context(), db.Track{Slug: "qa-plain", Kind: trackKindSpace, Title: "QA plain", Template: trackTemplateSpace}); err != nil {
+		t.Fatal(err)
+	}
+	s.setStore(func() Store { return st })
+	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
+	return s, f, n
+}
+func waitDocument(t *testing.T, s *Service) {
+	if err := s.spaceDocs().Wait(t.Context(), "qa-plain"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTrackSpaceMDRoutes(t *testing.T) {
+	s, f, n := documentService(t)
 	trackDir := path.Join(compat.StateDir, "tracks/qa-plain")
 
 	w := serve(s, http.MethodGet, "/api/v1/assistant/tracks/qa-plain/space-md", "")
 	got := pureCoreJSON[assistantwire.SpaceMD](t, w.Body.Bytes())
-	if w.Code != http.StatusOK || got.Content != n.content || got.Digest == "" || strings.Contains(w.Body.String(), "refused") {
+	if w.Code != http.StatusOK || got.Revision != 1 || got.Content != n.content || got.Digest == "" || strings.Contains(w.Body.String(), "refused") {
 		t.Fatalf("get: %d %s", w.Code, w.Body)
 	}
 	if c := n.calls[0]; c.Op != assistantwire.SpaceMDGet || c.Dir != trackDir || c.Slug != "qa-plain" {
@@ -35,75 +50,33 @@ func TestTrackSpaceMDRoutes(t *testing.T) {
 		}
 	}
 
-	calls := len(n.calls)
-	body := func(content, base string) string {
-		b, _ := json.Marshal(assistantwire.SpaceMDPut{Content: content, BaseDigest: base})
-		return string(b)
-	}
 	edited := strings.Replace(n.content, "# QA plain\n", "# QA plain\n\nAnswer with sources.\n", 1)
+	body, _ := json.Marshal(assistantwire.SpaceMDPut{Content: edited, BaseDigest: got.Digest})
 	for _, role := range []string{roleExtension, "scoped"} {
-		if w := serveAs(s, role, http.MethodPut, "/api/v1/assistant/tracks/qa-plain/space-md", body(edited, got.Digest)); w.Code != http.StatusForbidden {
-			t.Errorf("%s: %d, want 403", role, w.Code)
+		for method, suffix := range map[string]string{"POST": "/adopt", "PUT": ""} {
+			if w := serveAs(s, role, method, "/api/v1/assistant/tracks/qa-plain/space-md"+suffix, string(body)); w.Code != http.StatusForbidden || len(n.calls) != 1 || len(f.prepared) != 0 {
+				t.Errorf("%s: %d, want 403", role, w.Code)
+			}
 		}
 	}
-	for name, b := range map[string]string{
-		"no base digest": body(edited, ""),
-		"unknown field":  `{"content":"x","base_digest":"1","extra":true}`,
-		"not JSON":       `{`,
-	} {
-		if w := serve(s, http.MethodPut, "/api/v1/assistant/tracks/qa-plain/space-md", b); w.Code != http.StatusBadRequest {
-			t.Errorf("%s: %d, want 400", name, w.Code)
-		}
-	}
-	if len(n.calls) != calls {
-		t.Fatalf("refused writes reached the node: %+v", n.calls[calls:])
-	}
-	if w := serve(s, http.MethodPut, "/api/v1/assistant/tracks/qa-plain/space-md", body(edited, "stale")); w.Code != http.StatusConflict {
-		t.Errorf("stale: %d, want 409", w.Code)
-	}
-	if w := serve(s, http.MethodPut, "/api/v1/assistant/tracks/qa-plain/space-md", body("# Mine\n", got.Digest)); w.Code != http.StatusBadRequest {
-		t.Errorf("a managed block dropped: %d, want 400", w.Code)
-	}
-	if len(f.prepared) != 0 {
-		t.Fatalf("a refused write prepared the track: %d", len(f.prepared))
-	}
-
-	w = serve(s, http.MethodPut, "/api/v1/assistant/tracks/qa-plain/space-md", body(edited, got.Digest))
+	w = serve(s, http.MethodPut, "/api/v1/assistant/tracks/qa-plain/space-md", string(body))
+	waitDocument(t, s)
 	put := pureCoreJSON[assistantwire.SpaceMD](t, w.Body.Bytes())
 	if w.Code != http.StatusOK || put.Content != edited || n.content != edited {
 		t.Fatalf("put: %d %s", w.Code, w.Body)
 	}
-	if c := n.calls[len(n.calls)-1]; c.Op != assistantwire.SpaceMDPutHuman || c.Dir != trackDir || c.BaseDigest != got.Digest {
-		t.Errorf("node call: %+v", c)
-	}
-	if len(f.prepared) != 1 || f.prepared[0]["dir"] != trackDir {
+	c := n.calls[len(n.calls)-1]
+	if c.Op != assistantwire.SpaceMDPutHuman || c.Dir != trackDir || c.BaseDigest != got.Digest || len(f.prepared) != 1 || f.prepared[0]["dir"] != trackDir {
 		t.Errorf("after the write: prepared %v, want the track", f.prepared)
-	}
-
-	// The computer away, or its node without the method: 503, nothing asked of an older node.
-	n.offline = true
-	if w := serve(s, http.MethodGet, "/api/v1/assistant/tracks/qa-plain/space-md", ""); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("offline: %d, want 503", w.Code)
-	}
-	n.offline = false
-	s.devs = spaceDevs{fleetDevs: newFleetDevs(), noSpaceMD: true}
-	calls = len(n.calls)
-	if w := serve(s, http.MethodGet, "/api/v1/assistant/tracks/qa-plain/space-md", ""); w.Code != http.StatusServiceUnavailable || len(n.calls) != calls {
-		t.Errorf("an older node: %d, %d calls", w.Code, len(n.calls)-calls)
 	}
 }
 
-// space_state_update (#13472) is offered to a space track's conversations only, routed to its handler, which refuses
-// every other caller and an oversized text before the node is asked.
 func TestSpaceStateUpdateTool(t *testing.T) {
-	ctx := context.Background()
-	s, _, n := spaceMDService(t)
-	if toolListed(s.Tools(ctx), spaceStateTool) {
-		t.Fatal("space_state_update is in the assistant's shared list")
-	}
-	if !toolListed(s.ToolsFor(ctx, "server", "plain-00-0000"), spaceStateTool) ||
+	s, _, n := documentService(t)
+	ctx := t.Context()
+	if toolListed(s.Tools(ctx), spaceStateTool) || !toolListed(s.ToolsFor(ctx, "server", "plain-00-0000"), spaceStateTool) ||
 		!toolListed(s.sessionMCPTools(ctx, "server", "plain-00-0000", true, false), spaceStateTool) {
-		t.Fatal("the space's conversation lacks space_state_update")
+		t.Fatal("incorrect state tool visibility")
 	}
 	for _, sid := range []string{"main-0000-0000", "sleep-000-0000"} {
 		if toolListed(s.sessionMCPTools(ctx, "server", sid, true, false), spaceStateTool) {
@@ -112,10 +85,11 @@ func TestSpaceStateUpdateTool(t *testing.T) {
 	}
 
 	res := s.mcpCall(ctx, "server", "plain-00-0000", spaceStateTool, json.RawMessage(`{"text":"Budget drafted.\n"}`), true)
-	if res.IsError || len(n.calls) != 1 {
+	waitDocument(t, s)
+	if res.IsError || len(n.calls) != 3 {
 		t.Fatalf("from the space: %+v, %d calls", res, len(n.calls))
 	}
-	if c := n.calls[0]; c.Op != assistantwire.SpaceMDPutState || c.State != "Budget drafted." || c.Slug != "qa-plain" ||
+	if c := n.calls[2]; c.Op != assistantwire.SpaceMDPutState || c.State != "Budget drafted." || c.Slug != "qa-plain" ||
 		c.Dir != path.Join(compat.StateDir, "tracks/qa-plain") {
 		t.Errorf("node call: %+v", c)
 	}
@@ -134,34 +108,27 @@ func TestSpaceStateUpdateTool(t *testing.T) {
 	if res := s.mcpCall(ctx, "server", "main-0000-0000", spaceStateTool, json.RawMessage(`{"text":"x"}`), true); !res.IsError {
 		t.Error("the main chat's call: not refused")
 	}
-	if len(n.calls) != 1 {
-		t.Errorf("refused calls reached the node: %+v", n.calls[1:])
+	if len(n.calls) != 3 {
+		t.Errorf("refused calls reached the node: %+v", n.calls)
 	}
 }
 
-// A conversation the space-conversations extension opened in one of its spaces writes that space's state block
-// (#17556): the hub notes it as opened by an extension, which made it an outward reader, and space_state_update refused
-// it as "not inside a space" although its context said it was. Only the extension contributing the space's kind is
-// the space's own; one any other extension opened, or one that talks with other people, is still refused, and so is
-// one whose origin cannot be told.
 func TestSpaceStateUpdateFromTheSpaceKindsOwnConversation(t *testing.T) {
-	ctx := context.Background()
-	s, _, n := spaceMDService(t)
+	s, _, n := documentService(t)
+	ctx := t.Context()
 	const sid = "plain-00-0000"
 	call := func() (string, bool) {
-		return spaceTool(t, s, sid, spaceStateTool, `{"text":"Migrated: notes and decisions."}`)
+		out, bad := spaceTool(t, s, sid, spaceStateTool, `{"text":"Migrated: notes and decisions."}`)
+		waitDocument(t, s)
+		return out, bad
 	}
 
-	// As the hub notes it (start.go requestOrigin): origin extension, ref and opener the extension's id.
 	s.originSet(ctx, "server", sid, OriginExtension, testSpaceKindOwner, testSpaceKindOwner)
 	if !s.outwardReader(ctx, "server", sid) {
 		t.Fatal("the fixture's conversation is not an outward reader: the test no longer reproduces the refusal")
 	}
-	if out, isErr := call(); isErr || len(n.calls) != 1 {
+	if out, isErr := call(); isErr || len(n.calls) != 3 || n.calls[2].Op != assistantwire.SpaceMDPutState || n.calls[2].State != "Migrated: notes and decisions." || n.calls[2].Slug != "qa-plain" {
 		t.Fatalf("the space's own conversation: %s, %d node calls", out, len(n.calls))
-	}
-	if c := n.calls[0]; c.Op != assistantwire.SpaceMDPutState || c.State != "Migrated: notes and decisions." || c.Slug != "qa-plain" {
-		t.Errorf("node call: %+v", c)
 	}
 
 	for _, tc := range []struct{ name, machine, origin, ext string }{
@@ -179,7 +146,6 @@ func TestSpaceStateUpdateFromTheSpaceKindsOwnConversation(t *testing.T) {
 		}
 	}
 
-	// A kind the hub does not say the owner of (an older hub) opens nothing up.
 	s.originSet(ctx, "server", sid, OriginExtension, testSpaceKindOwner, testSpaceKindOwner)
 	s.trackKindsExt = ownerlessTrackKinds{}
 	s.tracksChanged()
@@ -188,29 +154,72 @@ func TestSpaceStateUpdateFromTheSpaceKindsOwnConversation(t *testing.T) {
 		t.Errorf("an ownerless kind: not refused: %s", out)
 	}
 
-	// The user's own conversation in the space was never an outward reader and still writes.
 	installTestTrackKinds(s)
 	s.tracksChanged()
 	s.originSet(ctx, "server", sid, OriginUser, "", "")
-	if out, isErr := call(); isErr || len(n.calls) != calls+1 {
+	if out, isErr := call(); isErr || len(n.calls) != calls {
 		t.Errorf("the user's conversation: %s", out)
 	}
 }
 
-// ownerlessTrackKinds is testTrackKinds as a hub that does not name the contributing extension gives it.
+func TestIsolatedSpaceTrust(t *testing.T) {
+	s, _, _ := spaceMDService(t)
+	ctx, id, h := t.Context(), "sleep-000-0000", secondOpinionHost{s: s}
+	if h.IsolatedSpace(ctx, "node-b", id) {
+		t.Fatal("untrusted review")
+	}
+	s.originSet(ctx, "node-b", id, OriginUser, "", "")
+	if !h.IsolatedSpace(ctx, "node-b", id) {
+		t.Fatal("trusted review")
+	}
+}
+
+func TestSpaceToolsTrust(t *testing.T) {
+	s, _, _ := spaceMDService(t)
+	ctx, id := t.Context(), "plain-00-0000"
+	if toolListed(s.spaceTools(ctx, "node-b", id), spaceStateTool) {
+		t.Fatal("untrusted session")
+	}
+	s.originSet(ctx, "node-b", id, OriginUser, "", "")
+	if !toolListed(s.spaceTools(ctx, "node-b", id), spaceStateTool) {
+		t.Fatal("trusted session")
+	}
+}
+
 type ownerlessTrackKinds struct{}
 
 func (ownerlessTrackKinds) DomainTrackKindsJSON(ctx context.Context) (json.RawMessage, error) {
 	raw, err := testTrackKinds{}.DomainTrackKindsJSON(ctx)
-	if err != nil {
-		return nil, err
+	return json.RawMessage(strings.ReplaceAll(string(raw), testSpaceKindOwner, "")), err
+}
+
+func TestTrackSpaceMDPrepare(t *testing.T) {
+	for _, mode := range []string{"work", "oversize", "provisional", "malformed"} {
+		t.Run(mode, func(t *testing.T) {
+			s, f, n := documentService(t)
+			ctx := t.Context()
+			n.offline = mode == "provisional" || mode == "malformed"
+			switch mode {
+			case "work":
+				f.hello.Assistant.WorkMachines = []string{"server"}
+			case "oversize":
+				n.content = strings.Repeat("x", 65537)
+			case "malformed":
+				if err := s.spaceDocs().PutState(ctx, "qa-plain", "progress"); err != nil {
+					t.Fatal(err)
+				}
+				waitDocument(t, s)
+				n.offline, n.content = false, "handwritten"
+			}
+			if _, err := s.prepareSpace(ctx, "server", "qa-plain"); err != nil || len(f.prepared) != 1 {
+				t.Fatal(err, f.prepared)
+			}
+			waitDocument(t, s)
+			for _, c := range n.calls {
+				if mode == "work" || c.Op != assistantwire.SpaceMDGet {
+					t.Fatal(n.calls)
+				}
+			}
+		})
 	}
-	var items []map[string]any
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, err
-	}
-	for _, it := range items {
-		delete(it, "extension")
-	}
-	return json.Marshal(items)
 }

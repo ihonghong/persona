@@ -536,7 +536,7 @@ func newTestReviewHub(t *testing.T) (*Hub, reviewtest.Fixture) {
 		logger: log.New(io.Discard, "", 0),
 	}
 	return h, reviewtest.Fixture{
-		Handler: h.routes(), Token: h.cfg.Token, Store: mem,
+		Handler: withProtocol2(h.routes()), Token: h.cfg.Token, Store: mem,
 		Flush: func(window time.Duration) (int, error) {
 			return h.review.digests.Flush(t.Context(), mem, reviewHost{h}, window)
 		},
@@ -616,7 +616,7 @@ func TestReviewLifecyclePasscodeLockRevokeAndIdentityIsolation(t *testing.T) {
 func TestReviewExpirationSharingOriginAndAuthIsolation(t *testing.T) {
 	hub, fixture := newTestReviewHub(t)
 	hub.cfg.Sharing = &SharingConfig{PublicOrigin: "https://share.example.test"}
-	fixture.Handler = hub.routes()
+	fixture.Handler = withProtocol2(hub.routes())
 	reviewtest.CheckExpiration(t, fixture, readOnlyReviewRoutes(hub))
 }
 

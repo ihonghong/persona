@@ -383,7 +383,7 @@ func TestPublicServersLetAStalledBodyGo(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws://"+h.cfg.Listen+"/api/v1/ws?token=test-token", nil)
+	ws, _, err := websocket.Dial(ctx, "ws://"+h.cfg.Listen+"/api/v1/ws?token=test-token", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

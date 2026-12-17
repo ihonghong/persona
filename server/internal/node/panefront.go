@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/host"
 )
 
@@ -17,12 +18,19 @@ import (
 // machine below the last one herdr names (frontBelow). When a process on the way has several children it cannot be
 // told which is in front, and the answer is empty: the start refuses it as unknown. A program herdr names that this
 // machine does not run (it has just exited) leaves herdr's answer as it is.
-func (h *herdrHost) paneFront(ctx context.Context, pane host.PaneRef) ([]string, error) {
-	t, err := h.target(ctx, pane.ID)
+// herdrPaneFront is herdr's foreground for pane, names as PaneForeground gives
+// them, followed by the processes of this machine below the last one herdr
+// names (frontBelow). When a process on the way has several children it cannot
+// be told which is in front, and the answer is empty: the start refuses it as
+// unknown. A program herdr names that this machine does not run (it has just
+// exited) leaves herdr's answer as it is. It is a node-side extension of the
+// moved classic host (the alias cannot declare methods on classic.Host).
+func herdrPaneFront(h *herdrHost, ctx context.Context, pane host.PaneRef) ([]string, error) {
+	t, err := h.Target(ctx, pane.ID)
 	if err != nil {
 		return nil, err
 	}
-	procs, err := t.c.PaneForeground(ctx, t.id)
+	procs, err := t.Client().PaneForeground(ctx, t.PaneID())
 	if err != nil {
 		return nil, herdrPaneError(err)
 	}
@@ -33,26 +41,46 @@ func (h *herdrHost) paneFront(ctx context.Context, pane host.PaneRef) ([]string,
 	if len(procs) == 0 {
 		return names, nil
 	}
-	readProcs := h.listProcs
-	if readProcs == nil {
-		readProcs = listProcs
+	lister := h.ProcLister()
+	if lister == nil {
+		lister = nodeHostProcLister
 	}
-	table, err := readProcs(ctx)
+	table, err := lister(ctx)
 	if err != nil {
 		return nil, err
 	}
-	last, ok := translateHerdrPIDChecked(t.c, procs[len(procs)-1].PID)
+	last, ok := translateHerdrPIDChecked(t.Client(), procs[len(procs)-1].PID)
 	if !ok {
 		return names, nil
 	}
 	if _, here := table[last]; !here {
 		return names, nil
 	}
-	below, ok := frontBelow(table, last)
+	below, ok := frontBelowProc(table, last)
 	if !ok {
 		return nil, nil
 	}
 	return append(names, below...), nil
+}
+
+// frontBelowProc is frontBelow over the typed hostproc projection the classic
+// host consumes.
+func frontBelowProc(procs map[int]hostproc.Proc, pid int) (names []string, ok bool) {
+	children := hostproc.Children(procs)
+	for seen := map[int]bool{pid: true}; ; {
+		kids := children[pid]
+		switch {
+		case len(kids) == 0:
+			return names, true
+		case len(kids) > 1:
+			return nil, false
+		case seen[kids[0]]:
+			return names, true
+		}
+		pid = kids[0]
+		seen[pid] = true
+		names = append(names, procs[pid].Cmd())
+	}
 }
 
 // frontBelow names the processes in procs below pid, outermost first: pid's only child, that one's only child, and so

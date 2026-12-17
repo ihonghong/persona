@@ -3299,8 +3299,8 @@ export struct AgentListPage {
           }, (key: string) => key)
         }
         .listDirection(Axis.Horizontal).alignListItem(ListItemAlign.Center).scrollBar(BarState.Off)
-        .contentStartOffset(Tokens.spaceXs).contentEndOffset(this.isCompact ? Tokens.spaceXs : Tokens.spaceS)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(Tokens.spaceS) }).edgeEffect(EdgeEffect.None)
+        .contentStartOffset(Tokens.spaceXs).contentEndOffset(Tokens.spaceM)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(Tokens.spaceL) }).edgeEffect(EdgeEffect.None)
         .layoutWeight(1).height(this.quickHeight())
         .onSizeChange((_:SizeOptions,size:SizeOptions) => { this.quickViewportWidth = Number(size.width); })
         .id('agents.quick')
@@ -3320,6 +3320,7 @@ export struct AgentListPage {
           }
           .constraintSize({ minHeight: Tokens.controlBar })
           .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
+          .margin({ left: Tokens.spaceXs })
           .backgroundColor(this.batchSelection.active ? Colors.action : Color.Transparent)
           .accessibilityText(tr('batch_select_toggle'))
           .onClick(() => this.toggleAgentBatchMode())

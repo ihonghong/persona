@@ -32,6 +32,7 @@ type AssistantPageReadingRow struct {
 	ByKind    string
 	ByMachine string
 	BySession string
+	ByRunID   string
 	At        time.Time
 }
 
@@ -45,14 +46,15 @@ type NewAssistantPageReading struct {
 	ByKind    string
 	ByMachine string
 	BySession string
+	ByRunID   string
 	At        time.Time
 }
 
-const assistantPageReadingColumns = `id, page_id, reading, alert_text, note, by_kind, by_machine, by_session, at`
+const assistantPageReadingColumns = `id, page_id, reading, alert_text, note, by_kind, by_machine, by_session, by_run_id, at`
 
 func scanAssistantPageReading(row pgx.Row) (*AssistantPageReadingRow, error) {
 	var r AssistantPageReadingRow
-	err := row.Scan(&r.ID, &r.PageID, &r.Reading, &r.AlertText, &r.Note, &r.ByKind, &r.ByMachine, &r.BySession, &r.At)
+	err := row.Scan(&r.ID, &r.PageID, &r.Reading, &r.AlertText, &r.Note, &r.ByKind, &r.ByMachine, &r.BySession, &r.ByRunID, &r.At)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -157,8 +159,8 @@ func (d *DB) AddAssistantPageReading(ctx context.Context, r NewAssistantPageRead
 
 func insertPageReading(ctx context.Context, tx pgx.Tx, reading NewAssistantPageReading) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO assistant_page_readings (page_id, reading, alert_text, note, by_kind,
-		by_machine, by_session, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		reading.PageID, []byte(reading.Reading), reading.AlertText, reading.Note, reading.ByKind, reading.ByMachine, reading.BySession, reading.At); err != nil {
+		by_machine, by_session, by_run_id, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		reading.PageID, []byte(reading.Reading), reading.AlertText, reading.Note, reading.ByKind, reading.ByMachine, reading.BySession, reading.ByRunID, reading.At); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `DELETE FROM assistant_page_readings WHERE page_id = $1 AND id NOT IN (

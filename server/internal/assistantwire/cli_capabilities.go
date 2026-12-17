@@ -116,8 +116,10 @@ type CLICapabilitiesRequest struct {
 }
 
 type PinnedSkillSelection struct {
-	Names    []string `json:"names,omitempty"`
-	Language string   `json:"language,omitempty"`
+	Names          []string `json:"names,omitempty"`
+	Language       string   `json:"language,omitempty"`
+	LimitBytes     int      `json:"limit_bytes,omitempty"`
+	ItemLimitBytes int      `json:"item_limit_bytes,omitempty"`
 }
 
 type PinnedSkillStatus string

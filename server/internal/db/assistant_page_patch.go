@@ -84,7 +84,7 @@ func (patch *pagePatch) prepare(page *AssistantPageRow, update *AssistantPageUpd
 
 func (patch *pagePatch) finish(ctx context.Context, tx pgx.Tx, page *AssistantPageRow, writer AssistantPageWriter) error {
 	if len(patch.reading) > 0 {
-		err := insertPageReading(ctx, tx, NewAssistantPageReading{PageID: page.ID, Reading: patch.reading, AlertText: patch.alert, Note: writer.Note, ByKind: writer.Kind, ByMachine: writer.Machine, BySession: writer.Session, At: page.ContentAt})
+		err := insertPageReading(ctx, tx, NewAssistantPageReading{PageID: page.ID, Reading: patch.reading, AlertText: patch.alert, Note: writer.Note, ByKind: writer.Kind, ByMachine: writer.Machine, BySession: writer.Session, ByRunID: writer.RunID, At: page.ContentAt})
 		if err != nil {
 			return err
 		}

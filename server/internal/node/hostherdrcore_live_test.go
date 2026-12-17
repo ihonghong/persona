@@ -112,7 +112,7 @@ func isolatedHC(t *testing.T) (string, *herdrcore.Client, *herdrCoreHost) {
 		_ = cmd.Run()
 	})
 	c := &herdrcore.Client{Socket: sock, Log: t.Logf}
-	return dir, c, &herdrCoreHost{c: c}
+	return dir, c, newHerdrCoreHost(c)
 }
 
 func TestHerdrCoreLiveIsolated(t *testing.T) {
@@ -344,7 +344,7 @@ func TestHerdrCoreLiveReadOnly(t *testing.T) {
 	}
 	n := &Node{home: home, paths: map[string]string{}, agents: map[string]host.Agent{}, panes: map[string]string{},
 		panePIDs: map[string]panePID{}, state: newState(), cdirs: newClaudeDirs()}
-	n.hosts = host.NewRegistry(&herdrCoreHost{c: c})
+	n.hosts = host.NewRegistry(newHerdrCoreHost(c))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := n.refreshHosts(ctx); err != nil {

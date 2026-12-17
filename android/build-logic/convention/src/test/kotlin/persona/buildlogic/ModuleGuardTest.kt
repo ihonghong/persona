@@ -38,6 +38,51 @@ class ModuleGuardTest {
         assertEquals(listOf(":feature:settings -> :feature:chat"), ModuleGuard.violations(edges, emptyMap()))
     }
 
+    @Test fun onlyHomeFeaturesMayEmbedChatAndNoPageOwnsTheAppShell() {
+        for (from in listOf(":module:voice", ":feature:files", ":feature:settings", ":feature:new")) {
+            for (host in listOf(":app", ":feature:assistant", ":feature:agents", ":feature:chat")) {
+                val violations = ModuleGuard.violations(listOf(from to host), emptyMap())
+                assertEquals(listOf("new violation: $from -> $host"), ModuleGuard.check(violations, emptySet()))
+            }
+            assertNull(ModuleGuard.rule(from, ":core:contracts"))
+            assertNull(ModuleGuard.rule(from, ":core:moduleapi"))
+        }
+        assertNull(ModuleGuard.rule(":feature:assistant", ":feature:chat"))
+        assertNull(ModuleGuard.rule(":feature:agents", ":feature:chat"))
+    }
+
+    @Test fun transitiveImportsAndQualifiedCallsCannotReachShellHosts() {
+        val module = ":module:voice/src/main/java/Entry.java"
+        val page = ":feature:files/src/debug/kotlin/Page.kt"
+        val home = ":feature:agents/src/main/kotlin/Page.kt"
+        val sources = mapOf(
+            module to "import static persona.android.ui.ShellChatKt.ShellChat;",
+            page to "import persona.feature.chat.*\nimport persona.android.ui.ShellHost as Host\n" +
+                "fun render() = persona.feature. /* shared */ assistant.AssistantDrawer()",
+            home to "import persona.feature.chat.ChatScreen as Page\nfun menu() = persona.feature.chat.MessageMenuSheet()",
+        )
+        assertEquals(listOf(
+            "$home -> persona.feature.chat.ChatScreen", "$home -> persona.feature.chat.MessageMenuSheet",
+            "$page -> persona.android.ui.ShellHost", "$page -> persona.feature.assistant.AssistantDrawer",
+            "$page -> persona.feature.chat.*", "$module -> persona.android.ui.ShellChatKt",
+        ), ModuleGuard.violations(emptyList(), emptyMap(), sources))
+    }
+
+    @Test fun contractsStyleAndCopyDoNotIntroduceShellEdges() {
+        val sources = mapOf(
+            ":module:voice/src/main/kotlin/Entry.kt" to "import persona.core.moduleapi.ModuleNavContext",
+            ":feature:files/src/main/kotlin/Page.kt" to """
+                import persona.core.contracts.SessionKey
+                /* import persona.feature.chat.ChatScreen */
+                // persona.android.ui.ShellChat()
+                fun label() = Text("persona.android.ui.ShellHost", color = PersonaTheme.palette.ink)
+            """,
+            ":feature:assistant/src/main/kotlin/AssistantScreen.kt" to "import persona.feature.chat.LargeWindowComposer",
+            ":feature:agents/src/main/kotlin/AgentsOverlays.kt" to "persona.feature.chat.ChatDestination(route, navigator)",
+        )
+        assertTrue(ModuleGuard.violations(emptyList(), emptyMap(), sources).isEmpty())
+    }
+
     @Test fun theBaselineOnlyShrinks() {
         val baseline = ModuleGuard.baseline("# known\n\n:core:data -> :feature:inbox\n")
         assertEquals(setOf(":core:data -> :feature:inbox"), baseline)

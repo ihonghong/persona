@@ -116,7 +116,7 @@ func focusedHighlights(t *testing.T, mux http.Handler, token string) []assistant
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/agents/highlights", nil)
 	r.RemoteAddr = "127.0.0.1:12345"
-	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	r.Header.Set(ManagerHeader, assistantwire.AssistantID)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)

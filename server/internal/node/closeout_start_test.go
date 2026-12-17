@@ -11,8 +11,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // closeoutStartNode is a node whose hub answers agents.closeout.brief with answer(); asked counts the asks.
@@ -79,7 +79,7 @@ func TestFallbackReportFormSkipsStartupAndReturnsAfterContextReset(t *testing.T)
 }
 
 func startHook(sid string) hookInput {
-	return hookInput{HookEventName: "SessionStart", SessionID: hookwire.SessionID(sid), Cwd: "/code/app", Source: "startup"}
+	return hookInput{HookEventName: "SessionStart", SessionID: wireids.SessionID(sid), Cwd: "/code/app", Source: "startup"}
 }
 
 // A starting session in a pane gets the manager's text as its additional context; the manager is asked once per

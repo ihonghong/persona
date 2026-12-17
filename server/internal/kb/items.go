@@ -891,39 +891,115 @@ func recordingEntry(r *Recording) Entry {
 
 // Prompt is a short Markdown digest of the most important projects and chats, for the assistant's live snapshot.
 func (e *Engine) Prompt(projects, chats int) string {
+	return e.PromptContext(context.Background(), projects, chats)
+}
+
+// One slot per store covers the last limits and language. In-process writes
+// replace the generation. External edits become visible after the short TTL.
+func (s *Store) invalidatePrompt() { s.prompt.Store(&promptSnapshot{}) }
+
+type promptSnapshot struct {
+	projects, chats int
+	language, text  string
+	expires         time.Time
+}
+
+// PromptContext ranks on metadata alone. Only selected projects need evidence,
+// and the digest never needs a catalog of source links.
+func (e *Engine) PromptContext(ctx context.Context, projects, chats int) string {
+	if ctx.Err() != nil {
+		return ""
+	}
+	s := e.Store
 	d := prompts.KBDigest{Language: e.knowledgeOwner().Language}
-	// What has ended stays out (#9427): a done project, one whose chats have all ended at their source though it is not
-	// finished yet, and a chat that ended there (a pull request merged or closed).
-	for _, p := range e.List(KindProject, "") {
-		if len(d.Projects) >= projects {
-			break
+	old := s.prompt.Load()
+	if old != nil && old.projects == projects && old.chats == chats && old.language == d.Language && time.Now().Before(old.expires) {
+		return old.text
+	}
+	for _, kind := range []string{KindProject, KindChat} {
+		if ctx.Err() != nil {
+			return ""
 		}
-		if strings.HasSuffix(p.Extra, "done") || strings.HasSuffix(p.Extra, "ignored") {
+		if kind == KindProject && projects <= 0 || kind == KindChat && chats <= 0 {
 			continue
 		}
-		if pr, ok := e.Store.Project(p.ID); ok {
-			if ended, _ := e.projectEnded(pr); ended {
-				continue
+		ids, err := s.entityIDs(kind)
+		if err != nil {
+			return ""
+		}
+		var entries []Entry
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				return ""
+			}
+			if kind == KindChat {
+				if c, ok := s.Chat(id); ok && !c.Ended() && c.Importance != "P3" {
+					entries = append(entries, Entry{ID: c.ID, Name: c.Name, Importance: c.Importance, Relevance: c.Relevance, Updated: c.LastAt, OneLine: c.OneLine})
+				}
+			} else if p, ok := s.Project(id); ok && p.Live() && p.Status != "done" && p.Status != "ignored" {
+				entries = append(entries, Entry{ID: p.Slug, Importance: p.Importance, Relevance: p.Relevance, Updated: p.Updated})
 			}
 		}
-		if p.ProjectMode == referenceOnly || p.Freshness != nil && p.Freshness.Fields["one_line"].NeedsReview {
-			p.OneLine = ""
+		Rank(entries)
+		for _, entry := range entries {
+			if ctx.Err() != nil {
+				return ""
+			}
+			if kind == KindChat {
+				d.Chats = append(d.Chats, digestEntry(entry))
+				if len(d.Chats) >= chats {
+					break
+				}
+			} else if project, ok := e.promptProject(ctx, entry.ID); ok {
+				d.Projects = append(d.Projects, digestEntry(project))
+				if len(d.Projects) >= projects {
+					break
+				}
+			}
 		}
-		d.Projects = append(d.Projects, digestEntry(p))
 	}
-	for _, c := range e.List(KindChat, "") {
-		if len(d.Chats) >= chats {
-			break
-		}
-		if c.Importance == "P3" {
-			continue
-		}
-		if ch, ok := e.Store.Chat(c.ID); ok && ch.Ended() {
-			continue
-		}
-		d.Chats = append(d.Chats, digestEntry(c))
+	if ctx.Err() != nil {
+		return ""
 	}
-	return prompts.RenderKBDigest(d)
+	text := prompts.RenderKBDigest(d)
+	s.prompt.CompareAndSwap(old, &promptSnapshot{projects, chats, d.Language, text, time.Now().Add(90 * time.Second)})
+	return text
+}
+
+func (e *Engine) promptProject(ctx context.Context, id string) (Entry, bool) {
+	s := e.Store
+	if !s.metaMu.TryLock() {
+		const retry = 5 * time.Millisecond
+		timer := time.NewTimer(retry)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return Entry{}, false
+			case <-timer.C:
+			}
+			if s.metaMu.TryLock() {
+				break
+			}
+			timer.Reset(retry)
+		}
+	}
+	defer s.metaMu.Unlock()
+	p, ok := s.Project(id)
+	if !ok || !p.Live() || p.Status == "done" || p.Status == "ignored" {
+		return Entry{}, false
+	}
+	if ended, _ := e.projectEndedContext(ctx, p); ended || ctx.Err() != nil {
+		return Entry{}, false
+	}
+	x := Entry{ID: p.Slug, Name: p.Name, Importance: p.Importance, Relevance: p.Relevance}
+	if p.Mode != referenceOnly && p.OneLine != "" {
+		fresh, _ := e.projectFreshnessContext(ctx, p, s.Summary(KindProject, id))
+		if fresh == nil || !fresh.Fields["one_line"].NeedsReview {
+			x.OneLine = p.OneLine
+		}
+	}
+	return x, true
 }
 
 func digestEntry(x Entry) prompts.KBDigestEntry {

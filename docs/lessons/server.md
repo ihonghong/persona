@@ -1,5 +1,20 @@
 # Lessons: hub / node and networking
 
+## Exercise upgrades with rows older than their checks (#33772)
+
+A PostgreSQL check added with `NOT VALID` can reject an update to an unrelated column on an older row.
+Exercise the full migration chain with a mixture of current and historical values, then verify the stored rows,
+new writes and cursor positions. An ordinary later migration cannot run past a failed earlier step.
+Keep the recovery inside the original transaction and confirm that a second, independent failure rolls it back.
+Check the cursor again after subsequent migrations and one incremental write. A newer backfill can reset a stored
+hash when its last row is outside the roles eligible for indexing.
+
+## Include an offline conversation in the next rebuild (#34490)
+
+Exercise the first staged swap after a migration. Copying a valid historical row into a new table is a new write
+and can fail a newer constraint. Compare uncovered live rows and cursors directly, including any historical rows
+hidden by the search API. A covered empty conversation still needs to replace its previous index.
+
 ## An empty first handshake still decides source delivery (2026-12-16, #33387)
 
 Waiting for a non-empty feature list lets the manager announce session list patches after a probe. Applying that
@@ -1175,6 +1190,8 @@ A missing client header does not identify a platform: infer only bounded UA/head
 markers plus enrollment evidence, keep the inference basis, and separate diagnostic
 clients sharing a phone credential. Native-default App labels are not proof that a
 widget extension did not use the same UA. Never log raw UAs to solve attribution.
+Keep the traffic report's platform filter in sync with the Hub's `trafficPlatform`. Omitting `harmony` folded
+HarmonyOS requests into the unknown count both across clients and for a single device (#34043).
 
 Foreground suppression must cover the push-to-start branch as well as updates,
 without consuming the start episode before the phone goes to the background.
@@ -3703,6 +3720,10 @@ documenting an order.
   must survive a restart in the database.
 
 ## Compile production and test callers after shared helper changes
+
+After a package move, run `go vet ./...` from the server too (#34363). Assigning a package variable to a new one
+copies a mutex. Keep that lock with its users and remove unused exports. A type alias still names the original
+package's struct, so give its fields names in test literals.
 
 A helper refactor can leave a missing tuple return, a test caller without a new context argument, or a runtime reader naming the old helper. Compile both production and test packages after merging; retain the existing read-only database helper and exercise its failure paths rather than adding a parallel implementation.
 

@@ -14,9 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// errScheduledBusyDeferred marks a runTaskTracked call whose send was refused with a confirmed-undelivered busy
-// contract. The caller (dispatchClaimedScheduledRun) owns the durable release and re-arm; no run is recorded and no
-// failure notice is sent on this path.
+// errScheduledBusyDeferred marks confirmed unsent work. The target was busy before the
+// send or the node explicitly refused it. The caller owns the durable release and retry.
 var errScheduledBusyDeferred = errors.New("scheduled dispatch busy deferred")
 
 // skipOwnSessionBusy preserves the existing semantics for a recurring task whose own dedicated conversation
@@ -231,7 +230,7 @@ func (c *Component) unregisterBusyWaiter(key [2]string, w *busyWake) {
 	}
 }
 
-// markBusy records the confirmed busy refusal on the in-flight dispatch tracker.
+// markBusy records a busy target and its confirmed unsent occurrence.
 func (tr *scheduledDispatchTracker) markBusy(err error, machine, session string) {
 	tr.busyDeferred = true
 	tr.busyErr = err
@@ -250,8 +249,8 @@ func scheduledDispatchOnceID(dispatch *scheduledDispatchTracker, t Task, due, no
 	return scheduledrun.DispatchOnceID(t.ID, due, now)
 }
 
-// deferBusyScheduledDispatch settles a claimed DelayedScheduledDispatch whose send came back as a confirmed
-// undelivered busy refusal. Inside the budget it releases the CAS claim back to pending with the bounded backoff and
+// deferBusyScheduledDispatch settles a claimed DelayedScheduledDispatch known to be unsent.
+// Inside the budget it releases the CAS claim back to pending with the bounded backoff and
 // the updated BusySince/BusyAttempts, then starts a retry that can wake early after the target goes idle. At budget
 // exhaustion it records a terminal outcome (one-off RunFailed with DeliveryUnknown=false plus the failure alert;
 // recurring RunSkipped(ErrTaskBusy) plus TellWaitingSkip) and removes the wait.
@@ -291,7 +290,8 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 		return // the claim was fenced or recovered by another incarnation
 	}
 	key := [2]string{machine, session}
-	wake := c.registerBusyWaiter(key, scheduledrun.TargetConversationBusy(cause))
+	// A locally observed busy turn also arms the next idle edge.
+	wake := c.registerBusyWaiter(key, errors.Is(cause, ErrTaskBusy) || scheduledrun.TargetConversationBusy(cause))
 	c.sched.startInflight()
 	go func() {
 		defer c.sched.endInflight()

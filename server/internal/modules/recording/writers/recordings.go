@@ -122,6 +122,7 @@ func cleanUpload(u *RecordingUpload) error {
 		c.PageToken = strings.TrimSpace(c.PageToken)
 		c.CardMessageID = recordingwire.CaptureCardID(strings.TrimSpace(string(c.CardMessageID)))
 		c.CardChatID = recordingwire.CaptureChatID(strings.TrimSpace(string(c.CardChatID)))
+		c.Owner = recordingwire.CaptureOwnerID(strings.TrimSpace(string(c.Owner)))
 		c.Participants = cleanNames(c.Participants)
 		if !c.JoinedAt.IsZero() {
 			c.JoinedAt = c.JoinedAt.UTC()

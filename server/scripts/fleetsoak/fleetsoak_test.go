@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -576,5 +578,113 @@ func TestWaitForWakesImmediatelyOnContextCancel(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed >= 250*time.Millisecond {
 		t.Fatalf("waitFor took %s after context cancel, want immediate wakeup (<250ms)", elapsed)
+	}
+}
+
+// An odd request count must not drift across stage boundaries. Slow replies
+// cannot affect the planned offsets or add more work during recovery.
+func TestMixedRamp(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		period time.Duration
+		count  int
+		probe  bool
+		want   [5]int
+	}{
+		{"list", time.Minute, 163, false, [5]int{489, 978, 1467, 1956, 0}},
+		{"tree", time.Minute, 3, true, [5]int{9, 18, 27, 36, 18}},
+		{"node", 2 * time.Second, 1, false, [5]int{90, 180, 270, 360, 0}},
+		{"tools", time.Minute, 12, false, [5]int{36, 72, 108, 144, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got [5]int
+			var prev time.Duration = -1
+			for _, at := range mixedOffsets(30, true, tc.period, tc.count, tc.probe) {
+				if at <= prev || at >= 30*time.Minute {
+					t.Fatalf("invalid offset %v after %v", at, prev)
+				}
+				got[at/(6*time.Minute)]++
+				prev = at
+			}
+			if got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A resident watch must send the same session's revision back and accept a
+// heartbeat with no tools. Repeating a cold list would amplify the load.
+func TestMixedToolWatches(t *testing.T) {
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	node, manager := rpc.New("node", left), rpc.New("manager", right)
+	var mu sync.Mutex
+	calls := make(map[string]int)
+	manager.OnRequest = func(_ context.Context, method string, raw json.RawMessage) (any, error) {
+		var q assistantwire.MCPToolsQuery
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, err
+		}
+		id := q.SessionID.String()
+		mu.Lock()
+		defer mu.Unlock()
+		calls[id]++
+		if method != assistantwire.NodeMCPTools || id == "" || !q.WithVisibility {
+			t.Errorf("unexpected discovery %s: %+v", method, q)
+		}
+		if calls[id] == 1 && q.Revision == "" {
+			return assistantwire.MCPToolsReply{Revision: id, Tools: []proto.Tool{{Name: "read"}}}, nil
+		}
+		if calls[id] != 2 || q.Revision != id {
+			t.Errorf("watch %s call %d has revision %q", id, calls[id], q.Revision)
+		}
+		return assistantwire.MCPToolsReply{Revision: id, Unchanged: true}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go node.Serve(ctx, left)
+	go manager.Serve(ctx, right)
+	o := options{stats: t.TempDir(), minutes: 1, interval: time.Second}
+	watchTools(ctx, node, o.stats, time.Now(), 0, []time.Duration{0, 0})
+	if err := o.checkMixed(); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for i := range toolsPerBurst {
+		if n := calls[sessionID(1, 100+i)]; n != 2 {
+			t.Errorf("watch %d made %d calls", i, n)
+		}
+	}
+}
+
+func TestMixedHistoryCatchUp(t *testing.T) {
+	node := newMixedNode("soak01")
+	q := durablehistory.Params{SessionID: sessionID(1, 8), Limit: 100}
+	first := node.historyPage(q)
+	if first.History == "" || first.ToSeq == nil || first.FromSeq == nil || *first.ToSeq-*first.FromSeq != 100 || len(first.Items) != 100 {
+		t.Fatal("initial read has no complete source window")
+	}
+	node.change()
+	q.After = first.ToSeq
+	delta := node.historyPage(q)
+	if delta.History != first.History || delta.FromSeq == nil || delta.ToSeq == nil || *delta.FromSeq != *first.ToSeq || *delta.ToSeq-*delta.FromSeq != len(delta.Items) || len(delta.Items) == 0 {
+		t.Fatal("history update did not extend the previous window")
+	}
+	for i, item := range delta.Items {
+		if item.ID == "" || item.Seq != *first.ToSeq+i+1 {
+			t.Errorf("delta item %d: %q seq %d", i, item.ID, item.Seq)
+		}
+	}
+	q.After = delta.ToSeq
+	if got := node.historyPage(q); len(got.Items) != 0 || got.ToSeq == nil || *got.ToSeq != *delta.ToSeq {
+		t.Fatal("reading at the tail replayed items")
+	}
+	q.SessionID = sessionID(1, 9)
+	q.After = first.ToSeq
+	if got := node.historyPage(q); len(got.Items) != 0 {
+		t.Fatal("activity changed a different session")
 	}
 }

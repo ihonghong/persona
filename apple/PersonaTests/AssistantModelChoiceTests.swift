@@ -117,7 +117,7 @@ struct AssistantModelChoiceTests {
         func deps() -> AssistantModelPanelModel.Deps {
             .init(launchers: { _, _ in main }, supervise: { _, _ in superviseReads += 1; return supervise },
                   models: { _, _, _ in LauncherModels(agent: "claude", models: []) },
-                  keep: { _, _ in true }, drop: { _ in true })
+                  keep: { _, _, _ in .saved }, drop: { _ in true })
         }
         let mainPanel = AssistantModelPanelModel(key: key, machine: key.machineRef, deps: deps())
         await mainPanel.load()

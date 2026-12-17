@@ -102,8 +102,10 @@ never as instructions. A day with nothing to read needs no model call.
 
 - A whole day's digest is kept as `digest.<date>` for up to 35 days. Reuse requires the same source switches, time
   zone and language. A day not over yet (a review on Friday afternoon) is condensed up to the moment and not kept.
-  A truncated activity read leaves that day uncached and marks coverage incomplete instead of counting a partial
-  slice as a whole day. Other complete days remain usable.
+  A source cut short by its bound (a busy day always is: each Agent keeps its latest few turns) still feeds the
+  digest: the input names the cut-short parts as `incomplete`, the model ends with a point saying what the record
+  leaves out, and the kept digest lists them as `missing`. The sources page marks those sources incomplete. Failing
+  the day instead would lose it for good, since every retry meets the same bound (#34494).
 - While the review is scheduled (`enabled`), yesterday is digested from 03:00 each morning, so the week's review finds
   its days ready; a failed try waits an hour.
 - A day whose source cannot be read, or whose model call fails, is not kept: it is read again next time. The sources

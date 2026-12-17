@@ -754,6 +754,13 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 		le.removed(&p.Tagging, "chats", removedChats.existing...)
 		le.allowed(&p.Tagging, "people", "chats")
 		p.Updated = now
+		if u.Summary != "" {
+			if writer == UserWriter {
+				p.SummaryOrigin = OriginHuman
+			} else {
+				p.SummaryOrigin = OriginAgent
+			}
+		}
 		replay.summary = u.Summary
 		if err := e.Store.putEntity(KindProject, p.Slug, p, &p.Tagging, true, replay); err != nil {
 			return "", err
@@ -842,6 +849,13 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 			}
 			if u.CommunicationStyle != nil {
 				c.CommunicationStyle = SanitizeCommunicationStyle(*u.CommunicationStyle)
+			}
+			if u.Summary != "" {
+				if writer == UserWriter {
+					c.SummaryOrigin = OriginHuman
+				} else {
+					c.SummaryOrigin = OriginAgent
+				}
 			}
 			for _, pr := range linked {
 				c.Projects = addUnique(c.Projects, pr.Slug)

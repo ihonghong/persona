@@ -476,8 +476,8 @@ class SelectionRuleTests(unittest.TestCase):
                 self.assertTrue(home.is_relative_to(Path(tmp)))
                 mode = mv.go_user_config_dir(home, sandbox) / "go" / "telemetry" / "mode"
                 self.assertEqual(mode.read_text(encoding="utf-8").strip(), "off")
-                result = subprocess.run(["go", "env", "GOTELEMETRY"], env=sandbox, capture_output=True, text=True,
-                                        timeout=60)
+                result = subprocess.run(["go", "env", "GOTELEMETRY"], env=sandbox, capture_output=True,
+                                        encoding="utf-8", errors="replace", timeout=60)
                 self.assertEqual(result.stdout.strip(), "off", result.stderr)
                 self.assertEqual([p.name for p in (home / ".config/go/telemetry").iterdir()], ["mode"])
         home = Path("/sandbox/home")

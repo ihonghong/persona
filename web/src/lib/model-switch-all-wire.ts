@@ -118,6 +118,11 @@ export interface ModelSwitchSources {
    * balanced pool.
    */
   balanced?: boolean;
+  /**
+   * True when POST /api/v1/model-config/switch-all keeps background processing (kb) unchanged by default and accepts
+   * include_background to opt in.
+   */
+  background_opt_in?: boolean;
 }
 
 /**

@@ -29,6 +29,12 @@ export function hasExtensionSlots(features: string[]): boolean {
 export function extensionSlotsPath(features: string[]): string {
   return '/api/v1/' + (features.includes('extensions') ? 'extensions' : 'plugins') + '/-/ui?placement=nav_page';
 }
+export function extensionSidePanelSlotsPath(features: string[]): string {
+  return '/api/v1/' + (features.includes('extensions') ? 'extensions' : 'plugins') + '/-/ui?placement=side_panel';
+}
+export function extensionAllSlotsPath(features: string[]): string {
+  return '/api/v1/' + (features.includes('extensions') ? 'extensions' : 'plugins') + '/-/ui';
+}
 export function extensionIdentity(data: Record<string, Object>): string { return Wire.text(data, 'extension') || Wire.text(data, 'plugin'); }
 export function extensionCatalogueEvent(kind: string): boolean {
   return ['extension_auth', 'extension_operation', 'extension_upgrade', 'plugin_upgrade', 'extensions', 'plugins'].includes(kind);

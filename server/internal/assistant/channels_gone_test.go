@@ -12,8 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
-// A run whose machine left the configuration ends like any other: the owner is told why, the message's reaction
-// turns to DONE, and the run is gone, instead of being dropped with the message left on "OnIt".
+// The owner is told why the machine is gone. Clear OnIt without claiming success.
 func TestChannelRunOnAMachineGoneIsAnswered(t *testing.T) {
 	needsLarkLayer(t)
 	f, posts := feishuHub("ou_a", time.Unix(100, 0))
@@ -44,7 +43,7 @@ func TestChannelRunOnAMachineGoneIsAnswered(t *testing.T) {
 	if card, _ := (*posts)[0]["card"].(string); !strings.Contains(card, "不在 Persona 里") {
 		t.Fatalf("card %s", card)
 	}
-	if unreacted != 1 || len(reacts) != 1 || reacts[0] != "DONE" {
+	if unreacted != 1 || len(reacts) != 0 {
 		t.Fatalf("reactions: off %d, on %v", unreacted, reacts)
 	}
 	if run, _ := s.channelRunByID(r.ID); run != nil {

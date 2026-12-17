@@ -68,7 +68,9 @@ type LarkSent struct {
 	Text string `json:"text,omitempty"`
 	// SessionID is the conversation the grant belongs to, when the node knew it: the process that made the call was
 	// started for one.
-	SessionID  string         `json:"session_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	// Account is the routed connector account selector resolved by the gate proxy (when present).
+	Account    string         `json:"account,omitempty"`
 	LetThrough LarkLetThrough `json:"let_through"`
 	// MessageRef is the id the API's answer gave for the message the write made, as it said it (CleanMessageRef);
 	// empty when the answer had none, could not be read or had one longer than MessageRefMost. It is the answer's word
@@ -78,7 +80,9 @@ type LarkSent struct {
 
 // LarkLetThrough is how the gate let a write through.
 type LarkLetThrough struct {
-	Kind string `json:"kind"`
+	// BatchItem is the one-based position on the owner's exact approval card.
+	BatchItem int    `json:"batch_item,omitempty"`
+	Kind      string `json:"kind"`
 	// Rule is the rule that allowed it (LarkThroughRule).
 	Rule *LarkRule `json:"rule,omitempty"`
 	// InteractionID is the card the user was asked on and AnsweredBy who answered it (LarkThroughCard): AnsweredBy

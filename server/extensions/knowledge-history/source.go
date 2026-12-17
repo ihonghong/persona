@@ -328,12 +328,17 @@ type historyWork struct {
 	retryAt  time.Time
 	retrying bool
 	verified bool // current run received a usable page for this chat
+	// Scheduling hints from the checkpoint the chat was queued from (queued): the previous run stopped in the middle
+	// of its turn, and the messages per page expected before this run has read one.
+	interrupted bool
+	seed        float64
 }
 
 func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySource, info history.ArchiveSource) error {
 	d.source, d.info, d.halted, d.pausedSince, d.lastOK = src.Name, info, nil, time.Time{}, false
 	d.sourceCfg = src
-	d.pageOverride = src.PageLimit // The first window can be planned before the first gate.
+	d.pageOverride = src.PageLimit            // The first window can be planned before the first gate.
+	d.runLast = normalizeRunLast(src.RunLast) // so is the first pick, and nothing carries over from another source
 	name := src.Name
 	d.running.Store(&name)
 	status := d.status(src.Name)
@@ -349,6 +354,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	d.localAnchorSeedDisabled = false
 	d.dualTrack = false
 	d.verifiedChats = map[string]bool{}
+	d.yields, d.lastTurn, d.resumeTurn = map[string]float64{}, "", status.Turn
 	d.droppedMentions = map[string]map[int64]bool{}
 	d.unreadableDuringSearch = map[string]bool{}
 	defer func() {
@@ -356,6 +362,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		d.localAnchorSeedDisabled = false
 		d.dualTrack = false
 		d.verifiedChats = nil
+		d.yields, d.lastTurn, d.resumeTurn = nil, "", ""
 		d.droppedMentions = nil
 		d.unreadableDuringSearch = nil
 	}()
@@ -575,7 +582,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 			var next int
 			var delay time.Duration
 			if !needLocalSeed {
-				next, delay = nextHistoryWork(work, i, now)
+				next, delay = nextHistoryWork(work, i, now, d.lastFilter(), d.rank, d.lastTurn)
 			}
 			remoteAt, remoteHold := d.preparePacer(d.remotePacer, now)
 			localAt, localHold := d.preparePacer(d.localPacer, now)
@@ -630,10 +637,12 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 					}
 				}
 				w.chat, w.need = c, need
+				d.beginTurn(w)
 				done, err := d.step(ctx, w, anchors)
 				if err != nil {
 					return err
 				}
+				d.endTurn(w)
 				if done {
 					work = append(work[:i], work[i+1:]...)
 					continue
@@ -648,7 +657,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		var next int
 		var delay time.Duration
 		if len(work) > 0 && !anchorTurn {
-			next, delay = nextHistoryWork(work, i, d.now())
+			next, delay = nextHistoryWork(work, i, d.now(), d.lastFilter(), d.rank, d.lastTurn)
 		}
 		if search != nil && (anchorTurn || len(work) == 0 || delay > 0) {
 			if err := advanceAnchors(); err != nil {
@@ -666,6 +675,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		}
 		i = next
 		w := &work[i]
+		d.beginTurn(w)
 		pages := d.pagePacer().switchPages()
 		if search != nil {
 			anchorTurn = true
@@ -720,7 +730,16 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 			if w.retrying || d.useLocalHistoryPace() != wasLocal || len(pending) > 0 || n+1 < pages && d.status(name).RequeueDeferred {
 				break
 			}
+			// A run_last chat's batch yields as soon as another chat is ready again.
+			if last := d.lastFilter(); last != nil && last(*w) && otherReady(work, d.now(), last) {
+				break
+			}
+			// So does a turn that gives under two messages a page, once a better ranked chat is ready.
+			if d.betterReady(work, *w, d.now()) {
+				break
+			}
 		}
+		d.endTurn(w)
 		if gone {
 			work = append(work[:i], work[i+1:]...)
 			continue
@@ -740,6 +759,19 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	d.log(logLine{Event: "done"})
 	d.setStatus(src.Name, func(st *sourceStatus) { st.State = "done" })
 	return nil
+}
+
+// beginTurn notes in status.json that w's turn has started: a run that ends before endTurn leaves the note, and the
+// next run reads w first. Best effort, like every status update.
+func (d *historyDriver) beginTurn(w *historyWork) {
+	ref := historyHash(d.key, w.chat.FiledAs, w.chat.ID)
+	d.setStatus(d.source, func(st *sourceStatus) { st.Turn = ref })
+}
+
+// endTurn clears the note beginTurn left and remembers w as the chat whose turn just ended (nextHistoryWork's avoid).
+func (d *historyDriver) endTurn(w *historyWork) {
+	d.lastTurn = w.id
+	d.setStatus(d.source, func(st *sourceStatus) { st.Turn = "" })
 }
 
 // carriedPauseUntil returns the latest active source-level "paused" deadline persisted in status.json (e.g. a
@@ -773,7 +805,7 @@ func (d *historyDriver) sourceWork(ctx context.Context, e Assets, anchors *histo
 	mirror := map[string]historyChatStatus{}
 	for _, r := range planReading(p, sel) {
 		w := historyWork{chat: r.chat, id: archiveID(r.chat.FiledAs, r.chat.ID), need: r.need}
-		st, err := d.loadState(e, w)
+		st, interrupted, err := d.loadCheckpoint(e, w)
 		if err != nil {
 			return nil, 0, halt(true, "state_unreadable", "chat", historyHash(d.key, w.chat.FiledAs, w.chat.ID))
 		}
@@ -795,6 +827,7 @@ func (d *historyDriver) sourceWork(ctx context.Context, e Assets, anchors *histo
 		if !active {
 			continue
 		}
+		w = queued(w, st, interrupted || d.resumeTurn != "" && ref == d.resumeTurn)
 		w.retryAt = st.RetryAt
 		work = append(work, w)
 	}
@@ -844,6 +877,7 @@ func (d *historyDriver) enqueueReadyPersonalChats(e Assets, work []historyWork, 
 		if !d.personalStateReadyDuringSearch(e, w, st, anchors) {
 			continue
 		}
+		w = queued(w, st, false)
 		w.retryAt = st.RetryAt
 		w.verified = d.verifiedChats[w.id]
 		work = append(work, w)

@@ -33,7 +33,5 @@
   "terminal_close": "关闭会话",
   "terminal_closed": "会话已关闭",
   "terminal_reconnect": "重新连接",
-  "terminal_error": "连接出错",
-  "terminal_full_device_only": "交互式终端仅支持完整权限设备。",
-  "no_panes": "这台机器当前没有打开的终端窗口。"
+  "terminal_error": "连接出错"
 }

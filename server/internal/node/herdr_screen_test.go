@@ -183,7 +183,8 @@ func TestHerdrTUISetEffortWithThe330Slider(t *testing.T) {
 	}
 }
 
-// A draft in the box: refused after one read. A picker that never opens: 15 reads, then esc.
+// A draft in the box: refused after one read. A picker that never opens: 15 reads, then esc, then the screen is watched
+// for a picker that comes up late (#34199): only reads, nothing more pressed while none shows.
 func TestHerdrTUISetEffortRefusesADraftAndEscapesWithoutAPicker(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f,
@@ -205,7 +206,17 @@ func TestHerdrTUISetEffortRefusesADraftAndEscapesWithoutAPicker(t *testing.T) {
 	for range 15 {
 		want = append(want, readVisible("w1:p2"))
 	}
-	assertTrace(t, f.trace(), append(want, sendKeys("w1:p2", "esc")))
+	want = append(want, sendKeys("w1:p2", "esc"))
+	got := f.trace()
+	if len(got) <= len(want) {
+		t.Fatalf("no watch for a late picker: %v", got)
+	}
+	assertTrace(t, got[:len(want)], want)
+	for _, c := range got[len(want):] {
+		if c != readVisible("w1:p2") {
+			t.Fatalf("while watching for a late picker: %s", c)
+		}
+	}
 }
 
 // The grey next-message suggestion Claude Code shows after a turn is not a draft: the effort changes over it (#1434).
@@ -271,18 +282,23 @@ func TestHerdrTUIDrivingShowsBlockedAsIdle(t *testing.T) {
 	}
 }
 
-// While the agent works or waits on a dialog the effort is queued, not typed: the node only refreshes herdr's snapshot
-// and never touches the pane. Codex and compatible variants sessions and unknown modes are refused without a herdr call.
+// While the agent works or waits on a dialog the effort is queued, not typed: the node refreshes herdr's snapshot, and
+// for a blocked agent reads its screen (a /effort picker left open would be closed, #34199) but presses nothing. Without
+// queueing, a working agent is refused as busy and a blocked one as the dialog it waits on, never as working. Codex and
+// compatible variants sessions and unknown modes are refused without a herdr call.
 func TestHerdrModesRefusals(t *testing.T) {
 	n, f, home := herdrNode(t)
 	writeRollout(t, home, sidC, "/tmp/x", time.Now(), time.Now())
 	seedAgents(t, n, f,
 		claudeAgent(sidA, proto.StatusWorking, "w1:p1", "w1:t1", "w1", "/tmp/e", ""),
 		claudeAgent(sidB, proto.StatusBlocked, "w1:p2", "w1:t2", "w1", "/tmp/e", ""))
+	if err := setModes(t, n, sidA, "", "high"); err == nil || !strings.Contains(err.Error(), "Agent 正在工作") {
+		t.Errorf("working: legacy busy refusal = %v", err)
+	}
+	if code, _ := refusalOf(t, setModes(t, n, sidB, "", "high")); code != "dialog_open" {
+		t.Errorf("blocked: refusal %q, want dialog_open", code)
+	}
 	for _, id := range []string{sidA, sidB} {
-		if err := setModes(t, n, id, "", "high"); err == nil || !strings.Contains(err.Error(), "Agent 正在工作") {
-			t.Errorf("%s: legacy busy refusal = %v", id, err)
-		}
 		if got := n.switches().effortChange(id).target; got != "" {
 			t.Errorf("%s: legacy request queued %q", id, got)
 		}
@@ -297,7 +313,8 @@ func TestHerdrModesRefusals(t *testing.T) {
 	if err := setModes(t, n, sidA, "sideways", ""); err == nil {
 		t.Error("unknown mode")
 	}
-	assertTrace(t, f.trace(), []string{call("session.snapshot", nil), call("session.snapshot", nil)})
+	assertTrace(t, f.trace(), []string{readVisible("w1:p2"), readVisible("w1:p2"),
+		call("session.snapshot", nil), call("session.snapshot", nil), readVisible("w1:p2")})
 	for _, id := range []string{sidA, sidB} {
 		if got := n.switches().effortChange(id).target; got != "high" {
 			t.Errorf("%s: pending effort %q", id, got)

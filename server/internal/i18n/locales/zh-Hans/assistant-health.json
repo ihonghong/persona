@@ -1,4 +1,13 @@
 {
+  "space_md_stale": "空间内容已更新，请重新加载后再保存。",
+  "space_md_managed": "请保留 Persona 管理的区域和标记，不要修改。",
+  "space_md_large": "请在原电脑上将 SPACE.md 缩减到 64 KB 以内。",
+  "space_md_no_state": "SPACE.md 需要且只能有一个进度区，请在原电脑上检查标记。",
+  "space_md_missing": "找不到这个空间。",
+  "space_md_invalid": "编辑内容不完整或格式有误，请重新加载空间后再试。",
+  "space_md_unavailable": "暂时无法访问空间文档，请稍后重试。",
+  "space_md_provisional": "原电脑尚未完成同步。请等它上线后再编辑，或确认使用当前内容。",
+  "space_md_adopt": "原电脑不再上线，以当前内容为准。",
   "notice_title": "健康",
   "notice_body": "健康空间有新消息，打开 Persona 查看",
   "outbound": "把健康空间里的内容交出去（交出去以后，对方那边的记录不会随健康空间一起删除）：\n\n{what}",

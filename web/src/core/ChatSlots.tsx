@@ -2,35 +2,18 @@
 // and the pending cards draw what enabled modules' code fills. A module that names a slot has its code loaded when a
 // page first reaches the slot; until it is in, and for a module that is off, the slot draws nothing, so with no module
 // filling a slot every screen is as it was. A module's part that throws is left out, never the page.
-import { Component, createContext, createElement, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { callPlacement } from "../lib/ui-placements-call";
+import { SlotBoundary } from "./SlotBoundary";
+import { useCallback, useSyncExternalStore, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { hasVoiceRequest, onVoiceRequest } from "../lib/voice-request";
+import { useModuleSlot, useLoadedParts } from "./module-contributions";
 import type { Interaction } from "../lib/types";
-import { lazyPage, type LazyPageComponent } from "../lib/lazy-page";
-import { cardRendererOf, chatSlotFillers, loadModule, useModuleStates, type ChatBarPlace, type ChatPageProps, type ChatSlot, type ChatSlotComponents, type ComposerAction, type ModuleCardProps, type StarterPageProps } from "./module-host";
-
-/** Leaves out a module's part that throws, rather than the page around it. */
-class SlotBoundary extends Component<{ id: string; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch(error: unknown) {
-    console.error(`module "${this.props.id}" failed in a chat slot`, error);
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
+import { chatSlotFillers, type ChatBarPlace, type ChatPageProps, type ChatSlot, type ChatSlotComponents, type ComposerAction, type StarterPageProps } from "./module-host";
 
 /** The enabled modules' components for a slot, each once its code is in; asks for the code of those not in yet. */
-export function useChatSlot<S extends ChatSlot>(slot: S): { id: string; Component: NonNullable<ChatSlotComponents[S]> }[] {
-  const states = useModuleStates();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const fillers = useMemo(() => chatSlotFillers(slot), [slot, states]);
-  const missing = fillers.filter((f) => !f.Component).map((f) => f.id).join(",");
-  useEffect(() => {
-    for (const id of missing ? missing.split(",") : []) loadModule(id).catch((e: unknown) => console.error(`module "${id}" could not load`, e));
-  }, [missing]);
-  return useMemo(() => fillers.filter((f): f is { id: string; Component: NonNullable<ChatSlotComponents[S]> } => Boolean(f.Component)), [fillers]);
+function useChatSlot<S extends ChatSlot>(slot: S, requested = false) {
+  const fillers = useModuleSlot(slot, callPlacement, chatSlotFillers<S>, true, requested);
+  return useLoadedParts<NonNullable<ChatSlotComponents[S]>>(fillers);
 }
 
 function renderFillers<C>(fillers: { id: string; Component: C }[], draw: (Part: C, id: string) => ReactNode) {
@@ -67,10 +50,11 @@ function useReports<T>(): { values: Record<string, T | undefined>; reportFor: (i
 export function useComposerAction(page: ChatPageProps): { action: ComposerAction | undefined; slot: ReactNode };
 export function useComposerAction(page: StarterPageProps, from: "starter.trailingAction"): { action: ComposerAction | undefined; slot: ReactNode };
 export function useComposerAction(page: ChatPageProps | StarterPageProps, from: "composer.trailingAction" | "starter.trailingAction" = "composer.trailingAction") {
-  // each slot's parts take that slot's page: drawn the same way, typed as one
-  const fillers = useChatSlot(from) as ReturnType<typeof useChatSlot<"composer.trailingAction">>;
+  // An answered call can arrive before the page opens. Take that request even if Start is hidden.
+  const requested = useSyncExternalStore(onVoiceRequest, () => "sid" in page && hasVoiceRequest(page.mid, page.sid), () => false);
+  const fillers = useChatSlot(from, requested) as ReturnType<typeof useChatSlot<"composer.trailingAction">>;
   const { values, reportFor } = useReports<ComposerAction>();
-  const action = fillers.map((f) => values[f.id]).find(Boolean);
+  const action = fillers.map((f) => f.visible ? values[f.id] : undefined).find((a) => a?.placementId === callPlacement.id);
   const slot = renderFillers(fillers, (Part, id) => <Part {...(page as ChatPageProps)} offer={reportFor(id)} />);
   return { action, slot };
 }
@@ -94,63 +78,4 @@ function TakeReporter({ report, children }: { report: (taken: boolean | undefine
   return <>{children(report)}</>;
 }
 
-// ── card renderers ─────────────────────────────────────
-
-const cards = new Map<string, LazyPageComponent<ModuleCardProps>>();
-
-function cardOf(module: string, kind: string): LazyPageComponent<ModuleCardProps> {
-  const key = `${module}/${kind}`;
-  let card = cards.get(key);
-  if (!card) {
-    card = lazyPage(() => loadModule(module).then((code) => code.cards![kind]!), { listed: false });
-    cards.set(key, card);
-  }
-  return card;
-}
-
-/** The enabled module that draws a card of this kind, if one does (core/module-host.ts `cardRenderers`). */
-export function useCardRenderer(kind: string): string | undefined {
-  useModuleStates();
-  return cardRendererOf(kind)?.id;
-}
-
-/** A pending card of a kind a module draws: its module's card, loaded on first use. */
-export function ModuleCard({ module, interaction }: { module: string; interaction: Interaction }) {
-  return (
-    <SlotBoundary id={module}>
-      <Suspense fallback={null}>{createElement(cardOf(module, interaction.kind), { interaction })}</Suspense>
-    </SlotBoundary>
-  );
-}
-
-/** Containers where a module (such as a live call's video stage) can mount without touching the scroll area: above the
- *  chat transcript, and, on pages that have them, a column beside the conversation and a layer over it. The chat page
- *  draws those two beside its conversation, in `[data-chat-call]` around it (a module finds them from `host`), so the
- *  first screen carries no state for them. */
-export interface ChatStageHost {
-  host: HTMLDivElement | null;
-  /** The column beside the conversation, as tall as it (empty: no column). Default: the page's `[data-chat-stage-side]`. */
-  side?: HTMLDivElement | null;
-  /** The layer over the whole conversation: while it holds anything only the dock stays over it (styles.css). Default:
-   *  the page's `[data-chat-stage-cover]`. */
-  cover?: HTMLDivElement | null;
-  visible: boolean;
-  /** True on narrow screens while an open waiting card or on-screen keyboard needs vertical room above the dock. */
-  compact?: boolean;
-  /** The page lays its conversation out as a phone's (a narrow window, a side panel). */
-  narrow?: boolean;
-  /** Keeps a bottom-pinned transcript aligned synchronously during stage height animations. */
-  syncScroll?: () => void;
-}
-
-const DEFAULT_STAGE_HOST: ChatStageHost = { host: null, visible: true, compact: false };
-export const ChatStageContext = createContext<ChatStageHost>(DEFAULT_STAGE_HOST);
-
-export function useChatStageHost(): ChatStageHost {
-  return useContext(ChatStageContext);
-}
-
-/** Tests only. */
-export function forgetModuleCards(): void {
-  cards.clear();
-}
+export { ChatStageContext, type ChatStageHost } from "../ui/chat-stage";

@@ -102,7 +102,7 @@ func TestCapabilityCatalogRelayAndRosterAreManagerScoped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		req.Header.Set(assistantwire.RoleHeader, "full") // A client header must never elevate a scoped token.
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {

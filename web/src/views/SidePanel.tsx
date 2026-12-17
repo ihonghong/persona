@@ -6,7 +6,7 @@ import { SidesPanel } from "./side-panel-chunks";
 import { ComposerSurfaceContext } from "../lib/composer-collapse";
 import { activeComposer } from "../lib/links";
 import { returnFocus } from "../ui/overlay";
-import { CHAT_MIN, PANEL_MIN, useLayout } from "../lib/layout";
+import { CHAT_MIN, PANEL_MIN, useLayout, type Layout } from "../lib/layout";
 import { navigate } from "../lib/router";
 import { sameValue } from "../lib/stable-lines";
 import { cx, IconButton, Loading } from "../ui/atoms";
@@ -15,6 +15,7 @@ import { ResizeHandle } from "../ui/ResizeHandle";
 import { useCloseOnBack } from "../lib/back-close";
 import { mediaMatches, NARROW, PHONE, useMedia } from "../lib/viewport";
 import { t } from "../i18n";
+import { KeptPanelShownContext } from "./KeptPanelShown";
 import { PageBoundary } from "./PageBoundary";
 import { ConversationTasksPanel } from "./chat/ConversationTasksPanel";
 import { panelLabel, useWorkspaceRow, type WorkspaceView } from "./WorkspaceTabs";
@@ -280,8 +281,8 @@ function DefaultCanGoBackBridge({ render }: { render: (canGoBack: boolean) => Re
   return <>{render(usePanelCanGoBack())}</>;
 }
 
-function DefaultMaximizedBridge({ render }: { render: (maximized: boolean) => ReactNode }) {
-  return <>{render(useLayout().maximized)}</>;
+function DefaultLayoutBridge({ render }: { render: (layout: Layout) => ReactNode }) {
+  return <>{render(useLayout())}</>;
 }
 
 function DefaultNarrowBridge({ render }: { render: (narrow: boolean) => ReactNode }) {
@@ -424,7 +425,7 @@ export function SidePanelView({
               <div className="relative flex min-h-0 flex-1 flex-col">
                 {own(panel, content)}
                 {kept.map((p) => (
-                  <KeptPanel key={keptKey(p)} kind={p.kind} shown={keptKey(p) === keptKey(panel)} releaseAfter={p.kind === "screen" ? SCREEN_KEPT_MS : undefined}>
+                  <KeptPanel key={keptKey(p)} kind={p.kind} shown={keptKey(p) === keptKey(panel)} releaseAfter={p.kind === "screen" ? SCREEN_KEPT_MS : TERMINAL_KEPT_MS}>
                     {own(p, (
                       <PageBoundary page={keptKey(p)}>
                         <Suspense fallback={loading}>
@@ -443,8 +444,8 @@ export function SidePanelView({
   );
 }
 
-/** How long the Screen tab's screen stays connected once another tab is chosen (#30419, the owner's D5): its stream costs
- *  the computer and the network far more than a terminal's text. */
+// Keep short tab switches instant, then release the hidden stream and its DOM.
+const TERMINAL_KEPT_MS = 30_000;
 const SCREEN_KEPT_MS = 30_000;
 
 /** A workspace tab's own panel's identity: the Terminal tab's terminal, the Screen tab's screen; "" for any other. */
@@ -456,13 +457,13 @@ function keptKey(p: Panel): string {
  * A workspace tab's own panel kept mounted while another tab is shown (#30419), so its stream and picture are there the
  * moment it is chosen again: in one place whether shown or not (moving it would mount it again), at the size it is shown
  * at, invisible and out of reach (not display:none: xterm measures 100px in a hidden box and would resize the pane).
- * `releaseAfter`: let go that long after it was hidden (the screen); without it, kept until the panel closes.
+ * `releaseAfter`: let go that long after it was hidden.
  */
-function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; shown: boolean; releaseAfter?: number; children: ReactNode }) {
+function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; shown: boolean; releaseAfter: number; children: ReactNode }) {
   const [alive, setAlive] = useState(shown);
   if (shown && !alive) setAlive(true);
   useEffect(() => {
-    if (shown || releaseAfter === undefined) return;
+    if (shown) return;
     const timer = setTimeout(() => setAlive(false), releaseAfter);
     return () => clearTimeout(timer);
   }, [shown, releaseAfter]);
@@ -475,7 +476,7 @@ function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; show
       aria-hidden={!shown || undefined}
       className={shown ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none invisible absolute inset-0 flex flex-col"}
     >
-      {children}
+      <KeptPanelShownContext.Provider value={shown}>{children}</KeptPanelShownContext.Provider>
     </div>
   );
 }
@@ -483,7 +484,7 @@ function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; show
 interface SidePanelBodyProps {
   panel: Panel | null;
   canGoBack: boolean;
-  maximized: boolean;
+  layout: Layout;
   narrow: boolean;
   deps?: SidePanelDeps;
   scopeEpoch: number;
@@ -495,7 +496,7 @@ interface SidePanelBodyProps {
 function SidePanelBody({
   panel,
   canGoBack,
-  maximized,
+  layout,
   narrow,
   deps,
   scopeEpoch,
@@ -503,6 +504,7 @@ function SidePanelBody({
   readOuterScopeToken,
   hasScope,
 }: SidePanelBodyProps) {
+  const { maximized } = layout;
   const controlledWidth = deps?.width;
   const controlledRoom = deps?.room;
   const hasWidthReader = deps?.readStoredWidth !== undefined;
@@ -807,7 +809,7 @@ function SidePanelBody({
   };
 
   // the workspace's tabs (#30419): only for the store's panel (not a controlled one), while the Labs trial is on
-  const workspace = useWorkspaceRow(deps?.panel !== undefined ? null : drawn, narrow);
+  const workspace = useWorkspaceRow(deps?.panel !== undefined ? null : drawn, narrow, !narrow && !maximized && !layout.sidebarCollapsed);
   const target = drawn?.kind === "extension-conversation" ? drawn.conversation.key : drawn;
   const pageKey = target ? (hasScope ? JSON.stringify([scopeEpoch, target]) : JSON.stringify(target)) : undefined;
   const viewProps: SidePanelViewProps = {
@@ -859,11 +861,11 @@ export function SidePanel({ deps }: SidePanelProps = {}) {
   const needDefaultNarrow = deps?.narrow === undefined;
   const hasScope = deps?.scopeKey !== undefined;
 
-  const renderBody = (panel: Panel | null, canGoBack: boolean, maximized: boolean, narrow: boolean) => (
+  const renderBody = (panel: Panel | null, canGoBack: boolean, layout: Layout, narrow: boolean) => (
     <SidePanelBody
       panel={panel}
       canGoBack={canGoBack}
-      maximized={maximized}
+      layout={layout}
       narrow={narrow}
       deps={deps}
       scopeEpoch={effectiveEpoch}
@@ -873,18 +875,18 @@ export function SidePanel({ deps }: SidePanelProps = {}) {
     />
   );
 
-  const renderWithNarrow = (panel: Panel | null, canGoBack: boolean, maximized: boolean) => {
+  const renderWithNarrow = (panel: Panel | null, canGoBack: boolean, layout: Layout) => {
     if (needDefaultNarrow) {
-      return <DefaultNarrowBridge render={(narrow) => renderBody(panel, canGoBack, maximized, narrow)} />;
+      return <DefaultNarrowBridge render={(narrow) => renderBody(panel, canGoBack, layout, narrow)} />;
     }
-    return renderBody(panel, canGoBack, maximized, Boolean(controlledNarrow));
+    return renderBody(panel, canGoBack, layout, Boolean(controlledNarrow));
   };
 
   const renderWithMaximized = (panel: Panel | null, canGoBack: boolean) => {
     if (needDefaultMaximized) {
-      return <DefaultMaximizedBridge render={(maximized) => renderWithNarrow(panel, canGoBack, maximized)} />;
+      return <DefaultLayoutBridge render={(layout) => renderWithNarrow(panel, canGoBack, layout)} />;
     }
-    return renderWithNarrow(panel, canGoBack, Boolean(controlledMaximized));
+    return renderWithNarrow(panel, canGoBack, { maximized: Boolean(controlledMaximized), sidebarCollapsed: true });
   };
 
   const renderWithCanGoBack = (panel: Panel | null) => {

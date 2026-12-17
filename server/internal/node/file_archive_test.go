@@ -19,13 +19,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 	"unicode/utf16"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
 
+	archiveops "github.com/nwverse/persona/server/internal/machineops/local/archive"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -888,15 +888,15 @@ func TestArchiveLimitsAndBombs(t *testing.T) {
 	n, home := newArchiveTestNode(t)
 	ctx := context.Background()
 
-	origEntries, origEntryBytes, origTotal := archiveMaxEntries, archiveMaxEntryBytes, archiveMaxTotalReadBytes
+	origEntries, origEntryBytes, origTotal := archiveops.MaxEntries, archiveops.MaxEntryBytes, archiveops.MaxTotalReadBytes
 	t.Cleanup(func() {
-		archiveMaxEntries = origEntries
-		archiveMaxEntryBytes = origEntryBytes
-		archiveMaxTotalReadBytes = origTotal
+		archiveops.MaxEntries = origEntries
+		archiveops.MaxEntryBytes = origEntryBytes
+		archiveops.MaxTotalReadBytes = origTotal
 	})
 
 	// 1. Entry count limit.
-	archiveMaxEntries = 3
+	archiveops.MaxEntries = 3
 	var many []testArchiveItem
 	for i := range 5 {
 		many = append(many, testArchiveItem{name: filepath.ToSlash(filepath.Join("dir", string(rune('a'+i))+".txt")), data: []byte("x")})
@@ -914,8 +914,8 @@ func TestArchiveLimitsAndBombs(t *testing.T) {
 	assertArchiveRPCCode(t, err, proto.CodeArchiveTooLarge)
 
 	// 2. Single-entry decompressed size limit (including single-stream gzip bomb where header size is unknown).
-	archiveMaxEntries = 100
-	archiveMaxEntryBytes = 1024
+	archiveops.MaxEntries = 100
+	archiveops.MaxEntryBytes = 1024
 	bigPayload := bytes.Repeat([]byte("A"), 4096)
 
 	if err := os.WriteFile(filepath.Join(home, "big-entry.zip"), buildZipBytes(t, []testArchiveItem{{name: "huge.txt", data: bigPayload}}), 0o644); err != nil {
@@ -950,8 +950,8 @@ func TestArchiveLimitsAndBombs(t *testing.T) {
 	assertArchiveRPCCode(t, readErr, proto.CodeArchiveTooLarge)
 
 	// 3. Total decompressed scan limit (tar.gz compression bomb).
-	archiveMaxEntryBytes = 64 << 10
-	archiveMaxTotalReadBytes = 2048
+	archiveops.MaxEntryBytes = 64 << 10
+	archiveops.MaxTotalReadBytes = 2048
 	bombTar := buildTarBytes(t, []testArchiveItem{
 		{name: "p1.bin", data: bytes.Repeat([]byte{0}, 1500)},
 		{name: "p2.bin", data: bytes.Repeat([]byte{0}, 1500)},
@@ -1072,9 +1072,7 @@ func TestArchiveEntryReusesProbedStreamAtOffsetZero(t *testing.T) {
 	if c1.StreamID != probe.StreamID {
 		t.Fatalf("c1.StreamID = %q, want reused probe.StreamID %q", c1.StreamID, probe.StreamID)
 	}
-	n.archiveStreams.mu.Lock()
-	cached := len(n.archiveStreams.streams)
-	n.archiveStreams.mu.Unlock()
+	cached := n.archiveStreams.Len()
 	if cached != 1 {
 		t.Fatalf("cached streams after offset-0 reuse = %d, want 1", cached)
 	}
@@ -1087,9 +1085,7 @@ func TestArchiveEntryReusesProbedStreamAtOffsetZero(t *testing.T) {
 	if err != nil || !c2.EOF || string(c1.Data)+string(c2.Data) != body {
 		t.Fatalf("c2 failed: len1=%d len2=%d eof=%v err=%v", len(c1.Data), len(c2.Data), c2.EOF, err)
 	}
-	n.archiveStreams.mu.Lock()
-	cached = len(n.archiveStreams.streams)
-	n.archiveStreams.mu.Unlock()
+	cached = n.archiveStreams.Len()
 	if cached != 0 {
 		t.Fatalf("cached streams after EOF = %d, want 0", cached)
 	}
@@ -1128,78 +1124,10 @@ func TestArchiveEntryDiscardsStaleStreamOnRevisionMismatch(t *testing.T) {
 	})
 	assertArchiveRPCCode(t, err, proto.CodeFileChanged)
 
-	n.archiveStreams.mu.Lock()
-	cached := len(n.archiveStreams.streams)
-	n.archiveStreams.mu.Unlock()
+	cached := n.archiveStreams.Len()
 	if cached != 0 {
 		t.Fatalf("stale stream was not discarded on revision mismatch: cached=%d, want 0", cached)
 	}
-}
-
-func TestArchiveStreamCacheExpiresRemainingTTLAndGuardsTimerIdentity(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var c archiveStreamCache
-		defer c.closeAll()
-
-		var closed1, closed2 atomic.Bool
-		s1 := &archiveStream{path: "/a.zip", revision: "r1", entry: "1", closers: []io.Closer{archiveCloserFunc(func() error { closed1.Store(true); return nil })}}
-		s2 := &archiveStream{path: "/a.zip", revision: "r1", entry: "2", closers: []io.Closer{archiveCloserFunc(func() error { closed2.Store(true); return nil })}}
-
-		c.put(s1)
-		<-time.After(10 * time.Second)
-		c.put(s2)
-
-		// At t=30s (exact archiveStreamTTL for s1), s1 must be evicted while s2 still has 10s left.
-		<-time.After(20 * time.Second)
-		synctest.Wait()
-		if !closed1.Load() {
-			t.Fatal("s1 was not evicted at exact TTL (30s)")
-		}
-		if closed2.Load() {
-			t.Fatal("s2 was evicted prematurely at 20s")
-		}
-
-		// At t=40s (exact archiveStreamTTL for s2), s2 must be evicted (not lingering until t=60s).
-		<-time.After(10 * time.Second)
-		synctest.Wait()
-		if !closed2.Load() {
-			t.Fatal("s2 was not evicted at its remaining TTL (t=40s)")
-		}
-
-		// Timer-identity race: an old AfterFunc callback blocked on c.mu must not clobber a newly armed timer.
-		var closed3, closed4 atomic.Bool
-		s3 := &archiveStream{path: "/b.zip", revision: "r1", entry: "3", closers: []io.Closer{archiveCloserFunc(func() error { closed3.Store(true); return nil })}}
-		s4 := &archiveStream{path: "/b.zip", revision: "r1", entry: "4", closers: []io.Closer{archiveCloserFunc(func() error { closed4.Store(true); return nil })}}
-
-		id3 := c.put(s3)
-		c.mu.Lock()
-		<-time.After(archiveStreamTTL)
-		// Old timer callback has now fired and is waiting on c.mu.Lock().
-		// Simulate take(id3) stopping it and a subsequent put(s4) arming a new timer before the old callback runs.
-		delete(c.streams, id3)
-		if c.timer != nil {
-			c.timer.Stop()
-			c.timer = nil
-		}
-		s4.id = "s4"
-		s4.lastUsed = time.Now()
-		c.streams[s4.id] = s4
-		c.armTimerLocked()
-		newTimer := c.timer
-		c.mu.Unlock()
-
-		synctest.Wait()
-		c.mu.Lock()
-		gotTimer := c.timer
-		c.mu.Unlock()
-		if gotTimer != newTimer {
-			t.Fatalf("stale timer callback clobbered newer timer: got %p, want %p", gotTimer, newTimer)
-		}
-		if closed4.Load() {
-			t.Fatal("s4 was evicted immediately")
-		}
-		_ = closed3.Load()
-	})
 }
 
 func TestNodeServeClosesArchiveStreamsOnExit(t *testing.T) {
@@ -1211,12 +1139,10 @@ func TestNodeServeClosesArchiveStreamsOnExit(t *testing.T) {
 	n.logger = log.New(io.Discard, "", 0)
 
 	var closed atomic.Bool
-	n.archiveStreams.put(&archiveStream{
-		path:     "/demo.zip",
-		revision: "r1",
-		entry:    "hello.txt",
-		closers:  []io.Closer{archiveCloserFunc(func() error { closed.Store(true); return nil })},
-	})
+	n.archiveStreams.Put(archiveops.NewStream(
+		"/demo.zip", "r1", "hello.txt",
+		archiveCloserFunc(func() error { closed.Store(true); return nil }),
+	))
 
 	pr, pw := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())

@@ -151,6 +151,7 @@ func TestAssistantPageReadingsTrimmedTo30(t *testing.T) {
 			ByKind:    AssistantPageByRoutine,
 			ByMachine: "m1",
 			BySession: "rt-sess",
+			ByRunID:   fmt.Sprintf("run-%d", i),
 			At:        at,
 		})
 		if err != nil {
@@ -187,7 +188,7 @@ func TestAssistantPageReadingsTrimmedTo30(t *testing.T) {
 	_ = json.Unmarshal(all[0].Reading, &newest)
 	_ = json.Unmarshal(all[len(all)-1].Reading, &oldest)
 	if newest.Value != 35 || oldest.Value != 6 || all[0].AlertText != "alert 35" || all[0].Note != "note 35" ||
-		all[0].ByKind != AssistantPageByRoutine || all[0].ByMachine != "m1" || all[0].BySession != "rt-sess" {
+		all[0].ByKind != AssistantPageByRoutine || all[0].ByMachine != "m1" || all[0].BySession != "rt-sess" || all[0].ByRunID != "run-35" {
 		t.Fatalf("newest=%v oldest=%v row=%+v", newest, oldest, all[0])
 	}
 

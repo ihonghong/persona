@@ -49,6 +49,10 @@ export struct CallReturnPill {
     return this.urgent.remoteLiveCalls();
   }
 
+  private cancel(): void {
+    this.device.cancelStarterVoiceCall();
+  }
+
   build() {
     Column({ space: Tokens.spaceXs }) {
       if (this.urgent.hasMinimizedCall() && this.urgent.activeCall) {
@@ -246,8 +250,8 @@ export struct CallReturnPill {
           .width('100%')
           .padding({ left: Tokens.spaceM, right: Tokens.spaceS, top: 4, bottom: 4 })
           .backgroundColor(Colors.surface)
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
           .borderRadius(Tokens.radiusCapsule)
+          .clip(true)
           .border({
             width: PhoneStyle.surfaceEdgeWidth(0.5),
             color: PhoneStyle.floatingBorder(this.env.dark),
@@ -255,6 +259,43 @@ export struct CallReturnPill {
           })
           .shadow(PhoneStyle.cardElevation(this.env.dark))
         }, (live: LiveCallRecord) => live.id + ':' + (live.ending ? '1' : '0'))
+      }
+
+      if (['opening', 'still_opening', 'binding'].includes(this.device.starterCallPhase) && !this.device.voiceActive) {
+        Row({ space: Tokens.spaceS }) {
+          Circle().width(8).height(8).fill(Colors.link)
+          Text(tr('starter_call_calling_label').replace('{label}', this.device.starterCallLabel || tr('persona')))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.ink)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+            .id('call.return.dialing.label')
+          Button(tr('cancel'), { type: ButtonType.Capsule })
+            .constraintSize({ minHeight: 32 })
+            .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+            .responseRegion(ButtonStyles.barTouchRegion(32))
+            .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('caption'))
+            .maxFontScale(Tokens.typeMaxScale('caption'))
+            .backgroundColor(Colors.dangerWash)
+            .fontColor(Colors.danger)
+            .onClick(() => this.cancel())
+            .id('call.return.dialing.cancel')
+        }
+        .width('100%')
+        .padding({ left: Tokens.spaceM, right: Tokens.spaceS, top: 4, bottom: 4 })
+        .backgroundColor(Colors.surface)
+        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+        .borderRadius(Tokens.radiusCapsule)
+        .border({
+          width: PhoneStyle.surfaceEdgeWidth(0.5),
+          color: Colors.link,
+          radius: Tokens.radiusCapsule
+        })
+        .shadow(PhoneStyle.cardElevation(this.env.dark))
       }
     }
     .width('100%')

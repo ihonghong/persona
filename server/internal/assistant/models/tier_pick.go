@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/quotaroute"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -47,8 +48,12 @@ type TierFacts struct {
 	Keep *TierKeep
 	// Launcher and Model are the start's explicit fields, applied before candidate validation: a different
 	// launcher bypasses the tier, while an explicit model replaces the saved candidate model for the check.
-	Launcher                         string
-	Model                            string
+	Launcher string
+	Model    string
+	// ExcludeFamilies are model families (CandidateFamily) this start must not run on: a review names the family
+	// that did the work, so another one reads it. A candidate of such a family is passed over; when no other
+	// candidate can start, the pick waits for one or is refused, and never falls back to an excluded family.
+	ExcludeFamilies                  []string
 	TaskDispatch                     bool `json:"-"`
 	ScheduledChat                    bool `json:"-"`
 	RequireTaskCatalog               bool `json:"-"`
@@ -84,6 +89,15 @@ type TierPick struct {
 	launchRejected   map[int]error
 	// ResolvedModel is the caller's explicit model as accepted by the launcher's catalog (its resolved spelling).
 	ResolvedModel string
+	// quotaClass is the tier's quota class; excludeFamilies the start's (TierFacts.ExcludeFamilies).
+	quotaClass      string
+	excludeFamilies []string
+	// auto names, by position, the candidates quota routing added for this pick from unlimited pools (the pool's id):
+	// they are not the tier's own and are never saved. shadowAuto are the ones it would add, in shadow mode.
+	auto       map[int]string
+	shadowAuto []autoQuotaCandidate
+	// routing is quota routing's reading of the decision (ModelRoutingDetail.Routing); nil when it is off.
+	routing *tierRouting
 }
 
 // TierCandidateCheck is one candidate as the pick judged it (several candidates only).
@@ -99,6 +113,12 @@ type TierCandidateCheck struct {
 	label            string
 	headroom         candidateHeadroom
 	QuotaReset       time.Time `json:"-"`
+	// familyExcluded: passed over for its model family (TierFacts.ExcludeFamilies); never a fallback.
+	familyExcluded bool
+	// target is the launcher as the computer reported it, with the identity its quota is kept under (its quota
+	// scope, source and whether it is the assistant's own): quota routing reads the candidate's usage accounts by it,
+	// as the earlier headroom does.
+	target proto.Launcher
 }
 
 // TierRankInput is what a ranker is given: the tier, the computer, and every candidate as judged, the usable ones
@@ -114,6 +134,18 @@ type TierRankInput struct {
 	Exclude     int
 	List        []TierCandidate
 	Checks      []TierCandidateCheck
+	// QuotaClass is the tier's quota class (assistantwire.ModelTier.QuotaClassFor); empty reads as execution.
+	QuotaClass string
+	// ExcludeFamilies are the model families the start must not run on (TierFacts.ExcludeFamilies). Their candidates
+	// arrive already judged unavailable in Checks.
+	ExcludeFamilies []string
+	// auto names the positions in List that quota routing added from unlimited pools. shadowAuto and shadowChecks
+	// are the candidates it would add in shadow mode, judged like the others; they follow List in its reading only.
+	auto         map[int]string
+	shadowAuto   []TierCandidate
+	shadowChecks []TierCandidateCheck
+	// preview: a view asks, not a dispatch, so nothing is recorded (no quality hold starts).
+	preview bool
 }
 
 // tierRanker picks among the usable candidates: the index of one of them with its reason, or false to keep the
@@ -194,7 +226,7 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 	list := slices.Clone(configured)
 	pick := TierPick{Profile: p.ID, Active: active, Name: name, description: t.Description, Policy: t.Policy(),
 		Balanced: t.Balanced && t.Policy() == CandidatePolicyPace, Of: len(list), Reason: TierReasonOnly,
-		launchRejected: facts.launchRejected}
+		launchRejected: facts.launchRejected, quotaClass: t.QuotaClassFor(name), excludeFamilies: facts.ExcludeFamilies}
 	if !rolesEnabled && facts.Launcher != "" && facts.Launcher != list[0].Launcher {
 		pick.Candidate, pick.Bypass = -1, true
 		return pick, nil
@@ -229,7 +261,29 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 		}
 	}
 	avail := s.dispatchAvailability(ctx, facts.Machine, facts.TaskDispatch)
-	if !s.keepTierCandidate(ctx, p, avail, facts.Keep, &pick, list) && (len(t.List()) > 1 || len(facts.launchRejected) > 0) {
+	if facts.Launcher == "" && facts.Model == "" && !explicitExecution && len(facts.launchRejected) == 0 {
+		// An execution tier may draw on healthy unlimited pools next to its own candidates (quota_routing.go). With
+		// quota routing on they join this pick's list; in shadow mode they are only read, for a tier that is scored.
+		cfg := s.quotaRoutingConfig(ctx)
+		autos := s.autoQuotaCandidates(ctx, cfg, pick.quotaClass, pick.Policy, facts.Machine, list, avail.now)
+		switch {
+		case cfg.Mode() != quotaroute.ModeOn:
+			if len(list) > 1 {
+				pick.shadowAuto = autos
+			}
+		case len(autos) > 0:
+			pick.auto = map[int]string{}
+			for _, a := range autos {
+				pick.auto[len(list)] = a.pool
+				list, configured = append(list, TierCandidate{Launcher: a.launcher}), append(configured, TierCandidate{Launcher: a.launcher})
+			}
+			pick.Of = len(list)
+		}
+	}
+	// A tier with one candidate is usually not chosen among. It is when a start refused a launch, when quota routing
+	// added candidates, or when the start names families it must not run on: the one candidate may be of them.
+	if !s.keepTierCandidate(ctx, p, avail, facts.Keep, &pick, list) &&
+		(len(t.List()) > 1 || len(facts.launchRejected) > 0 || len(pick.auto) > 0 || len(pick.excludeFamilies) > 0) {
 		usable := s.chooseTierCandidate(ctx, avail, &pick, list, -1)
 		if !usable && (allTierModelsRejected(pick.Checks) || pick.Candidate < 0) {
 			return TierPick{}, s.tierCandidatesRejected(ctx, name, pick.Checks)
@@ -283,6 +337,12 @@ func (s *Component) pickTierCandidateKeeping(ctx context.Context, p *ModelProfil
 			pick.Args = map[string]any{}
 		}
 		pick.Args["capacity_switched"] = true
+	}
+	if pick.auto[pick.Candidate] != "" {
+		if pick.Args == nil {
+			pick.Args = map[string]any{}
+		}
+		pick.Args["auto"] = true // an unlimited pool's launcher, not one of the tier's own candidates
 	}
 	c := list[pick.Candidate]
 	if proto.IsExternalLauncher(c.Launcher) {
@@ -356,6 +416,16 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 				check = avail.candidateCheck(ctx, list[i], status, pick.Policy)
 				check.Index = i
 			}
+			if check.Available && pick.auto[i] != "" && status.target.Name != c.Launcher {
+				// An added candidate has to be a launcher this computer is known to have.
+				check.Available = false
+				check.Reason = i18n.T(s.host.Lang(ctx), "assistant-start.candidate_launcher_missing", i18n.Args{"launcher": i18n.Verbatim(c.Launcher)})
+			}
+			if family := CandidateFamily(check.agent, list[i].Model); check.Available && family != "" && slices.Contains(pick.excludeFamilies, family) {
+				check.Available, check.familyExcluded = false, true
+				check.Reason = i18n.T(s.host.Lang(ctx), "assistant-start.candidate_family_excluded",
+					i18n.Args{"candidate": i18n.Verbatim(cmp.Or(list[i].Model, list[i].Launcher)), "family": i18n.Verbatim(family)})
+			}
 		}
 		pick.Checks = append(pick.Checks, check)
 		if check.Available && usable < 0 {
@@ -368,13 +438,16 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 		// existing first-candidate path so the start's own health detour says why; when every candidate is refused by
 		// a catalog, the caller turns this into the tier diagnostic.
 		pick.Candidate, pick.Reason = -1, TierReasonFirst
+		// A candidate passed over for its model family, or one added from an unlimited pool, is never the fallback:
+		// with no other candidate left the caller refuses the start, or waits for one that recovers.
+		excluded := false
 		for i, check := range pick.Checks {
-			if pick.matchesExecution(i) && !check.ModelRejected {
+			excluded = excluded || check.familyExcluded
+			if pick.Candidate < 0 && pick.matchesExecution(i) && !check.ModelRejected && !check.familyExcluded && pick.auto[i] == "" {
 				pick.Candidate = i
-				break
 			}
 		}
-		if pick.Candidate < 0 && pick.executionMatches == nil && len(pick.launchRejected) == 0 {
+		if pick.Candidate < 0 && pick.executionMatches == nil && len(pick.launchRejected) == 0 && !excluded {
 			pick.Candidate = 0
 		}
 		return false
@@ -384,10 +457,58 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 		pick.Candidate, pick.Reason = usable, TierReasonUnavailable
 	}
 	in := TierRankInput{Profile: pick.Profile, Active: pick.Active, Tier: pick.Name, Description: pick.description,
-		Machine: machine, Policy: pick.Policy, Balanced: pick.Balanced, Exclude: exclude, List: list, Checks: pick.Checks}
+		Machine: machine, Policy: pick.Policy, Balanced: pick.Balanced, Exclude: exclude, List: list, Checks: pick.Checks,
+		QuotaClass: pick.quotaClass, ExcludeFamilies: pick.excludeFamilies, auto: pick.auto}
 	if s.tierRank == nil || pick.Policy == CandidatePolicyOrdered {
+		for _, a := range pick.shadowAuto {
+			c := TierCandidate{Launcher: a.launcher}
+			check := TierCandidateCheck{Index: len(list) + len(in.shadowAuto), Launcher: a.launcher}
+			if status := avail.CheckQuota(ctx, a.launcher, ""); status.Available && status.target.Name == a.launcher {
+				check = avail.candidateCheck(ctx, c, status, pick.Policy)
+				check.Index = len(list) + len(in.shadowAuto)
+			}
+			in.shadowAuto, in.shadowChecks = append(in.shadowAuto, c), append(in.shadowChecks, check)
+		}
 		choice := s.scoreTier(ctx, in)
-		pick.Scores = choice.Scores
+		pick.Scores, pick.routing = choice.Scores, choice.routing
+		if len(choice.wait) > 0 {
+			// Quota routing decided and every usable candidate is out of quota: none starts, and the pick carries
+			// when the first may be looked at again, so the start queues as it does for a usage limit.
+			first := -1
+			for i := range pick.Checks {
+				at, waits := choice.wait[i]
+				if !waits {
+					continue
+				}
+				check := &pick.Checks[i]
+				check.Available = false
+				if at.After(check.QuotaReset) {
+					check.QuotaReset = at
+				}
+				if check.Reason == "" {
+					check.Reason = i18n.T(s.host.Lang(ctx), "assistant-start.model_quota_unavailable",
+						i18n.Args{"model": i18n.Verbatim(cmp.Or(check.Model, check.Launcher))})
+				}
+				if first < 0 && pick.auto[i] == "" {
+					first = i
+				}
+			}
+			// Nothing starts. The pick names the first of the tier's own candidates that waits; when only added
+			// candidates wait, the first of its own that was not refused, or none: never an added one, and never a
+			// candidate as if it could start.
+			reason := DispatchQuota
+			if first < 0 {
+				reason = TierReasonFirst
+				for i, check := range pick.Checks {
+					if pick.auto[i] == "" && pick.matchesExecution(i) && !check.ModelRejected && !check.familyExcluded {
+						first = i
+						break
+					}
+				}
+			}
+			pick.Candidate, pick.Reason = first, reason
+			return false
+		}
 		if i := choice.Index; i >= 0 && i < len(list) && pick.Checks[i].Available {
 			pick.Candidate, pick.Reason = i, choice.Reason
 		}
@@ -565,6 +686,10 @@ type ModelRoutingDetail struct {
 	Scores []candidateScore `json:"scores,omitempty"`
 	// Args are the dispatch reason's arguments (kept, switched).
 	Args map[string]any `json:"args,omitempty"`
+	// Routing is quota routing's reading of the decision: each candidate's pool, state, routing score and total, and
+	// the candidate it chose or, in shadow mode, would have chosen. Absent when quota routing is off or the tier was
+	// not scored (one candidate, a kept candidate).
+	Routing *tierRouting `json:"routing,omitempty"`
 }
 
 // ModelRoutingOf is one row of model_routing for pick: where the start went (todo, plan task, session) is the caller's.
@@ -573,7 +698,7 @@ func ModelRoutingOf(pick TierPick, machine string) db.ModelRoutingRow {
 	if pick.Policy == CandidatePolicyOrdered {
 		policy = CandidatePolicyOrdered
 	}
-	raw, _ := json.Marshal(ModelRoutingDetail{Machine: machine, Headroom: pick.headroom, Policy: policy, Candidates: pick.Checks, Scores: pick.Scores, Args: pick.Args})
+	raw, _ := json.Marshal(ModelRoutingDetail{Machine: machine, Headroom: pick.headroom, Policy: policy, Candidates: pick.Checks, Scores: pick.Scores, Args: pick.Args, Routing: pick.routing})
 	return db.ModelRoutingRow{At: time.Now().UTC(), ProfileID: pick.Profile, Active: pick.Active, Tier: pick.Name,
 		Candidate: pick.Candidate, Of: pick.Of, Launcher: pick.Tier.Launcher, Model: pick.Tier.Model, Effort: pick.Tier.Effort,
 		Reason: pick.Reason, Detail: raw}

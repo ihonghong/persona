@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -138,14 +139,43 @@ func TestSearchFetchPassesBackfillLimitAndLazyImages(t *testing.T) {
 func TestSearchSweepTreatsMissingMachineAsPermanentBackoff(t *testing.T) {
 	base := platformtest.NewBase(t)
 	base.SetDevices(assistantwire.Device{ID: "server", Online: true})
+	var inventoryCalls int
+	base.HandleCalls(func(_ context.Context, target, method string, _ any) (any, error) {
+		if target == assistantwire.DeviceAll && method == assistantwire.DeviceDevicesList {
+			inventoryCalls++
+			return map[string]any{
+				"devices":  []assistantwire.Device{{ID: "server", Online: true}},
+				"complete": true,
+				"others":   []string{"pending-box"},
+			}, nil
+		}
+		return nil, assistantwire.ErrNoDevice
+	})
 	var calls int
 	h := &fakeHost{
 		FakeBase: base,
-		list: []proto.Session{{
-			SessionID: "old-chat",
-			MachineID: "deleted-box",
-			UpdatedAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
-		}},
+		list: []proto.Session{
+			{
+				SessionID: "old-chat-1",
+				MachineID: "deleted-box",
+				UpdatedAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
+			},
+			{
+				SessionID: "old-chat-2",
+				MachineID: "deleted-box",
+				UpdatedAt: time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC),
+			},
+			{
+				SessionID: "pending-chat",
+				MachineID: "pending-box",
+				UpdatedAt: time.Date(2026, 12, 10, 7, 0, 0, 0, time.UTC),
+			},
+			{
+				SessionID: "known-chat",
+				MachineID: "server",
+				UpdatedAt: time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC),
+			},
+		},
 	}
 	c := New(h)
 	c.search.store = emptyIndex{}
@@ -154,15 +184,119 @@ func TestSearchSweepTreatsMissingMachineAsPermanentBackoff(t *testing.T) {
 		return searchPage{}, fmt.Errorf("%w %q", assistantwire.ErrNoDevice, machine)
 	}
 	c.searchSweep(context.Background())
-	if calls != 1 {
-		t.Fatalf("calls = %d, want 1", calls)
+	if calls != 4 {
+		t.Fatalf("calls = %d, want 4", calls)
 	}
-	k := searchKey{machine: "deleted-box", session: "old-chat"}
+	if inventoryCalls != 1 {
+		t.Fatalf("inventoryCalls = %d, want 1 (memoized per sweep)", inventoryCalls)
+	}
+	for _, sid := range []string{"old-chat-1", "old-chat-2"} {
+		k := searchKey{machine: "deleted-box", session: sid}
+		c.search.mu.Lock()
+		r, ok := c.search.refusal[k]
+		retryAt := c.search.retry[k]
+		c.search.mu.Unlock()
+		if !ok || r.key != assistantwire.CodeNoDevice || r.delay < 5*time.Minute || time.Until(retryAt) < 4*time.Minute {
+			t.Fatalf("%s: expected permanent no_device backoff >= 5m, got refusal=%+v retry=%s ok=%v", sid, r, retryAt, ok)
+		}
+	}
+	for _, k := range []searchKey{
+		{machine: "pending-box", session: "pending-chat"},
+		{machine: "server", session: "known-chat"},
+	} {
+		c.search.mu.Lock()
+		_, refused := c.search.refusal[k]
+		retryAt := c.search.retry[k]
+		c.search.mu.Unlock()
+		if refused {
+			t.Fatalf("%+v: expected transient retry, got permanent refusal", k)
+		}
+		if d := time.Until(retryAt); d <= 0 || d > searchRetryAfter+time.Second {
+			t.Fatalf("%+v: retry wait = %s, want <= %s", k, d, searchRetryAfter)
+		}
+	}
+
+	// Re-adding a previously removed machine wakes its wait immediately on ownership refresh.
+	c.RetryOwnershipRefusals(func(machine string) bool { return machine == "deleted-box" })
 	c.search.mu.Lock()
-	r, ok := c.search.refusal[k]
+	_, blocked := c.search.retry[searchKey{machine: "deleted-box", session: "old-chat-1"}]
+	c.search.mu.Unlock()
+	if blocked {
+		t.Fatal("re-added machine still waited after RetryOwnershipRefusals")
+	}
+}
+
+func TestSearchSweepKeepsBareNoDeviceTransientWhenInventoryIncomplete(t *testing.T) {
+	base := platformtest.NewBase(t)
+	base.HandleCalls(func(_ context.Context, target, method string, _ any) (any, error) {
+		if target == assistantwire.DeviceAll && method == assistantwire.DeviceDevicesList {
+			return map[string]any{
+				"devices":  []assistantwire.Device{},
+				"complete": false,
+				"others":   []string{},
+			}, nil
+		}
+		return nil, assistantwire.ErrNoDevice
+	})
+	h := &fakeHost{
+		FakeBase: base,
+		list: []proto.Session{{
+			SessionID: "warming-chat",
+			MachineID: "new-box",
+			UpdatedAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
+		}},
+	}
+	c := New(h)
+	c.search.store = emptyIndex{}
+	c.search.fetch = func(_ context.Context, machine, _ string, _ int) (searchPage, error) {
+		return searchPage{}, fmt.Errorf("%w %q", assistantwire.ErrNoDevice, machine)
+	}
+	c.searchSweep(context.Background())
+	k := searchKey{machine: "new-box", session: "warming-chat"}
+	c.search.mu.Lock()
+	_, refused := c.search.refusal[k]
 	retryAt := c.search.retry[k]
 	c.search.mu.Unlock()
-	if !ok || r.key != assistantwire.CodeNoDevice || r.delay < 5*time.Minute || time.Until(retryAt) < 4*time.Minute {
-		t.Fatalf("expected permanent no_device backoff >= 5m, got refusal=%+v retry=%s ok=%v", r, retryAt, ok)
+	if refused {
+		t.Fatal("incomplete inventory turned bare no_device into permanent refusal")
+	}
+	if d := time.Until(retryAt); d <= 0 || d > searchRetryAfter+time.Second {
+		t.Fatalf("retry wait = %s, want transient <= %s", d, searchRetryAfter)
+	}
+}
+
+func TestSearchSweepPreservesOtherManagerRefusalWithoutInventoryCall(t *testing.T) {
+	base := platformtest.NewBase(t)
+	var inventoryCalls int
+	base.HandleCalls(func(_ context.Context, target, method string, _ any) (any, error) {
+		if target == assistantwire.DeviceAll && method == assistantwire.DeviceDevicesList {
+			inventoryCalls++
+			return map[string]any{"devices": []assistantwire.Device{}, "complete": true, "others": []string{}}, nil
+		}
+		return nil, assistantwire.ErrNoDevice
+	})
+	h := &fakeHost{
+		FakeBase: base,
+		list: []proto.Session{{
+			SessionID: "shared-chat",
+			MachineID: "peer-box",
+			UpdatedAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
+		}},
+	}
+	c := New(h)
+	c.search.store = emptyIndex{}
+	c.search.fetch = func(_ context.Context, _, _ string, _ int) (searchPage, error) {
+		return searchPage{}, fmt.Errorf("read: %w", otherManagersMachine{})
+	}
+	c.searchSweep(context.Background())
+	if inventoryCalls != 0 {
+		t.Fatalf("inventoryCalls = %d, want 0 for explicit other-manager refusal", inventoryCalls)
+	}
+	k := searchKey{machine: "peer-box", session: "shared-chat"}
+	c.search.mu.Lock()
+	r, ok := c.search.refusal[k]
+	c.search.mu.Unlock()
+	if !ok || r.key != devicewire.RefusalOtherManager {
+		t.Fatalf("refusal = %+v (ok=%v), want key %q", r, ok, devicewire.RefusalOtherManager)
 	}
 }

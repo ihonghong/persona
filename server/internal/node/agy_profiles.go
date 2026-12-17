@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/link"
-	"github.com/nwverse/persona/server/internal/node/agyprofile"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -183,7 +183,7 @@ func AddAgyProfile(home, id, name string, priority int) error {
 		return err
 	}
 	if slices.ContainsFunc(profiles, func(p agyProfile) bool { return p.ID == id }) {
-		return agyprofile.ErrExists
+		return profile.ErrExists
 	}
 	if err := prepareAgyProfileHome(root, home, id, true); err != nil {
 		return err
@@ -209,7 +209,7 @@ func removeAgyProfile(home, id string, drain func(string) error, cleanup func(*o
 	}
 	root, err := openAgyProfileRegistry(home, false)
 	if errors.Is(err, os.ErrNotExist) {
-		return agyprofile.ErrNotFound
+		return profile.ErrNotFound
 	}
 	if err != nil {
 		return err
@@ -228,7 +228,7 @@ func removeAgyProfile(home, id string, drain func(string) error, cleanup func(*o
 	if cleanup != nil {
 		clean = func() error { return cleanup(root, id) }
 	}
-	return agyprofile.ApplyRemove(
+	return profile.ApplyRemove(
 		profiles, id, allowUnregistered,
 		func() (bool, error) {
 			_, err := root.Lstat(id)

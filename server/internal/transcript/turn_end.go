@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -60,11 +61,14 @@ func replyTurnEnd(row proto.Session, items []proto.Item) (key string, at time.Ti
 		it := items[i]
 		switch {
 		case it.Kind == proto.KindText && it.Role == "assistant" && !it.Narration:
-			if it.ID == "" || it.TS.IsZero() || strings.TrimSpace(it.Text) == "" {
+			if it.ID == "" || it.TS.IsZero() || it.IsError || it.ModelRefusal != nil || it.CodexHeartbeatQuiet ||
+				assistantwire.CutOff(it.Text) || (it.FullSize == 0 && strings.TrimSpace(it.Text) == "") {
 				return "", time.Time{}
 			}
 			return "reply:" + it.ID, it.TS
-		case it.Kind == proto.KindNotice && it.Text != InterruptedNotice && !it.Wake && it.Task == nil && it.Injected == nil:
+		case it.Kind == proto.KindNotice && !it.IsError && it.ModelRefusal == nil &&
+			it.Text != InterruptedNotice && !strings.HasPrefix(it.Text, APIErrorPrefix) && !assistantwire.CutOff(it.Text) &&
+			!it.Wake && it.Task == nil && it.Injected == nil:
 			continue
 		default:
 			return "", time.Time{}

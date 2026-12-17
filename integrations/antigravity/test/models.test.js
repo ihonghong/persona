@@ -34,7 +34,7 @@ async function fixture(t, options = {}) {
     writeFileSync(`${file}.next`, JSON.stringify(value))
     renameSync(`${file}.next`, file)
   }
-  catalog({ models: entries })
+  catalog(options.initialCatalog ?? { models: entries })
   const agyDir = join(home, 'settings')
   mkdirSync(agyDir)
   const settings = (value) => writeFileSync(join(agyDir, 'settings.json'), JSON.stringify(value))
@@ -571,8 +571,8 @@ test('auto-mode refusal notice shifts projected seq without misaligning item usa
 
 // #11106: an expired sign-in makes agy models hang rather than fail. The timeout says what to do about it.
 test('a discovery that times out reports an expired sign-in', async (t) => {
-  const { n, catalog } = await fixture(t, { noStart: true, modelsTimeoutMs: 300 })
-  catalog({ hang: true })
+  // Startup and the explicit lookup may share a flight. Both need the stalled catalog.
+  const { n, catalog } = await fixture(t, { noStart: true, modelsTimeoutMs: 300, initialCatalog: { hang: true } })
   await assert.rejects(n.peer.call('launchers.models', { refresh: true }), /sign-in may have expired\. Run agy once/)
   catalog({ models: entries })
   const result = await n.peer.call('launchers.models', { refresh: true })

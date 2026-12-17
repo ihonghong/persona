@@ -4,11 +4,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
-	"strconv"
-	"sync"
-	"time"
+
+	"github.com/nwverse/persona/server/internal/larkgate"
+	"github.com/nwverse/persona/server/internal/machineops/local/fileinfo"
 )
 
 // The file page's Info sheet (#5827, docs/protocol/protocol.md "File details and links"): fs.stat with detail adds what
@@ -16,18 +15,17 @@ import (
 // symlink what it says, where it leads and whether that is there, and for a file the type the file page opens it as (its
 // first bytes read where the name cannot tell, #7974). Nothing is read that fs.stat would refuse: the path passes the
 // same guard, and a link is looked at as itself first (its folder resolved, the link not followed).
+//
+// The platform stat/name/count core lives in machineops/local/fileinfo; this file keeps the Node path guard and the
+// PathStat projection.
 
 // maxInfoItems bounds the count of a folder's entries (a folder of millions is "more than 10 000").
-const maxInfoItems = 10000
+const maxInfoItems = fileinfo.MaxItems
 
-// fileOwner is the uid, gid and the times only the system's own stat has (fileInfoSys, per platform).
-type fileOwner struct {
-	uid, gid   int
-	ok         bool
-	ctime      time.Time
-	birth      time.Time // zero where the file system or the platform does not keep it
-	birthKnown bool
-}
+// fileOwner is the engine's owner metadata type, shared via the larkgate package. The platform
+// stat implementation used to fill it lives in machineops/local/fileinfo; files_info_sys.go maps
+// that core value onto this shared shape.
+type fileOwner = larkgate.FileOwner
 
 func (n *Node) statDetail(asked, cwd string) PathStat {
 	s := PathStat{Path: asked, Kind: "missing"}
@@ -94,93 +92,28 @@ func (n *Node) statDetail(asked, cwd string) PathStat {
 	s.Mode = &mode
 	mt := info.ModTime()
 	s.ModTime = &mt
-	if o := fileInfoSys(info, at); o.ok {
-		s.Owner, s.Group = userName(o.uid), groupName(o.gid)
-		if !o.ctime.IsZero() {
-			s.ChangeTime = &o.ctime
+	if o := fileInfoSys(info, at); o.OK {
+		s.Owner, s.Group = userName(o.UID), groupName(o.GID)
+		if !o.Ctime.IsZero() {
+			s.ChangeTime = &o.Ctime
 		}
-		if o.birthKnown && !o.birth.IsZero() {
-			s.BirthTime = &o.birth
+		if o.BirthKnown && !o.Birth.IsZero() {
+			s.BirthTime = &o.Birth
 		}
-	} else if bt := o.birth; o.birthKnown && !bt.IsZero() { // Windows: no owner here, a creation time
+	} else if bt := o.Birth; o.BirthKnown && !bt.IsZero() { // Windows: no owner here, a creation time
 		s.BirthTime = &bt
 	}
 	return s
 }
 
 // unixMode is a FileMode's permission bits as chmod takes them, with setuid, setgid and sticky.
-func unixMode(m fs.FileMode) int {
-	bits := int(m.Perm())
-	if m&fs.ModeSetuid != 0 {
-		bits |= 0o4000
-	}
-	if m&fs.ModeSetgid != 0 {
-		bits |= 0o2000
-	}
-	if m&fs.ModeSticky != 0 {
-		bits |= 0o1000
-	}
-	return bits
-}
+func unixMode(m fs.FileMode) int { return fileinfo.UnixMode(m) }
 
 // countItems counts a folder's entries, up to maxInfoItems (more: true).
-func countItems(dir string) (*int, bool) {
-	f, err := os.Open(dir)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	count := 0
-	for count <= maxInfoItems {
-		names, err := f.Readdirnames(1000)
-		count += len(names)
-		if err != nil {
-			break
-		}
-	}
-	if count > maxInfoItems {
-		c := maxInfoItems
-		return &c, true
-	}
-	return &count, false
-}
+func countItems(dir string) (*int, bool) { return fileinfo.CountItems(dir) }
 
-var (
-	namesMu sync.Mutex
-	users   = map[int]string{}
-	groups  = map[int]string{}
-)
+// userName resolves a uid's display name with the shared cache.
+func userName(uid int) string { return fileinfo.UserName(uid) }
 
-// userName is a uid's name: this process's own user from user.Current (which also works without cgo), others from the
-// system's tables, else the number.
-func userName(uid int) string {
-	namesMu.Lock()
-	defer namesMu.Unlock()
-	if name, ok := users[uid]; ok {
-		return name
-	}
-	name := strconv.Itoa(uid)
-	if uid == os.Getuid() {
-		if u, err := user.Current(); err == nil && u.Username != "" {
-			name = u.Username
-		}
-	} else if u, err := user.LookupId(name); err == nil && u.Username != "" {
-		name = u.Username
-	}
-	users[uid] = name
-	return name
-}
-
-func groupName(gid int) string {
-	namesMu.Lock()
-	defer namesMu.Unlock()
-	if name, ok := groups[gid]; ok {
-		return name
-	}
-	name := strconv.Itoa(gid)
-	if g, err := user.LookupGroupId(name); err == nil && g.Name != "" {
-		name = g.Name
-	}
-	groups[gid] = name
-	return name
-}
+// groupName resolves a gid's display name with the shared cache.
+func groupName(gid int) string { return fileinfo.GroupName(gid) }

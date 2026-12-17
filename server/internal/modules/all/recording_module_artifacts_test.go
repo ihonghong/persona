@@ -151,7 +151,8 @@ func TestRoomMeetingArtifactsAndReadDocTools(t *testing.T) {
 
 	// Register a fake CaptureDocReader that enforces allowOwnerFallback and exercises each path.
 	var sawFallback []bool
-	capPort.RegisterDocReader(recordingwire.CaptureKindLark, func(_ context.Context, rawURL string, allowOwnerFallback bool) (recordingwire.CaptureDoc, bool, error) {
+	capPort.RegisterDocReader(recordingwire.CaptureKindLark, func(_ context.Context, in recordingwire.CaptureDocRead) (recordingwire.CaptureDoc, bool, error) {
+		rawURL, allowOwnerFallback := in.URL, in.AllowOwnerFallback
 		sawFallback = append(sawFallback, allowOwnerFallback)
 		switch {
 		case strings.Contains(rawURL, "/docx/err500"):

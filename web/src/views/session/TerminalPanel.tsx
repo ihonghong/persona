@@ -39,6 +39,7 @@ import { Button, cx, Dialog, IconButton, Loading, Menu, Spinner, toast, type Men
 import { Icon } from "../../ui/icons";
 import { prefersReducedMotion } from "../../ui/stream/motion";
 import { PanelHeader } from "../../ui/PanelHeader";
+import { useKeptPanelShown } from "../KeptPanelShown";
 import { DrawnRows, rowsStyle } from "./terminal/DrawnRows";
 import { TerminalFeed, type FeedView } from "./terminal/feed";
 import { FindBar } from "./terminal/FindBar";
@@ -69,8 +70,10 @@ import {
 
 const nothing = () => () => {};
 
-function useFeed(feed: TerminalFeed | null): FeedView | null {
-  return useSyncExternalStore(feed?.subscribe ?? nothing, () => feed?.snapshot() ?? null);
+function useFeed(feed: TerminalFeed | null, shown: boolean): FeedView | null {
+  // Pin the last frame even across unrelated renders. Showing the panel reads the live snapshot before paint.
+  const frozen = useMemo(() => shown ? null : feed?.snapshot() ?? null, [feed, shown]);
+  return useSyncExternalStore(shown && feed ? feed.subscribe : nothing, () => shown ? feed?.snapshot() ?? null : frozen);
 }
 
 /** The single-pane surface: the panel as it has always been, less its header (the panel draws that; this draws its controls
@@ -139,7 +142,8 @@ export function PaneTerminal({
   const viewport = useRef<HTMLDivElement>(null);
   const overflowAnchor = useRef<HTMLElement | null>(null);
   const [feed, setFeed] = useState<TerminalFeed | null>(null);
-  const v = useFeed(feed);
+  const panelShown = useKeptPanelShown();
+  const v = useFeed(feed, panelShown);
   const [keyBar, setKeyBar] = useState(savedKeyBar);
   const [options, setOptions] = useState<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
@@ -210,18 +214,20 @@ export function PaneTerminal({
   // user scrolled up.
   useLayoutEffect(() => {
     const el = viewport.current;
-    if (!el) return;
-    if (older.length > lastOlder.current) el.scrollTop += el.scrollHeight - lastHeight.current;
-    else if (drawn && atBottom.current && !v?.paused) el.scrollTop = el.scrollHeight;
+    if (!panelShown || !el) return;
+    const height = el.scrollHeight;
+    if (older.length > lastOlder.current) el.scrollTop += height - lastHeight.current;
+    else if (drawn && atBottom.current && !v?.paused) el.scrollTop = height;
     lastOlder.current = older.length;
-    lastHeight.current = el.scrollHeight;
+    lastHeight.current = height;
     lastTop.current = el.scrollTop;
-  }, [older, drawn, v?.screen, v?.paused]);
+  }, [panelShown, older, drawn, v?.screen, v?.paused]);
 
   const nearTop = () => {
     if (feed && v && !driving && v.loaded && v.hasOlder && !v.loadingOlder && !v.offline) void feed.loadOlder();
   };
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (!panelShown) return;
     const el = e.currentTarget;
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
     if (el.scrollTop < lastTop.current && el.scrollTop < 24) nearTop(); // scrolled up to the top

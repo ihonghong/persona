@@ -1,0 +1,68 @@
+{
+  "string": [
+    {
+      "name": "extension_turn_off_warning_title",
+      "value": "关闭或移除此扩展会影响已连接的机器人"
+    },
+    {
+      "name": "lark_token_source_title",
+      "value": "令牌来源"
+    },
+    {
+      "name": "lark_token_source_secret",
+      "value": "App Secret"
+    },
+    {
+      "name": "lark_token_source_extension",
+      "value": "已安装的扩展"
+    },
+    {
+      "name": "lark_token_source_test_switch",
+      "value": "测试并切换"
+    },
+    {
+      "name": "lark_token_source_use_another_app",
+      "value": "更换其他应用"
+    },
+    {
+      "name": "lark_token_source_invalid_config",
+      "value": "服务器配置中的 token_source 无效，请先修正配置文件后令牌才能正常工作。"
+    },
+    {
+      "name": "lark_token_source_managed_profile_kept",
+      "value": "lark-cli 仍保留含旧 App Secret 的托管配置。"
+    },
+    {
+      "name": "lark_meeting_join_title",
+      "value": "飞书会议"
+    },
+    {
+      "name": "lark_meeting_join_action",
+      "value": "让 Persona 入会"
+    },
+    {
+      "name": "lark_meeting_join_number_placeholder",
+      "value": "9 位会议号或粘贴会议链接"
+    },
+    {
+      "name": "lark_meeting_join_password_placeholder",
+      "value": "会议密码（选填）"
+    },
+    {
+      "name": "lark_meeting_join_waiting",
+      "value": "等待会议开始"
+    },
+    {
+      "name": "lark_meeting_join_joined",
+      "value": "飞书会议助手已在会议中"
+    },
+    {
+      "name": "lark_meeting_join_fallback_device",
+      "value": "改用本机录音"
+    },
+    {
+      "name": "lark_meeting_join_enable_permissions",
+      "value": "开启会议权限"
+    }
+  ]
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -42,7 +43,7 @@ func newFakeHost(t *testing.T) *fakeHost {
 	b := platformtest.NewBase(t)
 	h := &fakeHost{FakeBase: b, mem: b.MemStore()}
 	h.models = models.New(&modelsHost{FakeBase: b})
-	h.book = convswitch.New(&bookHost{FakeBase: b, models: h.models})
+	h.book = convswitch.New(&bookHost{FakeBase: b})
 	return h
 }
 
@@ -134,25 +135,34 @@ func (*switchStore) LogicalConversation(context.Context, string, string) (*db.Lo
 	return nil, nil
 }
 
-// bookHost is the conversation switch book's Host: the platform's fake, whose memory store is no logical switch
-// store, so the book saves and loads batches but runs none of them (the root's switch worker does, which the root's
-// TestLarkAgentExistingConversationSwitchesExecutionBeforeSending runs), and every conversation busy, so a planned
-// item waits. A Host method nothing here answers panics on the nil Host, which nilBookHost holds deeper than the
-// fake's methods.
+// The conversation stays busy so repeated inputs find the saved first-turn batch.
 type bookHost struct {
 	nilBookHost
 	*platformtest.FakeBase
-	models *models.Component
 }
 
 type nilBookHost struct{ convswitch.Host }
 
-func (h *bookHost) Models() *models.Component { return h.models }
+type bookModels struct{ convswitch.SwitchModels }
+
+func (bookModels) ExecDecl(context.Context) models.ExecDecl { return models.ExecDecl{} }
+func (*bookHost) Models() convswitch.SwitchModels           { return bookModels{} }
 
 func (h *bookHost) ConversationSwitchBlocked(string, string, proto.Session, bool) bool { return true }
 
-func (h *bookHost) ExecutionNow(machine string, row proto.Session, _ *db.LogicalConversation) models.ConversationExecution {
-	return executionOf(machine, row)
+func (*bookHost) ConversationSwitch() convswitch.ConversationSwitch { return busySwitch{} }
+
+type busySwitch struct{ convswitch.ConversationSwitch }
+
+func (busySwitch) Inspect(_ context.Context, k convswitch.OperationKey, row proto.Session) (convswitch.SwitchSnapshot, error) {
+	machine, _, _, _ := k.Address()
+	return convswitch.NewSnapshot(k.Conversation(), row, nil, executionOf(machine, row), time.Time{})
+}
+func (busySwitch) Observe(context.Context, convswitch.OperationKey) (convswitch.Receipt, error) {
+	return convswitch.Receipt{}, nil
+}
+func (busySwitch) Apply(context.Context, convswitch.ConditionalSwitch) (convswitch.Receipt, error) {
+	return convswitch.Receipt{}, db.ErrConversationSwitchBusy
 }
 
 // modelsHost is the models' Host: the platform's fake (its memory store and its log), and no conversation picked

@@ -22,6 +22,7 @@ export interface FollowUpDeliveryOptions {
   readonly backgroundEnded: boolean;
   readonly heldBackground: boolean;
   readonly cardWaits: boolean;
+  readonly controlOrEdit?: boolean;
   readonly next?: FollowUpTurnOptions;
 }
 

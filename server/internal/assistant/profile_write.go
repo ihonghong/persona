@@ -49,10 +49,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		ConversationTagFilters       json.RawMessage                   `json:"conversation_tag_filters"`
 		LeaderOrder                  *[]string                         `json:"leader_order"`
 		ExpectedWorkGuide            *bool                             `json:"expected_work_guide"`
-		ExpectedTodosV2              *bool                             `json:"expected_todos_v2"`        // Deprecated: Legacy write check (assistant.expected-todos-v2).
-		TasksKernel                  *bool                             `json:"tasks_kernel"`             // Deprecated: Legacy write input (assistant.tasks-kernel).
-		ExpectedTasksKernel          *bool                             `json:"expected_tasks_kernel"`    // Deprecated: Legacy write check (assistant.tasks-kernel).
-		ExpectedIntegrationsV2       *bool                             `json:"expected_integrations_v2"` // Deprecated: Legacy write check (assistant.expected-integrations-v2).
+		TasksKernel                  *bool                             `json:"tasks_kernel"`          // Deprecated: Legacy write input (assistant.tasks-kernel).
+		ExpectedTasksKernel          *bool                             `json:"expected_tasks_kernel"` // Deprecated: Legacy write check (assistant.tasks-kernel).
 		ExpectedAgentsHighlights     *bool                             `json:"expected_agents_highlights"`
 		ExpectedTimelineHighlights   *bool                             `json:"expected_timeline_highlights"`
 		ExpectedReadableWorkRows     *bool                             `json:"expected_readable_work_rows"`
@@ -131,23 +129,22 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	resets := settings.UILabResets(raw, in.UILabs, in.ExpectedUILabs)
 	if (in.Permission != nil || in.WorkGuide != nil || in.PromptRuntimeSlim != nil || in.ConversationTopicsContext != nil || in.ConversationTopicsAuto != nil ||
 		in.AutoApproveReversibleSettings != nil ||
-		in.AgentNotesDispatch != nil || in.AgentNotesDispatchBytes != nil || in.AgentBackgroundSearch != nil ||
-		in.TodosV2 != nil || in.RestartAutoResume != nil || in.TasksKernel != nil || jsonHasKey(raw, "tasks_kernel") || in.SettingsV2.isSet() ||
+		in.AgentNotesDispatch != nil || in.AgentNotesDispatchBytes != nil || in.AgentBackgroundSearch != nil || settings.ToolBudgetsTouched(in.ToolBudgets) ||
+		in.RestartAutoResume != nil || in.TasksKernel != nil || jsonHasKey(raw, "tasks_kernel") ||
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
-		in.IntegrationsV2 != nil || in.UILabs != (assistantwire.UILabs{}) || len(resets) != 0 || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.WorkspaceCheckpointRewind != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.UILabs != (assistantwire.UILabs{}) || len(resets) != 0 || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.WorkspaceCheckpointRewind != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil || in.HealthStrengthAtlas != nil || in.SidebarDerivedNav != nil ||
-		in.MemoryDreaming != nil || in.OutboundVoiceGate != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
+		in.MemoryDreaming != nil || in.OutboundVoiceGate != nil || in.OutboundComposeMode != nil || in.OutboundDocBriefMode != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
 		return
 	}
 	if in.HealthStrengthAtlas != nil && !s.healthOn() {
 		apierr.Write(w, http.StatusBadRequest, unavailableModuleSetting("health_strength_atlas"))
 		return
 	}
-	if !settings.AcceptGraduatedLabs(w, in.TodosV2, in.ExpectedTodosV2, in.TasksKernel, in.ExpectedTasksKernel,
-		in.IntegrationsV2, in.ExpectedIntegrationsV2, in.SettingsV2.state == labsOff) {
+	if !settings.AcceptGraduatedLabs(w, in.TasksKernel, in.ExpectedTasksKernel) {
 		return
 	}
 	if menu := fields.OnlyMenu(in.UILabs, in.ExpectedUILabs, resets); menu != nil {
@@ -338,7 +335,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-profile.bad_idle_auto_compact_minutes"))
 		return
 	}
-	if err := settings.ValidateAgentNotesDispatchBytes(in.AgentNotesDispatchBytes); err != nil {
+	if err := settings.ValidateBudgetSettings(in.AgentNotesDispatchBytes, in.ToolBudgets); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
@@ -355,7 +352,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 			return
 		}
-		autoFreshPatch, err = decodeAutoFreshSegmentPatch(in.AutoFreshSegmentPatch)
+		autoFreshPatch, err = settings.DecodeAutoFreshSegmentPatch(in.AutoFreshSegmentPatch)
 		if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
@@ -447,6 +444,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := settings.ValidateOptions(
+		settings.OptionalString(in.OutboundComposeMode, []string{"off", "shadow", "enforce"}, "outbound_compose_mode must be off, shadow or enforce"),
+		settings.OptionalString(in.OutboundDocBriefMode, []string{"off", "shadow", "enforce"}, "outbound_doc_brief_mode must be off, shadow or enforce"),
 		settings.OptionalString(in.DeliveryGate, deliveryGates, "delivery_gate must be off, merged or live"),
 		settings.StringOption(in.AutoSupervisionMode, supervisionModes, "auto_supervision_mode must be all, outcomes or off"),
 		settings.StringOption(in.AgentCardSupervision, agentCardSupervisionScopes, "agent_card_supervision must be off, main_only, supervised or all"),
@@ -879,6 +878,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.OutboundVoiceGate != nil {
 			v.OutboundVoiceGate = in.OutboundVoiceGate
 		}
+		v.OutboundComposeMode = cmp.Or(in.OutboundComposeMode, v.OutboundComposeMode)
+		v.OutboundDocBriefMode = cmp.Or(in.OutboundDocBriefMode, v.OutboundDocBriefMode)
 		if in.MemoryEntityNonMain != nil {
 			v.MemoryEntityNonMain = in.MemoryEntityNonMain
 		}
@@ -960,9 +961,11 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			v.ParkWatchAutoApprove = in.ParkWatchAutoApprove
 		}
 		watchstall.ApplyPatch(&v.Settings, &in.Settings.Settings)
+		settings.ApplyToolBudgets(&v.ToolBudgets, in.ToolBudgets)
 		if in.RelayQueueAlertMinutes != nil {
 			v.RelayQueueAlertMinutes = in.RelayQueueAlertMinutes
 		}
+		relaypriority.ApplyBoolPtr(&v.RelayNoInterruptOwnerTurn, in.RelayNoInterruptOwnerTurn)
 		if in.SupervisionTriage != nil {
 			v.SupervisionTriage = in.SupervisionTriage
 		}
@@ -999,7 +1002,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return nil
-	}, profileEditOptions{save: save, notify: &notify})
+	}, profileEditOptions{save: save, notify: &notify, selectMain: in.Main != ""})
 	if err != nil {
 		writeSettingsSaveError(w, err)
 		return
@@ -1132,7 +1135,7 @@ func writeSettingsSaveError(w http.ResponseWriter, err error) {
 		apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", err)
 	case errors.Is(err, settings.ErrProfileConflict):
 		apierr.Write(w, http.StatusConflict, err)
-	case errors.Is(err, settings.ErrLabsSeenLimit), errors.Is(err, errAutoFreshSegmentPatch):
+	case errors.Is(err, settings.ErrLabsSeenLimit), errors.Is(err, settings.ErrAutoFreshSegmentPatch):
 		apierr.Write(w, http.StatusBadRequest, err)
 	case errors.Is(err, errAssistantSettingsUnread):
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))

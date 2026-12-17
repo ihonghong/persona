@@ -652,6 +652,9 @@ func (r *pageRequest) persistPageRefresh(ctx context.Context, page *db.Assistant
 	rs := &r.s.pages.events.refresh
 	var updated *db.AssistantPageRow
 	var entry *pageRefreshEntry
+	if err := r.s.FillKeys(ctx, r.st, page.ID); err != nil {
+		return nil, err
+	}
 	err := r.st.WithAssistantPageSlots(ctx, page.ID, page.RoutineID, func(locked context.Context, current *db.AssistantPageRow, raw json.RawMessage) error {
 		if pageBinding(current) != pageBinding(page) {
 			return db.ErrPageSlotDenied
@@ -950,6 +953,11 @@ func (r *pageRequest) pageWatchAction(ctx context.Context, p *db.AssistantPageRo
 		if changed {
 			r.s.PageChanged(p.ID, PageContent)
 			r.s.PageChanged(PagesIndex, PageContent)
+			if p.RoutineID != "" {
+				if host, ok := r.s.host.(interface{ PageRoutineAccessChanged(context.Context) }); ok {
+					host.PageRoutineAccessChanged(ctx)
+				}
+			}
 		}
 		p, err = r.st.AssistantPage(ctx, updated.ID)
 		if err != nil {

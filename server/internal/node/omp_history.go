@@ -1,106 +1,31 @@
 package node
 
-// omp's full on-disk catalog for sessions.history (issue #24036). The live list's scan in
-// ompdisk.go is deliberately bounded (ompDiskDays / ompDiskMax) because it runs on every list pass; the history
-// window must see every stopped session whatever its age or count, and a session that aged out of the recent scan
-// still has to answer session.items. This index globs the same sessions tree without the age/count cap and caches
-// parsed heads by mtime/size exactly like the recent scan.
-//
-// Nothing of the conversation leaves this machine through the index: a row carries the title, the cwd and the time,
-// no words; the transcript reader in omp_transcript.go maps the file's entries only when an items call asks.
+// OMP's full on-disk catalog for sessions.history (#24036). The uncapped scan and cache live in
+// server/internal/agentexec/light (history.go); this file keeps the Node-backed history projection, which applies the
+// node's ownership, scope and blocked-session rules.
 
 import (
-	"os"
 	"path/filepath"
-	"sort"
-	"sync"
-	"time"
 
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
 	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
 )
 
-// ompFullEvery bounds how often the uncapped catalog is rescanned. History pages and old-session item reads share
-// the cache; a changed file is picked up on the next scan after the TTL.
-const ompFullEvery = 30 * time.Second
+const ompFullEvery = light.FullEvery
 
 // ompFullIndex is the uncapped scan of one agent directory's sessions tree.
-type ompFullIndex struct {
-	mu      sync.Mutex
-	dir     string
-	at      time.Time
-	entries map[string]ompDiskEntry // path -> cached head parse (same entry type as the recent scan)
-	byID    map[string]ompDiskSession
-	order   []ompDiskSession // newest first
-}
+type ompFullIndex = light.FullIndex
 
 // ompFull returns this node's full-catalog index, made on first use (tests build Nodes by hand).
 func (n *Node) ompFull() *ompFullIndex {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.ompFullIndex == nil {
-		n.ompFullIndex = &ompFullIndex{}
+		n.ompFullIndex = light.NewFullIndex()
 	}
 	return n.ompFullIndex
-}
-
-// sessions returns every omp session file under dir, newest first, deduplicated by session id (the newest file wins
-// when the same session is copied into two encoded-cwd directories). A scan error keeps the last catalog.
-func (d *ompFullIndex) sessions(dir string) []ompDiskSession {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.dir == dir && time.Since(d.at) < ompFullEvery {
-		return d.order
-	}
-	if d.dir != dir {
-		d.entries, d.byID, d.order = nil, nil, nil
-	}
-	if d.entries == nil {
-		d.entries = map[string]ompDiskEntry{}
-	}
-	files, err := filepath.Glob(filepath.Join(dir, "*", "*.jsonl"))
-	if err != nil {
-		return d.order
-	}
-	type cand struct {
-		path string
-		mod  time.Time
-		size int64
-	}
-	var cands []cand
-	for _, p := range files {
-		st, err := os.Stat(p)
-		if err != nil || !st.Mode().IsRegular() {
-			continue
-		}
-		cands = append(cands, cand{p, st.ModTime(), st.Size()})
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
-	kept := make(map[string]ompDiskEntry, len(cands))
-	byID := make(map[string]ompDiskSession, len(cands))
-	var order []ompDiskSession
-	for _, c := range cands {
-		var s ompDiskSession
-		if e, ok := d.entries[c.path]; ok && e.mtime.Equal(c.mod) && e.size == c.size {
-			s = e.s
-		} else {
-			s = readOmpSession(c.path)
-			s.Modified = c.mod
-		}
-		kept[c.path] = ompDiskEntry{mtime: c.mod, size: c.size, s: s}
-		if s.ID == "" {
-			continue
-		}
-		if _, exists := byID[s.ID]; exists {
-			continue // cands are newest first: the first file for an id is the newest
-		}
-		byID[s.ID] = s
-		order = append(order, s)
-	}
-	d.entries, d.byID, d.order = kept, byID, order
-	d.dir, d.at = dir, time.Now()
-	return order
 }
 
 // ompDiskAny resolves an omp session id to its file: the recent bounded scan first (its cache is warm on list
@@ -113,12 +38,7 @@ func (n *Node) ompDiskAny(id string) (ompDiskSession, bool) {
 		return s, true
 	}
 	dir := filepath.Join(ompAgentDir(n.home), "sessions")
-	for _, s := range n.ompFull().sessions(dir) {
-		if s.ID == id {
-			return s, true
-		}
-	}
-	return ompDiskSession{}, false
+	return n.ompFull().Find(dir, id)
 }
 
 // ompHistory lists every stopped omp session updated in the window, whatever its age or count. It is the uncapped
@@ -129,7 +49,7 @@ func (n *Node) ompHistory(q historywire.Query, ownedOnly bool, runtimeIDs map[st
 	dir := filepath.Join(ompAgentDir(n.home), "sessions")
 	keep := n.keptSessions()
 	var out []sessionhistory.Item[historywire.Row]
-	for _, d := range n.ompFull().sessions(dir) {
+	for _, d := range n.ompFull().Sessions(dir) {
 		if d.ID == "" || runtimeIDs[d.ID] || n.ompDiskWrittenByLivePane(d) {
 			continue
 		}

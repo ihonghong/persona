@@ -75,7 +75,7 @@ func (n *Node) lookKeptHerdrPane(ctx context.Context, hh *herdrHost, target herd
 	busy := terminalChangedRefusal
 	// Host.Snapshot can reuse a disconnected named session's cached layout. Read the selected server directly,
 	// including when proving absence.
-	snap, err := target.c.Snapshot(ctx)
+	snap, err := target.Client().Snapshot(ctx)
 	if err != nil {
 		return keptPaneLook{}, err
 	}
@@ -83,7 +83,7 @@ func (n *Node) lookKeptHerdrPane(ctx context.Context, hh *herdrHost, target herd
 		return keptPaneLook{}, busy()
 	}
 	var look keptPaneLook
-	for _, a := range fromHerdrAgents(target.session, snap.Agents) {
+	for _, a := range fromHerdrAgents(target.SessionName(), snap.Agents) {
 		if a.PaneID == pane {
 			if look.agent != nil {
 				return keptPaneLook{}, busy()
@@ -106,7 +106,7 @@ func (n *Node) lookKeptHerdrPane(ctx context.Context, hh *herdrHost, target herd
 	if running || bound && look.agent == nil {
 		return keptPaneLook{}, busy()
 	}
-	for _, p := range fromHerdrAgents(target.session, snap.Panes) {
+	for _, p := range fromHerdrAgents(target.SessionName(), snap.Panes) {
 		if p.PaneID != pane {
 			continue
 		}
@@ -195,7 +195,7 @@ func (n *Node) describeOccupant(ctx context.Context, hh *herdrHost, target herdr
 		}
 		return o, true, nil
 	}
-	shellPID, foreground, err := target.c.PaneShellProcesses(ctx, target.id)
+	shellPID, foreground, err := target.Client().PaneShellProcesses(ctx, target.PaneID())
 	if err != nil {
 		return terminalOccupant{}, false, herdrPaneError(err)
 	}

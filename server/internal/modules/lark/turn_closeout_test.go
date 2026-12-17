@@ -112,9 +112,9 @@ func TestFeishuAnswerClosesProgressCardWhenPieceOneFails(t *testing.T) {
 			if len(texts) != 1 || !strings.Contains(texts[0]["text"].(string), missingPiecesNote(l, []int{1})) {
 				t.Fatalf("missing_pieces note = %+v", texts)
 			}
-			// User message must be marked DONE.
+			// Only the successful turn warrants a completion reaction.
 			reacts := f.appParams(AppFeishu, FeishuReact)
-			if len(reacts) != 1 || reacts[0]["emoji"] != "DONE" {
+			if tc.end != channel.EndDone && len(reacts) != 0 || tc.end == channel.EndDone && (len(reacts) != 1 || reacts[0]["emoji"] != "DONE") {
 				t.Fatalf("DONE reaction = %+v", reacts)
 			}
 		})

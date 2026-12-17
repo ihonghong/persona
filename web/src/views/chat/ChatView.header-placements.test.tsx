@@ -6,6 +6,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { groupAssistantMenu } from "../agent-menu-layout";
 import { ChatHeaderContribution } from "./ChatHeaderActions";
 import { openAgentMore } from "../../test/agent-menu";
 import { AGENT_ARCHIVES_FEATURE } from "../../lib/agent-archives";
@@ -28,6 +29,7 @@ import {
   CONVERSATION_ASK_ON_SIDE,
   CONVERSATION_CLEAR,
   CONVERSATION_COMPACT,
+  CONVERSATION_NEW_SEGMENT,
   CONVERSATION_COPY_SESSION_ID,
   CONVERSATION_DELETE,
   CONVERSATION_DIRECTION_HANDOFF,
@@ -126,6 +128,7 @@ const SERVER_GLOBAL_ENTRIES: readonly [PlacementID, UIPlacementVisibility][] = [
   ...PHASE3_GLOBAL_ENTRIES,
   [CONVERSATION_TERMINAL, "more"],
   [CONVERSATION_COMPACT, "more"],
+  [CONVERSATION_NEW_SEGMENT, "more"],
   [CONVERSATION_CLEAR, "more"],
   [CONVERSATION_NEW_MAIN, "more"],
   [CONVERSATION_PIN, "more"],
@@ -806,6 +809,59 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     expect(onView).toHaveBeenCalledWith("term");
   });
 
+  it.each([390, 1024])("keeps the same right-hand search and More controls for main and direction chats at %i px", async (width) => {
+    media.headerWidth = width;
+    media.phone = width < 640;
+    const main = { ...assistantSession, session_id: "c-main" };
+    applyCompleteSessions([main, assistantSession], [], {
+      assistant: { main: main.session_id, machine_id: "hub", conversations: [main, assistantSession] },
+      features: [COMPACT_FEATURE],
+    });
+    managed.value = makeSnapshot([{
+      scope: uIPlacementScope(media.phone ? "web:compact" : "web:regular"),
+      region_id: REGION,
+      entries: [{ id: uIPlacementID(CONVERSATION_FIND), visibility: "pinned" }],
+    }]);
+    for (const session of [main, assistantSession]) {
+      const isMain = session === main;
+      act(() => root.render(
+        <Header key={session.session_id} session={session} title={session.title} machineName="Hub" siblings={[]}
+          assistant main={isMain} direction={!isMain} topCenter={isMain ? <nav /> : undefined}
+          onInterrupt={() => {}} onSearch={() => {}} />,
+      ));
+      await flush();
+      expect(headerEl().querySelector("h1[data-chat-title]")?.textContent).toBe(session.title);
+      const labels = toolbarButtons().map((button) => button.getAttribute("aria-label"));
+      expect(labels.at(-1)).toBe(t("chat-chatview.more_actions"));
+      expect(labels.filter((label) => label === t("chat-chatview.search_menu"))).toHaveLength(1);
+      await openMoreMenu();
+      expect(allMenuLabels()).not.toContain(t("chat-chatview.search_menu"));
+      const context = menuRows().find((row) => row.textContent === t("assistant-assistantchat.context_menu"));
+      act(() => context!.click());
+      expect(allMenuLabels()).toContain(t("assistant-assistantchat.compact"));
+    }
+  });
+
+  it.each([500, 900])("shows New segment after Compact by default and respects a hidden override at width %i", (width) => {
+    const offered = [
+      { id: CONVERSATION_COMPACT, menuKey: "compact", onSelect: vi.fn() },
+      { id: CONVERSATION_NEW_SEGMENT, menuKey: "new-segment", onSelect: vi.fn() },
+    ] as const;
+    expect(resolveConversationHeaderPlacements(width, offered).overflowIds.has(CONVERSATION_NEW_SEGMENT)).toBe(true);
+    const defaults = makeSnapshot();
+    const projected = projectConversationHeaderPlacements(defaults.layout, defaults.recommendation);
+    const { overflow } = resolveConversationHeaderPlacements(width, offered, projected);
+    const menu = groupAssistantMenu(overflow.map((action) => ({ ...action, key: action.menuKey! })));
+    const children = menu.find((item) => item.key === "context")?.children;
+    expect(Array.isArray(children) && children.map((item) => item.key)).toEqual(["compact", "new-segment"]);
+    const snapshot = makeSnapshot([{
+      scope: uIPlacementScope(width === 500 ? "web:compact" : "web:regular"), region_id: REGION,
+      entries: [{ id: uIPlacementID(CONVERSATION_NEW_SEGMENT), visibility: "hidden" }],
+    }]);
+    const customized = projectConversationHeaderPlacements(snapshot.layout, snapshot.recommendation);
+    expect(resolveConversationHeaderPlacements(width, offered, customized).hiddenIds.has(CONVERSATION_NEW_SEGMENT)).toBe(true);
+  });
+
   it("controls Assistant main chat context actions (compact, clear, new-main) in real time", async () => {
     const mainSession: Session = { ...assistantSession, session_id: "c-main", title: "Persona" };
     applyCompleteSessions([mainSession], [], {
@@ -856,20 +912,17 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     });
     await flush();
 
-    const buttons = toolbarButtons()
-      .filter((b) => !b.hasAttribute("data-assistant-name-menu"))
-      .map((b) => b.getAttribute("aria-label"));
+    const buttons = toolbarButtons().map((b) => b.getAttribute("aria-label"));
     expect(buttons.slice(0, 2)).toEqual([
       t("assistant-assistantchat.new_main_ellipsis"),
       t("assistant-assistantchat.compact"),
     ]);
     expect(toolbarButtonByLabel(t("assistant-assistantchat.clear"))).toBeUndefined();
 
-    // Open main title menu: hidden clear and pinned new-main/compact are absent from the menu.
-    const titleMenuBtn = headerEl().querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!;
-    act(() => titleMenuBtn.click());
-    await flush();
-    const menuLabels = allMenuLabels(false);
+    await openMoreMenu();
+    const menuLabels = allMenuLabels();
+    expect(menuLabels).not.toContain(t("assistant-assistantchat.context_menu"));
+    expect(menuLabels).not.toContain(t("assistant-assistantchat.compact"));
     expect(menuLabels).not.toContain(t("assistant-assistantchat.clear"));
     expect(menuLabels).not.toContain(t("assistant-assistantchat.new_main_ellipsis"));
   });
@@ -1004,9 +1057,7 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     const btn = toolbarButtonByLabel(t("assistant-assistantchat.direction_handoff_ellipsis"));
     expect(btn).toBeDefined();
     act(() => btn!.click());
-    await flush();
-    // Wait for lazy DirectionHandoffDialog chunk.
-    for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(document.querySelector("[data-direction-handoff-dialog]")).not.toBeNull();
 
     // Non-direction ordinary assistant chat never offers direction-handoff even when pinned.

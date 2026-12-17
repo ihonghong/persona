@@ -893,7 +893,7 @@ func TestSessionsOfOneManager(t *testing.T) {
 	get := func(path string, header map[string]string) (int, string) {
 		t.Helper()
 		req, _ := http.NewRequest("GET", url+path, nil)
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		for k, v := range header {
 			req.Header.Set(k, v)
 		}

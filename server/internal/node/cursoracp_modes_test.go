@@ -267,23 +267,23 @@ func TestCursorACPModeChangeWhileIdleReclaimedSurvivesSessionLoad(t *testing.T) 
 	})
 	sid := startFakeCursorSession(t, n, workDir, proto.ModeDefault)
 
-	// Reclaim the idle subprocess so s.proc == nil.
+	// Reclaim the idle subprocess so s.ProcForTest() == nil.
 	rh.cursorACP.mu.Lock()
 	bridge := rh.cursorACP.active
 	rh.cursorACP.mu.Unlock()
 	if bridge == nil {
 		t.Fatal("cursorACPBridge not active")
 	}
-	bridge.mu.Lock()
-	sess := bridge.sessions[sid]
-	bridge.mu.Unlock()
+	bridge.BridgeMuForTest().Lock()
+	sess := bridge.SessionsForTest()[sid]
+	bridge.BridgeMuForTest().Unlock()
 	if sess == nil {
 		t.Fatalf("session %s not in bridge map", sid)
 	}
-	bridge.reclaimIfIdle(sess)
-	sess.mu.Lock()
-	procAfterReclaim := sess.proc
-	sess.mu.Unlock()
+	bridge.ReclaimIfIdleForTest(sess)
+	sess.MuLockForTest()
+	procAfterReclaim := sess.ProcForTest()
+	sess.MuUnlockForTest()
 	if procAfterReclaim != nil {
 		t.Fatal("expected proc == nil after reclaimIfIdle")
 	}

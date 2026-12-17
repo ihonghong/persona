@@ -419,6 +419,16 @@ func TestPluginRunReplyDestinations(t *testing.T) {
 	}
 }
 
+func TestNoAnswerExplanationIsNotSuccess(t *testing.T) {
+	for _, answer := range []string{"", "No response requested."} {
+		res := Result{Answer: answer}
+		res.MarkNoAnswer(i18n.ZhHans)
+		if res.End != EndError || res.Answer == answer || !strings.Contains(res.Answer, answer) {
+			t.Fatalf("no answer %q: %+v", answer, res)
+		}
+	}
+}
+
 func TestPlaceholder(t *testing.T) {
 	for _, s := range []string{"No response requested.", " no response requested ", "(no content)"} {
 		if !Placeholder(s) {

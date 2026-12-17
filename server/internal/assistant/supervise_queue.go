@@ -12,22 +12,10 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-func encodeDigestSignals(list []superviseSignal) string {
-	raw, _ := json.Marshal(list)
-	return string(raw)
-}
+func encodeDigestSignals(list []superviseSignal) string { return supervisequeue.EncodeSignals(list) }
 
-// decodeDigestSignals reads the comparable JSON payload. The bool distinguishes a structured empty list from a legacy
-// text-only message or an invalid payload; exact retraction must not mistake the former for legacy prose.
 func decodeDigestSignals(raw string) ([]superviseSignal, bool) {
-	if raw == "" {
-		return nil, false
-	}
-	var list []superviseSignal
-	if err := json.Unmarshal([]byte(raw), &list); err != nil {
-		return nil, false
-	}
-	return list, true
+	return supervisequeue.DecodeSignals[superviseSignal](raw)
 }
 
 // Outside directions never appear in a session listing to drain a digest queued by an older manager.
@@ -256,22 +244,22 @@ func (s *Service) dropAnywhereSupervision(ctx context.Context, to string, msg re
 	return true
 }
 
+func digestSignalKeys(raw string) []string {
+	return supervisequeue.SignalKeys(raw, func(g superviseSignal) string { return supervisequeue.SignalKey(g.id(), g.Key) })
+}
+
 func supervisionQueueHasSignal(q []relayMsg, pending, live map[string]superviseSignal, target string, g superviseSignal) bool {
-	for _, pend := range []map[string]superviseSignal{pending, live} {
-		if p, ok := pend[g.id()]; ok && p.Key == g.Key && (p.To == target || p.Recipient == target) {
-			return true
-		}
-	}
-	for _, m := range q {
-		if m.Tool == superviseTool && !m.Withdrawn {
-			if sigs, ok := decodeDigestSignals(m.Signals); ok && slices.ContainsFunc(sigs, func(cur superviseSignal) bool {
-				return cur.id() == g.id() && cur.Key == g.Key
-			}) {
-				return true
+	return supervisequeue.QueueHasSignal(q, pending, live, target, g.id(), g.Key,
+		func(s superviseSignal) string { return s.Key },
+		func(s superviseSignal, dst string) bool { return s.To == dst || s.Recipient == dst },
+		func(m relayMsg) ([]superviseSignal, bool) {
+			if m.Tool != superviseTool || m.Withdrawn {
+				return nil, false
 			}
-		}
-	}
-	return false
+			return decodeDigestSignals(m.Signals)
+		},
+		func(s superviseSignal) string { return s.id() },
+	)
 }
 
 func (s *Service) supervisionAlreadyToldTarget(ctx context.Context, from, target string, e prompts.SuperviseEntry, g superviseSignal, msgAt time.Time) bool {
@@ -569,6 +557,7 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		}
 		b.mu.Lock()
 		targetQueue, pendingSnap := slices.Clone(b.st.Queue[target]), maps.Clone(b.st.SupervisePending)
+		deliveredSnap := b.deliveredSupervise.Snapshot(target)
 		b.mu.Unlock()
 		s.supervise.mu.Lock()
 		livePending := maps.Clone(s.supervise.pending)
@@ -581,7 +570,8 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			if gm.Kind == sigReview && gm.Recipient != "" && gm.Recipient != target {
 				gm.Recipient = target
 			}
-			if supervisionQueueHasSignal(targetQueue, pendingSnap, livePending, target, gm) ||
+			if _, already := deliveredSnap[supervisequeue.SignalKey(gm.id(), gm.Key)]; already ||
+				supervisionQueueHasSignal(targetQueue, pendingSnap, livePending, target, gm) ||
 				s.supervisionAlreadyToldTarget(ctx, to, target, entries[target][i], gm, msg.At) {
 				continue
 			}
@@ -631,7 +621,7 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 	for target, m := range moved {
 		dupCount := 0
 		for _, g := range movedSignals[target] {
-			if supervisionQueueHasSignal(state.Queue[target], state.SupervisePending, nil, target, g) {
+			if b.deliveredSupervise.Has(target, supervisequeue.SignalKey(g.id(), g.Key)) || supervisionQueueHasSignal(state.Queue[target], state.SupervisePending, nil, target, g) {
 				dupCount++
 			}
 		}

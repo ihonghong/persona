@@ -456,3 +456,42 @@ func TestWithdrawnMessageIsLabeledNotSent(t *testing.T) {
 		}
 	}
 }
+
+func TestToolResultImageAttributedToAgentInWorkExport(t *testing.T) {
+	ask := fixtureItem("u1", 1, 1, "user", "text", "Inspect the screenshot")
+	userImg := fixtureItem("u2", 1, 1, "user", "image", "")
+	ask.ClientMsgID, userImg.ClientMsgID = "m1", "m1"
+	tool := fixtureItem("c1", 2, 2, "assistant", "tool_use", "")
+	tool.ToolName, tool.ToolInput, tool.ToolUseID = "Read", json.RawMessage(`{"path":"screen.png"}`), "toolu_1"
+	toolImg := fixtureItem("tr1", 3, 3, "user", "image", "")
+	toolImg.ToolUseID = "toolu_1"
+	reply := fixtureItem("a1", 4, 4, "assistant", "text", "Looks good.")
+	raw := []proto.Item{ask, userImg, tool, toolImg, reply}
+
+	// Normal export (work=false) hides tool-result images while keeping user images.
+	normalItems := visibleItems(raw, false, true)
+	var normalDoc bytes.Buffer
+	if err := writeMarkdown(&normalDoc, i18n.En, conversation{stretches: []stretch{{agent: "claude", items: normalItems}}}, false, fixtureTime); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(normalDoc.String(), "_[Image attachment]_") != 1 || strings.Count(normalDoc.String(), "### You") != 1 {
+		t.Fatalf("normal export unexpected:\n%s", normalDoc.String())
+	}
+
+	// Work export (work=true) includes the tool-result image under the agent heading, never a bogus ### You heading.
+	workItems := visibleItems(raw, true, true)
+	var workDoc bytes.Buffer
+	if err := writeMarkdown(&workDoc, i18n.En, conversation{stretches: []stretch{{agent: "claude", items: workItems}}}, true, fixtureTime); err != nil {
+		t.Fatal(err)
+	}
+	out := workDoc.String()
+	if strings.Count(out, "_[Image attachment]_") != 2 {
+		t.Fatalf("work export missing tool-result image:\n%s", out)
+	}
+	if strings.Count(out, "### You") != 1 {
+		t.Fatalf("work export attributed tool-result image to You:\n%s", out)
+	}
+	if strings.Count(out, "### claude") != 1 {
+		t.Fatalf("work export split agent section across tool-result image:\n%s", out)
+	}
+}

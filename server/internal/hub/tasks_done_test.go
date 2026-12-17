@@ -234,7 +234,7 @@ func TestTaskReopenedNotAutoDoneAgain(t *testing.T) {
 	handler := h.routes()
 	patch := func(body string) Todo {
 		req := todoRequest("PATCH", "/api/v1/todos/"+todo.ID, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		var out struct {
@@ -299,7 +299,7 @@ func TestTaskDoneSkipAndCheck(t *testing.T) {
 	}
 	check := func(id string) (int, doneCheck) {
 		req := todoRequest("POST", "/api/v1/todos/"+id+"/done-check", nil)
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
 		var c doneCheck
@@ -519,7 +519,7 @@ type receiptBody struct {
 func assistantPost(h *Hub, path string, out any) int {
 	settleAssistant(h)
 	r := todoRequest(http.MethodPost, path, nil)
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, r)
 	_ = json.Unmarshal(w.Body.Bytes(), out)

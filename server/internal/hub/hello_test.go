@@ -211,7 +211,7 @@ func TestPublicDisabledKeepsPlaintextAndLegacyWebSocket(t *testing.T) {
 	}
 	wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
 	defer wcancel()
-	conn, _, err := websocket.Dial(wctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/v1/ws?token=test-token", nil)
+	conn, _, err := websocket.Dial(wctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/api/v1/ws?token=test-token", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

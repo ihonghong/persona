@@ -51,7 +51,12 @@ func ProjectMachines(out []devices.Summary, rows []db.LogicalConversation, summa
 			if source, ok := summary(out[i].ID); ok && source.Online {
 				continue
 			}
-			_, out[i].Online = OnlineTarget(rows, out[i].ID, summary)
+			if target, live := OnlineTarget(rows, out[i].ID, summary); live {
+				out[i].Online = true
+				if tm, ok := summary(target); ok {
+					out[i].Reachable = tm.Reachable
+				}
+			}
 		}
 	}
 	for i := range rows {

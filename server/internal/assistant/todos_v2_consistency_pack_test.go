@@ -325,8 +325,15 @@ func TestTodosV2ConsistencyPackPersonaSettings(t *testing.T) {
 
 	// Verify that the attention preferences persist alongside the saved Labs opt-out.
 	cfg := s.settings(ctx)
-	if cfg.TodosV2 == nil || *cfg.TodosV2 || !s.viewWithSettings(ctx, cfg, false).TodosV2 {
-		t.Fatal("attention settings must preserve the saved opt-out and effective GA view")
+	if cfg.TodosV2 == nil || *cfg.TodosV2 {
+		t.Fatal("attention settings must preserve the saved todos_v2 opt-out for rollback")
+	}
+	view := s.viewWithSettings(ctx, cfg, false)
+	if view.TodosV2 != nil {
+		t.Fatal("the retired todos_v2 shell must not be projected to the wire")
+	}
+	if raw, err := json.Marshal(view); err != nil || strings.Contains(string(raw), `"todos_v2":`) {
+		t.Fatalf("the view JSON must omit todos_v2: %s err=%v", raw, err)
 	}
 	if cfg.todosV2AutoSeenMode() != todosV2AutoSeenSubtasks ||
 		cfg.todosV2PendingReviewSLAHours() != 0 ||

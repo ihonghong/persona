@@ -238,6 +238,8 @@ func TestHubSharingErrorClassificationAndLocalization(t *testing.T) {
 		r.Header.Set("Accept-Language", lang)
 		if token != "" {
 			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set("X-Persona-Client-Protocol", "2")
+			r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)

@@ -1033,7 +1033,9 @@ nonisolated enum HubStore {
         let registry = load()
         guard let g = group.flatMap({ registry.primary($0) != nil ? $0 : nil }) ?? registry.groups.first,
               let config = registry.primary(g)?.config else { throw NotPaired() }
-        return APIClient(config: config, group: g)
+        var client = APIClient(config: config, group: g)
+        TaskRouteCapabilities.apply(TaskRouteCapabilities.remembered(g), to: &client)
+        return client
     }
 
     /// No hub paired (what a notification or Live Activity button says when it has nothing to talk to).

@@ -122,10 +122,7 @@ func countRootFiles(files map[string][]byte) (map[string]int, map[string][]strin
 			continue
 		}
 		src := files[name]
-		lines := bytes.Count(src, []byte("\n"))
-		if len(src) > 0 && src[len(src)-1] != '\n' {
-			lines++
-		}
+		lines := countGoSourceLines(src)
 		kind := "src"
 		if strings.HasSuffix(name, "_test.go") {
 			kind = "test"

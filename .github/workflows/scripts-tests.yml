@@ -20,6 +20,9 @@ jobs:
     env:
       CI_PYTHON_SHARD_INDEX: ${{ matrix.shard }}
       CI_PYTHON_SHARD_COUNT: '2'
+      # The lockfile-pinned TypeScript activates the heavier governance/ratchet suites; give them more than the
+      # 180s default per-suite cap on a loaded four-vCPU runner (the launcher still bounds the whole shard).
+      CI_PYTHON_SUITE_SECONDS: '300'
     steps:
       # Full history so a branch dispatch can merge-base origin/main (#11489); file contents only at the tip
       # (blob:none), with the few base files a suite reads fetched on demand from the public repository.
@@ -37,6 +40,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -44,6 +49,12 @@ jobs:
           cache-dependency-path: scripts/ci/requirements.txt
       - name: Install script validation dependencies
         run: python3 -m pip install -r scripts/ci/requirements.txt
+      # The scripts lane contract runs every Python script test, including the TS-gated UI governance suites.
+      # Supply the lockfile-pinned compiler so they execute instead of skipping or failing closed; the dedicated
+      # ui-governance-ts job additionally asserts the named suites finish with zero skips.
+      - name: Install pinned Web TypeScript
+        working-directory: web
+        run: npm ci --ignore-scripts
       - name: Expose the Swift toolchain's plist converter
         run: |
           swift_bin="$(dirname "$(readlink -f "$(command -v swift)")")"
@@ -66,3 +77,65 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
       - name: Scripts and docs checks
         run: scripts/ci/scripts.sh
+  # The sharded lane above already runs these suites with TypeScript installed; this small independent job is
+  # the explicit liveness gate for the TS-gated UI governance cases. It fails on any skip so a missing compiler
+  # can never quietly turn the 65 gated tests into skipped passes again.
+  ui-governance-ts:
+    name: UI governance TypeScript tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: scripts/ci/requirements.txt
+      - name: Install script validation dependencies
+        run: python3 -m pip install -r scripts/ci/requirements.txt
+      - name: Install pinned Web TypeScript
+        working-directory: web
+        run: npm ci --ignore-scripts
+      - name: Run TS-gated UI governance suites with zero skips
+        shell: bash
+        run: |
+          set -u
+          test -f web/node_modules/typescript/lib/typescript.js
+          ts_version="$(node -p "require('./web/node_modules/typescript/package.json').version")"
+          lock_version="$(node -p "require('./web/package-lock.json').packages['node_modules/typescript'].version")"
+          test "$ts_version" = "$lock_version"
+          echo "Pinned TypeScript $ts_version matches web/package-lock.json"
+          failed=0
+          run_suite() {
+            local dir="$1" suite="$2" log rc ran
+            log="$(mktemp)"
+            echo "::group::$dir/$suite"
+            # GitHub runs bash with -e; keep the failure code instead of aborting so the log is printed
+            # and the remaining suites still run for full failure aggregation.
+            rc=0
+            (cd "$dir" && python3 -B -m unittest -v "$suite" >"$log" 2>&1) || rc=$?
+            cat "$log"
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ] || grep -Eq 'FAILED|ERROR|skipped=[1-9]' "$log" || ! grep -Eq '^OK$' "$log"; then
+              echo "::error::$dir/$suite did not pass with every TS-gated test active (exit $rc)" >&2
+              failed=1
+            else
+              ran="$(sed -n 's/^Ran \([0-9][0-9]*\) test.*/\1/p' "$log" | tail -1)"
+              echo "$dir/$suite: ${ran:-?} tests ran, 0 skipped"
+            fi
+            rm -f "$log"
+          }
+          run_suite scripts/ci test_web_host_guard
+          run_suite scripts/ci test_ui_placement_ratchet
+          run_suite scripts/test test_ui_page_exemptions
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::One or more TS-gated UI governance suites failed or skipped tests" >&2
+            exit 1
+          fi

@@ -591,3 +591,93 @@ func TestShareAgyRunningToDoneUpdatesPreserveTurnsAndLiveFrontier(t *testing.T) 
 		}
 	})
 }
+
+func TestShareAgyCortexEnumsFailedPlannerAndDefaultAPIToolNames(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("CORTEX_STEP_TYPE_SYSTEM_MESSAGE, CORTEX_STEP_STATUS_* updates, and default_api: tool names", func(t *testing.T) {
+		poll1 := []byte(strings.Join([]string{
+			`{"step_index":0,"source":"SYSTEM","type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-02-01T00:00:00Z","content":"<SYSTEM_MESSAGE>Internal wake</SYSTEM_MESSAGE>"}`,
+			`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-02-01T00:00:01Z","content":"Inspect files"}`,
+			`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-02-01T00:00:02Z","tool_calls":[{"name":"default_api:read_file","args":{"Path":"/workspace/a.txt"}}]}`,
+			`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"CORTEX_STEP_STATUS_RUNNING","created_at":"2026-02-01T00:00:03Z","content":"Reading..."}`,
+			`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_RUNNING","created_at":"2026-02-01T00:00:04Z","content":"Streaming..."}`,
+		}, "\n") + "\n")
+
+		p1, err := ProjectShareBytes(ctx, poll1, "agy-cortex-enums", "inc-1", nil)
+		if err != nil || !p1.Complete || p1.Frontier.Adapter != "agy-jsonl.v1" {
+			t.Fatalf("poll 1 failed: %+v %v", p1, err)
+		}
+		if len(p1.Messages) != 1 || p1.Messages[0].Message.Text != "Inspect files" {
+			t.Fatalf("poll 1 messages mismatch: %+v", p1.Messages)
+		}
+
+		poll2 := append(append([]byte(nil), poll1...), []byte(strings.Join([]string{
+			`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-02-01T00:00:03Z","content":"file contents"}`,
+			`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-02-01T00:00:04Z","content":"Inspection complete"}`,
+			`{"step_index":5,"source":"SYSTEM","type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","created_at":"2026-02-01T00:00:05Z","content":"<SYSTEM_MESSAGE>Task done</SYSTEM_MESSAGE>"}`,
+			`{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_FINISHED","created_at":"2026-02-01T00:00:06Z","content":"Follow-up finished"}`,
+		}, "\n")+"\n")...)
+
+		p2, err := ProjectShareBytes(ctx, poll2, "agy-cortex-enums", "inc-1", &p1.Frontier)
+		if err != nil || !p2.Complete {
+			t.Fatalf("poll 2 failed: %+v %v", p2, err)
+		}
+		if len(p2.Messages) != 3 {
+			t.Fatalf("poll 2 messages = %d, want 3: %+v", len(p2.Messages), p2.Messages)
+		}
+		if p2.Messages[1].Message.Text != "Inspection complete" || p2.Messages[2].Message.Text != "Follow-up finished" {
+			t.Fatalf("unexpected assistant texts: %+v", p2.Messages)
+		}
+		exec := p2.Messages[1].Message.Execution
+		if len(exec) != 1 || exec[0].Name != "read_file" || len(exec[0].Results) != 1 || exec[0].Results[0].Text != "file contents" {
+			t.Fatalf("expected normalized tool name read_file and updated output, got %+v", exec)
+		}
+		raw, _ := json.Marshal(p2.Messages)
+		if strings.Contains(string(raw), "Internal wake") || strings.Contains(string(raw), "Task done") || strings.Contains(string(raw), "default_api:") {
+			t.Fatalf("internal system message or default_api prefix leaked: %s", raw)
+		}
+	})
+
+	t.Run("failed DONE PLANNER_RESPONSE and CORTEX_STEP_STATUS_ERROR do not publish error text or unexecuted tools", func(t *testing.T) {
+		data := []byte(strings.Join([]string{
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"Run checks"}`,
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Quota error payload","error":"quota exceeded","tool_calls":[{"name":"default_api:run_command","args":{"CommandLine":"go test"}}]}`,
+			`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:01:00Z","content":"Try again"}`,
+			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:01:01Z","content":"Started check","tool_calls":[{"name":"default_api:read_file","args":{"Path":"/workspace/ok.txt"}},{"name":"default_api:","args":{}}]}`,
+			`{"step_index":4,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-02-01T00:01:02Z","content":"ok"}`,
+			`{"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_ERROR","created_at":"2026-02-01T00:01:03Z","content":"Transient failure text","error":"upstream 503"}`,
+			`{"step_index":6,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:02:00Z","content":"Error without error field"}`,
+			`{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_ERROR","created_at":"2026-02-01T00:02:01Z","content":"Provider 500 body"}`,
+			`{"step_index":8,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:03:00Z","content":"Cancel mid-reply"}`,
+			`{"step_index":9,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_CANCELLED","created_at":"2026-02-01T00:03:01Z","content":"Partial answer before cancel"}`,
+		}, "\n") + "\n")
+
+		out, err := ProjectShareBytes(ctx, data, "agy-failed-planner", "inc-1", nil)
+		if err != nil || !out.Complete {
+			t.Fatalf("projection failed: %+v %v", out, err)
+		}
+		// Expect: user0, (failed step 1 omitted), user2, assistant(Started check), user6, (failed step 7 omitted), user8, assistant(Partial answer before cancel) = 6 messages.
+		if len(out.Messages) != 6 {
+			t.Fatalf("messages = %d, want 6: %+v", len(out.Messages), out.Messages)
+		}
+		if out.Messages[2].Message.Text != "Started check" {
+			t.Fatalf("msg 2 = %q, want Started check", out.Messages[2].Message.Text)
+		}
+		if len(out.Messages[2].Message.Execution) != 1 || out.Messages[2].Message.Execution[0].Name != "read_file" {
+			t.Fatalf("msg 2 execution = %+v, want single normalized read_file tool", out.Messages[2].Message.Execution)
+		}
+		if out.Messages[5].Message.Text != "Partial answer before cancel" {
+			t.Fatalf("msg 5 = %q, want Partial answer before cancel", out.Messages[5].Message.Text)
+		}
+		if out.OmissionCounts["unfinished_turn"] != 2 || out.OmissionCounts["component_incomplete"] != 1 {
+			t.Fatalf("omission_counts = %v, want unfinished_turn=2 component_incomplete=1", out.OmissionCounts)
+		}
+		raw, _ := json.Marshal(out.Messages)
+		for _, leaked := range []string{"Quota error payload", "go test", "Transient failure text", "Provider 500 body", "default_api:"} {
+			if strings.Contains(string(raw), leaked) {
+				t.Fatalf("failed planner output %q leaked: %s", leaked, raw)
+			}
+		}
+	})
+}

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composerModes, composerPlacements } from "../../test/composer-placements";
 // Assistant background model rounds keep Send available without disabling foreground interruption.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -331,11 +332,11 @@ describe("host-protected background Stop fallback (#33413)", () => {
     await flush();
 
     async function clickStop() {
-      const stop = fallbackStop()!;
+      const stop = (host.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]') ?? dockInterrupt())!;
       expect(visible(stop)).toBe(true);
       await act(async () => stop.click());
-      const disabled = fallbackStop()?.disabled;
-      await act(async () => fallbackStop()?.click());
+      const disabled = stop.disabled;
+      await act(async () => stop.click());
       await act(async () => settle(Response.json({ settled: true })));
       await flush();
       // An idle row clears stopping immediately. The request still deduplicates on every row.
@@ -390,5 +391,26 @@ describe("host-protected background Stop fallback (#33413)", () => {
     expect(dockInterrupt()).not.toBeNull();
     expect(fallbackWrap()).toBeNull();
     expect(host.querySelector('[data-testid="composer-stop"]')).toBeNull();
+  });
+
+  it.each(composerModes)("keeps foreground Stop outside the collapsed Agent composer (%s)", async (mode) => {
+    media.add(NARROW);
+    captured.placements = composerPlacements(mode);
+    const { clickStop } = await openRound({ embedded: true, session: { assistant: false, agent: "claude", model: "example" } });
+    const bar = host.querySelector("[data-composer-collapsed-bar]");
+    expect(visible(bar)).toBe(true);
+    expect(Boolean(bar?.querySelector("[data-collapsed-model]"))).toBe(mode !== "hidden");
+    await clickStop();
+  });
+
+  it.each(composerModes)("routes a single background interrupt and keeps Send available (%s)", async (mode) => {
+    captured.placements = composerPlacements(mode);
+    const { clickStop } = await openRound({ session: { queued: ["Next request"] } });
+    expect(visible(host.querySelector("[data-queue-panel]"))).toBe(mode !== "hidden");
+    expect(visible(dockInterrupt())).toBe(mode !== "hidden");
+    expect(visible(fallbackStop())).toBe(mode === "hidden");
+    expect(host.querySelectorAll('[data-testid="composer-stop"]')).toHaveLength(mode === "hidden" ? 1 : 0);
+    expect(visible(host.querySelector('[data-testid="composer-send"]'))).toBe(true);
+    await clickStop();
   });
 });

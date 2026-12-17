@@ -913,8 +913,6 @@ func TestExtensionEventDeliversWhenOwnerTurnEndsInsidePresenceWindow(t *testing.
 	stopHolds(t, s)
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 	ctx := context.Background()
-
-	// Owner sends a message and the main conversation enters StatusWorking.
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
 	working := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
 	f.setSessions("server", working)
@@ -924,7 +922,6 @@ func TestExtensionEventDeliversWhenOwnerTurnEndsInsidePresenceWindow(t *testing.
 		defer s.relays.mu.Unlock()
 		return s.relays.ownerTurns["conv1"].working
 	})
-
 	// Queue an ordinary relay ahead of the extension event while the turn is running.
 	s.relayOrQueue(ctx, "conv1", relayMsg{From: "conv2", FromTitle: "Side", Tool: "conversation_send", Text: "ordinary waiting", At: time.Now().UTC()})
 	res, err := event(s, "example-monitor", `{"key":"task-1","title":"Interactive state resumed","state":"resumed"}`)
@@ -934,22 +931,24 @@ func TestExtensionEventDeliversWhenOwnerTurnEndsInsidePresenceWindow(t *testing.
 	if f.sent() != 0 {
 		t.Fatalf("delivered while owner turn still working: %d sends", f.sent())
 	}
-
-	// Another working update must not release either queued message.
 	s.setSessions("server", []proto.Session{working})
 	if f.sent() != 0 || len(queueOf(s, "conv1")) != 2 {
 		t.Fatalf("unexpected delivery during working turn: sent=%d queue=%d", f.sent(), len(queueOf(s, "conv1")))
 	}
-
 	// Owner turn finishes while ownerPresentFor (1h) is still active: neither queued message waits it out.
 	done := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusDone}
 	f.setSessions("server", done)
 	s.setSessions("server", []proto.Session{done})
-
 	waitFor(t, "the first queued message delivered after owner turn ends", func() bool {
 		return f.sent() == 1 && len(queueOf(s, "conv1")) == 1 && !drainingNow(s, "conv1")
 	})
-	// The delivered message's own turn runs and ends; the second goes in at that boundary, still inside the window.
+	// A late settle callback and a repeated idle list must not start a second turn.
+	s.assistantTurnSettled(ctx, "server", "conv1")
+	s.drainRelays("server", []proto.Session{done})
+	if drainingNow(s, "conv1") || f.sent() != 1 || len(queueOf(s, "conv1")) != 1 {
+		t.Fatal("reused the owner turn's idle boundary")
+	}
+	// The first message's own turn releases the second.
 	s.setSessions("server", []proto.Session{working})
 	s.setSessions("server", []proto.Session{done})
 	waitFor(t, "the second queued message delivered after the next turn", func() bool {

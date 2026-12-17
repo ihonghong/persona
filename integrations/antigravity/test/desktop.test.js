@@ -3224,3 +3224,49 @@ test('desktop emits is_subagent and parent_session_id for subagent conversations
   assert.equal(byId['desktop-agy-' + childId]?.is_subagent, true)
   assert.equal(byId['desktop-agy-' + childId]?.parent_session_id, 'desktop-agy-' + parentId)
 })
+
+test('desktop checks a missing native terminal error after an exported user input', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-agy-ended-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const id = 'a1b23456-1234-4000-b111-1a0000000001'
+  const folder = join(dir, 'brain', id, '.system_generated', 'logs')
+  mkdirSync(folder, { recursive: true })
+  const iso = new Date().toISOString()
+  const file = join(folder, 'transcript.jsonl')
+  writeFileSync(file, JSON.stringify({ step_index: 4, type: 'USER_INPUT', source: 'USER_EXPLICIT',
+    status: 'DONE', created_at: iso, content: 'Write an outline' }) + '\n')
+  const node = await startFakeNode(t)
+  const calls = []
+  let summary = { lastModifiedTime: iso, trajectoryId: 'test-branch', stepCount: 6, status: 'CASCADE_RUN_STATUS_IDLE' }
+  const runtime = createDesktopRuntime({
+    dir, socketPath: node.path, refreshMs: 0, workingPollMs: 0, pollMs: 50,
+    discover: async () => ({}),
+    call: async (_, method, args) => {
+      if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: { [id]: summary } }
+      if (method !== 'GetCascadeTrajectorySteps') return {}
+      calls.push(args)
+      return { steps: [{ type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', status: 'CORTEX_STEP_STATUS_DONE',
+        metadata: { createdAt: iso }, errorMessage: { error: {
+          userErrorMessage: 'Agent execution terminated due to error.', shortError: 'No capacity available', errorCode: 503,
+        } } }] }
+    },
+  })
+  t.after(() => runtime.stop())
+  await runtime.start()
+  const row = () => node.last('runtime.sessions')?.sessions?.[0]
+  await waitUntil('idle session publishes native failure', () => row()?.turn_error)
+  assert.equal(row().turn_error, 'No capacity available')
+  assert.equal(row().turn_error_kind, 'transient')
+  assert.equal(row().turn_error_code, 'capacity_unavailable')
+  assert.equal(row().status, 'idle')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].cascadeId, id)
+  assert.equal(calls[0].stepOffset, 5)
+  assert.equal(calls[0].disableRehydration, true)
+  // The same local files can persist through the next live prompt.
+  summary = { ...summary, status: 'CASCADE_RUN_STATUS_RUNNING', waitingSteps: [] }
+  await runtime.listNow()
+  await waitUntil('a new turn clears the old error', () => row()?.status === 'working')
+  assert.equal(row().turn_error, undefined)
+  assert.equal(calls.length, 1)
+})

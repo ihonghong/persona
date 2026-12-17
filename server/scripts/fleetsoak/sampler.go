@@ -109,6 +109,13 @@ func soakSample(dir, name string) {
 			}
 			soakAllocs(filepath.Join(dir, name+".allocs-end.pprof"))
 		}
+		// Periodic stacks distinguish a growing queue from ordinary idle goroutines.
+		if profiling && n%15 == 0 && strings.HasPrefix(name, "assistant-") && os.Getenv("FLEETSOAK_MIXED") != "" {
+			if f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-%d.stacks", name, time.Now().UnixMilli()))); err == nil {
+				_ = pprof.Lookup("goroutine").WriteTo(f, 1)
+				f.Close()
+			}
+		}
 		if n%5 == 0 {
 			metrics.Read(samples)
 			line := soakSampleLine{UnixMilli: time.Now().UnixMilli(), AllocBytes: u64(0), AllocObjects: u64(1), LiveBytes: u64(2),

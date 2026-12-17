@@ -3,6 +3,7 @@ package meetingbot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -137,6 +138,8 @@ type fakeGrant struct {
 	pending   bool
 	waiting   []grantWaiter
 	askCtxs   []context.Context
+	// othersAsked counts the asks for an owner who is not the one paired now with joining on (none is given)
+	othersAsked int
 }
 
 type grantWaiter struct {
@@ -150,7 +153,23 @@ type ownerHost struct {
 	g *fakeGrant
 }
 
-func (h *ownerHost) OwnerMeetingToken(_ context.Context, refused string) (string, bool, error) {
+// pairedFor reports whether owner is the owner paired now with joining meetings on, as the extension manager gives
+// the owner's grant only then (larkMeetingHost.grants); a call for anyone else is counted.
+func (h *ownerHost) pairedFor(owner string) bool {
+	_, paired, _, _, ok := h.BotClient()
+	if ok && owner != "" && owner == paired && h.MeetingsEnabled() && !h.IsMember() {
+		return true
+	}
+	h.g.mu.Lock()
+	h.g.othersAsked++
+	h.g.mu.Unlock()
+	return false
+}
+
+func (h *ownerHost) OwnerMeetingToken(_ context.Context, owner, refused string) (string, bool, error) {
+	if !h.pairedFor(owner) {
+		return "", false, nil
+	}
 	h.g.mu.Lock()
 	defer h.g.mu.Unlock()
 	if refused != "" && refused == h.g.token {
@@ -159,7 +178,10 @@ func (h *ownerHost) OwnerMeetingToken(_ context.Context, refused string) (string
 	return h.g.token, h.g.token != "", nil
 }
 
-func (h *ownerHost) AskOwnerMeetingGrant(ctx context.Context, done func()) (string, error) {
+func (h *ownerHost) AskOwnerMeetingGrant(ctx context.Context, owner string, done func()) (string, error) {
+	if !h.pairedFor(owner) {
+		return "", errors.New("the owner's authorization is not available on this server")
+	}
 	h.g.mu.Lock()
 	h.g.asks++
 	h.g.askedAt = time.Now()
@@ -179,7 +201,10 @@ func (h *ownerHost) AskOwnerMeetingGrant(ctx context.Context, done func()) (stri
 	return testOwnerLink, nil
 }
 
-func (h *ownerHost) AwaitOwnerMeetingGrant(ctx context.Context, done func()) bool {
+func (h *ownerHost) AwaitOwnerMeetingGrant(ctx context.Context, owner string, done func()) bool {
+	if !h.pairedFor(owner) {
+		return false
+	}
 	h.g.mu.Lock()
 	defer h.g.mu.Unlock()
 	h.g.awaits++
@@ -402,6 +427,7 @@ func TestRealtimeRefusedAsksOwnerOnceAndConnectsAfterTap(t *testing.T) {
 	}
 	// A second session of the same meeting (a re-invite) sends no card: it waits for the same authorization.
 	second := newSession(svc, feishu.client(), capPort, "123123123", feishu.joinMeetingID, "Weekly Sync")
+	second.forOwner("ou_owner", nil)
 	second.realtime.setLife(ctx)
 	second.askOwnerOnce(second.recordingID)
 	if host.asked() != 1 || host.awaited() != 1 || len(feishu.ownerCards()) != 1 {

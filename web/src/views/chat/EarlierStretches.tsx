@@ -8,13 +8,15 @@
 // drawn above the live one. Their messages keep Copy; nothing goes to the composer, and nothing rewinds, branches or
 // forwards from them: they belong to a session the conversation has left.
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { VirtualTranscriptRows, type VirtualRowSizeChange } from "./virtual/VirtualTranscriptRows";
+import type { VirtualTranscriptRow } from "./virtual/types";
 import { api, errorText, sessionHistoryNotFound, sessionPath } from "../../lib/api";
 import { planStretches, sameItems, splitStretches, stretchWindows, type StretchSource } from "../../lib/engine-stretches";
 import { sessionLoadError } from "../../lib/session-link";
 import { buildTaskIndex } from "../../lib/tasks";
 import { chatLines, insideFold, mergeItems, type ChatLine } from "../../lib/turns";
 import type { Item, ItemsPage } from "../../lib/types";
-import { NO_WORKFLOW_CALLS } from "../../lib/workflows";
+import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { Button } from "../../ui/atoms";
 import { t } from "../../i18n";
 import { DayLine } from "../assistant/Tasks";
@@ -30,8 +32,6 @@ const PAGE = "turns=2&fold_work=1&lazy_images=1";
  *  to the cap; once the wait is over the chat asks again by itself (`due`) while its top is in view. */
 const RETRY_MS = 3000;
 const RETRY_MAX_MS = 30_000;
-
-type Offscreen = (line: ChatLine) => ((section: HTMLElement) => () => void) | undefined;
 
 export interface EarlierPageRequest {
   mid: string;
@@ -52,11 +52,13 @@ export interface EarlierStretchLineProps {
   mid: string;
   sid: string;
   expandFold: EarlierStretch["expandFold"];
-  offscreen?: (section: HTMLElement) => () => void;
 }
 
 export interface EarlierStretchesProps extends StretchesHost {
-  offscreen?: Offscreen;
+  /** The chat's virtualizer scroll element: earlier stretches mount/unmount their rows through the same window. */
+  scroller?: HTMLElement | null;
+  widthBucket?: number;
+  onRowSizeChange?: (change: VirtualRowSizeChange) => void;
   /** Loads an earlier session page without calling the default hub API client. */
   loadPage?: (request: EarlierPageRequest) => Promise<ItemsPage>;
   /** Loads one fold-expansion page without calling the default hub API client. */
@@ -85,7 +87,6 @@ const defaultLoadPage = ({ mid, sid, beforeSeq, signal }: EarlierPageRequest) =>
 const defaultLoadFoldPage = ({ mid, sid, fromSeq, throughSeq }: EarlierFoldPageRequest) =>
   api<ItemsPage>(`${sessionPath(mid, sid)}/items?from_seq=${fromSeq}&through_seq=${throughSeq}&lazy_images=1`);
 
-/** `offscreen`: ChatView's (an exchange off screen skips drawing, SegmentView `offscreen`). */
 export default memo(function EarlierStretches({
   mid,
   sid,
@@ -93,7 +94,9 @@ export default memo(function EarlierStretches({
   history,
   live,
   report,
-  offscreen,
+  scroller,
+  widthBucket = 16,
+  onRowSizeChange,
   loadPage,
   loadFoldPage,
   isHistoryNotFound,
@@ -322,12 +325,12 @@ export default memo(function EarlierStretches({
           <Button onClick={retry} icon="retry">{t("chat-chatview.retry")}</Button>
         </div>
       )}
-      {stretches.map((s, i) => <StretchLines key={s.key} mid={mid} stretch={s} lines={stretchRows[i].lines} skipDays={skipByStretch[i]} offscreen={offscreen} renderLine={renderLine} />)}
+      {stretches.map((s, i) => <StretchLines key={s.key} mid={mid} stretch={s} lines={stretchRows[i].lines} skipDays={skipByStretch[i]} renderLine={renderLine} scroller={scroller} widthBucket={widthBucket} onRowSizeChange={onRowSizeChange} />)}
     </>
   );
 });
 
-const StretchLines = memo(function StretchLines({ mid, stretch, lines, skipDays, offscreen, renderLine }: { mid: string; stretch: EarlierStretch; lines: ChatLine[]; skipDays?: ReadonlySet<string>; offscreen?: Offscreen; renderLine?: (props: EarlierStretchLineProps) => ReactNode }) {
+const StretchLines = memo(function StretchLines({ mid, stretch, lines, skipDays, renderLine, scroller, widthBucket, onRowSizeChange }: { mid: string; stretch: EarlierStretch; lines: ChatLine[]; skipDays?: ReadonlySet<string>; renderLine?: (props: EarlierStretchLineProps) => ReactNode; scroller?: HTMLElement | null; widthBucket: number; onRowSizeChange?: (change: VirtualRowSizeChange) => void }) {
   const base = useChatContext();
   const actions = useChatActions();
   const { items, key, sid } = stretch;
@@ -346,20 +349,46 @@ const StretchLines = memo(function StretchLines({ mid, stretch, lines, skipDays,
     () => (actions ? { ...actions, canCompose: false, forward: undefined, fork: undefined, rewind: undefined, images: () => items.filter((i) => i.kind === "image") } : null),
     [actions, items],
   );
+  const rows = useMemo<VirtualTranscriptRow[]>(() => {
+    const out: VirtualTranscriptRow[] = [];
+    for (const row of dayRows) {
+      if (row.kind === "day") {
+        out.push({ key: row.id, kind: "day", estimate: 24, node: <div data-day-divider={row.id}><DayLine date={row.date} /></div> });
+        continue;
+      }
+      const line = row.line;
+      if (renderLine) {
+        out.push({ key: line.id, lineId: line.id, kind: line.kind, estimate: 72, node: renderLine({ line, mid, sid, expandFold: stretch.expandFold }) });
+        continue;
+      }
+      const node = <ChatLineView line={line} mid={mid} sid={sid} expandFold={stretch.expandFold} bare />;
+      if (line.kind === "segment") {
+        const identity = line.id;
+        out.push({
+          key: line.id,
+          lineId: line.id,
+          kind: "segment",
+          segment: { identity, seg: line.seg, live: line.live, collaborationRoles: base.collaborationRoles },
+          node,
+        });
+      } else {
+        out.push({ key: line.id, lineId: line.id, kind: line.kind, estimate: 64, node });
+      }
+    }
+    return out;
+  }, [dayRows, renderLine, mid, sid, stretch.expandFold, base.collaborationRoles]);
   if (!lines.length) return null;
   return (
     <ChatContext.Provider value={ctx}>
       <ChatActionsContext.Provider value={readOnly}>
         <div className="contents" data-engine-stretch={sid} data-stretch-index={stretch.index} data-stretch-first={items[0]?.seq}>
-          {dayRows.map((row) => row.kind === "day" ? (
-            <div key={row.id} data-day-divider={row.id}><DayLine date={row.date} /></div>
-          ) : renderLine ? (
-            <Fragment key={row.line.id}>
-              {renderLine({ line: row.line, mid, sid, expandFold: stretch.expandFold, offscreen: offscreen?.(row.line) })}
-            </Fragment>
+          {scroller ? (
+            <VirtualTranscriptRows rows={rows} scroller={scroller} onRowSizeChange={onRowSizeChange} measurements={{ sessionKey: `${mid}/${sid}`, scope: ctx.scope, widthBucket }} />
           ) : (
-            <ChatLineView key={row.line.id} line={row.line} mid={mid} sid={sid} expandFold={stretch.expandFold} offscreen={offscreen?.(row.line)} />
-          ))}
+            rows.map((row) => row.lineId
+              ? <div key={row.key} className="contents" data-line={row.lineId}>{row.node}</div>
+              : <Fragment key={row.key}>{row.node}</Fragment>)
+          )}
         </div>
       </ChatActionsContext.Provider>
     </ChatContext.Provider>

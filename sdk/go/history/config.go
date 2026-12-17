@@ -81,6 +81,11 @@ type KBHistorySource struct {
 	VerySlowMS int64 `json:"very_slow_ms,omitempty"`
 	// SlowFactor (≥ 1; 0 or 1: none) multiplies every interval and rest, e.g. 2 after a stop the import caused.
 	SlowFactor float64 `json:"slow_factor,omitempty"`
+	// RunLast lists chats (the source's chat ids, or the id after a single "<prefix>-" segment) whose history is
+	// read only when no other chat of the source is ready: very large chats that should not hold up the rest. Entries
+	// are trimmed; empty and repeated ones are ignored. It changes no approval, selection or checkpoint, only the
+	// order chats get their turn in.
+	RunLast []string `json:"run_last,omitempty"`
 
 	IntervalSeconds      *KBRange `json:"interval_seconds,omitempty"`       // between two calls
 	BatchCalls           *KBRange `json:"batch_calls,omitempty"`            // calls between two rests

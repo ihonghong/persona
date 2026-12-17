@@ -967,8 +967,9 @@ test('ArkUI V2 & 4-locale offline_fts5_queue.json parity check (string.json unto
   const bannerSrc = readEts('components/OfflineQueueBanner.ets');
   const searchSrc = readEts('components/AssistantSearchSheet.ets');
   const convSrc = readEts('components/Conversation.ets');
+  const convHostSrc = readEts('components/ConversationInteractionHost.ets');
 
-  for (const src of [bannerSrc, searchSrc, convSrc]) {
+  for (const src of [bannerSrc, searchSrc, convSrc, convHostSrc]) {
     assert.match(src, /@ComponentV2/);
     assert.equal(/@Component\b(?!V2)/.test(src), false, 'must use ArkUI V2 only');
     assert.equal(/@State\b|@Prop\b|@Link\b/.test(src), false, 'must not use legacy V1 decorators');
@@ -976,8 +977,9 @@ test('ArkUI V2 & 4-locale offline_fts5_queue.json parity check (string.json unto
   assert.match(searchSrc, /offline_archive_section_title/);
   assert.match(searchSrc, /selectScope[\s\S]*this\.localArchiveHits\s*=\s*\[\]/);
   assert.equal(/ForEach\([\s\S]*JSON\.stringify/.test(searchSrc), false, 'AssistantSearchSheet ForEach keys must not use JSON.stringify');
-  assert.match(convSrc, /OfflineQueueBanner/);
-  assert.match(convSrc, /canSendOnline:\s*this\.model\.canSendOfflineQueuedNow\(\)/);
+  assert.match(convSrc, /ConversationOfflineQueueHost/);
+  assert.match(convHostSrc, /OfflineQueueBanner/);
+  assert.match(convHostSrc, /canSendOnline:\s*this\.model\.canSendOfflineQueuedNow\(\)/);
   assert.match(bannerSrc, /accessibilityText\(tr\('offline_queue_auto_send'\)\)/);
   assert.match(bannerSrc, /responseRegion\(\{\s*x:\s*0,\s*y:\s*-9,\s*width:\s*Tokens\.controlBar,\s*height:\s*Tokens\.controlBar\s*\}\)/);
   assert.match(bannerSrc, /Flex\(\{\s*wrap:\s*FlexWrap\.Wrap/);

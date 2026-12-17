@@ -42,7 +42,7 @@ func TestAssistantClassificationAcrossSessionLists(t *testing.T) {
 	srv := httptest.NewServer(h.routes())
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/sessions", nil)
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	res, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestAssistantClassificationAcrossSessionLists(t *testing.T) {
 	}
 	check("HTTP", list.Sessions)
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/api/v1/assistant", nil)
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	resAssistant, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -72,9 +72,9 @@ func TestAssistantClassificationAcrossSessionLists(t *testing.T) {
 			t.Errorf("host pane leaked into assistant list: %s", s.SessionID)
 		}
 	}
-	for _, query := range []string{"", "?features=sessions_delta"} {
+	for _, query := range []string{"client_protocol=2&min_hub_protocol=1", "features=sessions_delta&client_protocol=2&min_hub_protocol=1"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws"+query,
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?"+query,
 			&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}}})
 		if err != nil {
 			cancel()

@@ -232,7 +232,10 @@
         "ping_pong_guardrail",
         "timeout_guardrail",
         "owner_takeover",
-        "waiting_owner_decision"
+        "waiting_owner_decision",
+        "dispatch_failed",
+        "dispatch_denied",
+        "dispatch_interrupted"
       ]
     },
     "GroupMessageKind": {

@@ -17,5 +17,7 @@
   "background": "ここで開きました。処理はバックグラウンドで続きます。その間にほかのセッションを見ることもできます。",
   "uncertain_title": "もう一度試しますか？",
   "resend_action": "再送信",
-  "restart_action": "もう一度開始"
+  "restart_action": "もう一度開始",
+  "discard": "破棄",
+  "discard_hint": "破棄すると、この失敗した起動と未送信のメッセージ・添付ファイルがこの端末から削除されます。"
 }

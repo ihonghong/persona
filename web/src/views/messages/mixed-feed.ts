@@ -121,6 +121,20 @@ export function eligibleCodingSessions(sessions: readonly Session[]): Session[] 
   );
 }
 
+/** Merge store `sessions` (complete rows) and `sessionSummaries` (paged list deltas) into one deduplicated list of active coding Agents. */
+export function collectCodingSessions(sessions: Record<string, Session[]>, summaries: readonly Session[]): Session[] {
+  const byKey = new Map<string, Session>();
+  for (const s of summaries) byKey.set(codingSessionKey(s), s);
+  for (const list of Object.values(sessions)) {
+    for (const s of list) {
+      const k = codingSessionKey(s);
+      const prev = byKey.get(k);
+      if (!prev || (s.updated_at ?? "") >= (prev.updated_at ?? "")) byKey.set(k, s);
+    }
+  }
+  return eligibleCodingSessions([...byKey.values()]);
+}
+
 /** Whether a generic messaging conversation matches a search query (name, preview, sender, or source name). */
 export function matchesMessagingQuery(x: MessagingFeedConversation, query: string): boolean {
   const q = query.trim().toLowerCase();

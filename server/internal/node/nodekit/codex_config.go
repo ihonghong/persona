@@ -2,6 +2,8 @@ package nodekit
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 )
 
@@ -35,4 +37,49 @@ func DefaultMainToolOutput(ctx context.Context, cwd string, config map[string]an
 		return
 	}
 	config["tool_output_token_limit"] = 4096
+}
+
+// PrepareScheduledCodex makes the empty start recoverable before the scheduler gets its ID.
+// A full read persists paginated history without taking ownership of the thread's title.
+func PrepareScheduledCodex(ctx context.Context, raw, model string, call func(context.Context, string, any, any) error, missing func(error) bool, resumable func() bool) error {
+	if resumable() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	err := call(ctx, "thread/read", map[string]any{"threadId": raw, "includeTurns": true}, nil)
+	// Some versions save the rollout but cannot list turns until a settings event.
+	// As in terminal startup, reapply only the active model on that specific failure.
+	if err != nil && (!missing(err) || !strings.Contains(err.Error(), "list_turns") || model == "") {
+		return err
+	}
+	if !resumable() {
+		return errors.New("Codex did not persist the scheduled thread for resume")
+	}
+	if err != nil {
+		return call(ctx, "thread/settings/update", map[string]any{"threadId": raw, "model": model}, nil)
+	}
+	return nil
+}
+
+// RetryCodexResume retries only a writer conflict before dispatch. Never retry turn/start.
+func RetryCodexResume(ctx context.Context, err error, conflict func(error) error, resume func(context.Context) error) error {
+	busy := conflict(err)
+	if busy == nil {
+		return err
+	}
+	retry, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for _, delay := range [...]time.Duration{100 * time.Millisecond, 200 * time.Millisecond} {
+		select {
+		case <-retry.Done():
+			return busy
+		case <-time.After(delay):
+		}
+		err = resume(retry)
+		if busy = conflict(err); busy == nil {
+			return err
+		}
+	}
+	return busy
 }

@@ -701,8 +701,11 @@ final class TodoStore {
             return
         }
         guard !api.sameSettingsScope(as: placesRefused), listChanged || places == nil else { return }
+        // The task-workspace module route answers one manager's places; the legacy route is the hub's merged read.
+        // Use the module route only when the roster is read and there is one manager to ask (#34278).
+        let singleManager = managers.known() && managers.scope() == nil
         do {
-            let read = try await api.todoPlaces()
+            let read = try await api.todoPlaces(viaTaskWorkspaceModule: singleManager)
             guard generation == requested, !Task.isCancelled, read != places else { return }
             places = read
         } catch let error where TodoNotThere.matches(error) {

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import persona.core.contracts.HubScope
 import persona.core.contracts.Interaction
+import persona.core.contracts.SecondOpinionRequest
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewRequest
 import persona.core.contracts.SessionReviewStateResponse
@@ -47,6 +48,10 @@ internal class SpatialApprovalAndReviewCoordinator(
     private val reviewLoadJobs = mutableMapOf<SessionKey, Job>()
     /** The lifecycle generation owning each in-flight start; stale completions must not clear a replacement marker. */
     private val reviewStartingKeys = mutableMapOf<SessionKey, Long>()
+    private val secondOpinionStatusJobs = mutableMapOf<String, Job>()
+    private val secondOpinionStatusSeq = mutableMapOf<String, Long>()
+    private val secondOpinionReviewJobs = mutableMapOf<String, Job>()
+    private val secondOpinionReviewSeq = mutableMapOf<String, Long>()
     private val resolvingInteractionCounts = mutableMapOf<String, Int>()
     private var nextResolveReceiptSeq: Long = 0L
     private var appliedResolveReceiptSeq: Long = 0L
@@ -67,6 +72,12 @@ internal class SpatialApprovalAndReviewCoordinator(
         reviewLoadJobs.clear()
         reviewLoadSeq.clear()
         reviewStartingKeys.clear()
+        secondOpinionStatusJobs.values.forEach { it.cancel() }
+        secondOpinionStatusJobs.clear()
+        secondOpinionStatusSeq.clear()
+        secondOpinionReviewJobs.values.forEach { it.cancel() }
+        secondOpinionReviewJobs.clear()
+        secondOpinionReviewSeq.clear()
         resolvingInteractionCounts.clear()
         appliedResolveReceiptSeq = ++nextResolveReceiptSeq
     }
@@ -206,6 +217,121 @@ internal class SpatialApprovalAndReviewCoordinator(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    /** Queries `GET /api/v1/modules/second-opinion/status` scoped to [targetKey], strictly fenced by hub generation and independent of review requests. */
+    fun refreshSecondOpinionStatus(targetKey: String, manager: String? = null) {
+        if (targetKey.isBlank()) return
+        val api: ReviewApi
+        val activeScope: CoroutineScope
+        val expectedGen: Long
+        val seq: Long
+        synchronized(hubStorageLock) {
+            api = activeReviewApiLocked() ?: return
+            activeScope = activeScopeLocked() ?: defaultScope
+            expectedGen = currentGenLocked()
+            secondOpinionStatusJobs[targetKey]?.cancel()
+            seq = (secondOpinionStatusSeq[targetKey] ?: 0L) + 1L
+            secondOpinionStatusSeq[targetKey] = seq
+            state.update { current ->
+                val prev = current.secondOpinions[targetKey] ?: SpatialSecondOpinionState()
+                current.copy(
+                    secondOpinions = current.secondOpinions + (
+                        targetKey to prev.copy(loading = true, error = null)
+                    ),
+                )
+            }
+        }
+        val launched = activeScope.launch {
+            val outcome = runCatching { api.getSecondOpinionStatus(manager) }
+            val err = outcome.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (currentGenLocked() != expectedGen || secondOpinionStatusSeq[targetKey] != seq) return@launch
+                val _ = secondOpinionStatusJobs.remove(targetKey)
+                state.update { current ->
+                    val prev = current.secondOpinions[targetKey] ?: SpatialSecondOpinionState()
+                    val next = if (outcome.isSuccess) {
+                        prev.copy(status = outcome.getOrThrow(), loading = false, error = null)
+                    } else {
+                        prev.copy(
+                            loading = false,
+                            error = SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag),
+                        )
+                    }
+                    current.copy(secondOpinions = current.secondOpinions + (targetKey to next))
+                }
+            }
+        }
+        synchronized(hubStorageLock) {
+            if (currentGenLocked() == expectedGen && secondOpinionStatusSeq[targetKey] == seq) {
+                secondOpinionStatusJobs[targetKey] = launched
+            } else {
+                launched.cancel()
+            }
+        }
+    }
+
+    /** Submits `POST /api/v1/modules/second-opinion/review` for [targetKey] with generation fencing and advisory-only result. */
+    fun requestSecondOpinion(
+        targetKey: String,
+        request: SecondOpinionRequest,
+        manager: String? = null,
+    ) {
+        if (targetKey.isBlank()) return
+        val api: ReviewApi
+        val activeScope: CoroutineScope
+        val expectedGen: Long
+        val seq: Long
+        synchronized(hubStorageLock) {
+            api = activeReviewApiLocked() ?: return
+            activeScope = activeScopeLocked() ?: defaultScope
+            expectedGen = currentGenLocked()
+            if (state.value.secondOpinions[targetKey]?.requesting == true) return
+            secondOpinionReviewJobs[targetKey]?.cancel()
+            seq = (secondOpinionReviewSeq[targetKey] ?: 0L) + 1L
+            secondOpinionReviewSeq[targetKey] = seq
+            state.update { current ->
+                val prev = current.secondOpinions[targetKey] ?: SpatialSecondOpinionState()
+                current.copy(
+                    secondOpinions = current.secondOpinions + (
+                        targetKey to prev.copy(requesting = true, error = null)
+                    ),
+                )
+            }
+        }
+        val launched = activeScope.launch {
+            val outcome = runCatching { api.requestSecondOpinion(request, manager) }
+            val err = outcome.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (currentGenLocked() != expectedGen || secondOpinionReviewSeq[targetKey] != seq) return@launch
+                val _ = secondOpinionReviewJobs.remove(targetKey)
+                state.update { current ->
+                    val prev = current.secondOpinions[targetKey] ?: SpatialSecondOpinionState()
+                    val next = if (outcome.isSuccess) {
+                        prev.copy(
+                            requesting = false,
+                            response = outcome.getOrThrow(),
+                            error = null,
+                        )
+                    } else {
+                        prev.copy(
+                            requesting = false,
+                            error = SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag),
+                        )
+                    }
+                    current.copy(secondOpinions = current.secondOpinions + (targetKey to next))
+                }
+            }
+        }
+        synchronized(hubStorageLock) {
+            if (currentGenLocked() == expectedGen && secondOpinionReviewSeq[targetKey] == seq) {
+                secondOpinionReviewJobs[targetKey] = launched
+            } else {
+                launched.cancel()
             }
         }
     }

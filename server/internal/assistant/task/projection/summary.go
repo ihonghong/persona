@@ -19,6 +19,10 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 	task := assistantwire.TaskSummary{
 		ID: assistantwire.TaskID(facts.ID), Manager: manager, Title: assistantwire.TaskTitle(facts.Title),
 		UpdatedAt: facts.UpdatedAt.UTC(), Phase: phaseOf(facts, view),
+		CreatedAt: utcTime(facts.CreatedAt), DoneAt: utcPtr(facts.DoneAt), CancelledAt: utcPtr(facts.CancelledAt),
+		DueAt: utcPtr(facts.DueAt), Project: facts.Project,
+		EffectiveDirectionID: facts.EffectiveDirectionID, EffectiveDirectionName: facts.EffectiveDirectionName,
+		AskPending: facts.Ask != nil,
 	}
 	switch task.Phase {
 	case assistantwire.CoreTaskPhaseWaiting:
@@ -27,6 +31,33 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		task.Idle = idleOf(facts, view)
 	}
 	return task
+}
+
+// WithoutEffectiveDirections returns summary with the board-resolved direction pair removed. The Core list route
+// withholds owner direction labels from extension tokens, matching the legacy /todos list, which resolves directions
+// only for the owner; the detail route keeps the pair because its neighborhood is first filtered to rows the caller
+// may see.
+func WithoutEffectiveDirections(summary assistantwire.TaskSummary) assistantwire.TaskSummary {
+	summary.EffectiveDirectionID = ""
+	summary.EffectiveDirectionName = ""
+	return summary
+}
+
+// utcTime normalizes a stored time to UTC and keeps the zero value zero so an optional date-time is omitted by
+// omitzero rather than serialized as the year-one instant.
+func utcTime(at time.Time) time.Time {
+	if at.IsZero() {
+		return time.Time{}
+	}
+	return at.UTC()
+}
+
+// utcPtr dereferences an optional stored time; a nil pointer becomes the zero time the wire omits.
+func utcPtr(at *time.Time) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	return at.UTC()
 }
 
 // idleOf says why an idle task is idle, so a client does not call work an Agent already did "not started" (#24266):

@@ -82,5 +82,9 @@
   "receipt_declined_body": "所有者が承認を拒否したため、その外部操作は実行されませんでした。",
   "receipt_ended_title": "承認は実行されずに終了しました",
   "receipt_ended_body": "承認は、確認できる外部送信なしで終了しました。",
-  "invalid_edit_reason": "編集理由が無効です。編集理由は本文を編集または拒否する場合のみ指定できます。"
+  "invalid_edit_reason": "編集理由が無効です。編集理由は本文を編集または拒否する場合のみ指定できます。",
+  "compose_original_draft": "元の下書き：{draft}",
+  "group_review_missing_decision": "相手に判断してほしい内容が明記されていません",
+  "compose_dialect_residual": "社内略語が含まれており、相手に伝わりにくい可能性があります",
+  "doc_stale_local_hint": "参照先のドキュメントは7日以上更新されていません。最新内容か確認してください"
 }

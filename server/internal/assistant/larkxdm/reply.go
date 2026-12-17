@@ -96,10 +96,13 @@ func (s *Service) ReplyCall(ctx context.Context, k, session, name string, args j
 	rec.Answering = true
 	mode, requestID, chatID, senderID := rec.Mode, rec.RequestID, rec.ChatID, rec.SenderID
 	question, reviewPolicy, reviewError := rec.Question, rec.Review, rec.OnReviewError
+	boundary, customPrompt := rec.OwnerBoundary, rec.ReviewPrompt
 	b.mu.Unlock()
 	defer func() {
 		b.mu.Lock()
-		if current := b.records[k]; current != nil {
+		// Only clear the delivery lock for this exact request: a newer visitor message may have replaced the record
+		// while this call was blocked in the review/decision RPC, and its own ReplyCall owns the lock now.
+		if current := b.records[k]; current != nil && current.RequestID == requestID {
 			current.Answering = false
 		}
 		b.mu.Unlock()
@@ -112,7 +115,7 @@ func (s *Service) ReplyCall(ctx context.Context, k, session, name string, args j
 	// reviewPolicy "rules" is the configurable no-model path: regex rules remain the floor. "model_and_rules" also
 	// runs the cheap review model; the phase-two small-model output filter hooks into reviewModel below.
 	if mode == "auto" && review.Action == "allow" && reviewPolicy == "model_and_rules" {
-		modelreview, err := s.reviewModel(ctx, question, text)
+		modelreview, err := s.reviewModel(ctx, question, text, reviewInput{OwnerBoundary: boundary, CustomPrompt: customPrompt})
 		if err != nil {
 			if reviewError == "block" {
 				review = reviewDecision{Action: "block", Reason: "review_unavailable"}
@@ -126,32 +129,41 @@ func (s *Service) ReplyCall(ctx context.Context, k, session, name string, args j
 	turn := auditTurn(requestID, chatID, senderID)
 	if mode == "shadow" {
 		h.Audit(ctx, "shadow_draft", review.Reason, turn, session)
-		finishRecord(ctx, h, b, k, stateSent, "shadow")
+		finishRecord(ctx, h, b, k, requestID, stateSent, "shadow")
 		return proto.TextResult("shadow mode: the draft was recorded for the owner and nothing was sent; end the turn", false)
 	}
 	if mode == "all_confirm" || review.Action == "confirm" {
-		return s.holdDraft(ctx, k, text, review.Reason)
+		holdReason := review.Reason
+		if holdReason == "" {
+			holdReason = "manual_approval_required"
+		}
+		return s.holdDraft(ctx, k, text, holdReason)
 	}
 	if review.Action == "block" {
-		finishRecord(ctx, h, b, k, stateDeclined, review.Reason)
-		return proto.TextResult("this answer may not be sent; give a brief refusal instead", true)
+		finishRecord(ctx, h, b, k, requestID, stateDeclined, review.Reason)
+		h.Audit(ctx, "review_blocked", review.Reason, turn, session)
+		return proto.TextResult("this answer may not be sent; review blocked it: "+ReasonText(h.Lang(ctx), review.Reason)+
+			". Give a brief refusal in the visitor's language and do not reveal the internal reason code.", true)
 	}
-	if err := h.SendAnswer(ctx, chatID, requestID, text); err != nil {
+	if err := h.SendAnswer(ctx, chatID, requestID, text, SendClassAnswer); err != nil {
 		return proto.TextResult("the answer could not be delivered; do not retry blindly", true)
 	}
-	finishRecord(ctx, h, b, k, stateSent, review.Reason)
+	finishRecord(ctx, h, b, k, requestID, stateSent, review.Reason)
 	h.Audit(ctx, "sent", review.Reason, turn, session)
 	return proto.TextResult("sent; end the turn now", false)
 }
 
-func finishRecord(ctx context.Context, h Host, b *larkxDMBook, k, state, reason string) {
+// finishRecord terminalizes the record only when it still belongs to the request this ReplyCall handled. The review
+// model and transport calls run unlocked, so a newer visitor message may have replaced the record; writing the
+// terminal state there would clobber the new request.
+func finishRecord(ctx context.Context, h Host, b *larkxDMBook, k, requestID, state, reason string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.load(ctx, h); err != nil {
 		return
 	}
 	rec := b.records[k]
-	if rec == nil {
+	if rec == nil || rec.RequestID != requestID {
 		return
 	}
 	draft := rec.Draft
@@ -182,19 +194,31 @@ func (s *Service) holdDraft(ctx context.Context, k, draft, reason string) proto.
 		return proto.TextResult("the draft could not be saved for approval", true)
 	}
 	requestID, session, question := rec.RequestID, rec.SessionID, rec.Question
+	noticeCustom := rec.HoldNotice
+	noticeAlready := rec.HoldNoticeSent
+	noticeQuestion := rec.Question
+	chatID, senderID := rec.ChatID, rec.SenderID
 	noLiveEvidence := rec.WorkspaceRevision != "" && rec.WorkspaceFailures > 0
 	b.mu.Unlock()
 
 	reversible := true
 	allowDefault := false
 	lang := h.Lang(ctx)
+	// The hub clips the decision Background to 500 runes in normalizeOutsideDecision, while the approved draft is
+	// delivered in full from this record. The review reason therefore must not spend that shared budget: carry it on
+	// the decision Title, which the hub splits into the verdict headline and an overflow detail panel (up to 2000
+	// runes) without clipping the draft. The generic title remains the fallback for an empty code.
+	title := i18n.T(lang, "assistant-feishu.larkx_dm_decision_title")
+	if line := reasonLine(lang, reason); line != "" {
+		title = line
+	}
 	background := i18n.T(lang, "assistant-feishu.larkx_dm_decision_background", i18n.Args{
 		"question": clipRunes(question, 500), "draft": draft})
 	if noLiveEvidence {
 		background = i18n.T(lang, "assistant-feishu.larkx_dm_decision_no_live_evidence") + "\n\n" + background
 	}
 	decisionID, err := h.RaiseDecision(ctx, assistantwire.OutsideDecisionRequest{
-		Ref: "larkx_dm:" + requestID, Title: i18n.T(lang, "assistant-feishu.larkx_dm_decision_title"),
+		Ref: "larkx_dm:" + requestID, Title: title,
 		Background: background,
 		WhyOwner:   i18n.T(lang, "assistant-feishu.larkx_dm_decision_why"),
 		Options: []assistantwire.OutsideDecisionOption{
@@ -207,14 +231,55 @@ func (s *Service) holdDraft(ctx context.Context, k, draft, reason string) proto.
 		h.Logf("larkx dm: raise owner decision: %v", err)
 		return proto.TextResult("the owner approval card could not be created; nothing was sent", true)
 	}
+	// The decision RPC is unlocked: a newer visitor message can replace this request (Start withdraws the previous
+	// card only when its ID was already persisted) or the owner can decide an earlier card while this one is in
+	// flight. Re-check under the book lock before persisting the ID or messaging the visitor, so neither the current
+	// record nor a stale placeholder is touched by this hold.
 	b.mu.Lock()
-	if rec = b.records[k]; rec != nil {
-		rec.DecisionID = decisionID
+	current := b.records[k]
+	stillPending := current != nil && current.RequestID == requestID && current.State == stateReview
+	if stillPending {
+		current.DecisionID = decisionID
 		_ = b.save(ctx, h)
 	}
 	b.mu.Unlock()
+	if !stillPending {
+		// The freshly created card is stale (the slot now belongs to another request, or this one was already
+		// resolved): withdraw it so the owner cannot act on an outdated draft. A card already decided is a no-op.
+		if err := h.WithdrawDecision(ctx, decisionID); err != nil {
+			h.Logf("larkx dm: withdraw stale decision %s: %v", decisionID, err)
+		}
+		h.Audit(ctx, "hold_stale", reason, auditTurn(requestID, chatID, senderID), session)
+		return proto.TextResult("this request was replaced or already decided; do not send anything for it", true)
+	}
+
+	// Only after the owner card exists and the request is still the pending one do we tell the visitor it is being
+	// checked. The placeholder has its own channel ref and the durable HoldNoticeSent flag, so a repeated hold for the
+	// same request sends it at most once; the approved draft keeps its own ref and is never collapsed with the
+	// placeholder. A transport failure is audited and does not block the card or the later approved draft.
+	if !noticeAlready {
+		b.mu.Lock()
+		current = b.records[k]
+		noticeOK := current != nil && current.RequestID == requestID && current.State == stateReview && !current.HoldNoticeSent
+		b.mu.Unlock()
+		if noticeOK {
+			notice := holdNoticeText(h, ctx, noticeQuestion, noticeCustom, reason)
+			if err := h.SendAnswer(ctx, chatID, requestID, notice, SendClassHoldNotice); err != nil {
+				h.Logf("larkx dm: hold notice send failed for %s: %v", requestID, err)
+				h.Audit(ctx, "hold_notice_failed", reason, auditTurn(requestID, chatID, senderID), session)
+			} else {
+				b.mu.Lock()
+				if current := b.records[k]; current != nil && current.RequestID == requestID && current.State == stateReview {
+					current.HoldNoticeSent = true
+					_ = b.save(ctx, h)
+				}
+				b.mu.Unlock()
+				h.Audit(ctx, "hold_notice_sent", reason, auditTurn(requestID, chatID, senderID), session)
+			}
+		}
+	}
 	h.Audit(ctx, "review_held", reason, assistantwire.LarkxDMGuestTurn{RequestID: assistantwire.LarkxDMRequestID(requestID)}, session)
-	return proto.TextResult("held for the owner's confirmation; do not claim it was sent and end the turn", false)
+	return proto.TextResult("held for the owner's confirmation; do not claim the draft was sent and end the turn", false)
 }
 
 // DecisionDecided sends only the stored draft after the exact send option. Any other answer drops it.
@@ -249,7 +314,7 @@ func (s *Service) DecisionDecided(ctx context.Context, ref, option string) {
 		return
 	}
 	b.mu.Unlock()
-	if err := h.SendAnswer(ctx, chatID, requestID, draft); err != nil {
+	if err := h.SendAnswer(ctx, chatID, requestID, draft, SendClassAnswer); err != nil {
 		return
 	}
 	b.mu.Lock()

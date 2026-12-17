@@ -9,5 +9,3 @@
 # server/internal/agentref and its adapter, and the compliant twins in
 # server/internal/archguard/testdata/domainrules/planted (assistant/fleetcount and its adapter), or start with
 # python3 scripts/gen/new_domain_slice.py.
-internal/tokenuse imports encoding/json
-internal/tokenuse imports time

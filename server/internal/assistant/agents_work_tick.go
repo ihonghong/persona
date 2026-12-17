@@ -393,7 +393,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	}
 	attempt, delivered, err := agentdelivery.DeliverWake(ctx, e, kind, now, kind == "continued" && transientRateLimited(c), c.Launcher,
 		func() (db.SessionWork, bool) { return s.workEntry(k) },
-		func(e db.SessionWork) { s.putWork(ctx, e) },
+		func(apply func(db.SessionWork, bool) (db.SessionWork, bool)) { s.putActiveWake(ctx, k, apply) },
 		func(ctx context.Context, id string) error {
 			if kind == "continued" {
 				return s.sendModelRetry(ctx, e, text, retryModel)

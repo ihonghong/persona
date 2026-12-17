@@ -963,6 +963,9 @@ func (n *Node) updateModes(ctx context.Context, id, mode, effort string, pending
 	if effort != "" {
 		if c, ok := n.outsideClaude(id); ok && (c.Status == "busy" || c.Status == "waiting") {
 			err := refusal("agent_busy", "Agent 正在工作，这一轮结束后再改思考强度", map[string]any{"delivered": "none"})
+			if c.Status == "waiting" { // a dialog holds it, not a turn (as a send to it is refused)
+				err = refusal(screen.DialogOpen, dialogMessage, map[string]any{"delivered": "none"})
+			}
 			if applied {
 				return partialModesErr(err)
 			}
@@ -1346,6 +1349,7 @@ func tuiPromptText(screen string) (string, bool) {
 type boxState struct {
 	text  string // the box's text as shown ("" for none)
 	draft bool   // nothing may be typed into the box: its text is typed, or may be
+	seen  bool   // the box was found on a read with colors (nothing hides it)
 	// How a draft was judged: plain, read without colors and not probed (any text counts, Claude's grey suggestion
 	// too, and the refusal says so); unclear, the probe could not tell. Neither: seen typed (colors, or the probe).
 	plain, unclear bool
@@ -1359,7 +1363,7 @@ func (n *Node) claudeBox(ctx context.Context, pane string, probe bool) (boxState
 	if !n.plainScreen(pane) {
 		if s, err := n.readPaneANSI(ctx, pane, "visible", 60); err == nil {
 			if in := screen.ClaudeInput(s); in.Box {
-				return boxState{text: in.Text, draft: in.Draft}, nil
+				return boxState{text: in.Text, draft: in.Draft, seen: true}, nil
 			}
 		}
 	}
@@ -1425,9 +1429,19 @@ func clipDraft(text string) string {
 	return text
 }
 
-// tuiSetEffort opens /effort, moves to the requested level and follows the picker's confirmation hints.
-func (n *Node) tuiSetEffort(ctx context.Context, pane, effort string) error {
+// tuiSetEffort opens /effort, moves to the requested level and follows the picker's confirmation hints. A picker left
+// open on the screen (an earlier change, or one opened at the computer) is closed first; once /effort is typed, every
+// way out that leaves the picker on the screen closes it (closeEffortPicker), so it never holds the terminal.
+func (n *Node) tuiSetEffort(ctx context.Context, pane, effort string) (err error) {
 	box, err := n.claudeBox(ctx, pane, true)
+	if err != nil || box.draft && !box.seen {
+		// No box seen with colors: a picker left open may hide it. Closed, the box is read again.
+		if closed, cerr := n.strayEffortPicker(ctx, pane); cerr != nil {
+			return cerr
+		} else if closed {
+			box, err = n.claudeBox(ctx, pane, true)
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -1450,6 +1464,16 @@ func (n *Node) tuiSetEffort(ctx context.Context, pane, effort string) error {
 			return err
 		}
 	}
+	// From here the picker may be on the screen, or come up late: whatever went wrong, it is not left there.
+	pickerGone := false // seen closed after the confirm: what went wrong came after it
+	defer func() {
+		if err == nil || pickerGone {
+			return
+		}
+		if cerr := n.closeEffortPicker(ctx, pane); cerr != nil {
+			n.logf("pane %s: the /effort picker may still be open after %v: %v", pane, err, cerr)
+		}
+	}()
 	var picker string
 	var refreshConfirmKey bool
 	for range 15 {
@@ -1462,12 +1486,11 @@ func (n *Node) tuiSetEffort(ctx context.Context, pane, effort string) error {
 		}
 	}
 	if picker == "" {
-		_ = n.sendKeys(ctx, pane, "esc")
+		_ = n.sendKeys(ctx, pane, "esc") // as before; the picker may still come up, and is watched for below
 		return errEffortPickerNotOpen
 	}
 	if effort == effortAuto {
 		if err := n.tuiPickDefaultEffort(ctx, pane); err != nil {
-			_ = n.sendKeys(ctx, pane, "esc")
 			return err
 		}
 	} else if err := n.sendKeys(ctx, pane, effortPickerKeys(effort)...); err != nil {
@@ -1496,11 +1519,11 @@ func (n *Node) tuiSetEffort(ctx context.Context, pane, effort string) error {
 		time.Sleep(200 * time.Millisecond)
 		s, err := n.readPane(ctx, pane, "visible", 60)
 		if err == nil && effortPicker(s) == "" {
+			pickerGone = true
 			return effortOutcome(s, effort)
 		}
 	}
-	_ = n.sendKeys(ctx, pane, "esc")
-	return fmt.Errorf("思考强度的选择器没有关闭，已取消")
+	return errEffortPickerStuck
 }
 
 // effortPickerKeys moves the /effort picker from wherever it opened to a level: all the way left, then right.

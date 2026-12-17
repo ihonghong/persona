@@ -16,7 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/relayproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -106,21 +105,10 @@ func (p *Pusher) callable(d Device) bool {
 // pushTypeVoIP is the APNs push type of a ring (an APNs header, not a message the apps get).
 const pushTypeVoIP = "voip"
 
-// voipTokenPattern is what a PushKit token looks like (hex, as the relay checks it).
-var voipTokenPattern = lazyre.New(`^[0-9a-fA-F]{32,400}$`)
-
 // cleanVoIP is register's check of what the phone said about calls: a token that is not one is dropped with its
 // grant, a grant clears the error, and the error is clipped as relay_error is.
 func cleanVoIP(d *Device) {
-	if d.VoIPToken != "" && !voipTokenPattern.MatchString(d.VoIPToken) {
-		d.VoIPToken, d.VoIPGrant = "", ""
-	}
-	if d.VoIPToken == "" {
-		d.VoIPGrant = ""
-	}
-	if d.VoIPGrant != "" {
-		d.VoIPError = ""
-	}
+	d.VoIPToken, d.VoIPGrant, d.VoIPError = relayproto.CleanVoIPRegistration(d.VoIPToken, d.VoIPGrant, d.VoIPError)
 	d.VoIPError = clipRelayError(d.VoIPError)
 }
 
@@ -184,14 +172,6 @@ func (p *Pusher) ringCall(ctx context.Context, manager string, call assistantwir
 	return assistantwire.CallRingResult{Reason: assistantwire.CallRefused}
 }
 
-// voipTTL is the push's lifetime in seconds: the call's, within what the relay takes.
-func voipTTL(ttl int) int {
-	if ttl <= 0 {
-		return relayproto.DefaultVoIPTTL
-	}
-	return min(ttl, relayproto.MaxVoIPTTL)
-}
-
 // ringOne rings d: sealed to its key through its relay, or with the hub's own key (sealed too when the phone has a key,
 // so the app opens every ring the same way). nil: APNs (or the relay) took it.
 func (p *Pusher) ringOne(d Device, payload map[string]any, call assistantwire.CallRing) error {
@@ -218,7 +198,7 @@ func (p *Pusher) ringOne(d Device, payload map[string]any, call assistantwire.Ca
 		body, _ = json.Marshal(stamped)
 	}
 	r := apns.Request{Token: d.VoIPToken, Env: d.APNSEnv, Topic: d.Topic, PushType: pushTypeVoIP, Priority: "10",
-		CollapseID: "call:" + call.ID.String(), Expiration: p.now().Add(time.Duration(voipTTL(call.TTL)) * time.Second).Unix(), Body: body}
+		CollapseID: "call:" + call.ID.String(), Expiration: p.now().Add(time.Duration(relayproto.ClampVoIPTTL(call.TTL)) * time.Second).Unix(), Body: body}
 	res, err := p.direct.Send(context.Background(), r)
 	for _, wait := range p.retryWaits {
 		if (err == nil && !directRetryable(res.Status)) || errors.Is(err, apns.ErrInvalidDeviceToken) {

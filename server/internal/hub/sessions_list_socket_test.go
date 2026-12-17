@@ -30,7 +30,7 @@ func TestRuntimeList8000OverHTTPAndSocket(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?features=sessions_list,sessions_delta",
-		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}}})
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestRuntimeList8000OverHTTPAndSocket(t *testing.T) {
 	get := func(query string) listTestPage {
 		t.Helper()
 		req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/v1/sessions?"+query, nil)
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		res, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)

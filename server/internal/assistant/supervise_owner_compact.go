@@ -40,7 +40,7 @@ func (s *Service) ownerResultCompactTail(ctx context.Context, t Todo) bool {
 		return false
 	}
 	agents, gone, _, ok := s.ownerResultAgents(ctx, t, turn)
-	if !ok || !taskAgentsSettledCurrent(t, s.rowsProven(agents), gone) {
+	if !ok || !taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, currentTaskAgents(agents, gone)), gone) {
 		return false
 	}
 	for _, agent := range currentTaskAgents(agents, gone) {
@@ -91,46 +91,10 @@ func (s *Service) ownerResultCompactTail(ctx context.Context, t Todo) bool {
 		if closeIndex < 0 {
 			return false
 		}
-		sawCompactNotice := false
-		for _, it := range page.Items[closeIndex+1:] {
-			meta, compact := isCompactionMetaItem(it)
-			if !meta {
-				return false
-			}
-			if compact {
-				sawCompactNotice = true
-			}
-		}
 		// Require an actual stable compaction marker in the suffix. An empty
 		// suffix is the ordinary stopped-turn state and must not open the gate
 		// on its own; the gate's heard condition exists for exactly that race.
-		return sawCompactNotice
+		return transcript.CompactionSuffixOnly(page.Items, closeIndex)
 	}
 	return false
-}
-
-// isCompactionMetaItem reports whether an item is compaction meta only. The
-// second return is true when the item carries one of the three stable generic
-// compaction notices (the evidence that the tail is a compaction fragment).
-func isCompactionMetaItem(it proto.Item) (meta bool, compactNotice bool) {
-	if it.Wake || it.Task != nil || it.Injected != nil || it.ToolUseID != "" || it.ToolName != "" {
-		return false, false
-	}
-	switch it.Kind {
-	case proto.KindNotice:
-		switch strings.TrimSpace(it.Text) {
-		case transcript.CompactNotice, transcript.CompactedNotice, transcript.CompactSummaryNotice:
-			return true, true
-		}
-		// A notice with no text is meta (e.g. a bridge's compact marker that
-		// carries its wording in a structured field). A text-bearing notice
-		// that is not one of the three stable compaction strings is treated as
-		// possible new activity and refuses.
-		return strings.TrimSpace(it.Text) == "", false
-	case "turn_duration":
-		// A later turn duration closes a later stretch: not a compaction tail.
-		return false, false
-	default:
-		return false, false
-	}
 }

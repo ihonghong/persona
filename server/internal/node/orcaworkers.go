@@ -2,66 +2,27 @@ package node
 
 import (
 	"maps"
-	"sync"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/orcahost"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// orcaWorkerHeads remembers the sessions whose transcript opens with Orca's dispatch preamble, by session id. A first
-// prompt never changes, so an entry stays; the map is cleared past maxOrcaWorkerHeads, and the next list notes the
-// workers it lists again.
+// orcaWorkerHeads remembers the sessions whose transcript opens with Orca's dispatch preamble, by session id. The
+// canonical state and rules live in the orca execution package; this node value keeps the Node field and call sites
+// stable and supplies the cached transcript fork reader.
 type orcaWorkerHeads struct {
-	mu  sync.Mutex
-	ids map[string]orcaWorkerHead
+	heads orca.WorkerHeads
 }
-
-// orcaWorkerHead is what a worker's transcript says: the coordinator's Orca session id ("" when the preamble names
-// none), and whether it is a copy of a worker's history (a fork the user branched off a worker, which is the user's
-// own conversation and no worker).
-type orcaWorkerHead struct {
-	coordinator string
-	fork        bool
-}
-
-// maxOrcaWorkerHeads bounds orcaWorkerHeads.
-const maxOrcaWorkerHeads = 4096
 
 // note records session id's first prompt, its transcript at path, when it is a worker's.
 func (h *orcaWorkerHeads) note(id, first, path string) {
-	coordinator, ok := orcahost.DispatchOf(first)
-	if !ok || id == "" {
-		return
-	}
-	h.mu.Lock()
-	_, known := h.ids[id]
-	h.mu.Unlock()
-	if known {
-		return
-	}
-	head := orcaWorkerHead{coordinator: coordinator}
-	if path != "" {
-		parent, whole := forkedFrom(path)
-		if !whole {
-			return // its first record is still being written: the next list notes it
-		}
-		head.fork = parent != ""
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ids == nil || len(h.ids) >= maxOrcaWorkerHeads {
-		h.ids = map[string]orcaWorkerHead{}
-	}
-	h.ids[id] = head
+	h.heads.Note(id, first, path, forkedFrom)
 }
 
 // of is the coordinator's Orca session id of session id, when note found it a worker.
 func (h *orcaWorkerHeads) of(id string) (coordinator string, ok bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	head, ok := h.ids[id]
-	return head.coordinator, ok && !head.fork
+	return h.heads.Of(id)
 }
 
 // orcaWorkerSigns is what tells linkOrcaWorkers which rows are Orca's workers, and whose.
@@ -76,7 +37,7 @@ type orcaWorkerSigns struct {
 }
 
 func linkOrcaWorkers(list []proto.Session, signs orcaWorkerSigns) {
-	orcahost.LinkWorkers(list, signs.agents, signs.chats, signs.dispatched)
+	orca.LinkWorkers(list, orca.NewWorkerSigns(signs.agents, signs.chats, signs.dispatched))
 }
 
 // setOrcaChats keeps the Orca chats the bridge lists (Orca session id → Persona session id) for the session list, and

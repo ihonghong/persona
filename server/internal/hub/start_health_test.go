@@ -59,7 +59,8 @@ func TestAppStartThatTheTerminalCannotRunCountsForLauncherHealth(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if !fail {
-			return map[string]any{"session": proto.Session{SessionID: "new-1", Cwd: "/code"}}, nil
+			// The resolver excludes blocked entries. The engine can still pick work as the actual same-kind replacement.
+			return map[string]any{"session": proto.Session{SessionID: "new-1", Cwd: "/code", Launcher: "work"}, "instead": proto.StartInstead{Launcher: "claude"}}, nil
 		}
 		data, _ := json.Marshal(map[string]string{"delivered": "none", "launcher": "work", "missing": "work", "kind": "not_found",
 			"where": "terminal", "pane_shell": "bash", "launcher_shell": "zsh", "rc_file": "~/.zshrc", "line": "bash: work: command not found"})
@@ -91,7 +92,7 @@ func TestAppStartThatTheTerminalCannotRunCountsForLauncherHealth(t *testing.T) {
 	mu.Lock()
 	fail = false
 	mu.Unlock()
-	if code, out := call(t, mux, "POST", "/api/v1/sessions", h.cfg.Token, `{"machine_id":"box","cwd":"/code","launcher":"work","prompt":"x"}`); code != 200 {
+	if code, out := call(t, mux, "POST", "/api/v1/sessions", h.cfg.Token, `{"machine_id":"box","cwd":"/code","launcher":"claude","prompt":"x"}`); code != 200 {
 		t.Fatalf("start again: %d %v", code, out)
 	}
 	eventually(t, 10*time.Second, "the start that worked clears it", func() bool { r := health(); return r != nil && r["state"] == "ok" })

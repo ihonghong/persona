@@ -16,9 +16,9 @@ import (
 func TestLarkAgentExistingConversationFollowsModelChanges(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := context.Background()
-	putLaunchers(t, s,
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom", Model: "selected"}},
-		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "other-custom", Agent: "claude", Model: "other"}})
+	putLaunchers(t, s, // API-key connections: Claude Code resumes one's transcript on the other in place (#33900)
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "lark-custom", Model: "selected", APIKey: "example-key"}},
+		models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "other-custom", Agent: "claude", Model: "other", APIKey: "example-key"}})
 	f.setSessions("server", proto.Session{SessionID: "lark-chat", MachineID: "server", Assistant: true, Launcher: "lark-custom", Agent: "claude", Model: "selected", Effort: "high"})
 	s.originSet(ctx, "server", "lark-chat", OriginLarkAgent, "lark-extension", "lark-extension")
 	setModel(t, s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.lark-custom", Model: "selected", Effort: "high"})

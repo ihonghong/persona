@@ -73,7 +73,7 @@ func dialWS(t *testing.T, base string, protocols []string) (string, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	c, resp, err := websocket.Dial(ctx, base+"/api/v1/ws", &websocket.DialOptions{Subprotocols: protocols})
+	c, resp, err := websocket.Dial(ctx, base+"/api/v1/ws", &websocket.DialOptions{Subprotocols: protocols, HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		if resp == nil {
 			t.Fatalf("dial: %v", err)
@@ -96,7 +96,7 @@ func publicRequest(handler http.Handler, method, target, token, body, addr strin
 	r := httptest.NewRequest(method, target, strings.NewReader(body))
 	r.RemoteAddr, r.TLS = addr, &tls.ConnectionState{HandshakeComplete: true}
 	if token != "" {
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	}
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
@@ -118,6 +118,8 @@ func TestCenterSaysWhenItRefusedACredential(t *testing.T) {
 		r.Header.Set(hdrPeerSource, "public 198.51.100.31 tls")
 		if token != "" {
 			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set("X-Persona-Client-Protocol", "2")
+			r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		}
 		w := httptest.NewRecorder()
 		center.h.servePeerHTTP(w, r)

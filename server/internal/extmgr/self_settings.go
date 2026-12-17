@@ -466,6 +466,7 @@ func (h *Manager) textSetting(ctx context.Context, v json.RawMessage, title stri
 		preview:        &settingPreview{before: before, after: text},
 		proposalDigest: settingProposalDigest(key, "set", before, text),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
+			defer h.inbox.settings.Invalidate()
 			if err := h.store.PutSetting(ctx, key, text); err != nil {
 				return "", err
 			}

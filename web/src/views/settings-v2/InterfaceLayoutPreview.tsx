@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { lazyPage } from "../../lib/lazy-page";
 import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import { cx } from "../../ui/atoms";
-import { PhoneTabBarView } from "../PhoneTabBar";
+import { getPhoneTabBarView } from "../../ui/phone-preview";
 import type { PageArrangement } from "../SidebarPageList";
 import type { WorkbenchScene } from "./interface-layout-catalog";
 import type { ResolvedWorkbenchRegion } from "./interface-layout-model";
@@ -96,6 +96,7 @@ export function InterfaceLayoutPreview({
   onSelectZone,
   onSelectItem,
 }: InterfaceLayoutPreviewProps) {
+  const PhoneTabBarView = getPhoneTabBarView();
   const sidebarHeaderRegion = regionsById.get("core/navigation.sidebar-header")!;
   const phoneTabsRegion = regionsById.get("core/navigation.mobile-tab-bar")!;
   const sidebarAsRail = sidebarHeaderRegion.variant === "rail";
@@ -266,13 +267,17 @@ export function InterfaceLayoutPreview({
             onSelectItem("core/navigation.mobile-tab-bar", mappedId, link);
           }}
         >
-          <PhoneTabBarView
-            tab="assistant"
-            waiting={2}
-            showMessages={showMessagesTab}
-            showExternal={showExternalTab}
-            onNavigate={(e) => e.preventDefault()}
-          />
+          {PhoneTabBarView && (
+            <Suspense fallback={null}>
+              <PhoneTabBarView
+                tab="assistant"
+                waiting={2}
+                showMessages={showMessagesTab}
+                showExternal={showExternalTab}
+                onNavigate={(e) => e.preventDefault()}
+              />
+            </Suspense>
+          )}
         </div>
       </PreviewZone>
     </div>

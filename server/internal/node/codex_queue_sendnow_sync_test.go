@@ -341,11 +341,7 @@ func TestCodexQueueEditUpdatesProjectionCacheSynchronouslyAndUnblocksSendNow(t *
 	<-refreshBlocked
 	close(releaseRefresh)
 	waitNodeCond(t, "async codex queue refresh done", func() bool {
-		q := n.codexQueueStore()
-		q.mu.Lock()
-		_, active := q.refreshing[remoteRaw]
-		q.mu.Unlock()
-		return !active
+		return n.codexQueues.ActiveRefreshDone(remoteRaw) == nil
 	})
 
 	// Immediate Send-now must send the remaining head ("send me next") even though lastCodexRow is stale.
@@ -372,10 +368,6 @@ func TestCodexQueueEditUpdatesProjectionCacheSynchronouslyAndUnblocksSendNow(t *
 		t.Fatalf("expected fresh empty cached queue, got cached=%v fresh=%v", cached, fresh)
 	}
 	waitNodeCond(t, "final async codex queue refresh done", func() bool {
-		q := n.codexQueueStore()
-		q.mu.Lock()
-		_, active := q.refreshing[remoteRaw]
-		q.mu.Unlock()
-		return !active
+		return n.codexQueues.ActiveRefreshDone(remoteRaw) == nil
 	})
 }

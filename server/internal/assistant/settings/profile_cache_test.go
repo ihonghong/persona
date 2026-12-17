@@ -96,3 +96,34 @@ func TestReviewReloadReadsPastAFreshProfile(t *testing.T) {
 		t.Fatal("storeless reload lost the authoritative profile")
 	}
 }
+
+func TestProfileSourceRefreshKeepsThePairAndSeesPhoneEdits(t *testing.T) {
+	st := &platformtest.MemStore{}
+	const paris = "Europe/Paris"
+	st.SetRaw(settings.ProfileKey, []byte(`"Europe/Paris"`))
+	cache := new(settings.ProfileCache[string])
+	_, _, _, publish := cache.PairedRead(false)
+	first := paris
+	if _, ok := publish(&first); !ok {
+		t.Fatal("could not seed the joint read")
+	}
+	read := func() settings.SourceChanges {
+		return cache.RefreshSources(t.Context(), settings.DomainInputs{}, settings.DomainInputs{},
+			func() platform.Store { return st }, func(zone string, _ *int) string { return zone }, t.Logf,
+			func(zone string) settings.SavedDefaults { return settings.SavedDefaults{}.WithMain("", "", zone) })
+	}
+	if c := read(); c.View() || c.Profile() || c.Context() {
+		t.Fatal("unchanged row invalidated a consumer")
+	}
+	if pair, fresh, _, _ := cache.PairedRead(false); pair != &first || !fresh {
+		t.Fatal("a source check broke the joint read")
+	}
+	st.SetRaw(settings.ProfileKey, []byte(`"Asia/Tokyo"`))
+	if c := read(); !c.Profile() || !c.Context() || !c.View() || c.Inventory() || c.Language() || c.Extensions() || len(c.Launchers()) != 0 {
+		t.Fatalf("phone edit reached the wrong consumers: %+v", c)
+	}
+	st.FailSettings(context.DeadlineExceeded)
+	if c := read(); c.View() || c.Profile() || c.Context() {
+		t.Fatal("a read failure looked like an empty saved zone")
+	}
+}

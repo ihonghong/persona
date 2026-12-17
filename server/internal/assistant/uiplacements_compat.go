@@ -7,8 +7,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/navprefs"
 	"github.com/nwverse/persona/server/internal/assistant/navprefs/navprefshttp"
-	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementshttp"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extmgr"
 )
 
@@ -23,20 +21,6 @@ func (s *Service) navigationRoutes() {
 	navprefshttp.Routes(s.handle, func() navprefshttp.Store { return s.store() }, &s.navMu, func(ctx context.Context, changed navprefs.Record) {
 		s.broadcastEvent(ctx, navigationChangedEvent{Type: "navigation", Record: changed})
 	})
-}
-
-// upgradePlacementBaseline freezes the last known default for the migrated Web conversation action. Start page,
-// sidebar, Overview and phone tabs stay in their original setting. The retired home layout is outside this contract.
-func upgradePlacementBaseline() []assistantwire.UIPlacementBucket {
-	task := assistantwire.UIPlacementEntry{ID: uiplacementshttp.ConversationTasks}
-	regular := task
-	regular.Binding = &assistantwire.UIPlacementBinding{Hosts: []string{"web"}}
-	regular.Visibility = assistantwire.UIPlacementVisibilityPinned
-	task.Visibility = assistantwire.UIPlacementVisibilityMore
-	return []assistantwire.UIPlacementBucket{
-		{Scope: "global", RegionID: uiplacementshttp.ConversationHeader, Entries: []assistantwire.UIPlacementEntry{regular}},
-		{Scope: "compact", RegionID: uiplacementshttp.ConversationHeader, Entries: []assistantwire.UIPlacementEntry{task}},
-	}
 }
 
 // Older clients automatically add unrecognized cards and sidebar pages. A declaration marked default-hidden belongs

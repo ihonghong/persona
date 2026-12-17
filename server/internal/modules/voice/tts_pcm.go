@@ -58,10 +58,19 @@ type ttsSpeechRequest struct {
 	Stream bool `json:"stream,omitempty"`
 }
 
+// ttsDeepSeekSpeechRequest is DeepSeek's TTS request body: text, voice_id and format only (no model, speed,
+// language or stream field).
+type ttsDeepSeekSpeechRequest struct {
+	Text    string `json:"text"`
+	VoiceID string `json:"voice_id"`
+	Format  string `json:"format"`
+}
+
 type ttsClientConfig struct {
-	speechURL     string        // already-resolved POST .../v1/audio/speech URL
+	speechURL     string        // already-resolved POST .../v1/audio/speech URL (or DeepSeek's URL as configured)
 	apiKey        string        // optional Bearer token; never logged or included in errors
 	model         string        // sent as "model"; empty sends "default"
+	format        string        // speech API format: empty or "openai" (default), or "deepseek"
 	voice         string        // default voice when a turn does not specify one
 	speed         float64       // optional; omitted when <= 0
 	defaultRate   int           // fallback sample rate when no header/WAV rate is present (default 24000)
@@ -78,6 +87,7 @@ type ttsClient struct {
 	speechURL     string
 	apiKey        string
 	model         string
+	format        string
 	voice         string
 	speed         float64
 	defaultRate   int
@@ -132,10 +142,15 @@ func newTTSClient(cfg ttsClientConfig) *ttsClient {
 		}
 		owned = true
 	}
+	format, _ := normalizeSpeechFormat(cfg.format)
+	// DeepSeek's TTS request has no stream or language field: never send either.
+	noStream := cfg.noStream || format == SpeechFormatDeepSeek
+	noLanguage := cfg.noLanguage || format == SpeechFormatDeepSeek
 	return &ttsClient{
 		speechURL:     strings.TrimSpace(cfg.speechURL),
 		apiKey:        cfg.apiKey,
 		model:         model,
+		format:        format,
 		voice:         strings.TrimSpace(cfg.voice),
 		speed:         cfg.speed,
 		defaultRate:   rate,
@@ -144,8 +159,8 @@ func newTTSClient(cfg ttsClientConfig) *ttsClient {
 		httpClient:    hc,
 		ownedHTTP:     owned,
 		logf:          cfg.logf,
-		noStream:      cfg.noStream,
-		noLanguage:    cfg.noLanguage,
+		noStream:      noStream,
+		noLanguage:    noLanguage,
 	}
 }
 
@@ -476,16 +491,25 @@ func (c *ttsClient) streamOnce(ctx context.Context, text, voice string, stream b
 	if voice == "" {
 		voice = c.voice
 	}
-	payload := ttsSpeechRequest{
-		Model:          c.model,
-		Input:          text,
-		Voice:          voice,
-		ResponseFormat: "pcm",
-		Speed:          c.speed,
-		Language:       lang,
-		Stream:         stream,
+	var body []byte
+	var err error
+	if c.format == SpeechFormatDeepSeek {
+		if voice != deepSeekDefaultVoice && voice != deepSeekTideVoice {
+			voice = deepSeekDefaultVoice
+		}
+		body, err = json.Marshal(ttsDeepSeekSpeechRequest{Text: text, VoiceID: voice, Format: "pcm"})
+	} else {
+		payload := ttsSpeechRequest{
+			Model:          c.model,
+			Input:          text,
+			Voice:          voice,
+			ResponseFormat: "pcm",
+			Speed:          c.speed,
+			Language:       lang,
+			Stream:         stream,
+		}
+		body, err = json.Marshal(payload)
 	}
-	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}

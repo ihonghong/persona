@@ -124,8 +124,10 @@ func (s *Service) commitAccount(id string, a *MailAccount, retire bool, publish 
 		return err
 	}
 	s.mu.Lock()
+	delete(s.intake, id)
 	if a == nil {
 		delete(s.accts, id)
+		s.rotation.forget(MailAccountID(id))
 	} else {
 		s.accts[id] = cloneAccount(a)
 	}

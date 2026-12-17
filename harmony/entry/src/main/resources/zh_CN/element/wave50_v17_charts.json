@@ -1,0 +1,68 @@
+{
+  "string": [
+    {
+      "name": "chart_v17_titled",
+      "value": "{title}：{text}"
+    },
+    {
+      "name": "chart_v17_kind_bar",
+      "value": "柱状图"
+    },
+    {
+      "name": "chart_v17_kind_line",
+      "value": "折线图"
+    },
+    {
+      "name": "chart_v17_kind_area",
+      "value": "面积图"
+    },
+    {
+      "name": "chart_v17_kind_candlestick",
+      "value": "K 线图"
+    },
+    {
+      "name": "chart_v17_kind_donut",
+      "value": "环形图"
+    },
+    {
+      "name": "chart_v17_kind_pie",
+      "value": "饼图"
+    },
+    {
+      "name": "chart_v17_summary",
+      "value": "{kind}，共 {count} 个数据点"
+    },
+    {
+      "name": "chart_v17_summary_series",
+      "value": "{kind}，共 {count} 个数据点，{series}"
+    },
+    {
+      "name": "chart_v17_series_sep",
+      "value": "、"
+    },
+    {
+      "name": "chart_v17_references",
+      "value": "参考注记：{references}"
+    },
+    {
+      "name": "chart_v17_reference_line",
+      "value": "参考线 {value}"
+    },
+    {
+      "name": "chart_v17_reference_line_labeled",
+      "value": "{label}，参考线 {value}"
+    },
+    {
+      "name": "chart_v17_reference_band",
+      "value": "参考区间 {from} 至 {to}"
+    },
+    {
+      "name": "chart_v17_reference_band_labeled",
+      "value": "{label}，参考区间 {from} 至 {to}"
+    },
+    {
+      "name": "chart_v17_right_axis_badge",
+      "value": "右"
+    }
+  ]
+}

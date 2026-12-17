@@ -699,7 +699,7 @@ func (c *Coordinator) AllowFailover(
 	now := c.resolveTime(at)
 	return e.state == assistantwire.ChannelPaceCooling &&
 		e.coolingUntil.After(now) &&
-		e.cooldownTrips >= int64(cfg.failoverCooldownTrips)
+		e.cooldownLevel >= cfg.failoverCooldownTrips
 }
 
 // Status returns the current observable status for key at now.

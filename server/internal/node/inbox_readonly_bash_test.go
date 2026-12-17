@@ -1624,14 +1624,12 @@ func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	allowed := []struct {
-		name string
-		cmd  string
-	}{
+	allowed := []inboxCmdCase{
 		// git tag read-only listing forms
 		{"git tag bare", "git tag"},
 		{"git tag sort without -l", "git tag --sort=-v:refname"},
 		{"git tag format without -l", "git tag --format='%(refname:short)'"},
+		{"git tag omit-empty", "git tag --omit-empty -l 'v*'"},
 		{"git tag -n", "git tag -n"},
 		{"git tag -n5 with pattern", "git tag -n5 'v1.*'"},
 		{"git tag --merged", "git tag --merged"},
@@ -1643,6 +1641,8 @@ func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
 		{"git tag --points-at HEAD", "git tag --points-at HEAD"},
 		{"git tag -l -- pattern", "git tag -l -- v1.0"},
 		// git branch read-only listing filters
+		{"git branch -q", "git branch -q"},
+		{"git branch --quiet -a", "git branch --quiet -a"},
 		{"git branch --merged main", "git branch --merged main"},
 		{"git branch --no-merged origin/main", "git branch --no-merged origin/main"},
 		{"git branch --contains default HEAD", "git branch --contains"},
@@ -1650,6 +1650,17 @@ func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
 		{"git branch --points-at HEAD", "git branch --points-at HEAD"},
 		{"git branch --sort", "git branch --sort=-committerdate"},
 		{"git branch -l -- pattern", "git branch -l -- feat"},
+		// git status / show-ref / rev-list / count-objects / submodule / rg / fd
+		{"git status -M and no-branch", "git status -M50% --no-branch --no-show-stash -s"},
+		{"git status --find-renames", "git status --find-renames=75%"},
+		{"git show-ref --branches", "git show-ref --branches"},
+		{"git rev-list --not", "git rev-list --count HEAD --not origin/main"},
+		{"git count-objects -vH", "git count-objects -vH"},
+		{"git count-objects long", "git count-objects --verbose --human-readable"},
+		{"git submodule status", "git submodule --quiet status --cached --recursive"},
+		{"git submodule summary", "git submodule summary --files -n 5 HEAD -- sub/mod"},
+		{"rg --passthru", "rg --passthru pattern"},
+		{"fd read-only flags", "fd --no-hidden --no-ignore-dot --no-ignore-global --no-require-git --no-follow --changed-after 1d --and '.*'"},
 		// git worktree / stash / reflog / cherry read-only subcommands
 		{"git worktree list", "git worktree list"},
 		{"git worktree list porcelain", "git worktree list --porcelain -z"},
@@ -1669,27 +1680,8 @@ func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
 		{"git cherry -v origin/main", "git cherry -v origin/main"},
 		{"git cherry abbrev", "git cherry --abbrev=7 origin/main HEAD"},
 	}
-	for _, tc := range allowed {
-		t.Run("allow/"+tc.name, func(t *testing.T) {
-			before := len(f.fh.interactions())
-			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanRepo, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dec != "allow" {
-				t.Fatalf("read-only git cmd=%q was falsely rejected: dec=%q reason=%q", tc.cmd, dec, reason)
-			}
-			if len(f.fh.interactions()) != before {
-				t.Fatalf("cmd=%q unexpectedly opened a permission card", tc.cmd)
-			}
-		})
-	}
 
-	rejected := []struct {
-		name string
-		cmd  string
-	}{
+	rejected := []inboxCmdCase{
 		// Tag/branch creation & mutation still blocked
 		{"git tag create", "git tag v1.0"},
 		{"git tag create after --", "git tag -- v1.0"},
@@ -1697,9 +1689,17 @@ func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
 		{"git tag delete with --merged", "git tag --merged -d v1.0"},
 		{"git tag annotate", "git tag -a v1.0 -m release"},
 		{"git branch create", "git branch new-branch"},
+		{"git branch -q create", "git branch -q new-branch"},
 		{"git branch create after --", "git branch -- new-branch"},
 		{"git branch sort with positional", "git branch --sort=-committerdate new-branch"},
 		{"git branch delete with --contains", "git branch --contains -D main"},
+		{"git status bad -M", "git status -Mbad"},
+		{"git status bad --find-renames", "git status --find-renames=bad"},
+		{"git count-objects positional", "git count-objects extra"},
+		{"git submodule update", "git submodule update --init"},
+		{"git submodule foreach", "git submodule foreach 'echo hi'"},
+		{"git submodule status secret", "git submodule status -- .env"},
+		{"git submodule summary bad limit", "git submodule summary --summary-limit=bad"},
 		// Mutating worktree / stash / reflog / cherry / credential operands still blocked
 		{"git worktree bare", "git worktree"},
 		{"git worktree add", "git worktree add ../wt main"},
@@ -1724,18 +1724,7 @@ func TestInboxReadOnlyBashGitTagBranchAndInspectionSubcommands(t *testing.T) {
 		// git remote stays excluded in inbox sessions (could expose credentials in remote URLs)
 		{"git remote -v stays blocked", "git remote -v"},
 	}
-	for _, tc := range rejected {
-		t.Run("reject/"+tc.name, func(t *testing.T) {
-			dec, reason, err := f.n.larkCheck(context.Background(), testThread, cleanRepo, tc.cmd,
-				proto.Interaction{SessionID: testThread, ExpiresAt: time.Now().Add(time.Minute)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if dec == "allow" {
-				t.Fatalf("unsafe git cmd=%q was unexpectedly allowed (reason=%q)", tc.cmd, reason)
-			}
-		})
-	}
+	assertInboxReadOnlyCases(t, f, cleanRepo, allowed, rejected)
 }
 
 func TestInboxReadOnlyBashRGFindAndGitDiffPlumbing(t *testing.T) {

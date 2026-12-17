@@ -161,7 +161,7 @@ INSERT INTO conversation_items(machine_id,session_id,item_id,seq,position,payloa
 	put(t, home, "extensions/data/old/identity.pem", "-----BEGIN PRIVATE KEY-----\nomitted-private")
 	put(t, home, "extensions/data/old/opaque.db", "\x00omitted-binary")
 	for _, name := range strings.Fields(`secret.key handles.key tls/private.pem managers/assistant/secret.key managers/assistant/model-settings.key
-		data/.search/snapshot.md data/.owner-identities.enc data/.lock data/projects/plant/.lock data/recordings/one/attachments/audio/private.md
+		data/.search/snapshot.md data/.owner-identities.enc data/.lock data/projects/plant/.lock data/recordings/one/attachments/audio/private.md data/outbound_compose.jsonl data/outbound_compose.jsonl.1 data/outbound_doc_writes.jsonl data/outbound_doc_writes.jsonl.1
 		extensions/data/uninstalled/data.txt extensions/data/old/cache/bad.txt extensions/data/old/backups/bad.txt extensions/data/old/run/bad.txt
 		extensions/data/old/staging/bad.txt extensions/data/old/secret.key extensions/data/old/.env extensions/data/old/tls/client.txt`) {
 		put(t, home, name, "omitted-file")

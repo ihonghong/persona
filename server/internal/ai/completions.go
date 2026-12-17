@@ -47,6 +47,9 @@ func (c *Client) chatCompletionsWithBreakdown(ctx context.Context, hc *http.Clie
 	if !droppedEffort {
 		effective = encodeReasoningEffort(body, "chat", c.cfg.Model, effort)
 	}
+	if temp, ok := validTemperatureInRange(r.Temperature, 0.0, 2.0); ok && (effective == "" || ChatNoThinking(effective)) && !(droppedEffort && effort != "") {
+		body["temperature"] = temp
+	}
 	if r.Schema.set() {
 		body["response_format"] = r.Schema.chatFormat()
 	}
@@ -87,6 +90,7 @@ func (c *Client) chatCompletionsWithBreakdown(ctx context.Context, hc *http.Clie
 				droppedEffort = true
 				effective = ""
 				delete(body, "reasoning_effort")
+				delete(body, "temperature")
 				logf("ai: chat/completions: gateway rejected reasoning_effort; retrying once without it")
 				continue
 			}

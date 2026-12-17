@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
 	"io"
 	"log"
 	"os"
@@ -62,9 +63,9 @@ func namedHerdr(t *testing.T, own *fakeHerdr) (*herdrHost, namedFakes) {
 // namedHost is a herdr host on the server at sock whose `herdr session list` says infos.
 func namedHost(sock string, infos []herdr.SessionInfo) *herdrHost {
 	c := &herdr.Client{Socket: sock}
-	return &herdrHost{c: c, named: &herdrSessions{own: c, list: func(context.Context) ([]herdr.SessionInfo, error) {
+	return newTestHerdrHostNamed(c, &herdrSessions{Own: c, List: func(context.Context) ([]herdr.SessionInfo, error) {
 		return infos, nil
-	}}}
+	}})
 }
 
 func (fs namedFakes) assertUntouched(t *testing.T) {
@@ -165,7 +166,7 @@ func TestHerdrHostListsEveryRunningSession(t *testing.T) {
 // as it always did: no session is asked about, ids stay herdr's.
 func TestHerdrHostWithoutNamedSessionsIsUnchanged(t *testing.T) {
 	f := newFakeHerdr(t)
-	h := &herdrHost{c: &herdr.Client{Socket: f.sock}}
+	h := newTestHerdrHost(&herdr.Client{Socket: f.sock}, nil)
 	f.reply("session.snapshot", sessionSnapshot(sidA))
 	l, err := h.Snapshot(context.Background())
 	if err != nil || len(l.Agents) != 1 || l.Agents[0].PaneID != "w4:p1" || l.Spaces[0].Label != "app" {
@@ -320,10 +321,10 @@ func TestHerdrHostCreateWorktreeFromMainUsesFreshSessionLayout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, fs := namedHerdr(t, nil)
-			ns := h.named.lookup(t.Context(), "build")
-			ns.layout = &host.Layout{Spaces: []host.Space{{ID: "@build:w-main", Cwd: "/srv/proj"}}}
-			ns.busy.Store(true)
-			defer ns.busy.Store(false)
+			ns := h.NamedSessions().Lookup(t.Context(), "build")
+			ns.Layout = &host.Layout{Spaces: []host.Space{{ID: "@build:w-main", Cwd: "/srv/proj"}}}
+			ns.Busy.Store(true)
+			defer ns.Busy.Store(false)
 			var spaces []any
 			if tc.mainDir != "" {
 				spaces = append(spaces, map[string]any{"workspace_id": "w-main", "cwd": tc.mainDir})
@@ -357,9 +358,9 @@ func TestHerdrHostCreateWorktreeFromMainUsesFreshSessionLayout(t *testing.T) {
 // A named session that does not answer does not hold up the own server's list: its agents come from its last answer
 // meanwhile, and it is not asked again while a call to it is out.
 func TestNamedSessionThatHangsHoldsNothingUp(t *testing.T) {
-	old := namedWait
-	namedWait = 200 * time.Millisecond
-	t.Cleanup(func() { namedWait = old })
+	old := classic.NamedWait
+	classic.NamedWait = 200 * time.Millisecond
+	t.Cleanup(func() { classic.NamedWait = old })
 	h, fs := namedHerdr(t, nil)
 	fs.own.reply("session.snapshot", sessionSnapshot(sidA))
 	fs.review.reply("session.snapshot", sessionSnapshot(sidC))
@@ -734,20 +735,20 @@ func TestNamedSessionsFollowHerdr(t *testing.T) {
 	var mu sync.Mutex
 	infos := []herdr.SessionInfo{{Name: "default", Default: true, Running: true, Socket: own.sock}}
 	c := &herdr.Client{Socket: own.sock}
-	h := &herdrHost{c: c, named: &herdrSessions{own: c, list: func(context.Context) ([]herdr.SessionInfo, error) {
+	h := newTestHerdrHostNamed(c, &herdrSessions{Own: c, List: func(context.Context) ([]herdr.SessionInfo, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(infos), nil
-	}}}
-	if got := h.named.running(context.Background(), time.Now().Add(namedWait)); len(got) != 0 {
+	}})
+	if got := h.NamedSessions().Running(context.Background(), time.Now().Add(classic.NamedWait)); len(got) != 0 {
 		t.Fatalf("running %v", got)
 	}
 	mu.Lock()
 	infos = append(infos, herdr.SessionInfo{Name: "build", Running: true, Socket: bld.sock})
 	mu.Unlock()
-	h.named.mu.Lock()
-	h.named.at = time.Now().Add(-2 * time.Second) // the last look is over a second old
-	h.named.mu.Unlock()
+	h.NamedSessions().Mu.Lock()
+	h.NamedSessions().At = time.Now().Add(-2 * time.Second) // the last look is over a second old
+	h.NamedSessions().Mu.Unlock()
 	if err := h.SendKeys(context.Background(), host.PaneRef{Kind: host.Herdr, ID: "@build:w1:p1"}, "esc"); err != nil {
 		t.Fatalf("keys to a session started since: %v", err)
 	}
@@ -757,11 +758,11 @@ func TestNamedSessionsFollowHerdr(t *testing.T) {
 	mu.Lock()
 	infos[1].Running = false
 	mu.Unlock()
-	h.named.mu.Lock()
-	h.named.sessions["build"].c.Socket = bld.sock
-	h.named.mu.Unlock()
-	h.named.refresh(context.Background())
-	if got := h.named.running(context.Background(), time.Now().Add(namedWait)); len(got) != 0 {
+	h.NamedSessions().Mu.Lock()
+	h.NamedSessions().Sessions["build"].Client().Socket = bld.sock
+	h.NamedSessions().Mu.Unlock()
+	h.NamedSessions().Refresh(context.Background())
+	if got := h.NamedSessions().Running(context.Background(), time.Now().Add(classic.NamedWait)); len(got) != 0 {
 		t.Errorf("a stopped session is still driven: %v", got)
 	}
 }
@@ -773,13 +774,13 @@ func TestLookupWaitsForTheListOut(t *testing.T) {
 	entered := make(chan struct{})
 	blocked, release := context.WithCancel(context.Background())
 	defer release()
-	h := &herdrHost{c: c, named: &herdrSessions{own: c, list: func(context.Context) ([]herdr.SessionInfo, error) {
+	h := newTestHerdrHostNamed(c, &herdrSessions{Own: c, List: func(context.Context) ([]herdr.SessionInfo, error) {
 		close(entered)
 		<-blocked.Done()
 		return []herdr.SessionInfo{{Name: "build", Running: true, Socket: bld.sock}}, nil
-	}}}
-	h.named.at = time.Now().Add(-time.Hour) // a list long out of date: running asks again in the background
-	if got := h.named.running(context.Background(), time.Now()); len(got) != 0 {
+	}})
+	h.NamedSessions().At = time.Now().Add(-time.Hour) // a list long out of date: running asks again in the background
+	if got := h.NamedSessions().Running(context.Background(), time.Now()); len(got) != 0 {
 		t.Fatalf("running %v before the answer", got)
 	}
 	select {
@@ -817,18 +818,18 @@ func TestWatchFollowsASessionTheListMissed(t *testing.T) {
 	var mu sync.Mutex
 	infos := []herdr.SessionInfo{{Name: "default", Default: true, Running: true, Socket: own.sock}}
 	c := &herdr.Client{Socket: own.sock}
-	h := &herdrHost{c: c, named: &herdrSessions{own: c, list: func(context.Context) ([]herdr.SessionInfo, error) {
+	h := newTestHerdrHostNamed(c, &herdrSessions{Own: c, List: func(context.Context) ([]herdr.SessionInfo, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(infos), nil
-	}}}
-	h.named.running(context.Background(), time.Now().Add(namedWait)) // taken before the session started
+	}})
+	h.NamedSessions().Running(context.Background(), time.Now().Add(classic.NamedWait)) // taken before the session started
 	mu.Lock()
 	infos = append(infos, herdr.SessionInfo{Name: "build", Running: true, Socket: bld.sock})
 	mu.Unlock()
-	h.named.mu.Lock()
-	h.named.at = time.Now().Add(-2 * time.Second) // over a second old: a call on one of its ids asks again
-	h.named.mu.Unlock()
+	h.NamedSessions().Mu.Lock()
+	h.NamedSessions().At = time.Now().Add(-2 * time.Second) // over a second old: a call on one of its ids asks again
+	h.NamedSessions().Mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { _ = h.Watch(ctx, []host.PaneRef{{Kind: host.Herdr, ID: "@build:w4:p1"}}, func(bool) {}) }()
@@ -888,12 +889,12 @@ func TestEngineHerdrHostDrivesNamedSessions(t *testing.T) {
 	t.Setenv("HERDR_SESSION", "")
 	t.Setenv("PERSONA_HOME", "")
 	hs := engineHosts(proto.EngineHerdr, nil)
-	if h, ok := hs[0].(*herdrHost); !ok || h.named == nil {
+	if h, ok := hs[0].(*herdrHost); !ok || h.NamedSessions() == nil {
 		t.Fatalf("engine host %#v drives no named sessions", hs[0])
 	}
 	t.Setenv("HERDR_SESSION", "work") // a node told to use a session of its own
-	if h := engineHosts(proto.EngineHerdr, nil)[0].(*herdrHost); h.named != nil || h.ownSession() != "work" {
-		t.Errorf("a node on session work: named %v, own %q", h.named, h.ownSession())
+	if h := engineHosts(proto.EngineHerdr, nil)[0].(*herdrHost); h.NamedSessions() != nil || h.OwnSession() != "work" {
+		t.Errorf("a node on session work: named %v, own %q", h.NamedSessions(), h.OwnSession())
 	}
 }
 
@@ -910,8 +911,8 @@ func TestNamedSessionStreamsUseItsServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, fs := namedHerdr(t, nil)
-	h.c.Bin = bin
-	h.named.own.Bin = bin
+	h.Client().Bin = bin
+	h.NamedSessions().Own.Bin = bin
 	ctx := context.Background()
 	pane := host.PaneRef{Kind: host.Herdr, ID: "@build:w4:p1"}
 	_ = h.Observe(ctx, pane, 80, 24, func(host.Frame) {})
@@ -980,13 +981,13 @@ func TestReplayedNotifyNamesTheSessionOfAnOwnSessionPane(t *testing.T) {
 func TestWatchEndsWithTheOwnStreamWhileTheListIsSlow(t *testing.T) {
 	dead := filepath.Join(t.TempDir(), "none.sock") // nothing listens: the own stream ends at once
 	c := &herdr.Client{Socket: dead}
-	h := &herdrHost{c: c, named: &herdrSessions{own: c, list: func(ctx context.Context) ([]herdr.SessionInfo, error) {
+	h := newTestHerdrHostNamed(c, &herdrSessions{Own: c, List: func(ctx context.Context) ([]herdr.SessionInfo, error) {
 		select {
 		case <-time.After(3 * time.Second):
 		case <-ctx.Done():
 		}
 		return nil, nil
-	}}}
+	}})
 	start := time.Now()
 	err := h.Watch(context.Background(), []host.PaneRef{{Kind: host.Herdr, ID: "@build:w4:p1"}}, func(bool) {})
 	if err == nil {

@@ -52,8 +52,8 @@ func TestExplicitClientFloorRequiresConfirmationAndLeavesControlsReachable(t *te
 	h.build.Commit = commit
 	u := h.upd
 	h.apps.byCred = map[string]assistantwire.ClientApp{
-		"from-request": {Platform: "ios", Version: "1.2", Build: "12", SeenAt: time.Now()},
-		"offline":      {Platform: "android", Version: "1.1", Build: "5", SeenAt: time.Now()},
+		"from-request": {Platform: "ios", Version: "1.2", Build: "12", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: proto.Protocol, SeenAt: time.Now()},
+		"offline":      {Platform: "android", Version: "1.1", Build: "5", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: proto.Protocol, SeenAt: time.Now()},
 	}
 	var downloads atomic.Int64
 	p.asked = func(path string) {
@@ -128,7 +128,7 @@ func TestUpgradeRequestBeforeHello(t *testing.T) {
 func TestClientHelloFeedsUpdatePreflightAndCanRenegotiate(t *testing.T) {
 	t.Parallel()
 	p := newPublisherWith(t, "v2.0.0", 202611021700, func(m *update.Manifest) {
-		m.MinClientProtocol = 2
+		m.MinClientProtocol = proto.MinClientProtocol + 1
 	})
 	h, _, _, _ := updatingHub(t, p, update.Release)
 	token := "jd_" + randomHex(24)
@@ -143,7 +143,7 @@ func TestClientHelloFeedsUpdatePreflightAndCanRenegotiate(t *testing.T) {
 	defer cancel()
 	auth := "Bearer " + token
 	conn, _, err := websocket.Dial(ctx, api.URL+"/api/v1/ws", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {auth}},
+		HTTPHeader: http.Header{"Authorization": {auth}, "X-Persona-Client-Protocol": {fmt.Sprint(proto.MinClientProtocol)}, "X-Persona-Min-Hub-Protocol": {fmt.Sprint(proto.Protocol)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,8 +157,10 @@ func TestClientHelloFeedsUpdatePreflightAndCanRenegotiate(t *testing.T) {
 		for frameType(readFrame(t, ctx, conn)) != want {
 		}
 	}
+	negotiated := proto.MinClientProtocol
 	hello := func(protocol int) {
 		t.Helper()
+		negotiated = protocol
 		frame := fmt.Sprintf(`{"type":"client_hello","platform":"ios-app","version":"1.2+12","client_protocol":%d,"min_hub_protocol":1}`, protocol)
 		if err := conn.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
 			t.Fatal(err)
@@ -171,8 +173,8 @@ func TestClientHelloFeedsUpdatePreflightAndCanRenegotiate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", auth)
-		req.Header.Set("Content-Type", "application/json")
+		// Track the hello-negotiated protocol and same build so the live client stays the initiating one.
+		req.Header = http.Header{"Authorization": {auth}, "Content-Type": {"application/json"}, "X-Persona-Client": {"ios-app/1.2+12"}, "X-Persona-Client-Protocol": {fmt.Sprint(negotiated)}, "X-Persona-Min-Hub-Protocol": {fmt.Sprint(proto.Protocol)}}
 		resp, err := api.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -186,7 +188,7 @@ func TestClientHelloFeedsUpdatePreflightAndCanRenegotiate(t *testing.T) {
 	}
 
 	waitFrame("hello")
-	hello(1)
+	hello(proto.MinClientProtocol)
 	const updatePath = "/api/v1/hub/update"
 	check := request(http.MethodPost, updatePath+"/check", `{"preview":true}`, http.StatusOK)
 	if !check.CanUpdate || check.Upgrade == nil || check.Upgrade.Risk != proto.HubUpgradeRiskClientCompatWarning || len(check.Upgrade.Checks) != 1 {
@@ -216,7 +218,7 @@ func TestClientHelloFeedsUpdatePreflightAndCanRenegotiate(t *testing.T) {
 	auth = "Bearer " + token
 
 	// The same authenticated connection can still negotiate, and its new report changes the next preflight.
-	hello(2)
+	hello(proto.MinClientProtocol + 1)
 	check = request(http.MethodPost, updatePath+"/check", `{"preview":true}`, http.StatusOK)
 	if !check.CanUpdate || check.Upgrade != nil && (len(check.Upgrade.Checks) != 0 || len(check.Upgrade.AffectedClients) != 0 || check.Upgrade.Risk != "") {
 		t.Fatalf("compatible client preflight: %+v", check)
@@ -232,7 +234,7 @@ func TestBlockingCandidateAtFinalSwitchCannotBeBypassedByNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.release = r // a checked selection with no prior findings
-	ctx := context.WithValue(t.Context(), requestClientKey{}, requestClient{Platform: "ios-app", Version: "1.2+12"})
+	ctx := context.WithValue(t.Context(), requestClientKey{}, requestClient{Platform: "ios-app", Version: "1.2+12", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: proto.Protocol})
 	if err := u.begin(ctx, true); err != nil {
 		t.Fatal(err)
 	}

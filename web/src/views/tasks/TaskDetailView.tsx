@@ -7,7 +7,7 @@
 // progressive disclosure for empty secondary sections.
 
 import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { TaskDetailSlot } from "../../core/TasksSlots";
+import { useTasksSlotSurface } from "../../core/tasks-slot-surface";
 import { formatDate, t } from "../../i18n";
 import { ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { answerTaken, blockedChoice, recordedRefusal } from "../../lib/answer-taken";
@@ -348,28 +348,33 @@ function causeLabel(kind: string): string {
   }
 }
 
-function DecisionRichText({ text }: { text: string }) {
-  const segments = useMemo(() => tokenizeDecisionText(text), [text]);
+// A linked session is a typed source reference. Untrusted receipt text still goes through
+// the task's web-only URL tokenizer and can never manufacture an internal navigation target.
+function DecisionRichText({ text, session }: { text: string; session?: never } | { text?: never; session: TodoAgent }) {
+  const segments = useMemo(() => session
+    ? [{ kind: "link" as const, session, href: href({ name: "session", mid: session.machine_id, sid: session.session_id }) }]
+    : tokenizeDecisionText(text), [text, session]);
   return (
     <>
       {segments.map((seg, idx) => {
         if (seg.kind !== "link") return <span key={idx}>{seg.text}</span>;
-        // Keep the trailing character paired with the external icon so the icon never orphans on its own line.
-        const head = seg.label.slice(0, -1);
-        const tail = seg.label.slice(-1);
+        // Keep the trailing character paired with its icon.
+        const label = "session" in seg ? t("tasks-core.agent_open") : seg.label;
+        const head = label.slice(0, -1);
+        const tail = label.slice(-1);
         return (
           <a
             key={`${idx}-${seg.href}`}
             href={seg.href}
-            target="_blank"
+            target={session ? undefined : "_blank"}
             rel="noopener noreferrer"
-            title={seg.href}
+            title={session ? session.title : seg.href}
             className="tasks-core-decision-link"
           >
             {head}
             <span className="whitespace-nowrap">
               {tail}
-              <Icon name="external" size={11} stroke={2} className="tasks-core-decision-link-icon" />
+              <Icon name={session ? "chat" : "external"} size={11} stroke={2} className="tasks-core-decision-link-icon" />
             </span>
           </a>
         );
@@ -550,6 +555,7 @@ export function TaskDetailView({
   onToggleRail,
   panes,
 }: TaskDetailViewProps) {
+  const { TaskDetailSlot } = useTasksSlotSurface();
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const roster = useRoster();
   const agentLookup = useTodoLookup();
@@ -2207,12 +2213,6 @@ export function TaskDetailView({
               </div>
             )}
 
-            {rolesOn && task.role_pipeline && (
-              <Suspense fallback={null}>
-                <RolePipelineRail todoId={task.id} manager={task.manager} />
-              </Suspense>
-            )}
-
             {/* Structured Hero: Title, concise single-line meta & prominent wait banner */}
             <section className="task-detail-hero">
               <div className="flex flex-col gap-1">
@@ -2555,6 +2555,17 @@ export function TaskDetailView({
                   </>
                 )}
               </section>
+            )}
+
+            {rolesOn && task.role_pipeline && (
+              <Suspense fallback={null}>
+                <RolePipelineRail key={paneTaskKey} todoId={task.id} manager={task.manager} workflow={{
+                  summary: task.role_pipeline,
+                  userCheck: task.supervision?.state === "user_check" && !task.done_at,
+                  linkedAgents,
+                  EvidenceText: DecisionRichText,
+                }} />
+              </Suspense>
             )}
             </>}
             stage={tabbed && stageBar}

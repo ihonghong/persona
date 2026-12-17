@@ -149,7 +149,7 @@ func phone(t *testing.T, hubURL, token string, port int) string {
 				defer c.Close()
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				wc, _, err := websocket.Dial(ctx, ws, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+				wc, _, err := websocket.Dial(ctx, ws, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 				if err != nil {
 					return
 				}
@@ -204,7 +204,7 @@ func TestForwardedPortCarriesHTTPAndWebSocket(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, _, err := websocket.Dial(ctx, "ws://"+local+"/hmr", nil)
+	c, _, err := websocket.Dial(ctx, "ws://"+local+"/hmr", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatalf("websocket through the forward: %v", err)
 	}
@@ -230,11 +230,7 @@ func TestForwardedPortRefusals(t *testing.T) {
 	portNode(t, h, []proto.Session{{SessionID: "s1", Ports: []proto.Port{{Port: agentPort}}}})
 	connect := func(port int, token string) int {
 		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/machines/m1/ports/"+strconv.Itoa(port)+"/connect", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Connection", "Upgrade")
-		req.Header.Set("Upgrade", "websocket")
-		req.Header.Set("Sec-WebSocket-Version", "13")
-		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Connection": {"Upgrade"}, "Upgrade": {"websocket"}, "Sec-WebSocket-Version": {"13"}, "Sec-WebSocket-Key": {"dGhlIHNhbXBsZSBub25jZQ=="}}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -245,6 +241,8 @@ func TestForwardedPortRefusals(t *testing.T) {
 	post := func(path string) int {
 		req, _ := http.NewRequest("POST", srv.URL+path, nil)
 		req.Header.Set("Authorization", "Bearer test-token")
+		req.Header.Set("X-Persona-Client-Protocol", "2")
+		req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -355,7 +353,7 @@ func TestTheLiveScreenTakesTheAppsDeviceToken(t *testing.T) {
 		u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/machines/m1/ports/5900/connect?token=" + url.QueryEscape(token)
 		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		c, res, err := websocket.Dial(dctx, u, &websocket.DialOptions{Subprotocols: []string{"binary"}})
+		c, res, err := websocket.Dial(dctx, u, &websocket.DialOptions{Subprotocols: []string{"binary"}, HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		if err != nil {
 			if res == nil {
 				t.Fatal(err)

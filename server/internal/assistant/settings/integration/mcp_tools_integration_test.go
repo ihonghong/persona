@@ -48,11 +48,11 @@ func TestMCPDiscoverySettingsInvalidation(t *testing.T) {
 		{"work guide", `{"work_guide":false}`, http.StatusOK, true},
 		{"dashboards", `{"dashboards":true}`, http.StatusOK, true},
 		{"same dashboards value", `{"dashboards":true}`, http.StatusOK, false},
-		{"reject settings v2 opt-out", `{"settings_v2":false}`, http.StatusConflict, false},
+		{"accept retired settings v2 shell", `{"settings_v2":false}`, http.StatusOK, false},
 		{"acknowledge settings v2", `{"settings_v2":true}`, http.StatusOK, false},
 		{"disable tasks kernel", `{"tasks_kernel":false}`, http.StatusConflict, false},
 		{"reset tasks kernel", `{"tasks_kernel":null}`, http.StatusOK, false},
-		{"disable todos v2", `{"todos_v2":false}`, http.StatusConflict, false},
+		{"accept retired todos v2 shell", `{"todos_v2":false}`, http.StatusOK, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := list(t)
@@ -97,23 +97,29 @@ func TestMCPDiscoverySettingsInvalidation(t *testing.T) {
 	}
 }
 
-func TestSettingsV2ProfileWriteRequiresExplicitManagerAndBoolean(t *testing.T) {
-	store := &platformtest.MemStore{}
-	s := assistant.New(assistant.Options{Hub: newBatchTestHub("en", false), Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+// TestSettingsV2ShellWriteGuards covers the contract left after the settings_v2
+// boolean shell graduated with the protocol-2 floor. The opt-out 409 and its
+// explicit-manager target gate are retired, so a boolean compat write is accepted
+// without a manager header; the retained L3 field still decodes only as a boolean,
+// and the generic read-only role guard still rejects writes.
+func TestSettingsV2ShellWriteGuards(t *testing.T) {
 	const manager = assistantwire.AssistantID
 	for _, tc := range []struct {
 		name, target, role, body string
 		status                   int
+		rejected                 bool
 	}{
-		{"string before manager check", "another", "full", `{"settings_v2":"false"}`, http.StatusBadRequest},
-		{"number", manager, "full", `{"settings_v2":1}`, http.StatusBadRequest},
-		{"missing manager true", "", "full", `{"settings_v2":true}`, http.StatusBadRequest},
-		{"missing manager false", "", "full", `{"settings_v2":false}`, http.StatusBadRequest},
-		{"different manager", "another", "full", `{"settings_v2":false}`, http.StatusForbidden},
-		{"read-only role", manager, "read", `{"settings_v2":false}`, http.StatusForbidden},
+		{"string before manager check", "another", "full", `{"settings_v2":"false"}`, http.StatusBadRequest, true},
+		{"number", manager, "full", `{"settings_v2":1}`, http.StatusBadRequest, true},
+		{"missing manager true accepted", "", "full", `{"settings_v2":true}`, http.StatusOK, false},
+		{"missing manager false accepted", "", "full", `{"settings_v2":false}`, http.StatusOK, false},
+		{"different manager accepted", "another", "full", `{"settings_v2":false}`, http.StatusOK, false},
+		{"read-only role", manager, "read", `{"settings_v2":false}`, http.StatusForbidden, true},
 	} {
 		for _, method := range []string{http.MethodPut, http.MethodPatch} {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				store := &platformtest.MemStore{}
+				s := assistant.New(assistant.Options{Hub: newBatchTestHub("en", false), Devices: devices.New(devices.Options{}), Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 				r := httptest.NewRequestWithContext(t.Context(), method, "/api/v1/assistant", strings.NewReader(tc.body))
 				r.Header.Set(assistantwire.ManagerHeader, tc.target)
 				r.Header.Set(assistant.RoleHeader, tc.role)
@@ -122,11 +128,13 @@ func TestSettingsV2ProfileWriteRequiresExplicitManagerAndBoolean(t *testing.T) {
 				if w.Code != tc.status {
 					t.Fatalf("%s: %d %s, want %d", method, w.Code, w.Body, tc.status)
 				}
+				var raw json.RawMessage
+				if ok, err := store.Setting(t.Context(), "assistant", &raw); err != nil {
+					t.Fatal(err)
+				} else if tc.rejected && ok {
+					t.Fatalf("a rejected patch saved settings: %s", raw)
+				}
 			})
 		}
-	}
-	var raw json.RawMessage
-	if ok, err := store.Setting(t.Context(), "assistant", &raw); err != nil || ok {
-		t.Fatalf("a rejected patch saved settings: %s, found %t, error %v", raw, ok, err)
 	}
 }

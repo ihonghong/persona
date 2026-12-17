@@ -281,7 +281,7 @@ func TestDirectSessionChecksProcAndDirectory(t *testing.T) {
 // directDynamicName itself: each condition that keeps the card holds on its own.
 func TestDirectDynamicNameConditions(t *testing.T) {
 	cfg := proto.AssistantLark{Gates: []proto.CommandGate{{Command: "ol"}}}
-	base := larkVerdict{other: true, dynamic: true}
+	base := larkVerdict{Other: true, Dynamic: true}
 	if !directDynamicName(cfg, base, `$TOOL --summary`, false) {
 		t.Fatal("a bare dynamic program name was not let through")
 	}
@@ -291,18 +291,18 @@ func TestDirectDynamicNameConditions(t *testing.T) {
 		held bool
 	}{
 		"held":               {base, `$TOOL --summary`, true},
-		"not dynamic":        {larkVerdict{other: true}, `$TOOL --summary`, false},
-		"executable env":     {larkVerdict{other: true, dynamic: true, executableEnv: true}, `$TOOL --summary`, false},
-		"unsure":             {larkVerdict{other: true, dynamic: true, unsure: true}, `$TOOL --summary`, false},
-		"unparsed":           {larkVerdict{other: true, dynamic: true, unparsed: true}, `$TOOL --summary`, false},
-		"cli write":          {larkVerdict{other: true, dynamic: true, cliWrite: true}, `$TOOL --summary`, false},
-		"suspect send":       {larkVerdict{other: true, dynamic: true, suspectOutbound: true}, `$TOOL --summary`, false},
-		"gated call":         {larkVerdict{other: true, dynamic: true, calls: []larkCall{{}}}, `$TOOL --summary`, false},
-		"unread gate":        {larkVerdict{other: true, dynamic: true, unread: []int{0}}, `$TOOL --summary`, false},
-		"mentions gate":      {larkVerdict{other: true, dynamic: true, nonCallMentionsGateOrCLI: true}, `$TOOL --summary`, false},
+		"not dynamic":        {larkVerdict{Other: true}, `$TOOL --summary`, false},
+		"executable env":     {larkVerdict{Other: true, Dynamic: true, ExecutableEnv: true}, `$TOOL --summary`, false},
+		"unsure":             {larkVerdict{Other: true, Dynamic: true, Unsure: true}, `$TOOL --summary`, false},
+		"unparsed":           {larkVerdict{Other: true, Dynamic: true, Unparsed: true}, `$TOOL --summary`, false},
+		"cli write":          {larkVerdict{Other: true, Dynamic: true, CliWrite: true}, `$TOOL --summary`, false},
+		"suspect send":       {larkVerdict{Other: true, Dynamic: true, SuspectOutbound: true}, `$TOOL --summary`, false},
+		"gated call":         {larkVerdict{Other: true, Dynamic: true, Calls: []larkCall{{}}}, `$TOOL --summary`, false},
+		"unread gate":        {larkVerdict{Other: true, Dynamic: true, Unread: []int{0}}, `$TOOL --summary`, false},
+		"mentions gate":      {larkVerdict{Other: true, Dynamic: true, NonCallMentionsGateOrCLI: true}, `$TOOL --summary`, false},
 		"names lark-cli":     {base, `$TOOL lark-cli`, false},
 		"names the gate":     {base, `$TOOL --summary; ol status`, false},
-		"refused command":    {larkVerdict{other: true, dynamic: true, deny: "no"}, `$TOOL --summary`, false},
+		"refused command":    {larkVerdict{Other: true, Dynamic: true, Deny: "no"}, `$TOOL --summary`, false},
 		"substitution":       {base, `$(printf report) --summary`, false},
 		"backquotes":         {base, "`printf report` --summary", false},
 		"process subst in":   {base, `$TOOL <(printf x)`, false},

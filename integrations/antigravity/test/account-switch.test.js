@@ -1153,3 +1153,100 @@ test('intentional switch back B -> A succeeds immediately after a clean check co
   await f.send(id, 'Back on A')
   await f.replied(id, 'OK (first)')
 })
+
+test('transient keychain secret failure with unchanged cdat preserves resolved account identity and retries after cooldown', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-keychain-flap-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const state = join(dir, 'state')
+  const calls = join(dir, 'calls')
+  const program = join(dir, 'security')
+  writeFileSync(program, [
+    '#!/bin/sh',
+    `mode=$(sed -n 1p '${state}')`,
+    `cdat=$(sed -n 2p '${state}')`,
+    `mdat=$(sed -n 3p '${state}')`,
+    `value=$(sed -n 4p '${state}')`,
+    'if [ "$mode" = "none" ]; then exit 44; fi',
+    'case "$*" in',
+    `  *" -w") echo x >> '${calls}'; if [ "$mode" = "unreadable" ]; then exit 1; fi; printf "%s\\n" "$value" ;;`,
+    '  *) echo "    \\"cdat\\"<timedate>=0x00  \\"${cdat}\\\\000\\""; echo "    \\"mdat\\"<timedate>=0x00  \\"${mdat}\\\\000\\"" ;;',
+    'esac',
+  ].join('\n') + '\n')
+  chmodSync(program, 0o755)
+  const keyring = (email, refresh, access) =>
+    'go-keyring-base64:' + Buffer.from(oauthJson(email, refresh, access)).toString('base64')
+  const setState = (mode, cdat, mdat, value = '') =>
+    writeFileSync(state, `${mode}\n${cdat}\n${mdat}\n${value}\n`)
+  const secretReads = () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean).length : 0)
+
+  let nowMs = 1_000_000
+  const read = credentialStampReader({
+    agyDir: dir,
+    keychain: true,
+    platform: 'darwin',
+    security: { program },
+    retryDelayMs: 60_000,
+    now: () => nowMs,
+  })
+  setState('readable', '20261210072229Z', '20261217043033Z', keyring('me@example.com', 'rt-a', 'at-1'))
+  const first = await read()
+  assert.match(first, /^account:[0-9a-f]{16}:[0-9a-f]{16}$/)
+  assert.equal(secretReads(), 1)
+
+  // Keychain briefly locked (-w exits 1) on an mdat change with unchanged cdat: preserves first without spamming -w inside cooldown.
+  setState('unreadable', '20261210072229Z', '20261217053033Z', '')
+  assert.equal(await read(), first)
+  assert.equal(secretReads(), 2)
+  nowMs += 15_000
+  assert.equal(await read(), first)
+  assert.equal(secretReads(), 2, 'poll inside cooldown skips repeated -w')
+
+  // Concurrent account switch hidden by that transient failure is picked up once retryDelayMs elapses without waiting for another mdat write.
+  setState('readable', '20261210072229Z', '20261217053033Z', keyring('other@example.com', 'rt-b', 'at-2'))
+  nowMs += 45_000
+  const switched = await read()
+  assert.notEqual(switched, first)
+  assert.equal(secretReads(), 3)
+
+  // Recreated item (new cdat) with unreadable -w still falls back to new cdat; sign-out yields none.
+  setState('unreadable', '20261218010000Z', '20261218010000Z', '')
+  assert.equal(await read(), 'keychain:cdat:20261218010000Z')
+  setState('none', '', '', '')
+  assert.equal(await read(), 'none')
+})
+
+test('default signInGraceMs is 10 minutes (bounded up to 24h) so active turns are not aborted after 5s', async (t) => {
+  const f = await fixture(t, {
+    initialToken: oauthJson('alpha@example.com', 'refresh-alpha', 'access-1'),
+    runtimeOptions: { credentialCheckMs: 30, assistantAcpIdleMs: 600_000 },
+  })
+  f.hold(true, 'first')
+  const id = await f.start({ cwd: f.home, prompt: 'Keep running' })
+  await until('running turn on old account', () => f.calls().some((c) => c.method === 'session/prompt'), WAIT)
+  const [oldPid] = f.processes()
+
+  f.signIn('second', {}, oauthJson('beta@example.com', 'refresh-beta', 'access-b1'))
+  await until('default grace logged as 600000ms', () =>
+    f.logs.some((line) => /agy sign-in changed under 1 running agy acp process; replacing it \(grace 600000ms\)/.test(line)), WAIT)
+  assert.equal(f.alive(oldPid), true)
+  f.hold(false, 'first')
+  await f.replied(id, 'OK (first)')
+  await until('old worker exits cleanly once turn finishes', () => !f.alive(oldPid), WAIT)
+
+  const custom = await fixture(t, {
+    initialToken: oauthJson('alpha@example.com', 'refresh-alpha', 'access-1'),
+    runtimeOptions: {
+      credentialCheckMs: 30,
+      assistantAcpIdleMs: 600_000,
+      env: { ...process.env, PERSONA_AGY_SIGNIN_GRACE_MS: '120000' },
+    },
+  })
+  custom.hold(true, 'first')
+  const customId = await custom.start({ cwd: custom.home, prompt: 'Respects >60s env' })
+  await until('custom turn running', () => custom.calls().some((c) => c.method === 'session/prompt'), WAIT)
+  custom.signIn('second', {}, oauthJson('beta@example.com', 'refresh-beta', 'access-b1'))
+  await until('env grace > 60s honored', () =>
+    custom.logs.some((line) => /replacing it \(grace 120000ms\)/.test(line)), WAIT)
+  custom.hold(false, 'first')
+  await custom.replied(customId, 'OK (first)')
+})

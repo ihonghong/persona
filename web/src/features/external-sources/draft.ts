@@ -13,7 +13,7 @@ export const PROVIDERS = ["lark", "github", "mail", "subscription"] as const;
 export const FORWARD_MODES = ["off", "realtime", "digest", "on_demand"] as const satisfies readonly ForwardMode[];
 export const ACTION_ROLES = ["owner", "fyi"] as const satisfies readonly ActionRole[];
 export const NEW_ITEM_POLICIES = ["ask_owner", "auto_todo"] as const satisfies readonly NewItemPolicy[];
-export const FILTER_FIELDS = ["keywords", "senders", "mentions"] as const satisfies readonly PreFilterField[];
+export const FILTER_FIELDS = ["kinds", "keywords", "senders", "mentions"] as const satisfies readonly PreFilterField[];
 export const MIN_INTERVAL = 1;
 export const MAX_INTERVAL = 365 * 24 * 60;
 
@@ -118,7 +118,7 @@ export interface PolicyDraft extends Record<PreFilterField, string> {
 }
 
 export const emptyPolicyDraft: PolicyDraft = {
-  mode: "", interval: "", role: "", newItem: "", filter: "inherit", keywords: "", senders: "", mentions: "",
+  mode: "", interval: "", role: "", newItem: "", filter: "inherit", kinds: "", keywords: "", senders: "", mentions: "",
 };
 
 export function policyDraft(policy?: ExternalPolicy): PolicyDraft {
@@ -128,6 +128,7 @@ export function policyDraft(policy?: ExternalPolicy): PolicyDraft {
     role: policy?.action_role ?? "",
     newItem: policy?.new_item_policy ?? "",
     filter: policy?.pre_filter ? "replace" : "inherit",
+    kinds: policy?.pre_filter?.kinds?.join("\n") ?? "",
     keywords: policy?.pre_filter?.keywords?.join("\n") ?? "",
     senders: policy?.pre_filter?.senders?.join("\n") ?? "",
     mentions: policy?.pre_filter?.mentions?.join("\n") ?? "",

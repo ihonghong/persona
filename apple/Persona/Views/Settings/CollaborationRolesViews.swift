@@ -191,14 +191,19 @@ private struct CollaborationRoleRow: Identifiable {
         let source = provider.flatMap { provider in
             ModelProviderLabels.sourceLabels(selected.filter { ModelProviderLabels.agent($0) == agent })[provider.id]
         }
-        return [
-            (agent ?? ModelProfilesLogic.trim(binding.runtime)).map(AssistantModelChoice.otherEngineName),
-            source ?? ModelProfilesLogic.trim(resolved?.providerName) ?? ModelProfilesLogic.trim(binding.channel),
-            ModelProfilesLogic.trim(resolved?.modelName) ?? ModelProfilesLogic.trim(resolved?.model)
-                ?? ModelProfilesLogic.trim(binding.model) ?? ModelProfilesLogic.trim(provider?.model),
-            ModelConfigurationModel.resolvedEffortDisplay(resolved?.effort ?? binding.effort),
-            binding.speed.isEmpty || binding.speed == "standard" ? nil : ModelProfilesLogic.tierSpeedLabel(binding.speed),
-        ].compactMap { $0 }.joined(separator: " · ")
+        // One typed local per part: Swift 6.2 (Xcode 26.0) gave up type-checking them as a single array literal.
+        let runtimeName: String? = agent ?? ModelProfilesLogic.trim(binding.runtime)
+        let engine: String? = runtimeName.map(AssistantModelChoice.otherEngineName)
+        let providerName: String? = ModelProfilesLogic.trim(resolved?.providerName)
+        let channel: String? = source ?? providerName ?? ModelProfilesLogic.trim(binding.channel)
+        let resolvedModel: String? = ModelProfilesLogic.trim(resolved?.modelName) ?? ModelProfilesLogic.trim(resolved?.model)
+        let modelName: String? = resolvedModel ?? ModelProfilesLogic.trim(binding.model) ?? ModelProfilesLogic.trim(provider?.model)
+        let effortName: String = resolved?.effort ?? binding.effort
+        let effort: String? = ModelConfigurationModel.resolvedEffortDisplay(effortName)
+        let speed: String? = binding.speed.isEmpty || binding.speed == "standard"
+            ? nil : ModelProfilesLogic.tierSpeedLabel(binding.speed)
+        let parts: [String?] = [engine, channel, modelName, effort, speed]
+        return parts.compactMap { $0 }.joined(separator: " · ")
     }
 }
 

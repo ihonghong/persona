@@ -6,7 +6,8 @@
 // ExtensionChart stay registered for the idle preload (#3614) and Rollup keeps ExtensionChart out of the admin chunk
 // with zero impact on IDLE_TIER_BUDGET.
 import { createContext, Suspense } from "react";
-import { assistantCardSummary, cardTooLarge, openTarget, type AssistantBlock, type OpenTarget } from "../lib/assistant-blocks";
+import { openTarget, type OpenTarget } from "../lib/assistant-card-actions";
+import { assistantCardSummary, cardTooLarge, type AssistantBlock } from "../lib/assistant-card-text";
 import type { AssistantView } from "../lib/extension-wire";
 import { openTask } from "../lib/handoff";
 import { lazyPage } from "../lib/lazy-page";

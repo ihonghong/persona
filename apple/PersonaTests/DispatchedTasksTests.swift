@@ -372,6 +372,11 @@ struct DispatchHandoffFailureTests {
         #expect(W.cause("dial tcp: connect: connection refused") == .offline)
         #expect(W.cause("ssh: handshake failed: permission denied (publickey)") == .notAllowed)
         #expect(W.cause("rpc: unknown method agent.start") == .needsUpdate)
+        #expect(W.cause("version mismatch: node protocol 12 vs hub 10") == .needsUpdate)
+        #expect(W.cause("protocol incompatible") == .needsUpdate)
+        // A runtime/channel or launcher/model pair mismatch is not an outdated Persona.
+        #expect(W.cause("launch refused (channel_unavailable: incompatible)") == nil)
+        #expect(W.cause("launcher_incompatible") == nil)
         #expect(W.cause("exit status 1") == nil)
         // a sentence the hub wrote for people stays; a raw error nothing names says to open the task
         #expect(W.plain("这台电脑上没装 Claude Code，装好后再试") == "这台电脑上没装 Claude Code，装好后再试")

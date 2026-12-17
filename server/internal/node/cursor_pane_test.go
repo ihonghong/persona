@@ -284,7 +284,7 @@ func TestCursorHookKindRejectsForeignPaths(t *testing.T) {
 	t.Setenv("PERSONA_CURSOR_HOME", "")
 	cursorHook(t, n, cursorPane, "beforeShellExecution", cursorPaneConv, &cursorHookExtra{TranscriptPath: new("/etc/" + cursorPaneConv + ".jsonl"), Command: "git status"})
 	r, ok := n.cursorPanes.report(cursorPane)
-	if !ok || r.path != "" || r.command != "git status" {
+	if !ok || r.Path() != "" || r.Command() != "git status" {
 		t.Fatalf("report = %+v", r)
 	}
 	if got := n.cursorPaneCommand(cursorPane, time.Now()); got != "git status" {
@@ -394,9 +394,11 @@ func TestCursorPaneSingleIDFromOpenFiles(t *testing.T) {
 	writeCursorPaneChat(t, root, cursorPaneCwd, cursorPaneConv, "Manual Chat", time.Now(),
 		cursorLine("user", "<user_query>\nhi\n</user_query>"), cursorTurnEnded)
 
-	orig := cursorOpenFiles
-	t.Cleanup(func() { cursorOpenFiles = orig })
 	storeDB := filepath.Join(cursorWorkspaceDir(root, cursorPaneCwd), cursorPaneConv, "store.db")
+	// The open-files probe runs in the node pane wire, which reads the node
+	// cursorOpenFiles alias (a value copy), so override that node var directly.
+	origOpenFiles := cursorOpenFiles
+	t.Cleanup(func() { cursorOpenFiles = origOpenFiles })
 	cursorOpenFiles = func(_ context.Context, pid int) ([]string, bool) {
 		switch pid {
 		case 4242:
@@ -623,9 +625,7 @@ func TestCursorHistoryOffKeepsLinkedPaneWatch(t *testing.T) {
 		t.Fatalf("linked pane not registered under %q", paneID)
 	}
 
-	old := cursorWatchEvery
-	cursorWatchEvery = 20 * time.Millisecond
-	t.Cleanup(func() { cursorWatchEvery = old })
+	t.Cleanup(setCursorWatchEveryForTest(20 * time.Millisecond))
 
 	if err := hub.nodePeer.Call(t.Context(), "session.watch", map[string]any{"session_id": paneID}, nil); err != nil {
 		t.Fatalf("watch pane: %v", err)

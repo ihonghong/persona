@@ -58,8 +58,9 @@ export interface LineProps {
   /** Inside an opened supervision trace, show complete injected inputs. */
   trace?: boolean;
   renderTraceInput?: RenderTraceInput;
-  /** A finished exchange before the last two may skip drawing off screen (SegmentView `offscreen`). */
-  offscreen?: (section: HTMLElement) => () => void;
+  /** Rendered inside the transcript's virtual row wrapper (which already carries data-line and the box): do not add
+   *  the box-less `[data-line]` wrapper again. */
+  bare?: boolean;
   /** The latest finished reply, when this line contains it. */
   latestReplyId?: string;
   /** The chat's last exchange while the chat is still at work (SegmentView `busy`). */
@@ -74,16 +75,15 @@ export interface LineProps {
 
 export const ChatLineView = memo(function ChatLineView(props: LineProps) {
   // a box-less wrapper: the line's own element stays the chat's flex item; search finds the line by it (ChatSearch)
-  return (
-    <div className="contents" data-line={props.line.id}>
-      <LatestReplyId.Provider value={props.latestReplyId}>
-        <LineBody {...props} />
-      </LatestReplyId.Provider>
-    </div>
+  const body = (
+    <LatestReplyId.Provider value={props.latestReplyId}>
+      <LineBody {...props} />
+    </LatestReplyId.Provider>
   );
+  return props.bare ? body : <div className="contents" data-line={props.line.id}>{body}</div>;
 });
 
-function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, fix, turnErrorCode, limit, exhausted, trace, renderTraceInput, offscreen, busy, retryEmpty, dockTurnClock, liveLabel }: LineProps) {
+function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, fix, turnErrorCode, limit, exhausted, trace, renderTraceInput, busy, retryEmpty, dockTurnClock, liveLabel }: LineProps) {
   switch (line.kind) {
     case "supervision":
       return <SupervisionLine line={line} mid={mid} sid={sid} launcher={launcher} streaming={streaming} expandFold={expandFold} assistant={assistant} trace={trace} dockTurnClock={dockTurnClock} liveLabel={liveLabel} />;
@@ -101,7 +101,6 @@ function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, 
           streaming={streaming}
           batchedWords={!assistant}
           expandFold={expandFold}
-          offscreen={offscreen}
           busy={busy}
           beforeWords={line.seg.emptyResponse && !busy && !streaming?.trim() && line.seg.user && (
             <Suspense fallback={null}><EmptyResponse user={line.seg.user} onRetry={retryEmpty} /></Suspense>

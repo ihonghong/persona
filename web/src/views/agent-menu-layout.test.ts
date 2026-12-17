@@ -40,20 +40,23 @@ it("keeps a panel's own Delete separate from deleting the Agent chat", () => {
 
 it("lays a Persona conversation's menu out with Share first and the developer items in one submenu, every item once", () => {
   // the order the chat builds them in (ChatView `own`, AssistantChat useAssistantMenu)
-  const built = ["profile", "kb", "main", "archive", "compact", "copyinfo", "stop", "search", "export", "info", "rename", "sid", "cwd", "resume", "conversation-project", "extension-thing", "share"];
+  const built = ["profile", "kb", "main", "archive", "new-segment", "compact", "copyinfo", "stop", "search", "export", "info", "rename", "sid", "cwd", "resume", "conversation-project", "extension-thing", "share"];
   const items = groupAssistantMenu(built.map(action));
-  expect(keys(items)).toEqual(["share", "kb", "profile", "search", "conversation-project", "main", "rename", "export", "stop", "developer", "archive"]);
-  expect(items.filter((item) => item.divider).map((item) => item.key)).toEqual(["rename", "developer", "archive"]);
+  expect(keys(items)).toEqual(["share", "kb", "profile", "search", "conversation-project", "main", "context", "rename", "export", "stop", "developer", "archive"]);
+  expect(items.filter((item) => item.divider).map((item) => item.key)).toEqual(["context", "rename", "developer", "archive"]);
+  const context = items.find((item) => item.key === "context")!.children as MenuItem[];
+  expect(keys(context)).toEqual(["compact", "new-segment"]);
   const developer = items.find((item) => item.key === "developer")!.children as MenuItem[];
-  expect(keys(developer)).toEqual(["info", "compact", "cwd", "copyinfo", "sid", "resume"]);
+  expect(keys(developer)).toEqual(["info", "cwd", "copyinfo", "sid", "resume"]);
   expect(developer.some((item) => item.divider)).toBe(false);
   // the main conversation: no way back, no Archive, its context section whole
   const main = groupAssistantMenu(["profile", "kb", "compact", "clear", "newmain", "copyinfo", "background-activity", "info", "sid", "cwd", "share", CONVERSATION_TASKS].map(action));
-  expect(keys(main)).toEqual(["share", "kb", "profile", "background-activity", CONVERSATION_TASKS, "clear", "newmain", "developer"]);
-  expect(main.filter((item) => item.divider).map((item) => item.key)).toEqual(["clear", "developer"]);
+  expect(keys(main)).toEqual(["share", "kb", "profile", "background-activity", CONVERSATION_TASKS, "context", "developer"]);
+  expect(keys(main.find((item) => item.key === "context")!.children as MenuItem[])).toEqual(["compact", "clear", "newmain"]);
+  expect(main.filter((item) => item.divider).map((item) => item.key)).toEqual(["context", "developer"]);
   // Ask on the side… heads the context section
   const side = groupAssistantMenu(["profile", "kb", "side-chat", "compact", "copyinfo", "info"].map(action));
-  expect(keys(side)).toEqual(["kb", "profile", "side-chat", "developer"]);
+  expect(keys(side)).toEqual(["kb", "profile", "side-chat", "context", "developer"]);
   expect(groupAssistantMenu([])).toEqual([]);
 });
 
@@ -95,7 +98,6 @@ it("lays an Agent's sections out the same in More and in a task panel's full lis
 
 it("groups only offered context controls and keeps copy actions separate during the main chat trial", () => {
   const items = groupAssistantMenu(["compact", "newmain", "sid", "copyinfo", "cwd"].map(action), {
-    mainContextMenu: true,
     priorMains: [action("prior-1"), action("prior-2")],
   });
   expect(keys(items)).toEqual(["context", "developer"]);

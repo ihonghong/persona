@@ -332,10 +332,13 @@ func (s *Service) spaceBackfillScan(ctx context.Context, v Settings) bool {
 		return false
 	}
 	cands = slices.DeleteFunc(cands, func(c string) bool { _, ok := noted[c]; return ok })
-	deleted := s.deletedConversationsOf(ctx, v.MachineID, cands)
+	far := s.originMachines(ctx, cands)
+	deleted := s.deletedConversationsOf(ctx, v.MachineID, cands, far)
+	for id := range deleted {
+		delete(far, id)
+	}
 	cands = slices.DeleteFunc(cands, func(c string) bool { _, ok := deleted[c]; return ok })
 	s.spaceBackfillReadGone(ctx)
-	far := s.originMachines(ctx, cands)
 	b.mu.Lock()
 	b.scanned = true
 	b.takeLocked(cands, far)

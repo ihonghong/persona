@@ -419,7 +419,7 @@ func (d *DiagnosticCode) UnmarshalJSON(data []byte) error {
 	return unmarshalClosedEnum("DiagnosticCode", data, ParseDiagnosticCode, d)
 }
 
-// --- Inert Optional Value Enums (reserved for future phases; no PR 1/2 business logic) ---
+// --- Communication Intent Value Enums ---
 
 const (
 	intentPurposeInvalid uint8 = iota
@@ -427,32 +427,35 @@ const (
 	intentPurposeAsk
 	intentPurposeReview
 	intentPurposeSignoff
+	intentPurposeProposalReview
 )
 
 // IntentPurpose is an optional closed-set communication purpose tag.
 type IntentPurpose struct{ value uint8 }
 
 var (
-	PurposeInform  = IntentPurpose{value: intentPurposeInform}
-	PurposeAsk     = IntentPurpose{value: intentPurposeAsk}
-	PurposeReview  = IntentPurpose{value: intentPurposeReview}
-	PurposeSignoff = IntentPurpose{value: intentPurposeSignoff}
+	PurposeInform         = IntentPurpose{value: intentPurposeInform}
+	PurposeAsk            = IntentPurpose{value: intentPurposeAsk}
+	PurposeReview         = IntentPurpose{value: intentPurposeReview}
+	PurposeSignoff        = IntentPurpose{value: intentPurposeSignoff}
+	PurposeProposalReview = IntentPurpose{value: intentPurposeProposalReview}
 )
 
 var intentPurposeNames = [...]string{
-	intentPurposeInform:  "inform",
-	intentPurposeAsk:     "ask",
-	intentPurposeReview:  "review",
-	intentPurposeSignoff: "signoff",
+	intentPurposeInform:         "inform",
+	intentPurposeAsk:            "ask",
+	intentPurposeReview:         "review",
+	intentPurposeSignoff:        "signoff",
+	intentPurposeProposalReview: "proposal_review",
 }
 
 func AllIntentPurposes() []IntentPurpose {
-	return []IntentPurpose{PurposeInform, PurposeAsk, PurposeReview, PurposeSignoff}
+	return []IntentPurpose{PurposeInform, PurposeAsk, PurposeReview, PurposeSignoff, PurposeProposalReview}
 }
 
 func ParseIntentPurpose(raw string) (IntentPurpose, bool) {
 	norm := strings.ToLower(strings.TrimSpace(raw))
-	for i := intentPurposeInform; i <= intentPurposeSignoff; i++ {
+	for i := intentPurposeInform; i <= intentPurposeProposalReview; i++ {
 		if intentPurposeNames[i] == norm {
 			return IntentPurpose{value: i}, true
 		}
@@ -461,7 +464,7 @@ func ParseIntentPurpose(raw string) (IntentPurpose, bool) {
 }
 
 func (p IntentPurpose) Valid() bool {
-	return p.value >= intentPurposeInform && p.value <= intentPurposeSignoff
+	return p.value >= intentPurposeInform && p.value <= intentPurposeProposalReview
 }
 func (p IntentPurpose) String() string {
 	if !p.Valid() {

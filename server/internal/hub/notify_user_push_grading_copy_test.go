@@ -86,8 +86,7 @@ func TestNotifyUserFeishuCopyFollowsPushGradingOverTheBus(t *testing.T) {
 			body = `{"enabled":true}`
 		}
 		req, _ := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/push/ln-mode", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

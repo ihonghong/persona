@@ -186,6 +186,11 @@ data class ModelSwitchSources(
      * remaining-quota-paced balanced pool.
      */
     val balanced: Boolean? = null,
+    /**
+     * True when POST /api/v1/model-config/switch-all keeps background processing (kb) unchanged by default and
+     * accepts include_background to opt in.
+     */
+    @SerialName("background_opt_in") val backgroundOptIn: Boolean? = null,
 )
 
 /**

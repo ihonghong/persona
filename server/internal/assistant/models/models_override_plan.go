@@ -317,7 +317,7 @@ func (p *overridePlan) planReset(catalog inheritanceCatalog, scope assistantwire
 		if err != nil {
 			return out, err
 		}
-		if row.ID == "inbox.triage" {
+		if screeningPurpose(row.ID) {
 			if err := c.requireUsableTriage(ctx, proposed.effective); err != nil {
 				return out, err
 			}

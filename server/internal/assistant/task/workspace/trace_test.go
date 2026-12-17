@@ -101,7 +101,10 @@ func TestJourneyRouteServesTheVisualAndTheJourneyOnTheViewsClock(t *testing.T) {
 	h := newHost(base)
 	h.tasks["t1"] = newTask("t1", "Ship the report")
 	New(h).JourneyRoutes()
-	if got := base.Patterns(); !slices.Equal(got, []string{assistantwire.RouteTodoVisual, assistantwire.RouteTodoJourney}) {
+	if got := base.Patterns(); !slices.Equal(got, []string{
+		assistantwire.RouteTodoVisual, assistantwire.RouteTodoJourney,
+		assistantwire.RouteTaskVisual, assistantwire.RouteTaskJourney,
+	}) {
 		t.Fatalf("routes %v", got)
 	}
 	w := traceRequest(t, base, assistantwire.RouteTodoJourney, "t1", "")

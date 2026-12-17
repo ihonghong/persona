@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -15,54 +15,19 @@ import (
 
 func codexServiceTier(raw json.RawMessage) string { return transcript.CodexServiceTier(raw) }
 
-func codexTierID(tier string) string {
-	switch tier {
-	case "standard":
-		return "default"
-	case "fast":
-		return "priority"
-	default:
-		return tier
-	}
-}
+// The tier/speed policy decisions live in agentexec/codex; these thin aliases
+// keep the node call sites and integrated tests unchanged.
+func codexTierID(tier string) string { return codex.TierID(tier) }
 
 func codexSpeedChoices(tiers []proto.ServiceTier) []proto.ServiceTier {
-	choices := []proto.ServiceTier{{ID: "default", Name: "Standard"}}
-	seen := map[string]bool{"default": true}
-	for _, choice := range tiers {
-		choice.ID = codexTierID(choice.ID)
-		if !validSpeedTier(choice.ID) || seen[choice.ID] {
-			continue
-		}
-		choices = append(choices, choice)
-		seen[choice.ID] = true
-	}
-	if len(choices) < 2 {
-		return nil
-	}
-	return choices
+	return codex.SpeedChoices(tiers)
 }
 
-func validSpeedTier(tier string) bool {
-	return tier != "" && len(tier) <= 64 && strings.IndexFunc(tier, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-')
-	}) == -1 && tier[0] != '-'
-}
+func validSpeedTier(tier string) bool { return codex.ValidSpeedTier(tier) }
 
 // Translate a canonical choice to the ID advertised by that app-server. Older native catalogs used "fast".
 func codexNativeSpeed(tiers []proto.ServiceTier, want string) string {
-	if len(codexSpeedChoices(tiers)) == 0 {
-		return ""
-	}
-	for _, choice := range tiers {
-		if codexTierID(choice.ID) == want {
-			return choice.ID
-		}
-	}
-	if want == "default" {
-		return want
-	}
-	return ""
+	return codex.NativeSpeed(tiers, want)
 }
 
 func (n *Node) codexSpeedRow(s *proto.Session) {

@@ -58,6 +58,42 @@ func TestClassifySwitchClaudeManagedProfileIsolation(t *testing.T) {
 	}
 }
 
+// An in-place pick checks the same boundary: out of a managed Claude Code profile only to a managed API-key
+// connection, and never to a launcher the declarations cannot read (a pick saved in place to native
+// claude left every send refused with assistant_launcher_profile_switch).
+func TestLeavesPrivateProfile(t *testing.T) {
+	d := switchDecl()
+	native := proto.NativeChannel("claude")
+	d.Channels[native] = proto.ChannelSupply{Name: native, Kind: proto.ChannelNative, Runtime: "claude"}
+	d.Channels["gw-oauth"] = proto.ChannelSupply{Name: "gw-oauth", Kind: proto.ChannelManaged, Endpoints: []proto.WireProtocol{proto.ProtocolAnthropicMessages}}
+	d.Aliases = append(d.Aliases, ExecAlias{Name: "claude", Spec: proto.ExecutionSpec{Runtime: "claude", Channel: native}},
+		ExecAlias{Name: "gw-oauth", Spec: proto.ExecutionSpec{Runtime: "claude", Channel: "gw-oauth"}})
+	d.ClaudeOAuthManaged = map[string]bool{"gw-oauth": true}
+	cases := []struct {
+		from, to string
+		want     bool
+	}{
+		{"gw", "claude", true},        // managed API-key to native: the reported stuck move
+		{"gw", "unknown-shell", true}, // a launcher no declaration stands for is no managed API-key connection
+		{"gw", "gw2", false},          // managed API-key connections resume across each other
+		{"gw", "gw", false},
+		{"claude", "gw", false},  // native transcripts are not in a managed private profile
+		{"gw-oauth", "gw", true}, // an OAuth-managed profile binds its transcript
+		{"gw", "gw-oauth", true},
+		{"oa-codex", "claude", false}, // another runtime: the engine check refuses it
+		{"unknown-shell", "claude", false},
+	}
+	for _, tc := range cases {
+		got := d.LeavesPrivateProfile(ConversationExecution{Launcher: tc.from}, ConversationExecution{Launcher: tc.to})
+		if got != tc.want {
+			t.Errorf("%s -> %s: LeavesPrivateProfile = %v, want %v", tc.from, tc.to, got, tc.want)
+		}
+		if tc.want && d.ClassifySwitch(ConversationExecution{Machine: "m1", Launcher: tc.from}, ConversationExecution{Machine: "m1", Launcher: tc.to}) != SwitchHandoff {
+			t.Errorf("%s -> %s: an explicit switch does not hand off where a pick is refused", tc.from, tc.to)
+		}
+	}
+}
+
 func TestClassifySwitch(t *testing.T) {
 	d := switchDecl()
 	on := func(runtime, channel, model, effort string) ConversationExecution {

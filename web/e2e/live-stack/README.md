@@ -53,3 +53,25 @@ It writes the original screenshots and `live-run.json` under
 `/tmp/persona-demo-screenshots/multi-role-checkpoint-demo/`, and asserts zero page errors and zero console errors.
 
 The fast API-mocked regression suite remains `web/e2e/ui/role-pipeline-checkpoint.spec.ts`.
+
+## Collaboration pipeline restart test
+
+Use a built Web bundle, Go from the repository toolchain, Git, Playwright Chromium and Docker.
+Run these commands from `web/`. Set `CHROMIUM_PATH` if using a system Chromium.
+The Go overlay adds test-only fixtures without editing server source or contacting model providers.
+
+```sh
+npm ci
+npm run build
+WEB_LIVE_OUT=/tmp/workflow-results node e2e/live-stack/dynamic-workflow-live.mjs
+```
+
+This test creates a private Git checkout and disposable PostgreSQL 18 container bound to
+loopback. Production Hub routes and the Manager service share one test process. The browser uses
+Labs, the plan editor and the Tasks board. The proposal, paired owner, connector, terminal RPC
+responses and model tool inputs are fixtures. The test performs the edit, Git commit and Go test
+in the scratch checkout. Each forced process exit leaves PostgreSQL running. The test compares
+the restored API response with the persisted pipeline and counts outgoing calls at the receiver.
+It also interrupts a separate send before the connector acknowledges it. Inspect `result.json`
+and the screenshots in the output directory. This does not test a signed-in provider, a live
+terminal launcher or separate restarts of independently deployed services.

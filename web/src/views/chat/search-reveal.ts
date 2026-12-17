@@ -52,6 +52,12 @@ function subscribe(l: () => void) {
 
 const current = () => target;
 
+/** The item a chat's rows should mount/open right now (undefined when no reveal targets this chat). */
+export function useRevealTarget(scope: string): string | undefined {
+  const t = useSyncExternalStore(subscribe, current, current);
+  return t && t.scope === scope ? t.itemId : undefined;
+}
+
 /** Opens with `open` when the item asked for is one of `ids` in this chat; `open` returns how to close it again, or
  *  nothing when it was open already. Returns whether this row holds the current target, so a deferred row can mount
  *  before the chat looks for the exact hit. */

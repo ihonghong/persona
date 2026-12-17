@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
 )
 
 func missingCodexDesktopBus(err error) bool {
@@ -259,6 +260,9 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 	if !rolloutUUID(src.thread) {
 		return refusal("codex_read_only", "Invalid Codex desktop thread ID", nil)
 	}
+	if n.codexDesktopQueuePaused(ctx, src) {
+		return errCodexDesktopQueuePaused
+	}
 	id, _ := ctx.Value(sendTraceKey{}).(string)
 	if id == "" {
 		id = newUUID()
@@ -284,6 +288,7 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 	}
 	if pending {
 		markSendQueued(ctx)
+		n.noteCodexQueued(n.codexSessionIDFor(src.home, src.thread), src.home, src.thread, id, codexqueue.SourceSQLite)
 		return nil
 	}
 	params := map[string]any{"threadId": src.thread, "clientUserMessageId": id, "input": input}
@@ -308,6 +313,7 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 		return uncertain(errors.New("Codex returned no matching message receipt"))
 	}
 	markSendQueued(ctx)
+	n.noteCodexQueued(n.codexSessionIDFor(src.home, src.thread), src.home, src.thread, id, codexqueue.SourceSQLite)
 	n.notifyCodex()
 	return nil
 }
@@ -369,6 +375,7 @@ func (n *Node) enqueueCodexDesktopCLI(ctx context.Context, cli string, src codex
 		return uncertain(err)
 	}
 	markSendQueued(ctx)
+	n.noteCodexQueued(n.codexSessionIDFor(src.home, src.thread), src.home, src.thread, id, codexqueue.SourceSQLite)
 	n.notifyCodex()
 	return nil
 }

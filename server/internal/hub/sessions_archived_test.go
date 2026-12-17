@@ -186,6 +186,8 @@ func TestRelayHTTPForwardsSanitizedClientHeader(t *testing.T) {
 	r.RemoteAddr = "127.0.0.1:12345"
 	r.Header.Set("Authorization", "Bearer master-token")
 	r.Header.Set(assistantwire.ClientHeader, "ios-app/3.0+400")
+	r.Header.Set("X-Persona-Client-Protocol", "2")
+	r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	w := httptest.NewRecorder()
 	routes.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
@@ -201,6 +203,8 @@ func TestRelayHTTPForwardsSanitizedClientHeader(t *testing.T) {
 	rBad.RemoteAddr = "127.0.0.1:12345"
 	rBad.Header.Set("Authorization", "Bearer master-token")
 	rBad.Header.Set(assistantwire.ClientHeader, "not valid / client")
+	rBad.Header.Set("X-Persona-Client-Protocol", "2")
+	rBad.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	wBad := httptest.NewRecorder()
 	routes.ServeHTTP(wBad, rBad)
 	if wBad.Code != http.StatusOK {

@@ -84,9 +84,15 @@ fun chatBubbles(
     session: SessionKey,
     items: List<Item>,
     queued: List<String> = emptyList(),
+    withdrawnQueuedIds: List<String> = emptyList(),
 ): List<OutboxMessage> {
+    val withdrawn = withdrawnQueuedIds
+        .mapNotNull { it.trim().lowercase().takeIf(String::isNotEmpty) }
+        .toHashSet()
     val pending = outbox.filter { message ->
         message.session == session &&
+            message.clientMessageId.lowercase() !in withdrawn &&
+            message.opId?.lowercase()?.let { it !in withdrawn } != false &&
             items.none { item ->
                 item.id == message.clientMessageId ||
                     MessageEcho.tag(item)?.equals(message.clientMessageId, ignoreCase = true) == true

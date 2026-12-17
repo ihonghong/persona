@@ -375,7 +375,7 @@ func extDoAs(t *testing.T, url, name, method, path, body string) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, method, url+path, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+extTokenPrefix+name)
+	req.Header = http.Header{"Authorization": {"Bearer " + extTokenPrefix + name}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

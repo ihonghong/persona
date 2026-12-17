@@ -31,6 +31,9 @@ const (
 // Require a lead larger than small wall-clock corrections before inferring sleep.
 const sleepThreshold = 5 * time.Second
 
+// HelloHandler runs before the peer is published.
+type HelloHandler func(json.RawMessage) error
+
 // Client reconnects and handshakes with capped backoff until cancellation or token revocation.
 type Client struct {
 	Hub        string       // the hub's base URL, http(s)://host:port
@@ -40,9 +43,10 @@ type Client struct {
 	// HelloParams is evaluated per handshake. OnHello runs before the peer is published.
 	HelloMethod string
 	HelloParams func() any
-	OnHello     func(result json.RawMessage) error
-	// OnConnecting supplies a connection-specific event handler before the handshake starts.
-	OnConnecting func() rpc.EventHandler
+	OnHello     HelloHandler
+	// OnConnecting binds both handlers to this transport before any event or
+	// handshake response arrives. When set, the pair replaces OnEvent and OnHello.
+	OnConnecting func() (rpc.EventHandler, HelloHandler)
 
 	// OnRequest answers the hub's calls, OnEvent takes its one-way events (nil: calls fail, events are dropped).
 	OnRequest rpc.Handler
@@ -285,8 +289,9 @@ func (c *Client) session(ctx context.Context) (helloed bool, err error) {
 			return answer(ctx, method, params)
 		}
 	}
+	onHello := c.OnHello
 	if c.OnConnecting != nil {
-		p.OnEvent = c.OnConnecting()
+		p.OnEvent, onHello = c.OnConnecting()
 	}
 	served := make(chan error, 1)
 	go func() { served <- p.Serve(sctx, conn) }()
@@ -314,8 +319,8 @@ func (c *Client) session(ctx context.Context) (helloed bool, err error) {
 	if c.ManagerLanes {
 		c.upgradeManagerLanes(sctx, p, res)
 	}
-	if c.OnHello != nil {
-		if err := c.OnHello(res); err != nil {
+	if onHello != nil {
+		if err := onHello(res); err != nil {
 			return false, err
 		}
 	}

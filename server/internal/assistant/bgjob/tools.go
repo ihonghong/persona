@@ -13,18 +13,19 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/bgjob/model/modeladapt"
 	w "github.com/nwverse/persona/server/internal/bgjobwire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type options struct {
-	Title    *string   `json:"title"`
-	TodoID   *w.TodoID `json:"todo_id"`
-	Poll     *int      `json:"poll_interval_sec"`
-	Step     *int      `json:"step_timeout_sec"`
-	Rest     *int      `json:"max_rest_sec"`
-	Escalate *int      `json:"escalate_after_sec"`
-	Require  *bool     `json:"require_cursor_move"`
-	Shadow   *bool     `json:"shadow"`
-	Enabled  *bool     `json:"enabled"`
+	Title    *string         `json:"title"`
+	TodoID   *wireids.TodoID `json:"todo_id"`
+	Poll     *int            `json:"poll_interval_sec"`
+	Step     *int            `json:"step_timeout_sec"`
+	Rest     *int            `json:"max_rest_sec"`
+	Escalate *int            `json:"escalate_after_sec"`
+	Require  *bool           `json:"require_cursor_move"`
+	Shadow   *bool           `json:"shadow"`
+	Enabled  *bool           `json:"enabled"`
 }
 type registration struct {
 	options

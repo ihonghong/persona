@@ -1471,6 +1471,9 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
     /// Antigravity CLI pane says false although its queue takes Send Now. Nil from an older node, or a value this app
     /// cannot read: the app keeps the web's fallback (`Session.canEditQueue`).
     var queueEdit: Bool?
+    #if os(iOS)
+    var stopCause: String?
+    #endif
 
     enum CodingKeys: String, CodingKey {
         case read, send, interrupt, approve, terminal, attach, modes, takeover, close, rename, model, rewind
@@ -1480,6 +1483,9 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         case permissionModes = "permission_modes"
         case queueSendNow = "queue_send_now"
         case queueEdit = "queue_edit"
+        #if os(iOS)
+        case stopCause = "stop_cause"
+        #endif
     }
 
     init(from decoder: Decoder) throws {
@@ -1502,6 +1508,9 @@ nonisolated struct SessionCapabilities: Codable, Hashable, Sendable {
         permissionModes = try? c.decodeIfPresent([String].self, forKey: .permissionModes)
         queueSendNow = try? c.decodeIfPresent(Bool.self, forKey: .queueSendNow)
         queueEdit = try? c.decodeIfPresent(Bool.self, forKey: .queueEdit)
+        #if os(iOS)
+        stopCause = try c.decodeIfPresent(String.self, forKey: .stopCause)
+        #endif
     }
 }
 
@@ -1824,6 +1833,9 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var queuedUnconfirmed: [Int]? = nil
     /// The last this many queued messages came from other conversations and arrive when this turn ends (#4342).
     var queuedRelayed: Int? = nil
+    /// Persona-sent client message IDs removed from a native runtime queue before ever executing
+    /// (`withdrawn_queued_ids`): settles stale local outbox bubbles and send receipts without hiding transcript items.
+    var withdrawnQueuedIDs: [String]? = nil
     /// In a Persona chat, the owner's messages that could not go in and that the assistant keeps and sends again by
     /// itself, oldest first (#10194): drawn as the owner's bubbles marked not delivered, on every device.
     var undelivered: [UndeliveredMessage]? = nil
@@ -2304,6 +2316,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case queuedUnconfirmed = "queued_unconfirmed"
         case queuedRelayed = "queued_relayed"
+        case withdrawnQueuedIDs = "withdrawn_queued_ids"
         case undelivered
         case listWaiting = "waiting", listBackgroundCount = "background_count", listRunningSubagents = "running_subagents", listRunningWorkflows = "running_workflows"
         case listBackgroundTasksCount = "background_tasks_count", listWorkflowProgress = "workflow_progress"
@@ -2450,6 +2463,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         queued = try c.decodeIfPresent([String].self, forKey: .queued)
         queuedUnconfirmed = (try? c.decodeIfPresent([Int].self, forKey: .queuedUnconfirmed)).flatMap { $0.isEmpty ? nil : $0 }
         queuedRelayed = try c.decodeIfPresent(Int.self, forKey: .queuedRelayed)
+        withdrawnQueuedIDs = (try? c.decodeIfPresent([String].self, forKey: .withdrawnQueuedIDs)).flatMap { $0 }
         undelivered = try? c.decodeIfPresent([UndeliveredMessage].self, forKey: .undelivered) // a malformed one never hides the row
         background = try c.decodeIfPresent([BackgroundTask].self, forKey: .background)
         listWaiting = try c.decodeIfPresent(Bool.self, forKey: .listWaiting)
@@ -3294,6 +3308,7 @@ nonisolated extension Session {
         row.queued = old.queued
         row.queuedUnconfirmed = old.queuedUnconfirmed
         row.queuedRelayed = old.queuedRelayed
+        if row.withdrawnQueuedIDs == nil { row.withdrawnQueuedIDs = old.withdrawnQueuedIDs }
         if var loop = row.loop, (loop.prompt ?? "").isEmpty, let oldPrompt = old.loop?.prompt, !oldPrompt.isEmpty {
             loop.prompt = oldPrompt
             row.loop = loop

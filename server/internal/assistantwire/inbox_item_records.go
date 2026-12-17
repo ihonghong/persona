@@ -29,6 +29,10 @@ type InboxConnector struct {
 	RuleTier string `json:"rule_tier,omitempty"`
 	// OwnerAssigned preserves a source-verified responsibility card's sender-mute exception.
 	OwnerAssigned bool `json:"owner_assigned,omitempty"`
+	// Oncall preserves structured oncall metadata from a trusted built-in Feishu card.
+	Oncall *connectorwire.OncallSignal `json:"oncall,omitempty"`
+	// OncallCandidate preserves an observed P0/P1 card sender for Settings pre-fill only.
+	OncallCandidate *connectorwire.OncallSourceCandidate `json:"oncall_candidate,omitempty"`
 	// Replay identifies an exact recovered move until ordinary activity advances the row.
 	Replay bool `json:"replay,omitempty"`
 	// Tags are what the thread is about (its repository, chat, sender…): what it can be muted by.

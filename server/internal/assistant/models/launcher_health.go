@@ -219,8 +219,9 @@ type healthBook struct {
 	online            map[string]bool                               // reachable at the last look
 	checking          map[string]bool                               // machines being checked now
 	wake              chan struct{}                                 // new recovery deadlines to consider before the next round
-	// The app's starts answered at once (launcher_health_starts.go): those seen starting, by machine and session, and
-	// the failed ones already counted, when (kept with the records: healthStore.Counted).
+
+	startReports map[assistantwire.AgentStartResultID]time.Time // recent negotiated replies, by dispatch
+	// Background starts by machine and session. Only counted failures persist in healthStore.Counted.
 	Starting  map[[2]string]startWatch  `json:"-"`
 	Counted   map[[2]string]time.Time   `json:"-"`
 	Recheck   map[string]*HealthRecheck `json:"-"` // on-demand probes in flight, by healthKey

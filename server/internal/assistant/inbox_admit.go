@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -109,6 +110,10 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 	sem := make(chan struct{}, triageConcurrency)
 	var wg sync.WaitGroup
 	for i, it := range todo {
+		if state, why, held := b.pace.AdmitHeld(it.ID, triagepace.Now()); held { // its failed asks' backoff (triagepace)
+			verdicts[i] = triageVerdict{state: state, why: why}
+			continue
+		}
 		select {
 		case sem <- struct{}{}:
 		case <-window.Done():
@@ -145,10 +150,11 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 		case v.state == "":
 			it.Tier, it.Summary, it.Reason = v.tier, v.summary, v.reason
 			it.ResponseTier = inboxautoagent.ResolveTriageResponseTier(it.Tier, string(v.responseTier), it.Title, it.Summary, it.Preview, it.Context, it.Doc != nil, it.Mail != nil, it.Moment != nil)
-			b.ruledAnswered()
+			b.pace.RuledAnswered()
 		case v.state != triageBehind && fallback != "":
 			it.Tier, it.Reason, it.ResponseTier = fallback, b.byRules(), ""
 		default:
+			b.pace.Held(it.ID, v.state, v.why, v.asked, triagepace.Now()) // a held one was no call: it counts nothing
 			src := batch.from[it.ID]
 			x := held[src]
 			x.Waiting++
@@ -166,7 +172,7 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 		it.TriageRev = inboxTriageRev
 		if v.state == triageFailed || v.state == triageTimeout {
 			it.RuleOf = it.Last
-			b.deferRuled(time.Now())
+			b.pace.DeferRuled(triagepace.Now())
 		} else {
 			it.TriagedAt = it.Last
 		}
@@ -174,7 +180,7 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 		b.items[it.ID] = it
 		w := newWrite(it)
 		b.settle(w)
-		in = append(in, w)
+		w.paced, in = b.pace.Admitted(it.ID, v.seen, v.state == ""), append(in, w) // once its row is saved
 	}
 	in = b.reconcileAdmittedExternalEntityStateLocked(in, rc, time.Now())
 	changed := s.recordHeld(batch, held)
@@ -294,7 +300,7 @@ func (s *Service) inboxTriage() InboxTriage {
 				i = len(out.Sources)
 				out.Sources = append(out.Sources, InboxTriageSource{Source: src, Name: b.names[src], State: "ok"})
 			}
-			code = knownReadError(code)
+			code = inboxcontext.KnownReadError(code)
 			out.Sources[i].ReadError, out.Sources[i].ReadReason = code, i18n.T(l, "assistant-inbox_admit.read_"+code)
 		}
 		b.srcMu.RUnlock()
@@ -302,20 +308,10 @@ func (s *Service) inboxTriage() InboxTriage {
 	// A mail account is a source of its own here, "mail:<account>" (as a source that moves between managers is
 	// named), so the apps name the one behind by its address.
 	for id, f := range b.mailReadErrs {
-		code := knownReadError(f.ReadError)
+		code := inboxcontext.KnownReadError(f.ReadError)
 		out.Sources = append(out.Sources, InboxTriageSource{Source: "mail:" + id, Name: f.Email, State: "ok", ReadError: code,
 			ReadReason: i18n.T(l, "assistant-inbox_admit.read_"+code)})
 	}
 	sort.Slice(out.Sources, func(i, j int) bool { return out.Sources[i].Source < out.Sources[j].Source })
 	return out
-}
-
-// knownReadError is a read code this build has words for; any other (a newer hub's) is ReadFailed, so no raw i18n
-// key shows.
-func knownReadError(code string) string {
-	switch code {
-	case assistantwire.ReadTimeout, assistantwire.ReadRateLimited, assistantwire.ReadLoginRefused, assistantwire.ReadFailed:
-		return code
-	}
-	return assistantwire.ReadFailed
 }

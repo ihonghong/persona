@@ -502,7 +502,7 @@ test('2. #22617 & #22687 Cross-device meeting stop, active recordings store, soc
   assert.match(readEts('components/PhoneMeetingServices.ets'), /settings\.meeting\.reminder\.auto_end[\s\S]*settings\.meeting\.reminders/);
   assert.match(readEts('components/KnowledgeWorkspacePage.ets'), /recordings\.active\./);
   assert.match(readEts('components/AssistantNotificationsPage.ets'), /notifications\.row\.stop_recording\./);
-  const indexSrc = readEts('pages/Index.ets');
+  const indexSrc = readEts('pages/Index.ets') + '\n' + readEts('pages/IndexSheetHosts.ets');
   assert.match(indexSrc, /shell\.active_recording\.stop/);
   assert.match(indexSrc, /shell\.active_recording\.banner/);
 });
@@ -604,7 +604,7 @@ test('5. #22695 One-tap in-chat live computer screen panel on wide split and sla
   assert.equal(fleet.resolveInChatScreenMode(true), 'split');
   assert.equal(fleet.resolveInChatScreenMode(false), 'sheet');
 
-  const indexSrc = readEts('pages/Index.ets');
+  const indexSrc = readEts('pages/Index.ets') + '\n' + readEts('pages/IndexSheetHosts.ets');
   assert.match(indexSrc, /chat\.title\.screen/);
   assert.match(indexSrc, /in_chat_screen\.split/);
   assert.match(indexSrc, /in_chat_screen\.sheet/);

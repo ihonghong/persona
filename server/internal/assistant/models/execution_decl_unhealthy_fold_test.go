@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -41,5 +42,15 @@ func TestNonNativeAuthFailureExpires(t *testing.T) {
 				t.Fatalf("kind %s age %s: %+v", kind, age, d)
 			}
 		}
+	}
+}
+
+func TestWithDeferUnhealthyWhen(t *testing.T) {
+	base := context.Background()
+	if deferUnhealthy(base) || deferUnhealthy(WithDeferUnhealthyWhen(base, false)) {
+		t.Fatal("deferUnhealthy should be false by default and when disabled")
+	}
+	if !deferUnhealthy(WithDeferUnhealthyWhen(base, true)) {
+		t.Fatal("deferUnhealthy should be true when enabled")
 	}
 }

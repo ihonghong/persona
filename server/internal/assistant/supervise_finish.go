@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -258,14 +257,14 @@ func (s *Service) currentSupervisionRelayID(ctx context.Context, machine, id str
 		if it.Wake || it.Kind == proto.KindNotice && it.Text == userStoppedNotice {
 			return "", true
 		}
-		if !transcript.IsSupervisionRoundInput(page.Items, i) {
+		opening := transcript.SupervisionRoundOpeningInput(page.Items, i)
+		if len(opening) == 0 {
 			continue
 		}
 		// A send queued by the RPC has no transcript item yet. An item with
 		// Queued set was already absorbed mid-turn and may be the owner's words.
-		src := prompts.ItemSource(it)
-		if !it.Queued && src != nil && src.Kind == proto.SourceSupervision {
-			return prompts.RelayMessageID(it.Text), true
+		if relayID, ok := transcript.SupervisionRoundRelayID(opening); ok {
+			return relayID, true
 		}
 		return "", true
 	}

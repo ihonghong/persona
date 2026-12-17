@@ -3,6 +3,9 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -158,5 +161,35 @@ func TestAssistantStartReportsRequestedModelAndKeepsProcessOnFollowUp(t *testing
 	st, _ = f.n.state.get(id)
 	if st.Model != "large-1m" || st.ModelEffort != "high" {
 		t.Fatalf("post-follow-up state overwritten: %+v", st)
+	}
+}
+
+// A /model <id> Claude Code confirmed in the running process of a Persona-started terminal is the session's pick: the
+// session list's requested_model and the next resume use it, and /model default puts it back on the launcher's default
+// (#34074). The rules are claudemodelpick's.
+func TestRequestedModelFollowsAConfirmedTerminalSwitch(t *testing.T) {
+	n, f, home := herdrNode(t)
+	cwd := mkdir(t, filepath.Join(home, "project"))
+	path := writeTranscript(t, home, cwd, sidA, time.Now(), `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"model":"launch-model","content":[{"type":"text","text":"Done"}]}}`)
+	n.paths[sidA] = path
+	n.state.put(sidA, sessionState{Launcher: "claude", Model: "launch-model", ModelFingerprint: "fp-config", Cwd: cwd})
+	n.hooks = newHookTurns()
+	n.hooks.Agent(sidA, os.Getpid(), procStartMark(os.Getpid()), time.Now()) // this test process is the running claude
+	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusDone, cxPane, "w1:t1", "w1", cwd, ""))
+	for _, want := range []string{"launch-model", "picked-model", ""} {
+		if want != "launch-model" {
+			at, model := time.Now().UTC(), want
+			if model == "" {
+				model = "default"
+			}
+			for i, c := range []string{"<command-name>/model</command-name><command-args>" + model + "</command-args>", "<local-command-stdout>Set model to `X`</local-command-stdout>"} {
+				appendLine(t, path, fmt.Sprintf(`{"type":"system","subtype":"local_command","timestamp":%q,"content":%q}`, at.Add(time.Duration(i)*time.Millisecond).Format(time.RFC3339Nano), c))
+			}
+			n.forgetMeta(path) // the list rereads a transcript written since after a few seconds
+		}
+		row, r := paneRow(t, n, sidA), n.resumeWith(sidA, sendOpts{})
+		if row.RequestedModel == nil || *row.RequestedModel != want || r.execution.Model != want {
+			t.Fatalf("want %q: requested_model %v, resume on %q", want, row.RequestedModel, r.execution.Model)
+		}
 	}
 }

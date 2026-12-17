@@ -165,7 +165,7 @@ function watchBody(sc: Element, changed: () => void): () => void {
 }
 
 /** The browser says when the card enters or leaves the view, so a scroll or a growing chat queries nothing and reads no
- *  layout (reading the rect of a card in an exchange that content-visibility skips lays that exchange out once the chat's
+ *  layout (reading the rect of a card in an unmounted exchange would lay that exchange out once the chat's
  *  width changed, #2485). Edge-adjacent counts as intersecting, the same rule as the measuring fallback. The card is
  *  looked for again only once the one watched left the DOM, or while none is drawn: the body's ResizeObserver sees a card
  *  that came or went; a card redrawn at the same size in view sends its last report as it leaves; one redrawn at the same

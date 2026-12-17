@@ -10,12 +10,12 @@ import (
 
 var ErrAssistantPageVersionNotFound = errors.New("assistant page version is no longer available")
 
-const assistantPageVersionSummary = `page_id, version, title, by_kind, by_machine, by_session, by_device, note, at`
+const assistantPageVersionSummary = `page_id, version, title, by_kind, by_machine, by_session, by_run_id, by_device, note, at`
 const assistantPageVersionColumns = assistantPageVersionSummary + ", view"
 
 func scanAssistantPageVersion(row pgx.Row) (AssistantPageVersionRow, error) {
 	var v AssistantPageVersionRow
-	err := row.Scan(&v.PageID, &v.Version, &v.Title, &v.By.Kind, &v.By.Machine, &v.By.Session, &v.By.Device,
+	err := row.Scan(&v.PageID, &v.Version, &v.Title, &v.By.Kind, &v.By.Machine, &v.By.Session, &v.By.RunID, &v.By.Device,
 		&v.By.Note, &v.At, &v.View)
 	return v, err
 }

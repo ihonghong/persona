@@ -20,26 +20,22 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func newMemConvSwitchTerminalStore(base Store) *memConvSwitchTerminalStore {
+func newMemConvSwitchTerminalStore(base *memStore) *memConvSwitchTerminalStore {
 	return &memConvSwitchTerminalStore{
-		memLogicalStore: &memLogicalStore{
-			Store: base,
-			convs: map[[2]string]*db.LogicalConversation{},
-		},
-		switches:     map[string]*db.ConversationSwitch{},
-		handoffs:     map[string]json.RawMessage{},
-		claimed:      map[string]bool{},
-		pendingInput: map[[2]string]*db.ConversationInput{},
-		unresolved:   map[[2]string]*db.ConversationInput{},
-		feedByID:     map[string]db.FeedRow{},
-		feed:         map[string][]db.FeedRow{},
+		memLogicalStore: &memLogicalStore{Store: base, convs: map[[2]string]*db.LogicalConversation{}},
+		switches:        map[string]*db.ConversationSwitch{},
+		handoffs:        map[string]json.RawMessage{},
+		claimed:         map[string]bool{},
+		pendingInput:    map[[2]string]*db.ConversationInput{},
+		unresolved:      map[[2]string]*db.ConversationInput{},
+		feedByID:        map[string]db.FeedRow{},
+		feed:            map[string][]db.FeedRow{},
 	}
 }
 
 func newConvSwitchTerminalFixture(t *testing.T) (*Service, *fakeHub, *memConvSwitchTerminalStore) {
 	t.Helper()
-	base := &memStore{}
-	st := newMemConvSwitchTerminalStore(base)
+	st := newMemConvSwitchTerminalStore(&memStore{})
 	f := newFakeHub().withMachine()
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: func(string, ...any) {}}))
 	setSettings(t, s, func(cfg *Settings) { cfg.Main = "main-chat" })

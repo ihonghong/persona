@@ -139,8 +139,25 @@ const (
 		WHERE ts >= to_timestamp($1) AND ts < to_timestamp($2)`
 	metricSeriesSQL = metricSeriesSelect + `
 		GROUP BY 1, 2 ORDER BY 1, 2`
-	metricSeriesMachinesSQL = metricSeriesSelect + ` AND machine_id = ANY($4::text[])
-		GROUP BY 1, 2 ORDER BY 1, 2`
+	metricSeriesMachinesSQL = `SELECT req.machine_id, s.bucket, s.cpu, s.load, s.mem, s.swap, s.rx, s.tx, s.disk, s.battery_percent, s.temp_c
+		FROM (SELECT DISTINCT m AS machine_id FROM unnest($4::text[]) AS m) req
+		CROSS JOIN LATERAL (
+			SELECT
+				extract(epoch FROM date_bin(make_interval(secs => $3), mm.ts, timestamptz 'epoch'))::bigint AS bucket,
+				sum(mm.cpu::float8 * mm.step) / nullif(sum(mm.step) FILTER (WHERE mm.cpu IS NOT NULL), 0) AS cpu,
+				sum(mm.load::float8 * mm.step) / nullif(sum(mm.step) FILTER (WHERE mm.load IS NOT NULL), 0) AS load,
+				sum(mm.mem_used::float8 * mm.step) / sum(mm.step) AS mem,
+				sum(mm.swap_used::float8 * mm.step) / sum(mm.step) AS swap,
+				sum(mm.net_rx::float8 * mm.step) / nullif(sum(mm.step) FILTER (WHERE mm.net_rx IS NOT NULL), 0) AS rx,
+				sum(mm.net_tx::float8 * mm.step) / nullif(sum(mm.step) FILTER (WHERE mm.net_tx IS NOT NULL), 0) AS tx,
+				sum(mm.disk_used::float8 * mm.step) / sum(mm.step) AS disk,
+				sum(mm.battery_percent::float8 * mm.step) / nullif(sum(mm.step) FILTER (WHERE mm.battery_percent IS NOT NULL), 0) AS battery_percent,
+				sum(mm.temp_c::float8 * mm.step) / nullif(sum(mm.step) FILTER (WHERE mm.temp_c IS NOT NULL), 0) AS temp_c
+			FROM machine_metrics mm
+			WHERE mm.machine_id = req.machine_id AND mm.ts >= to_timestamp($1) AND mm.ts < to_timestamp($2)
+			GROUP BY 1
+		) s
+		ORDER BY 1, 2`
 )
 
 // MetricSeries averages each machine's rows from from (inclusive) to to over steps of step seconds (aligned to the

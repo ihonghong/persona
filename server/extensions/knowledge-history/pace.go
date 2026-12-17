@@ -491,6 +491,27 @@ func (pc *historyPacer) observeCall(method, result string, items int, singlePoin
 	return v
 }
 
+// historyReadTimeoutReason is the deferred reason a connector gives for one chat's read that timed out.
+const historyReadTimeoutReason = "read_timeout"
+
+// restInsteadOfStop is the verdict for a second very slow call inside the watch window when that call was a
+// connector's coded single-chat read timeout: another very-slow rest of the longest existing length (the pacer's
+// own or the remote default, whichever is longer), a new watch window after it, and the same backoff multiplier
+// step as a first very slow call. No threshold, rest or window length changes.
+func (pc *historyPacer) restInsteadOfStop(method string, d time.Duration, now time.Time) historyVerdict {
+	rest := max(pc.pace.VerySlowRest, historyVerySlowRest)
+	var v historyVerdict
+	v.slow, v.verySlow, v.rest = true, true, rest
+	pc.normal = 0
+	if pc.pace.VerySlowWatch > 0 {
+		pc.watchUntil = now.Add(rest + pc.pace.VerySlowWatch)
+	}
+	pc.mult = min(max(pc.mult*2, pc.floor(now)), pc.maxMult())
+	unit, val := historyRestArg(rest)
+	v.note = NewReason("very_slow_timeout", "method", method, "ms", strconv.FormatInt(d.Milliseconds(), 10), unit, val)
+	return v
+}
+
 // historyPaceState is what a pacer keeps across a restart (status.json): a rest or pause under way, how slowly it
 // reads and why, what it watches for, its batch and long rest, today's quiet periods and baseline.
 type historyPaceState struct {

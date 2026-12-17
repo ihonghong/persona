@@ -1,0 +1,160 @@
+{
+  "string": [
+    {
+      "name": "meetings_booking_section_title",
+      "value": "线上会议预约与入会"
+    },
+    {
+      "name": "meetings_refresh_action",
+      "value": "刷新"
+    },
+    {
+      "name": "meetings_calendar_access_title",
+      "value": "日历"
+    },
+    {
+      "name": "meetings_calendar_grant_needed",
+      "value": "授权 Persona 读取即将开始的线上会议"
+    },
+    {
+      "name": "meetings_calendar_grant_pending",
+      "value": "授权已打开 — 重新打开链接以完成授权"
+    },
+    {
+      "name": "meetings_calendar_allow",
+      "value": "允许"
+    },
+    {
+      "name": "meetings_calendar_open_link",
+      "value": "打开链接"
+    },
+    {
+      "name": "meetings_mode_join_now",
+      "value": "立即入会"
+    },
+    {
+      "name": "meetings_mode_book_ahead",
+      "value": "提前预约"
+    },
+    {
+      "name": "meetings_input_placeholder",
+      "value": "会议链接或会议号"
+    },
+    {
+      "name": "meetings_start_placeholder",
+      "value": "开始时间（RFC 3339，如 2026-12-18T09:00:00Z）"
+    },
+    {
+      "name": "meetings_passcode_placeholder",
+      "value": "会议密码（可选）"
+    },
+    {
+      "name": "meetings_join_now_button",
+      "value": "入会"
+    },
+    {
+      "name": "meetings_book_now_button",
+      "value": "预约"
+    },
+    {
+      "name": "meetings_book_once_button",
+      "value": "预约本次"
+    },
+    {
+      "name": "meetings_book_series_button",
+      "value": "预约整个系列"
+    },
+    {
+      "name": "meetings_join_state_waiting",
+      "value": "等待会议开始"
+    },
+    {
+      "name": "meetings_join_state_joined",
+      "value": "已在会议中"
+    },
+    {
+      "name": "meetings_join_state_failed",
+      "value": "入会失败"
+    },
+    {
+      "name": "meetings_join_state_cancelled",
+      "value": "已取消等待"
+    },
+    {
+      "name": "meetings_join_waiting_until",
+      "value": "持续重试至 {time}"
+    },
+    {
+      "name": "meetings_stop_waiting",
+      "value": "停止等待"
+    },
+    {
+      "name": "meetings_open_recording",
+      "value": "打开录音"
+    },
+    {
+      "name": "meetings_open_provider_settings",
+      "value": "服务设置"
+    },
+    {
+      "name": "meetings_booked_heading",
+      "value": "已预约会议"
+    },
+    {
+      "name": "meetings_upcoming_heading",
+      "value": "即将开始的会议"
+    },
+    {
+      "name": "meetings_repeat_once",
+      "value": "单场"
+    },
+    {
+      "name": "meetings_repeat_series",
+      "value": "周期系列"
+    },
+    {
+      "name": "meetings_source_owner",
+      "value": "我"
+    },
+    {
+      "name": "meetings_source_chat",
+      "value": "助手代约"
+    },
+    {
+      "name": "meetings_source_rule",
+      "value": "自动规则"
+    },
+    {
+      "name": "meetings_booking_skip_next",
+      "value": "跳过下一场"
+    },
+    {
+      "name": "meetings_booking_cancel_once",
+      "value": "取消预约"
+    },
+    {
+      "name": "meetings_booking_cancel_series",
+      "value": "取消整个系列"
+    },
+    {
+      "name": "meetings_booking_passcode_unreadable",
+      "value": "密码已无法读取 — 重新携带密码预约以修复"
+    },
+    {
+      "name": "meetings_booking_overlap_deferred",
+      "value": "与更早的预约时间重叠 — Persona 同一时间只参加一场会议"
+    },
+    {
+      "name": "meetings_private_fallback_title",
+      "value": "私人会议"
+    },
+    {
+      "name": "meetings_load_more",
+      "value": "加载更多"
+    },
+    {
+      "name": "meetings_try_again",
+      "value": "重试"
+    }
+  ]
+}

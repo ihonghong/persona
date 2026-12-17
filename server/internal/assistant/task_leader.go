@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -271,6 +272,7 @@ type leaderScope struct {
 // leaderTaskIn is a worker task as a task leader may plan it: nothing else (no todo_id, attachments, project,
 // user_requested…) is read, an unknown field is refused. Every new worker declares role "worker".
 type leaderTaskIn struct {
+	ReadScopes       json.RawMessage    `json:"read_scopes"`
 	Title            string             `json:"title"`
 	Prompt           string             `json:"prompt"`
 	AgentNotes       []string           `json:"agent_notes,omitempty"`
@@ -297,7 +299,8 @@ type leaderTaskIn struct {
 // workerTasks reads a leader's task_plan arguments as worker tasks beneath its task.
 func (l *leaderScope) workerTasks(args json.RawMessage) ([]PlanTask, error) {
 	var in struct {
-		Tasks []leaderTaskIn `json:"tasks"`
+		Tasks      []leaderTaskIn  `json:"tasks"`
+		ReadScopes json.RawMessage `json:"read_scopes"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
@@ -310,7 +313,7 @@ func (l *leaderScope) workerTasks(args json.RawMessage) ([]PlanTask, error) {
 		pt := PlanTask{Title: t.Title, Prompt: t.Prompt, Role: t.Role, Machine: t.Machine, MachinePolicy: t.MachinePolicy, Cwd: t.Cwd,
 			Launcher: t.Launcher, Host: strings.TrimSpace(t.Host), Model: t.Model, Tier: t.Tier, Effort: t.Effort, Speed: t.Speed, Permission: t.Permission, Readonly: t.Readonly, MultiIssueReport: t.MultiIssueReport,
 			DoneWhen: t.DoneWhen, Goal: t.Goal, ExpectMinutes: t.ExpectMinutes, Why: t.Why, Parent: l.task.ID, Project: l.task.Project,
-			DistinctFrom: t.DistinctFrom, AgentNotes: t.AgentNotes}
+			DistinctFrom: t.DistinctFrom, AgentNotes: t.AgentNotes, readSelector: toolscope.Select(in.ReadScopes, t.ReadScopes)}
 		if strings.TrimSpace(pt.Machine) == "" {
 			pt.Machine = l.agent.MachineID
 			if strings.TrimSpace(pt.Cwd) == "" {
@@ -829,8 +832,8 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 			return "", err
 		}
 	}
-	if a.Verdict == reviewAccepted && t.Supervision != nil {
-		if err := taskapp.StaleAcceptRefusal(t.ID, a.Verdict, t.DoneAt == nil, false, t.Supervision.ResumedAt); err != nil {
+	if a.Verdict == reviewAccepted && t.Supervision != nil && t.DoneAt == nil && t.Supervision.ResumedAt != nil {
+		if err := s.staleAcceptRefusalWithDetail(t.ID, a.Verdict, true, false, t.Supervision.ResumedAt, s.resumedAcceptWaitDetail(ctx, t)); err != nil {
 			return "", err
 		}
 	}
@@ -918,14 +921,20 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	}
 	modelLed := s.modelLedOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
+	// The round view is re-read inside the write closure under completionMu:
+	// a turn start after the pre-check must invalidate the accept (#33827 P1).
 	v, _, err := s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 		if verdict == reviewAccepted && v.AutoReview != nil {
 			if autoReviewErr = codereview.RunningAcceptRefusal(v.AutoReview.viewInput(t.ID, time.Now().UTC()), reviewFallback); autoReviewErr != nil {
 				return false
 			}
 		}
-		if resumedErr = taskapp.StaleAcceptRefusal(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt); resumedErr != nil {
-			return false
+		if verdict == reviewAccepted && v.ResumedAt != nil {
+			// Re-read under the serialized write boundary's completionMu (#33827 P1).
+			resumedErr = s.staleAcceptRefusalAtWork(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt)
+			if resumedErr != nil {
+				return false
+			}
 		}
 		if verdict == reviewAccepted {
 			if modelLed {
@@ -973,7 +982,10 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		return "", autoReviewErr
 	}
 	if resumedErr != nil {
-		return "", resumedErr
+		if cur, ok := s.todoNow(t.ID); ok {
+			t = cur
+		}
+		return "", taskapp.ResumedWorkErrorWithDetail(t.ID, s.resumedAcceptWaitDetail(ctx, t))
 	}
 	if criteriaErr != nil {
 		return "", criteriaErr

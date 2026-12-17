@@ -118,6 +118,23 @@ func TestObserveFailureCodesAndSuccessReset(t *testing.T) {
 	}
 }
 
+func TestObserveCommandNotFoundIsTerminalFailure(t *testing.T) {
+	// A missing command (shell status 127) is a normal result with a nonzero
+	// exit, not a Go transport error. It must classify as a visible terminal
+	// failure so the three-failure alert and AgentWait failure path fire instead
+	// of the watch silently evaluating hit=false until its deadline.
+	got := Observe("match_regex", 0, "", result(127, "sh: definitely_no_such_cmd_xyz: command not found"), nil)
+	if got.Hit() || got.FailureCode() != assistantwire.TodoWaitWatchFailureCodeInvalidResult || !got.Terminal() {
+		t.Fatalf("exit 127 verdict = %+v, want terminal invalid-result failure", got)
+	}
+	if !strings.Contains(got.FailureMessage(), "127") {
+		t.Fatalf("exit 127 diagnostic lost: %q", got.FailureMessage())
+	}
+	if err := Preflight("match_regex", result(127, "command not found"), nil); err == nil {
+		t.Fatal("command-not-found watch passed admission preflight")
+	}
+}
+
 func TestPreflightAllowsPredicateStatusButRejectsMatchFailure(t *testing.T) {
 	if err := Preflight("exit_code", result(1, "still pending"), nil); err != nil {
 		t.Fatalf("exit 1 is a valid exit_code observation: %v", err)

@@ -3,5 +3,17 @@
   "ended_elsewhere": "这通电话已在你的另一台设备上结束。",
   "outbound_approval_on_screen": "这是一张需要确认发送身份或正文的外发审批卡，不能通过语音直接处理，请在网页版或飞书卡片上确认或拒绝。",
   "sender_invalid": "所选发送身份无效或当前不可用，请在网页版或飞书卡片上重新选择发送身份。",
-  "edited_text_invalid": "消息正文编辑无效，请在网页版或飞书卡片上确认后再提交。"
+  "edited_text_invalid": "消息正文编辑无效，请在网页版或飞书卡片上确认后再提交。",
+  "call_unverified": "无法验证这通来电。",
+  "call_inactive": "这通来电已结束或不可用。",
+  "call_expired": "这通来电的接听窗口已过期。",
+  "call_wrong_conversation": "这通来电属于另一个对话。",
+  "tool_search_knowledge": "查知识库",
+  "tool_kb_get": "读知识库",
+  "tool_todo_list": "看待办",
+  "tool_schedule_list": "看提醒",
+  "tool_list_agents": "看 Agents",
+  "tool_send_to_agent": "发给 Agent",
+  "tool_ask_persona": "交给 Persona",
+  "tool_delegate_task": "交给对话"
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -76,7 +77,7 @@ func (s *Service) autoReviewTargetWithList(ctx context.Context, t Todo) (proto.S
 		return s.autoReviewNonGitTarget(ctx, t, task, c, workerDir, key, lists)
 	}
 	root := key(c.Worktree)
-	if !proto.NodeAbs(c.RepoRoot) || !proto.NodeAbs(c.Worktree) || !nodePathWithin(key(workerDir), root) {
+	if !proto.NodeAbs(c.RepoRoot) || !proto.NodeAbs(c.Worktree) || !spacework.PathWithin(key(workerDir), root) {
 		return proto.Session{}, "", nil, whyReviewUnknown
 	}
 	// RepoRoot can come from the runtime's project grouping. Ask Git on the
@@ -131,7 +132,7 @@ func (s *Service) autoReviewNonGitTarget(ctx context.Context, t Todo, task PlanT
 		return proto.Session{}, "", nil, whyReviewNoOwner
 	}
 	bound := key(w.Path)
-	if !nodePathWithin(key(dir), bound) {
+	if !spacework.PathWithin(key(dir), bound) {
 		return proto.Session{}, "", nil, whyReviewNoOwner
 	}
 	// Confirm on the node that dir is genuinely outside any Git repository, so a session
@@ -220,8 +221,8 @@ func (s *Service) autoReviewSource(ctx context.Context, t Todo, run AutoReview) 
 		bound := s.isBoundReviewRepo(ctx, t, run, run.RepoRoot, parentReal, key)
 		if !bound {
 			rk := key(run.RepoRoot)
-			inLogical := nodePathWithin(rk, key(run.Cwd)) && rk != key(run.Cwd)
-			inReal := parentReal != "" && nodePathWithin(rk, key(parentReal)) && rk != key(parentReal)
+			inLogical := spacework.PathWithin(rk, key(run.Cwd)) && rk != key(run.Cwd)
+			inReal := parentReal != "" && spacework.PathWithin(rk, key(parentReal)) && rk != key(parentReal)
 			if !inLogical && !inReal {
 				return c, list, whyReviewMoved
 			}

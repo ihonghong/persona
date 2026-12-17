@@ -1,7 +1,7 @@
 // Package pageroutine is a dashboard page's bound routine (#13020, docs/assistant/dashboards.md "The routine"): the
-// routine follows its page (removing the page turns the routine off, restoring it turns it on again, deleting it for
-// good deletes the routine, and an orphan's routine goes at start-up), the data grant a routine's run gets for its own
-// page, the run's header and the checks that skip a run, and the routine's rule in the owner's words for a watch
+// routine follows its page (removing the page turns the routine off, restoring the page turns it on again, deleting it
+// for good deletes the routine, and an orphan's routine goes at start-up), the data grant a routine's run gets for its
+// own page, the run's header and the checks that skip a run, and the routine's rule in the owner's words for a watch
 // draft's preview. The routines are the schedule's tasks and the pages are the views'; this package holds the rules
 // between them. It moved out of the root package as one component (docs/server/architecture.md "The assistant root
 // package"): it reaches the rest of the assistant only through its Host, and the root reaches it only through its
@@ -15,34 +15,42 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 )
 
-// Host is what the page routines take from the rest of the assistant: the platform's base, the schedule and the views
-// components, and what they ask of the other parts, each the root Service's member it names, narrowed to the values the
-// routines read (docs/server/architecture.md "The assistant root package"). The root's pageroutine_wire.go implements
-// it.
+// Runtime is the narrow in-flight authorization port used by page routines. It exposes no general Service methods.
+type Runtime interface {
+	Starts() *sessionauth.PageRoutineStartBook
+	StartingCount(machine string) int
+	AccessChanged(ctx context.Context)
+	DiscoveryChanged()
+}
+
+// Host is what the page routines take from the rest of the assistant: shared platform ports, the schedule and views,
+// and narrowed answers about the caller and its current run. The root's pageroutine_wire.go implements it.
 type Host interface {
 	platform.Base
+	platform.SessionLookup
 
 	// CanonicalMachine returns the machine ID a grant uses for its run's conversation.
 	CanonicalMachine(machine string) string
-	// GuestOf is Service.guestOf: whether a conversation is a meeting guest's, which writes no dashboard.
+	// GuestOf is whether a conversation is a meeting guest's, which writes no dashboard.
 	GuestOf(ctx context.Context, machine string, session string) ([]string, bool, error)
-	// IsBackground is Service.isBackground: whether the hold key names the background supervisor.
-	IsBackground(ctx context.Context, id string) bool
-	// OutwardReader is Service.outwardReader: whether a conversation writes to other people.
+	// BackgroundSupervisor reports whether session is the background supervisor's conversation.
+	BackgroundSupervisor(ctx context.Context, session string) bool
+	// OutwardReader reports whether a conversation writes to other people.
 	OutwardReader(ctx context.Context, machine string, session string) bool
-	// SameMachine is Service.sameMachine: whether two machine ids name one machine.
+	// SameMachine reports whether two machine ids name one machine.
 	SameMachine(a string, b string) bool
-	// Schedule is the schedule component itself, Service.schedule: the routines are its tasks and runs.
+	// Schedule is the schedule component itself: the routines are its tasks and runs.
 	Schedule() *schedule.Component
-	// SessionOrigin is what the assistant recorded of where session came from (Service.origins): its origin, the
-	// machine and the origin's ref; false when the record cannot be read or session has none.
-	SessionOrigin(ctx context.Context, session string) (origin, machine, ref string, ok bool)
-	// SupervisionHoldKey is Service.supervisionHoldKey: the key a conversation's supervision is held under.
-	SupervisionHoldKey(ctx context.Context, self string) string
-	// Views is the views component itself, Service.viewsComp: the pages, their store and their drawing.
+	// PageRoutineRuntime returns the narrow in-flight authorization and cache-invalidation port.
+	PageRoutineRuntime() Runtime
+	// SessionOrigin is what the assistant recorded of where session came from. found is false for a successful read
+	// with no matching record; err means identity is unknown and must not fall through to another authorization path.
+	SessionOrigin(ctx context.Context, machine string, session string) (origin, originMachine, ref string, found bool, err error)
+	// Views is the views component itself: the pages, their store and their drawing.
 	Views() *views.Component
 }
 

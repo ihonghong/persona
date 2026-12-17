@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"io"
 	"net"
 	"os"
@@ -575,3 +576,15 @@ func hubPushes(n *Node) (<-chan hubPush, *io.PipeWriter) {
 
 // rememberStarted is what the hub's state store says after a node restart: Persona started this session.
 func rememberStarted(n *Node, id string) { n.state.put(id, sessionState{Launcher: "claude"}) }
+
+// hostProcListerFrom adapts the node's rich proc table used by white-box tests
+// to the typed hostproc.Lister the extracted classic host consumes.
+func hostProcListerFrom(p map[int]proc) hostproc.Lister {
+	return func(context.Context) (map[int]hostproc.Proc, error) {
+		out := make(map[int]hostproc.Proc, len(p))
+		for pid, pr := range p {
+			out[pid] = hostproc.NewProc(pr.ppid, pr.tty, pr.cmd)
+		}
+		return out, nil
+	}
+}

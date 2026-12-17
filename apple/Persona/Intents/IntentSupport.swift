@@ -148,6 +148,7 @@ nonisolated enum IntentSupport {
         let out = registry.groups.compactMap { g in registry.primary(g).map {
             var client = APIClient(config: $0.config, group: g)
             client.clientMetadata = RequestClientMetadata(surface: .intent)
+            TaskRouteCapabilities.apply(TaskRouteCapabilities.remembered(g), to: &client)
             return client
         } }
         guard !out.isEmpty else { throw IntentFailure.notPaired }

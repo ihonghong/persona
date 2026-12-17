@@ -40,6 +40,7 @@
   "flow_tab_overview": "流向总览",
   "flow_tab_rules": "转发规则与关联工作",
   "flow_tab_sources": "全部订阅源列表",
+  "flow_tab_inbox_automation": "收件箱脚本自动化",
   "graph_paused": "暂停或异常",
   "graph_filter_issues": "暂停或异常 {count}",
   "graph_hint_v2": "浅灰色连线表示当前暂停或异常的来源，点击即可查看原因及修复方法。",

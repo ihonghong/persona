@@ -489,7 +489,7 @@ required evidence still opens the tab and leaves it open. Git worktrees, branche
   or process state cannot be verified, the terminal stays open. Older Orca runtimes without `terminal.inspectProcess` (#17039)
   cannot distinguish a shell from another program for this cleanup, so even an identified terminal is kept.
 - **Who closes a terminal**: the user (**Close** on a session, **Archive and close**, force archive of an Agent blocked on a confirmation, closing a pane or tab from the terminal list), the grace period above for a finished Agent's terminal, and a finished review's reviewer, an internal helper, which closes with its worktree copy.
-- **Checks**: `server/internal/archguard/terminal_guard_test.go` pins the manager functions that ask a node to close something, `server/internal/node/terminal_guard_test.go` the node functions that close a pane or tab; `TestHerdrStopKeepsTheTerminal`, `TestOrcaRetireKeepsTheTerminal` and `TestStartStartsHerdrFirst` cover the behavior; `TestOrcaGraceCloseOnlyAnIdleShell`, `TestOrcaFinishedTerminalsByHand`, `TestOrcaResumeInTheKeptShell` and `TestOrcaAdoptedRunIsGuarded` (`server/internal/node/hostorca_foreground_test.go`, `server/internal/node/orcahost/foreground_test.go`) cover Orca's.
+- **Checks**: `server/internal/archguard/terminal_guard_test.go` pins the manager functions that ask a node to close something, `server/internal/node/terminal_guard_test.go` the node functions that close a pane or tab; `TestHerdrStopKeepsTheTerminal`, `TestOrcaRetireKeepsTheTerminal` and `TestStartStartsHerdrFirst` cover the behavior; `TestOrcaGraceCloseOnlyAnIdleShell`, `TestOrcaFinishedTerminalsByHand`, `TestOrcaResumeInTheKeptShell` and `TestOrcaAdoptedRunIsGuarded` (`server/internal/node/hostorca_foreground_test.go`, `server/internal/agentexec/termhost/orcahost/foreground_test.go`) cover Orca's.
 
 ## Optional terminal drivers
 
@@ -611,7 +611,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   refused with 409 `agent_not_listed` (#27110, #27139). Messages, reasoning and tool calls are shown;
   checkpoints and other bookkeeping items are not. A call T3 Code records as a dynamic tool shows under its own tool's name with its input (an
   AskUserQuestion as the questions it asked), and a question as its text, options and, once answered, its answer, not as raw JSON.
-- **A thread's Claude conversation** (`node/t3codebridge_transcripts.go`): a thread on a Claude provider runs Claude Code through its SDK,
+- **A thread's Claude conversation** (`agentexec/t3code/t3codebridge_transcripts.go`): a thread on a Claude provider runs Claude Code through its SDK,
   so its conversation is also a Claude transcript on this computer, which the node used to list a second time as a session not running;
   a message to that row asked T3 Code to take a session over, which the bridge cannot, and was refused. T3 Code's MCP tools and command
   line do not say which Claude session a thread runs; its state database does (`statev2.sqlite` beside `server-runtime.json`: the
@@ -626,7 +626,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   of its earlier ones too, newest first (`earlier_transcripts`, [runtimes.md](runtimes.md)), so the node lists none of them as a session
   not running beside the thread and the manager shows no archive record under them (#26214). A thread whose latest provider thread is not
   Claude's still names none, earlier ones included.
-- **A thread's Codex conversation** (`node/t3codebridge_transcripts.go`, #31322): a thread on a Codex provider runs Codex through T3
+- **A thread's Codex conversation** (`agentexec/t3code/t3codebridge_transcripts.go`, #31322): a thread on a Codex provider runs Codex through T3
   Code's own app-server, so its conversation is also a Codex rollout on this computer, which the node used to list a second time as
   Codex history (read-only, not running) and archived on its own once it idled out. The same state database names that Codex thread
   (the `codex` driver's native thread), and a thread whose latest provider thread is Codex's names it on its row (`codex_thread`, as
@@ -663,7 +663,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   `running`; T3 Code's `waiting` means background work the run still holds. So for each live thread the bridge reads `pendingRequestCount`
   (`t3_thread_read`, as T3 Code's own command line does), and a thread with one or more is Needs you; `waiting` with none is working. A server
   that leaves the count out keeps the old reading, `waiting` as Needs you.
-- **Questions on the phone** (`node/t3codebridge_questions.go`, #17893): `t3_pending_request` lists, reads and answers a thread's
+- **Questions on the phone** (`agentexec/t3code/t3codebridge_questions.go`, #17893): `t3_pending_request` lists, reads and answers a thread's
   questions, and each question a thread waits on becomes a card (`interaction.create`, id `t3code_<hash of thread and request>`) whose
   answer goes back with `t3_pending_request respond` (option values where options have them, a multi-select as a list, typed text where
   the question takes it). T3 Code lists and reads a thread's questions for the bridge's own session whatever the thread's mode, but takes
@@ -708,7 +708,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   the bridge issues has T3 Code's narrowest mode ceiling (approval-required), which would refuse sending to threads in T3 Code's default
   full-access mode. An ordinary message (without `steer`) to a busy thread waits for its running turn to end and answers `queued: true`.
   A mid-turn interjection (`session.send` with `steer: true`, forwarded via `caps.steer`, such as `agent_send`) to a busy thread without
-  pictures instead calls MCP `t3_thread_send` with `mode: "steer"` (`node/t3codebridge_calls.go`, #24726): with the bridge's own session
+  pictures instead calls MCP `t3_thread_send` with `mode: "steer"` (`agentexec/t3code/t3codebridge_calls.go`, #24726): with the bridge's own session
   at approval-required, or above it with a full-access session signed in for that steer (`Persona steer <id>`) and revoked right after
   (`actOnThread`). When T3 Code answers `delivery: "steered"` (or `"started"` / `"restarted"`), the send omits `queued`; when T3 Code
   answers `delivery: "queued"`, it answers `queued: true`. Explicit pre-dispatch refusals (an older T3 Code rejecting `mode`, no
@@ -727,7 +727,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   (an `a2a_send` recorded a sender nobody lists, `a2a_report` found no task addressed to it) and the Agent tools of the thread's to-do
   (`todo_decisions`, `report_to_supervisor` and the rest of `callerTools`) were refused as if no Agent had called them. The permission
   evidence of a send (`source_permission`) is the thread's, its class read from the mode the Claude session runs in.
-- **Provider and model of a new thread** (`node/t3codebridge_models.go`): T3 Code starts a thread with the model its caller passes, else
+- **Provider and model of a new thread** (`agentexec/t3code/t3codebridge_models.go`): T3 Code starts a thread with the model its caller passes, else
   its default model for the project, options and all: the project's own, else the default for all projects (Settings › Threads › New
   threads › Model); it refuses a start when there is neither ("Pass modelSelection: the project has no default model"). That default may be
   unset, and a start with a launcher has to run that launcher's kind of agent, so the bridge passes the provider and model itself
@@ -748,7 +748,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   A launcher of a kind T3 Code has no usable provider of (Antigravity turned off, TRAE CLI) is refused with `launcher_kind_missing` (409),
   naming the providers it can use: at the start, and again at a waiting session's first message, as T3 Code's providers may change
   between them. Nothing is sent.
-- **Thinking effort and permission mode of a new thread** (`node/t3codebridge_modes.go`): T3 Code takes a thread's effort as a model
+- **Thinking effort and permission mode of a new thread** (`agentexec/t3code/t3codebridge_modes.go`): T3 Code takes a thread's effort as a model
   option and its permission mode as the thread's runtime and interaction modes, and neither can be changed from outside T3 Code once
   the thread runs, so the `effort` and `permission_mode` New Agent sends go with the start that makes the thread:
   - the effort is the model's thinking option as `orchestrator_capabilities` lists it (Claude's `effort`, Codex's `reasoningEffort`,
@@ -777,7 +777,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
 - **Starting without a first message**: T3 Code starts a thread only with its first message, while the apps' New Agent starts a
   Claude Code session with none and sends what was typed as an ordinary message once the session is there. Such a start opens a
   waiting session of the bridge's own (`t3code-new-<uuid>`, idle and empty, in the project that holds the directory;
-  `node/t3codebridge_waiting.go`). Its first message is the `t3 thread start`, and the thread goes on under the waiting
+  `agentexec/t3code/t3codebridge_waiting.go`). Its first message is the `t3 thread start`, and the thread goes on under the waiting
   session's id, so the page that opened it, the messages after it and the list keep one session. A message sent while the
   first one is starting the thread waits for it, then goes to that thread. Closing a waiting session forgets it. Once the thread
   has started, the link is kept in `t3code-waiting.json` beside the runtime socket, so after the node or the bridge restarts
@@ -786,7 +786,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   past them keeps its waiting session until it is listed again. A waiting session whose first message has not been sent
   is kept only in memory and is gone after a restart.
 - **Pictures**: `t3 thread send` and `t3 thread start` take text only, so a message with pictures goes through T3 Code's MCP tools for
-  outside clients (`node/t3codebridge_pictures.go`): each picture is announced with `t3_attachment_prepare_upload`, its bytes are POSTed to
+  outside clients (`agentexec/t3code/t3codebridge_pictures.go`): each picture is announced with `t3_attachment_prepare_upload`, its bytes are POSTed to
   the upload address on the server's own origin, and `t3_thread_send_attachments` sends the message with them to its thread, or
   `t3_thread_launch` starts a thread with them as `t3 thread start` does (a start, or a waiting session's first message), with the effort and
   mode picked. Those tools refuse a
@@ -802,7 +802,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   a busy thread steers or queues them, and Persona reports `queued: true` only when its returned `status` is `"queued"`. T3 Code's MCP
   timeline leaves a message's attachments out, so a thread read through it (one whose row names no Claude transcript, above) shows the
   message's text in Persona and its pictures in T3 Code.
-- **Titles and renaming** (`node/t3codebridge_titles.go`, #26856): T3 Code titles a thread a caller launches with the title the caller
+- **Titles and renaming** (`agentexec/t3code/t3codebridge_titles.go`, #26856): T3 Code titles a thread a caller launches with the title the caller
   gives, else the message's first line, and keeps it as a name chosen on purpose unless the launch asks T3 Code to name the thread. A
   to-do's New Agent opens its message with one of Persona's context blocks, so its threads were listed in both apps under the block's
   opening tag, never replaced. Each start (`t3 thread start`, `t3_thread_launch` with a mode or pictures, a waiting session's first
@@ -819,7 +819,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   T3 Code rows alone. Threads started before this keep their titles until renamed (T3 Code's Regenerate title names them). Checked
   against a T3 Code 0.1.11 server: its `t3_thread_launch` takes no `generateTitle`, and `regenerate_title` and a rename of a full-access
   thread went through with a full-access session.
-- **Queued messages and Send now** (`node/t3codebridge_queue.go`, #30129): a message to a busy thread waits in T3 Code's own queue
+- **Queued messages and Send now** (`agentexec/t3code/t3codebridge_queue.go`, #30129): a message to a busy thread waits in T3 Code's own queue
   (`queued: true`, above). Each thread's queue is listed on its row (`Session.queued`, [runtimes.md](runtimes.md)), so the apps show it
   above the composer: read with `t3_queue` (`action: "list"`: each queued run's id, its text cut at 1,000 characters and whether it was
   cut; a message of pictures or files only, whose text T3 Code fills in, shows as `""`), on the refreshes the bridge already makes, for at
@@ -997,7 +997,7 @@ Typical use: work Agents in botmux, personal Agents in herdr, viewed together.
 herdr can run more than one server per account: besides the default one, named sessions (`herdr --session <name>`, listed by
 `herdr session list`), each with its own socket under `<herdr config dir>/sessions/<name>/` and its own ids, so `w4:p1` can be a pane of two
 of them at once. A node on the default herdr server drives every **running** named session as part of the herdr engine
-(`node/hostherdr_sessions.go`):
+(`agentexec/termhost/herdr/classic/hostherdr_sessions.go`):
 
 - **Ids**: a named session's pane, tab and workspace ids are `@<session>:<id>` (`@build:w4:p1`, `herdr.QualifyID`); the default server's stay
   bare, so stored rows, hooks and clients read as before. No host kind starts with `@`, so the hub and every client take them for herdr panes, and they
@@ -1199,7 +1199,7 @@ hubs and logs (`docs/protocol/rolling-upgrade-compatibility.md`, "Orca refusals 
 
 | Code | Data `reason` | When |
 | --- | --- | --- |
-| `orca_not_registered`, `orca_workspace_unavailable` | | a start Orca could not place: no project open, or the chosen workspace gone (`node/orcahost/launch.go`) |
+| `orca_not_registered`, `orca_workspace_unavailable` | | a start Orca could not place: no project open, or the chosen workspace gone (`agentexec/termhost/orcahost/launch.go`) |
 | `runtime_session` | | a resume of a session another app's runtime owns, an Orca chat's (`node/control.go`) |
 | `codex_launch_preferences` | `unreadable`, `custom`, `shell`, `quoting` | Orca's Codex launch settings a stock Codex start cannot follow (`node/codex_orca_launch_defaults.go`) |
 | `engine_missing` | `not_running`, `not_installed`, `incompatible`, `unavailable`, `start_failed`, `resume_unavailable`, `not_enabled`, `none` | the engine could not take the start or resume; `engine` names it, except for `none` (no engine turned on). For `unavailable` and `start_failed` of a start, `available` lists the other engines the computer was found to have (node.info's `engines`), and the words name them and where to switch (Settings › Computers › this computer › Engine) instead of only installing the missing one (`node/control.go` workspaceFor, #31300) |

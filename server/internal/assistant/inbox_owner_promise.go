@@ -146,7 +146,7 @@ func (s *Service) classifyOwnerPromise(ctx context.Context, t connector.InboxThi
 	var out struct {
 		Status string `json:"status"`
 	}
-	err := s.inboxModelJSON(ctx, purposeTriage, prompts.RenderOwnerPromise(answerLanguage(string(s.lang(ctx)))), string(input), 64, &out)
+	err := s.inboxModelJSON(ctx, assistantwire.PurposeInboxTriagePromise, prompts.RenderOwnerPromise(answerLanguage(string(s.lang(ctx)))), string(input), 64, &out)
 	return out.Status == "promise", err
 }
 

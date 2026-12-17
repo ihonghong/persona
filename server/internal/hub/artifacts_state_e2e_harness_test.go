@@ -114,9 +114,7 @@ if (location.pathname === "/artifacts/sign-in") {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+ownerTok)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", appOrigin)
+		req.Header = http.Header{"Authorization": {"Bearer " + ownerTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Origin": {appOrigin}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

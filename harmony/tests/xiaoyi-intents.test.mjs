@@ -64,7 +64,8 @@ test('StartPersonaRecording, AssistantSkill, and Index deep-link enforce fail-cl
   assert.ok(startRecSrc.includes('assertRecordingModuleAllowed()'));
   assert.ok(startRecSrc.includes('xiaoyi_recording_module_off'));
 
-  const indexSrc = readFileSync(resolve(MAIN_DIR, 'ets/pages/Index.ets'), 'utf8');
+  const indexSrc = readFileSync(resolve(MAIN_DIR, 'ets/pages/Index.ets'), 'utf8') + '\n' +
+    readFileSync(resolve(MAIN_DIR, 'ets/pages/IndexRouteHelpers.ets'), 'utf8');
   assert.ok(indexSrc.includes('isRecordingModuleAllowed()'));
   assert.ok(indexSrc.includes("tr('xiaoyi_recording_module_off')"));
 

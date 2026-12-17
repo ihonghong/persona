@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -24,6 +25,14 @@ type Catalog struct {
 	sotaLeader    bool
 	language      string
 	mainBudget    mainBudgetObservation
+	// startupBudget and discoveryBudget are the manager's saved compact-surface budgets; zero keeps the shipped defaults.
+	startupBudget, discoveryBudget int
+}
+
+// WithBudgets gives the compact projection the saved tool budgets (zero keeps the shipped defaults).
+func (c Catalog) WithBudgets(b assistantwire.ToolBudgets) Catalog {
+	c.startupBudget, c.discoveryBudget = settings.SavedToolBudgets(b)
+	return c
 }
 
 // WithMainSurface gives the report its compact-main mode and any recent main

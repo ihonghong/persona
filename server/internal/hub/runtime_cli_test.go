@@ -53,7 +53,7 @@ func dialPhone(t *testing.T, h *Hub, srv *httptest.Server, sim bool, tools []str
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token=test-token", nil)
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token=test-token", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +118,8 @@ func postCLI(t *testing.T, srv *httptest.Server, body string) (int, map[string]a
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/phone/runtime-cli", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer test-token")
+	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

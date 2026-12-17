@@ -93,8 +93,7 @@ func TestOwnershipClaimWriteProtectionAndMemberHubRefusal(t *testing.T) {
 
 	// 1. Cross-origin POST fails CSRF / Origin check (adminWriteCheck) with 400 invalid_request.
 	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(`{"verification_id":"v","verification_version":"v","confirmed":true}`))
-	r.Header.Set("Authorization", "Bearer "+rawTok)
-	r.Header.Set("Content-Type", "application/json")
+	r.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	r.Header.Set(ManagerHeader, devicesOwner)
 	r.Header.Set("Origin", "https://evil.example.test")
 	w := httptest.NewRecorder()
@@ -134,8 +133,7 @@ func TestOwnershipClaimWriteProtectionAndMemberHubRefusal(t *testing.T) {
 
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		req := httptest.NewRequest(method, target, strings.NewReader(`{"verification_id":"v","verification_version":"v","confirmed":true}`))
-		req.Header.Set("Authorization", "Bearer "+rawTok)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		req.Header.Set(ManagerHeader, devicesOwner)
 		rec := httptest.NewRecorder()
 		h.memberForward(http.NotFoundHandler()).ServeHTTP(rec, req)
@@ -158,8 +156,7 @@ func TestOwnershipClaimWriteProtectionAndMemberHubRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = httptest.NewRequest(http.MethodPost, target, strings.NewReader(`{"verification_id":"v","verification_version":"v","confirmed":true}`))
-	r.Header.Set("Authorization", "Bearer "+rawTok)
-	r.Header.Set("Content-Type", "application/json")
+	r.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	r.Header.Set(ManagerHeader, devicesOwner)
 	w = httptest.NewRecorder()
 	routes.ServeHTTP(w, r)
@@ -483,8 +480,7 @@ func TestSendMessageOnceMintsAndRevokesShareDelegationTurn(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/sessions/"+machine+"/"+convID+"/messages",
 			strings.NewReader(`{"text":"please start a coding agent","client_msg_id":"`+msgID+`"}`))
-		r.Header.Set("Authorization", "Bearer "+rawTok)
-		r.Header.Set("Content-Type", "application/json")
+		r.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, r)
 		return w.Code, w.Body.String()
@@ -654,8 +650,7 @@ func TestAssistantDelegationEndToEndStep1(t *testing.T) {
 	// This mints ShareTurnStartProof -> launchAppConversation calls sharing.bind_conversation_turn -> binds firstReplySendID.
 	reqStart := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/assistant/conversations",
 		strings.NewReader(`{"prompt":"Please spin up an agent for turn 1","machine_id":"`+boxNew+`"}`))
-	reqStart.Header.Set("Authorization", "Bearer "+rawTok)
-	reqStart.Header.Set("Content-Type", "application/json")
+	reqStart.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	wStart := httptest.NewRecorder()
 	routes.ServeHTTP(wStart, reqStart)
 	if wStart.Code != http.StatusOK && wStart.Code != http.StatusCreated {
@@ -717,8 +712,7 @@ func TestAssistantDelegationEndToEndStep1(t *testing.T) {
 	// 2. Send Turn 2 human message via POST /api/v1/sessions/{mid}/{sid}/messages -> mints share_delegation_turns!
 	reqMsg := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/sessions/"+boxNew+"/"+convSessionID+"/messages",
 		strings.NewReader(`{"text":"Check email and start agents","client_msg_id":"msg-turn-2"}`))
-	reqMsg.Header.Set("Authorization", "Bearer "+rawTok)
-	reqMsg.Header.Set("Content-Type", "application/json")
+	reqMsg.Header = http.Header{"Authorization": {"Bearer " + rawTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	wMsg := httptest.NewRecorder()
 	routes.ServeHTTP(wMsg, reqMsg)
 	if wMsg.Code != http.StatusOK {
@@ -1306,8 +1300,7 @@ func TestAssistantPlanStartDirectOwnershipEndToEnd(t *testing.T) {
 	// Open conversation with Owner A so we can create A-originated plans.
 	reqOpen := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/assistant/conversations",
 		strings.NewReader(`{"prompt":"Plan my tasks","machine_id":"`+boxNew+`"}`))
-	reqOpen.Header.Set("Authorization", "Bearer "+rawA)
-	reqOpen.Header.Set("Content-Type", "application/json")
+	reqOpen.Header = http.Header{"Authorization": {"Bearer " + rawA}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	wOpen := httptest.NewRecorder()
 	routes.ServeHTTP(wOpen, reqOpen)
 	if wOpen.Code != http.StatusOK && wOpen.Code != http.StatusCreated {
@@ -1323,8 +1316,7 @@ func TestAssistantPlanStartDirectOwnershipEndToEnd(t *testing.T) {
 		if attended {
 			reqMsg := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/sessions/"+boxNew+"/"+convSessionID+"/messages",
 				strings.NewReader(`{"text":"Create plan for `+title+`","client_msg_id":"`+msgID+`"}`))
-			reqMsg.Header.Set("Authorization", "Bearer "+rawA)
-			reqMsg.Header.Set("Content-Type", "application/json")
+			reqMsg.Header = http.Header{"Authorization": {"Bearer " + rawA}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 			wMsg := httptest.NewRecorder()
 			routes.ServeHTTP(wMsg, reqMsg)
 			if wMsg.Code != http.StatusOK {
@@ -1363,8 +1355,7 @@ func TestAssistantPlanStartDirectOwnershipEndToEnd(t *testing.T) {
 	clickStart := func(planID, bearer string) int {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/task-plans/"+planID+"/start", strings.NewReader(`{}`))
-		req.Header.Set("Authorization", "Bearer "+bearer)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + bearer}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, req)
 		return w.Code
@@ -1484,8 +1475,7 @@ func TestAssistantPlanStartDirectOwnershipEndToEnd(t *testing.T) {
 	// Wait until the failed start settles so retry actually launches a new attempt (with launcher set, retry returns 409 until started=true).
 	waitFor(t, "failed start recorded before retry", func() bool {
 		reqRetry := httptest.NewRequest(http.MethodPost, "https://app.example.test/api/v1/todos/"+retryTodoID+"/retry", strings.NewReader(`{"launcher":"claude"}`))
-		reqRetry.Header.Set("Authorization", "Bearer "+rawA)
-		reqRetry.Header.Set("Content-Type", "application/json")
+		reqRetry.Header = http.Header{"Authorization": {"Bearer " + rawA}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		wRetry := httptest.NewRecorder()
 		routes.ServeHTTP(wRetry, reqRetry)
 		return wRetry.Code == http.StatusOK

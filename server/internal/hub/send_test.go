@@ -245,9 +245,7 @@ func TestSendMessageDeliveryRefusalReturns409AndFailedClientOp(t *testing.T) {
 			h.machineByID("box").setSessions([]proto.Session{{SessionID: "s1", Agent: "claude", PaneID: "w1:p1", Status: proto.StatusIdle}})
 			req := httptest.NewRequest(http.MethodPost, sendPath, strings.NewReader(`{"text":"hello"}`))
 			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-Persona-Op-Id", tc.opID)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "X-Persona-Op-Id": {tc.opID}}
 			w := httptest.NewRecorder()
 			h.routes().ServeHTTP(w, req)
 			var out map[string]any
@@ -335,9 +333,7 @@ func TestSendMessageAssistantOfflineReleasesClientOpAndRetriesWithSameID(t *test
 			post := func() *httptest.ResponseRecorder {
 				req := httptest.NewRequest(http.MethodPost, sendPath, strings.NewReader(tc.body))
 				req.RemoteAddr = "127.0.0.1:12345"
-				req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("X-Persona-Op-Id", tc.opID)
+				req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "X-Persona-Op-Id": {tc.opID}}
 				w := httptest.NewRecorder()
 				h.routes().ServeHTTP(w, req)
 				return w

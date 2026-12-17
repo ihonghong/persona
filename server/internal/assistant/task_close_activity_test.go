@@ -255,6 +255,7 @@ func TestAcceptedPlannedTaskStaysClosedWhenOwnerChatsDirectly(t *testing.T) {
 		t.Fatal("fixture is not a planned task")
 	}
 	agentTurn(s, f, proto.StatusIdle, "READY", 0)
+	reportCleanFindings(t, s, todo)
 	reviewed := make(chan error, 1)
 	raw, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted, "note": "Disposable lifecycle probe", "checks": completeReviewChecks(todo)})
 	go func() {

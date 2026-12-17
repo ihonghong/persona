@@ -9,12 +9,12 @@ import { base64File } from "../../lib/attachments";
 import { MAX_COMMENT_CHARS } from "../../lib/comments";
 import type { CommentImage } from "../../lib/drafts";
 import { useComposition } from "../../lib/ime";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { useMessageActions } from "./message-action-model";
 import { enterSends, hasFinePointer, NO_HOVER, PHONE, useMedia } from "../../lib/viewport";
 import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
 import { dataSaverEnabled } from "../../lib/lazy-page";
 import { loadSideQuestionTabs } from "../../lib/side-chat";
-import { SidePanel, SidesPanel } from "../side-panel-chunks";
+import { preloadSideQuestionPanels } from "../../lib/panel";
 import { copySelection } from "../../lib/selection-snapshot";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Icon } from "../../ui/icons";
@@ -318,7 +318,9 @@ export function CommentBar({
     return () => { translationRequest.current = undefined; };
   }, [selectionText, onTranslateSelection, closeTranslation]);
 
-  const showSelectionActions = !focused && body === "" && Boolean(selectionText?.trim());
+  const showSelectionActions = body === "" && Boolean(selectionText?.trim());
+  const passageToCopy = (el: HTMLTextAreaElement) =>
+    el.selectionStart === el.selectionEnd && selectionText?.trim() ? selectionText : undefined;
   const preview = showSelectionActions ? translation : undefined;
   const startTranslation = async () => {
     if (!onTranslateSelection) return;
@@ -344,15 +346,11 @@ export function CommentBar({
   const viewportWidth = useSyncExternalStore(subscribeResize, getViewportWidth, () => 1024);
   const viewportHeight = useSyncExternalStore(subscribeResize, getViewportHeight, () => 800);
   const narrow = isPhone || isTouch || viewportWidth <= 639;
-  const publicPlacements = usePublicUIPlacements();
-  const selectionPlacements = resolveSelectionToolbarPlacements(
-    publicPlacements,
-    isPhone || viewportWidth <= 639 ? "compact" : "regular",
-  );
+  const selectionPlacements = useMessageActions(resolveSelectionToolbarPlacements, isPhone || viewportWidth <= 639);
   const mobileDocked = narrow;
   const paneDocked = !narrow && !anchor;
   const docked = mobileDocked || paneDocked;
-  const compactSelection = mobileDocked && showSelectionActions && !onJumpToSource;
+  const compactSelection = mobileDocked && !focused && showSelectionActions && !onJumpToSource;
   const sideQuestionLabel = showSelectionActions && onSideQuestion ? t("side-question.action") : undefined;
   const visibleShortcut = focused || docked ? undefined : shortcutHint;
   // What the bar offers for these words while it rests on them (`resting`: no note written yet). The menu over the words
@@ -375,7 +373,7 @@ export function CommentBar({
   const offersSideQuestion = visibleToolbarIds.includes("core/message.selection-ask-on-side");
   useEffect(() => {
     if (!offersSideQuestion || dataSaverEnabled()) return;
-    void Promise.all([SidePanel.preload(), SidesPanel.preload(), loadSideQuestionTabs()]).catch(() => {});
+    void Promise.all([preloadSideQuestionPanels(), loadSideQuestionTabs()]).catch(() => {});
   }, [offersSideQuestion]);
   const hasVisibleQuickActions = visibleToolbarIds.some((id) => id !== "core/message.selection-add-image");
   // Reserve room for the selection actions without changing the width when the user starts typing.
@@ -630,6 +628,13 @@ export function CommentBar({
               setBody(e.target.value);
               onDraftChange?.(e.target.value);
             }}
+            onCopy={(e) => {
+              const text = passageToCopy(e.currentTarget);
+              if (!text) return;
+              e.preventDefault();
+              if (e.clipboardData) e.clipboardData.setData("text/plain", text);
+              else void copySelection(text, selectionRange);
+            }}
             onPaste={onAddImages && ((e) => {
               const files = Array.from(e.clipboardData.files ?? []).filter((file) => file.type.startsWith("image/"));
               if (!files.length) {
@@ -645,7 +650,12 @@ export function CommentBar({
             })}
             onKeyDown={(e) => {
               if (ime.busy(e.nativeEvent)) return;
-              if (enterSends(e, hasFinePointer())) {
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
+                const text = passageToCopy(e.currentTarget);
+                if (!text) return;
+                e.preventDefault();
+                void copySelection(text, selectionRange);
+              } else if (enterSends(e, hasFinePointer())) {
                 e.preventDefault();
                 submit();
               } else if (e.key === "Escape") {

@@ -1,7 +1,10 @@
 package assistantwire
 
 import (
+	"time"
+
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -56,6 +59,130 @@ const (
 	CallRefused = CallRingFailureReasonRefused
 )
 
+// UrgentCallTriggerID names a proactive urgent-call trigger rule.
+type UrgentCallTriggerID string
+
+const (
+	// UrgentTriggerOncall is the Feishu oncall P0/P1 trigger.
+	UrgentTriggerOncall UrgentCallTriggerID = "oncall"
+)
+
+// Valid reports whether id is a built-in trigger supported in this release.
+func (id UrgentCallTriggerID) Valid() bool { return id == UrgentTriggerOncall }
+
+// UrgentCallTightenAction names the automatic tightening applied after consecutive low-value feedback.
+type UrgentCallTightenAction string
+
+const (
+	UrgentTightenSeverityP0Only   UrgentCallTightenAction = "severity_p0_only"
+	UrgentTightenPushWindowLonger UrgentCallTightenAction = "push_window_extended"
+	UrgentTightenQuietOverrideOff UrgentCallTightenAction = "quiet_override_off"
+	UrgentTightenTriggerDisabled  UrgentCallTightenAction = "trigger_disabled"
+	UrgentTightenRuleDisabled     UrgentCallTightenAction = "rule_disabled"
+)
+
+// UrgentCallTriggerConfig is the per-trigger configuration stored in CallSettings.Triggers.
+type UrgentCallTriggerConfig struct {
+	Enabled           bool                         `json:"enabled"`
+	PushWindowMinutes int                          `json:"push_window_minutes,omitempty"`
+	MinSeverity       connectorwire.OncallSeverity `json:"min_severity,omitempty"`
+	TrustedSenders    []string                     `json:"trusted_senders,omitempty"`
+	TrustedChats      []string                     `json:"trusted_chats,omitempty"`
+}
+
+// UrgentCallAutoTighten records one automatic tightening applied to a rule so the owner can inspect and undo it.
+type UrgentCallAutoTighten struct {
+	Entry                 string                       `json:"id,omitempty"`
+	Rule                  string                       `json:"rule_id"`
+	Action                UrgentCallTightenAction      `json:"change"`
+	AppliedAt             string                       `json:"applied_at"`
+	PreviousMinSeverity   connectorwire.OncallSeverity `json:"previous_min_severity,omitempty"`
+	CurrentMinSeverity    connectorwire.OncallSeverity `json:"current_min_severity,omitempty"`
+	PreviousPushWindowMin int                          `json:"previous_push_window_minutes,omitempty"`
+	CurrentPushWindowMin  int                          `json:"current_push_window_minutes,omitempty"`
+}
+
+// UrgentCallPresence is the owner's live presence and optional inbox item status checked before escalating to a call.
+type UrgentCallPresence struct {
+	DesktopActive bool `json:"desktop_active"`
+	InMeeting     bool `json:"in_meeting"`
+	ItemHandled   bool `json:"item_handled"`
+}
+
+// UrgentCallOncallInput is a Feishu inbox item's structured oncall attributes handed to the urgent-call evaluator.
+type UrgentCallOncallInput struct {
+	ItemKey      string                       `json:"item_key"`
+	Source       string                       `json:"source"`
+	Title        string                       `json:"title"`
+	Summary      string                       `json:"summary"`
+	SenderApp    string                       `json:"sender_app,omitempty"`
+	SenderName   string                       `json:"sender_name,omitempty"`
+	Chat         string                       `json:"chat_id,omitempty"`
+	ChatName     string                       `json:"chat_name"`
+	TicketRef    string                       `json:"ticket_ref,omitempty"`
+	Severity     connectorwire.OncallSeverity `json:"severity"`
+	Assigned     bool                         `json:"assigned"`
+	Mentioned    bool                         `json:"mentioned"`
+	Handled      bool                         `json:"handled"`
+	SentAt       time.Time                    `json:"sent_at,omitzero"`
+	Conversation wireids.ConversationID       `json:"conversation_id,omitempty"`
+	Machine      wireids.MachineID            `json:"machine_id,omitempty"`
+}
+
+// UrgentCallFeedbackResponse is the JSON response from POST /api/v1/assistant/calls/{id}/feedback.
+type UrgentCallFeedbackResponse struct {
+	CallID        UrgentCallID           `json:"call_id"`
+	Feedback      CallFeedbackVerdict    `json:"feedback"`
+	AutoTightened *UrgentCallAutoTighten `json:"auto_tightened,omitempty"`
+}
+
+// OutboundCallPurpose classifies why an outbound call is launching a realtime voice session.
+type OutboundCallPurpose string
+
+const (
+	OutboundPurposeUrgent OutboundCallPurpose = "urgent"
+	OutboundPurposeOncall OutboundCallPurpose = "oncall"
+	OutboundPurposeReport OutboundCallPurpose = "report"
+)
+
+// Valid reports whether p is a known outbound call purpose.
+func (p OutboundCallPurpose) Valid() bool {
+	return p == OutboundPurposeUrgent || p == OutboundPurposeOncall || p == OutboundPurposeReport
+}
+
+// CallFeedbackVerdict is the owner's one-tap post-call rating for whether the call was worth ringing.
+type CallFeedbackVerdict string
+
+const (
+	CallFeedbackWorthIt    CallFeedbackVerdict = "worth_it"
+	CallFeedbackPushEnough CallFeedbackVerdict = "push_enough"
+)
+
+// Valid reports whether v is a known post-call feedback verdict.
+func (v CallFeedbackVerdict) Valid() bool {
+	return v == CallFeedbackWorthIt || v == CallFeedbackPushEnough
+}
+
+// OutboundCallContextPacket is the reusable context payload for launching an outbound call
+// into a realtime duplex voice session (urgent calls, oncall escalations, and future report callbacks).
+type OutboundCallContextPacket struct {
+	CallID          UrgentCallID                 `json:"call_id"`
+	Kind            UrgentCallKind               `json:"kind,omitempty"`
+	Purpose         OutboundCallPurpose          `json:"purpose,omitempty"`
+	Rule            string                       `json:"rule_id,omitempty"`
+	RuleText        string                       `json:"rule_text,omitempty"`
+	Title           string                       `json:"title"`
+	OpeningLine     string                       `json:"opening_line"`
+	Reason          string                       `json:"reason,omitempty"`
+	Body            string                       `json:"body,omitempty"`
+	Severity        connectorwire.OncallSeverity `json:"severity,omitempty"`
+	SourceRef       string                       `json:"source_ref,omitempty"`
+	ConversationID  wireids.ConversationID       `json:"conversation_id,omitempty"`
+	MachineID       wireids.MachineID            `json:"machine_id,omitempty"`
+	InteractionID   wireids.InteractionID        `json:"interaction_id,omitempty"`
+	FallbackAfterMS int                          `json:"fallback_after_ms,omitempty"`
+}
+
 // urgentCallRoutes are the urgent calls' routes (docs/assistant/urgent-call.md): the settings, a test call, and a
 // call as the phone reads and reports it. The manager keeps them; the hub relays them like Routes. The apps learn where
 // a call is from the urgent_call message (ws.broadcast).
@@ -63,9 +190,11 @@ var urgentCallRoutes = []string{
 	"GET /api/v1/assistant/urgent-call",
 	"PUT /api/v1/assistant/urgent-call",
 	"POST /api/v1/assistant/urgent-call/test",
+	"POST /api/v1/assistant/urgent-call/undo-tighten",
 	"GET /api/v1/assistant/calls",
 	"GET /api/v1/assistant/calls/{id}",
 	"POST /api/v1/assistant/calls/{id}/state",
+	"POST /api/v1/assistant/calls/{id}/feedback",
 }
 
 func init() { Routes = append(Routes, urgentCallRoutes...) }

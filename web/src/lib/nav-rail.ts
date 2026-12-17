@@ -6,6 +6,7 @@ import { lineItemIds } from "./chat-search";
 import { parseCommentBlock, rangeLabel } from "./comments";
 import { splitQuotes, type DraftQuote } from "./drafts";
 import { splitInlineTrailer } from "./inline-mentions";
+import { isInternalCardReviewLine } from "./internal-card-review";
 import type { MessagePin } from "./message-pins";
 import { isLoopTick, isOwnMessage, parseUserText, type ChatLine, type Segment, type UserMessage } from "./turns";
 import type { Item } from "./types";
@@ -76,6 +77,9 @@ export function navRailTicks(lines: ChatLine[]): NavRailTick[] {
   const out: NavRailTick[] = [];
   for (const line of lines) {
     if (line.kind !== "segment") continue;
+    // Routed internal card reviews are automated background turns, not owner inputs, and their rows fold into a group:
+    // never give the edge rail a target whose [data-line] is unmounted while collapsed (parity with supervision rounds).
+    if (isInternalCardReviewLine(line)) continue;
     const { seg } = line;
     let read = ticksOf.get(line);
     if (!read || read.seg !== seg || read.user !== seg.user || read.answer !== seg.answer || read.steps !== seg.steps) {
@@ -338,12 +342,49 @@ export function withInputPreview(tick: NavRailTick, input?: UserInputPosition): 
   };
 }
 
+/** Input-entry ids owned by internal card-review turns across current and retained lines. */
+export function reviewEntryIds(lines: readonly ChatLine[], retained?: { lines: readonly ChatLine[] }): Set<string> {
+  const entries = new Set<string>();
+  const collect = (list: readonly ChatLine[]) => {
+    for (const line of list) {
+      if (!isInternalCardReviewLine(line)) continue;
+      for (const id of lineItemIds(line)) entries.add(inputEntry(id));
+    }
+  };
+  collect(lines);
+  if (retained) collect(retained.lines);
+  return entries;
+}
+
+/**
+ * The single filtered UserInputIndex the rail uses for ticks, previews and visibility. Review inputs are removed and
+ * `total` recomputed so `useInputPreviews` indexing (`index.inputs[at]` aligned with `ticks[at]`) never misaligns.
+ * Real unloaded history inputs are kept.
+ */
+export function filterInternalReviewInputs(index: UserInputIndex, lines: readonly ChatLine[], retained?: { lines: readonly ChatLine[]; items: Item[] }): UserInputIndex {
+  const excluded = reviewEntryIds(lines, retained);
+  if (excluded.size === 0) return index;
+  const inputs = index.inputs.filter((input) => !excluded.has(inputEntry(input.id)));
+  if (inputs.length === index.inputs.length) return index;
+  return { ...index, inputs, total: inputs.length };
+}
+
 export function indexedNavTicks(index: UserInputIndex, lines: ChatLine[], items: Item[], retained?: { lines: ChatLine[]; items: Item[] }): NavRailTick[] {
   const owner = new Map<string, string>();
-  for (const line of lines) for (const id of lineItemIds(line)) owner.set(inputEntry(id), line.id);
+  // Input-entry ids owned by internal card-review turns (current and retained history). Their indexed inputs are
+  // filtered out below so the search-driven rail never renders a dead tick whose [data-line] is inside a collapsed
+  // fold group. Real unloaded history inputs stay.
+  const reviewEntries = reviewEntryIds(lines, retained);
+  for (const line of lines) {
+    if (isInternalCardReviewLine(line)) continue;
+    for (const id of lineItemIds(line)) owner.set(inputEntry(id), line.id);
+  }
   const loaded = new Map(navRailTicks(lines).map((tick) => [tick.id, tick]));
   const retainedOwners = new Map<string, string>();
-  for (const line of retained?.lines ?? []) for (const id of lineItemIds(line)) retainedOwners.set(inputEntry(id), line.id);
+  for (const line of retained?.lines ?? []) {
+    if (isInternalCardReviewLine(line)) continue;
+    for (const id of lineItemIds(line)) retainedOwners.set(inputEntry(id), line.id);
+  }
   for (const tick of retained ? navRailTicks(retained.lines) : []) {
     if (!loaded.has(tick.id)) loaded.set(tick.id, tick);
   }
@@ -360,7 +401,8 @@ export function indexedNavTicks(index: UserInputIndex, lines: ChatLine[], items:
     }
     for (const [id, text] of byEntry) words.set(id, text);
   }
-  return index.inputs.map((input, i) => {
+  const visibleInputs = index.inputs.filter((input) => !reviewEntries.has(inputEntry(input.id)));
+  return visibleInputs.map((input, i) => {
     const key = inputEntry(input.id);
     const lineId = owner.get(key);
     const retainedLineId = lineId ? undefined : retainedOwners.get(key);

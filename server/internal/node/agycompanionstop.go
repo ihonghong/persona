@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/agypanebind"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -279,11 +279,11 @@ func (n *Node) agyCompanionAttributedPanes(conversation string) (attributed map[
 				dir := n.agyRootFor(r)
 				env := n.agyBindEnv(n.agyRootFor)
 				switch env.ProbeConversation(dir, r) {
-				case agypanebind.TranscriptSubagent:
+				case panebind.TranscriptSubagent:
 					if env.ResolveSubagentParent(dir, r) == conversation {
 						yes = true
 					}
-				case agypanebind.TranscriptUnreadable:
+				case panebind.TranscriptUnreadable:
 					// Could be a subagent of conversation and the transcript that would clear it is
 					// unreadable: fail closed rather than certify the conversation gone.
 					got.ambiguous = true

@@ -264,19 +264,23 @@ describe("ChatView scroll FSM regression guards", () => {
     expect(host.querySelector("[data-jump-pill]")).toBeNull();
   });
 
-  it("suppresses intermediate deferred SegmentView flushSync mounts during fast jump across >= 40 exchanges", async () => {
+  it("virtualizes a long chat: only the window's exchanges are in the DOM, and a jump to the end mounts no intermediate ones", async () => {
     const longItems: Item[] = Array.from({ length: 44 }, (_, i) => [
       { id: `lu${i}#0`, seq: i * 2 + 1, ts: "2026-11-21T08:00:00Z", role: "user", kind: "text", text: `Prompt ${i}` } as Item,
       { id: `la${i}#0`, seq: i * 2 + 2, ts: "2026-11-21T08:00:05Z", role: "assistant", kind: "text", text: `Reply ${i}` } as Item,
     ]).flat();
     size = { scrollHeight: 24_000, clientHeight: 800, clientWidth: 1424, offsetWidth: 1440 };
     const sc = setupOpened({ items: longItems });
+    await act(async () => { await vi.dynamicImportSettled(); });
 
-    // Windowing is active (>= 40 segments), so early sections render placeholders and observe intersections.
-    expect(sc.querySelectorAll("[data-segment-placeholder]").length).toBeGreaterThan(30);
-    const earlySection = sc.querySelector<HTMLElement>("section[data-segment]")!;
-    const observer = state.ioInstances.find((io) => io.observed.has(earlySection));
-    expect(observer).toBeDefined();
+    const mountedRows = () => [...sc.querySelectorAll<HTMLElement>("[data-virtual-row]")].map((el) => el.dataset.line);
+    expect(sc.querySelectorAll("[data-segment-placeholder]")).toHaveLength(0);
+    expect(host.querySelector("[data-virtual-transcript]")).not.toBeNull();
+    const initial = mountedRows();
+    expect(initial.length).toBeGreaterThan(0);
+    expect(initial.length).toBeLessThan(90);
+    expect(initial).not.toContain("seg:lu0#0");
+    expect(initial).toContain("seg:lu43#0");
 
     act(() => {
       sc.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
@@ -286,31 +290,17 @@ describe("ChatView scroll FSM regression guards", () => {
 
     const pill = host.querySelector<HTMLButtonElement>("[data-jump-pill]")!;
     act(() => pill.click());
-
-    // Simulate an intermediate IntersectionObserver callback firing for an early off-screen segment mid-jump.
-    act(() => {
-      vi.spyOn(earlySection, "getBoundingClientRect").mockReturnValue({
-        top: -20_000,
-        bottom: -19_600,
-        left: 0,
-        right: 880,
-        width: 880,
-        height: 400,
-        x: 0,
-        y: -20_000,
-        toJSON() {},
-      } as DOMRect);
-      observer!.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-    });
-
-    // Must remain deferred rather than flush-mounting mid-flight.
-    expect(earlySection.querySelector("[data-segment-placeholder]")).not.toBeNull();
-
     await act(async () => {
       await vi.advanceTimersByTimeAsync(400);
     });
-    // Still offscreen at bottom: settled check must not force-mount far-above sections either.
-    expect(earlySection.querySelector("[data-segment-placeholder]")).not.toBeNull();
+    // the browser fires scroll events for the glide's scrollTop writes
+    act(() => sc.dispatchEvent(new Event("scroll")));
+    act(() => sc.dispatchEvent(new Event("scroll")));
+
+    const landed = mountedRows();
+    expect(landed).toContain("seg:lu43#0");
+    expect(landed).not.toContain("seg:lu0#0");
+    expect(landed.length).toBeLessThan(90);
     expect(top).toBe(24_000 - 800);
   });
 
@@ -369,111 +359,36 @@ describe("ChatView scroll FSM regression guards", () => {
     expect(sc.scrollTop).toBe(2500);
   });
 
-  it("mounts near-bottom deferred segments after jump settle, re-arms out-of-range skipped segments, respects entries.at(-1), and handles interrupted short_hop_glide", async () => {
+  it("recycles a long chat's exchanges while scrolling up and back down, keeping the live turn pinned", async () => {
     const longItems: Item[] = Array.from({ length: 44 }, (_, i) => [
       { id: `lu${i}#0`, seq: i * 2 + 1, ts: "2026-11-21T08:00:00Z", role: "user", kind: "text", text: `Prompt ${i}` } as Item,
       { id: `la${i}#0`, seq: i * 2 + 2, ts: "2026-11-21T08:00:05Z", role: "assistant", kind: "text", text: `Reply ${i}` } as Item,
     ]).flat();
     size = { scrollHeight: 24_000, clientHeight: 800, clientWidth: 1424, offsetWidth: 1440 };
     const sc = setupOpened({ items: longItems });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const mountedRows = () => [...sc.querySelectorAll<HTMLElement>("[data-virtual-row]")].map((el) => el.dataset.line);
 
-    const sections = [...sc.querySelectorAll<HTMLElement>("section[data-segment]")];
-    const earlySection = sections[0]!;
-    const rearmSection = sections[10]!;
-    const flappingSection = sections[11]!;
-    const nearBottomSection = sections.at(-3)!; // last deferred segment right before the always-mounted last 2
-    expect(nearBottomSection.querySelector("[data-segment-placeholder]")).not.toBeNull();
-
-    const earlyObs = state.ioInstances.find((io) => io.observed.has(earlySection))!;
-    const rearmObs = state.ioInstances.find((io) => io.observed.has(rearmSection))!;
-    const flapObs = state.ioInstances.find((io) => io.observed.has(flappingSection))!;
-    const nearBottomObs = state.ioInstances.find((io) => io.observed.has(nearBottomSection))!;
-    expect(rearmObs).toBeDefined();
-    expect(nearBottomObs).toBeDefined();
-
-    // Multi-entry batch whose latest entry is non-intersecting must NOT mount.
-    act(() => {
-      flapObs.callback(
-        [{ isIntersecting: true } as IntersectionObserverEntry, { isIntersecting: false } as IntersectionObserverEntry],
-        {} as IntersectionObserver,
-      );
-    });
-    expect(flappingSection.querySelector("[data-segment-placeholder]")).not.toBeNull();
+    expect(mountedRows()).toContain("seg:lu43#0");
+    expect(mountedRows()).not.toContain("seg:lu0#0");
 
     act(() => {
       sc.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
     });
     top = 150;
     act(() => sc.dispatchEvent(new Event("scroll")));
+    const atTop = mountedRows();
+    expect(atTop).toContain("seg:lu0#0");
+    expect(atTop).not.toContain("seg:lu20#0");
+    expect(atTop).not.toContain("seg:lu43#0");
 
-    const pill = host.querySelector<HTMLButtonElement>("[data-jump-pill]")!;
-    act(() => pill.click());
-
-    // Mid-jump: fire IO for early (far above), rearm (will be out of margin at settle), and nearBottom (in viewport at bottom).
-    vi.spyOn(earlySection, "getBoundingClientRect").mockReturnValue({
-      top: -20_000, bottom: -19_600, left: 0, right: 880, width: 880, height: 400, x: 0, y: -20_000, toJSON() {},
-    } as DOMRect);
-    vi.spyOn(rearmSection, "getBoundingClientRect").mockReturnValue({
-      top: -5000, bottom: -4600, left: 0, right: 880, width: 880, height: 400, x: 0, y: -5000, toJSON() {},
-    } as DOMRect);
-    vi.spyOn(nearBottomSection, "getBoundingClientRect").mockReturnValue({
-      top: 200, bottom: 600, left: 0, right: 880, width: 880, height: 400, x: 0, y: 200, toJSON() {},
-    } as DOMRect);
-    act(() => {
-      earlyObs.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-      rearmObs.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-      nearBottomObs.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-    });
-    expect(nearBottomSection.querySelector("[data-segment-placeholder]")).not.toBeNull();
-
-    // Simulate height growth when nearBottomSection mounts in finishJump() so post-flush aim() re-pins accurately.
-    let grewOnMount = false;
-    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => {
-      if (!grewOnMount && !nearBottomSection.querySelector("[data-segment-placeholder]")) {
-        grewOnMount = true;
-        size = { ...size, scrollHeight: 24_350 };
-      }
-      return size.scrollHeight;
-    });
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
-
-    // Near-bottom segment actually mounted, scrollTop pinned to updated bottom (24350 - 800), and early stayed deferred.
-    expect(nearBottomSection.querySelector("[data-segment-placeholder]")).toBeNull();
-    expect(nearBottomSection.textContent).toContain("Prompt 41");
-    expect(earlySection.querySelector("[data-segment-placeholder]")).not.toBeNull();
-    expect(top).toBe(24_350 - 800);
-
-    // Out-of-range skipped segment was re-observed so a subsequent IO intersection mounts it immediately.
-    expect(rearmObs.observed.has(rearmSection)).toBe(true);
-    act(() => {
-      rearmObs.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-    });
-    expect(rearmSection.querySelector("[data-segment-placeholder]")).toBeNull();
-
-    // Interrupting a short_hop_glide mid-flight via wheel stops glide, flushes settled listeners, and mounts near segments.
-    const interruptSection = sections.at(-4)!;
-    const interruptObs = state.ioInstances.find((io) => io.observed.has(interruptSection))!;
-    act(() => {
-      sc.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
-    });
-    top = 150;
+    // back down: the pill returns; the end mounts again
+    act(() => sc.dispatchEvent(new WheelEvent("wheel", { deltaY: 240, bubbles: true })));
+    top = 24_000 - 800;
     act(() => sc.dispatchEvent(new Event("scroll")));
-    act(() => host.querySelector<HTMLButtonElement>("[data-jump-pill]")!.click());
-    vi.spyOn(interruptSection, "getBoundingClientRect").mockReturnValue({
-      top: 100, bottom: 500, left: 0, right: 880, width: 880, height: 400, x: 0, y: 100, toJSON() {},
-    } as DOMRect);
-    act(() => {
-      interruptObs.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-      sc.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, bubbles: true }));
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(32);
-    });
-    expect(interruptSection.querySelector("[data-segment-placeholder]")).toBeNull();
-    expect(host.querySelector("[data-jump-pill]")).not.toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(32));
+    expect(mountedRows()).toContain("seg:lu43#0");
+    expect(mountedRows()).not.toContain("seg:lu0#0");
   });
 
   it("clears disclosure anchor and UNFOLD_PAUSE timer on toEnd() and resets scrollMode cleanly on cancelNavigation/deliver/historyRewritten", async () => {

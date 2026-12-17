@@ -245,14 +245,14 @@ func (m *usageMeter) add(uf *usageFile, r tokenuse.Record, cutoff time.Time) {
 		return
 	}
 	uf.skip = true
-	if r.Time.Before(cutoff) || !m.until.IsZero() && !r.Time.Before(m.until) {
+	if r.TimeNanos < cutoff.UnixNano() || !m.until.IsZero() && r.TimeNanos >= m.until.UnixNano() {
 		return
 	}
 	step := m.step
 	if step <= 0 {
 		step = 60
 	}
-	minute := r.Time.Unix() / step * step
+	minute := r.TimeNanos / 1_000_000_000 / step * step
 	if r.Key != "" && m.seen != nil {
 		h := fnv.New64a()
 		h.Write([]byte(r.Key))

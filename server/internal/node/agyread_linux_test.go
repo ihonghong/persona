@@ -46,16 +46,16 @@ func TestAgyReadBytesForUnchangedAndAppendedExport(t *testing.T) {
 		return time.Since(info.ModTime()) > time.Second && time.Since(fileChangeTime(info)) > time.Second
 	})
 	first := agyReadNow(t, n, dir)
-	if len(first.items) != 1 {
-		t.Fatalf("warm-up returned %d items", len(first.items))
+	if len(first.Items()) != 1 {
+		t.Fatalf("warm-up returned %d items", len(first.Items()))
 	}
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	before := agyTestRchar(t)
 	for range 3 {
-		if h := agyReadNow(t, n, dir); h.seq != 1 || h.token != first.token {
-			t.Fatalf("unchanged export returned seq %d and history %q", h.seq, h.token)
+		if h := agyReadNow(t, n, dir); h.Seq() != 1 || h.Token() != first.Token() {
+			t.Fatalf("unchanged export returned seq %d and history %q", h.Seq(), h.Token())
 		}
 	}
 	steady := agyTestRchar(t) - before
@@ -64,8 +64,8 @@ func TestAgyReadBytesForUnchangedAndAppendedExport(t *testing.T) {
 	before = agyTestRchar(t)
 	h := agyReadNow(t, n, dir)
 	incremental := agyTestRchar(t) - before
-	if len(h.items) != 2 || h.items[1].Text != "next" || h.token != first.token {
-		t.Fatalf("append returned %d items and history %q", len(h.items), h.token)
+	if len(h.Items()) != 2 || h.Items()[1].Text != "next" || h.Token() != first.Token() {
+		t.Fatalf("append returned %d items and history %q", len(h.Items()), h.Token())
 	}
 	t.Logf("three settled reads: %d bytes, one append: %d bytes", steady, incremental)
 	if steady > 4<<10 || incremental > 32<<10 {
@@ -98,8 +98,8 @@ func TestAgyReadDetectsSameSizeRewriteWithRestoredMtime(t *testing.T) {
 		t.Fatal(err)
 	}
 	rewritten, _, err := n.agyRead(root, key, agyTestID, previous)
-	if err != nil || rewritten.token == initial.token || len(rewritten.items) != 1 || rewritten.items[0].Text != "other" {
-		t.Fatalf("watch reused overwritten export: history %q, %d items, error %v", rewritten.token, len(rewritten.items), err)
+	if err != nil || rewritten.Token() == initial.Token() || len(rewritten.Items()) != 1 || rewritten.Items()[0].Text != "other" {
+		t.Fatalf("watch reused overwritten export: history %q, %d items, error %v", rewritten.Token(), len(rewritten.Items()), err)
 	}
 }
 
@@ -130,14 +130,14 @@ func TestAgyReadVerifiesPrefixWhenGrowthStops(t *testing.T) {
 	}
 	agyTestAppend(t, file, agyParseLine(1, "USER_INPUT", "DONE", "2026-01-01T00:00:01Z", "next"))
 	firstGrowthRead := agyReadNow(t, n, dir)
-	if len(firstGrowthRead.items) != 2 {
-		t.Fatalf("growth returned %d items, want two", len(firstGrowthRead.items))
+	if len(firstGrowthRead.Items()) != 2 {
+		t.Fatalf("growth returned %d items, want two", len(firstGrowthRead.Items()))
 	}
 	confirmed := agyReadNow(t, n, dir)
-	if len(confirmed.items) != 2 || confirmed.items[0].Text[changed] != 'y' || confirmed.token == before.token {
+	if len(confirmed.Items()) != 2 || confirmed.Items()[0].Text[changed] != 'y' || confirmed.Token() == before.Token() {
 		t.Fatal("the next read did not verify the prefix and update its generation")
 	}
-	t.Logf("same-inode rewrite in a growing file: first read %q, reverified %q", firstGrowthRead.items[0].Text[changed], confirmed.items[0].Text[changed])
+	t.Logf("same-inode rewrite in a growing file: first read %q, reverified %q", firstGrowthRead.Items()[0].Text[changed], confirmed.Items()[0].Text[changed])
 }
 
 func TestAgyReadVerifiesPrefixDuringContinuousGrowth(t *testing.T) {
@@ -164,7 +164,7 @@ func TestAgyReadVerifiesPrefixDuringContinuousGrowth(t *testing.T) {
 	}
 	agyTestAppend(t, file, agyParseLine(1, "USER_INPUT", "DONE", "2026-01-01T00:00:01Z", "first append"))
 	appended := agyReadNow(t, n, dir)
-	if len(appended.items) != 2 || appended.items[1].Text != "first append" {
+	if len(appended.Items()) != 2 || appended.Items()[1].Text != "first append" {
 		t.Fatal("the first appended record was not visible")
 	}
 	// Keep growing the same inode, with unchanged head and tail evidence.
@@ -180,7 +180,7 @@ func TestAgyReadVerifiesPrefixDuringContinuousGrowth(t *testing.T) {
 	}
 	agyTestAppend(t, file, agyParseLine(2, "USER_INPUT", "DONE", "2026-01-01T00:00:02Z", "second append"))
 	confirmed := agyReadNow(t, n, dir)
-	if len(confirmed.items) != 3 || confirmed.items[0].Text[changed] != 'y' || confirmed.token == baseline.token {
+	if len(confirmed.Items()) != 3 || confirmed.Items()[0].Text[changed] != 'y' || confirmed.Token() == baseline.Token() {
 		t.Fatal("continuous growth past the verification interval did not refresh the overwritten prefix")
 	}
 }

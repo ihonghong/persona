@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/loadadmit"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -463,6 +465,11 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 	direction := s.taskDirection(ctx, t)
 	launcher := s.models().StartLauncher(ctx, t.Launcher)
 	lim := s.withPoolLimit(ctx, s.limitsForAt(ctx, s.placementNow(), t.Machine, direction, t.Project, cfg).withLauncher(cfg, launcher), t.Pool, launcher)
+	if t.PlacementConstraints != nil {
+		lim.workload = t.PlacementConstraints.Workload
+	}
+	spill := admissionline.SpillMode(cfg)
+	movable := t.canReroute() || spill != admissionline.SpillOff && loadadmit.Movable(t.MachinePolicy, t.machineLocalWorkspace()) && len(admissionline.DedicatedCapabilitiesFor(cfg, t.Machine, s.canonical)) == 0
 	if stage == placementReport {
 		s.placementViolation(ctx, t.Machine, direction, lim)
 		return nil, nil
@@ -481,14 +488,19 @@ func (s *Service) placeStart(ctx context.Context, t *PlanTask, stage placementSt
 	if violation == nil {
 		return release, nil
 	}
-	if stage == placementPlan && t.canReroute() && !sharedAdmissionLimit(violation) {
+	if stage == placementPlan && movable && !sharedAdmissionLimit(violation) {
 		if from, ok := s.machineByName(ctx, t.Machine); ok {
 			firstBlocked := ""
-			for _, alt := range s.rankedAdmissionMachines(ctx, from.ID, nil) {
+			for _, ranked := range s.rankedAdmissionCandidates(ctx, from.ID, nil, lim.workload) {
+				alt := ranked.d
+				if !t.canReroute() && s.isHubDevice(ctx, alt) {
+					continue // spill-only movement keeps the hub excluded; ordinary flexible fallback is unchanged
+				}
 				if !s.admissionRerouteCompatible(ctx, *t, from, alt, launcher) {
 					continue
 				}
 				altLimits := s.withPoolLimit(ctx, s.limitsForAt(ctx, s.placementNow(), alt.ID, direction, t.Project, cfg).withLauncher(cfg, launcher), t.Pool, launcher)
+				altLimits.workload = lim.workload
 				verdict, hasVerdict := s.currentPlacementMachineVerdict(alt.ID, s.placementNow())
 				var refused *i18n.Message
 				if hasVerdict && verdict.Level == placementMachineVerdictBlocked && t.placementForceReason() == "" {
@@ -557,8 +569,8 @@ func (s *Service) admissionRerouteCompatible(ctx context.Context, task PlanTask,
 			return false
 		}
 		if facts, managed, why := s.machineFacts(alt.ID); managed && why == nil {
-			if msg := runtimePoolViolation(facts.pools, launcher); msg != nil {
-				p.violation(alt.ID, msg)
+			for _, v := range loadadmit.PoolViolations(facts.Pools(), launcher) {
+				p.violation(alt.ID, admissionMessage(v.Key(), v.Args()))
 				return false
 			}
 		}

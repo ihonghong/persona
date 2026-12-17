@@ -82,6 +82,20 @@ describe("starting an agent", () => {
     expect(line().textContent).toBe("Mac · /code/app · cc_glm");
     expect(line().hasAttribute("title")).toBe(false);
   });
+
+  it("discards a definitively failed start, and never offers that while the hub may already have started one", async () => {
+    const item = launch({ text: "unsent" });
+    getState().launches[item.id] = item;
+    act(() => root.render(<StartingAgent launch={item} />));
+    await flush();
+    expect(host.textContent).toContain(t("startingagent.discard_hint"));
+    const discard = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("startingagent.discard"))!;
+    act(() => discard.click());
+    expect(getState().launches[item.id]).toBeUndefined();
+    act(() => root.render(<StartingAgent launch={launch({ id: "u1", uncertain: true })} />));
+    await flush();
+    expect([...host.querySelectorAll<HTMLButtonElement>("button")].some((b) => b.textContent?.trim() === t("startingagent.discard"))).toBe(false);
+  });
 });
 
 const typeRetry = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {

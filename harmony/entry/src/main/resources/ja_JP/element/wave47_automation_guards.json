@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "park_watch_title",
+      "value": "コマンド監視"
+    },
+    {
+      "name": "park_watch_auto_approve",
+      "value": "禁止されていないコマンド監視を確認なしで許可"
+    },
+    {
+      "name": "park_watch_auto_approve_hint",
+      "value": "既定はオフです。オンにすると、監督対象 Agent の監視コマンドは審査・承認カードなしで実行されますが、Persona が従来から禁止しているコマンドは例外です。認証情報の読み取り、破壊的・特権操作、リダイレクト、シェルパイプは引き続き拒否されます。新規および復元された監視に適用されます。オフに戻すと再び確認します。"
+    },
+    {
+      "name": "park_watch_unconfirmed",
+      "value": "Persona サーバーがコマンド監視の承認設定を確認しませんでした。再読み込みしてからもう一度お試しください。"
+    },
+    {
+      "name": "accept_landing_guards_title",
+      "value": "受け入れと引き継ぎのガード"
+    },
+    {
+      "name": "accept_goal_landing_check",
+      "value": "受け入れ時にゴールの着地を確認"
+    },
+    {
+      "name": "accept_goal_landing_check_hint",
+      "value": "ゴールがマージ・リリース・デプロイを求める場合、PR/デプロイの証拠またはリンクされたフォローアップがないと受け入れを拒否します。ルール判定のみでモデル呼び出しなし。既定はオフ。"
+    },
+    {
+      "name": "accept_unlanded_followup_required",
+      "value": "ローカル限定の成果物にフォローアップを必須化"
+    },
+    {
+      "name": "accept_unlanded_followup_required_hint",
+      "value": "ローカルコミット・下書き・提案で止まった成果物は、リンクされたフォローアップがないと受け入れできません。調査・レポート目的は対象外。既定はオフ。"
+    },
+    {
+      "name": "handoff_requires_structure",
+      "value": "会話間の引き継ぎを構造化"
+    },
+    {
+      "name": "handoff_requires_structure_hint",
+      "value": "PR/CI/リリースをメインや別会話が担うとチャットで言うだけでは不十分です。リンク付きフォローアップ、Agent 移管、監督権の移動が必要。既定はオフ。"
+    },
+    {
+      "name": "accept_landing_guard_unconfirmed",
+      "value": "Persona サーバーがこの受け入れガード設定を確認しませんでした。再読み込みしてからもう一度お試しください。"
+    }
+  ]
+}

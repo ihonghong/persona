@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PaseoClient } from '../lib/paseo.js'
 
@@ -24,7 +25,7 @@ function fakeWs() {
 }
 
 function fakeHome(t) {
-  const home = mkdtempSync('/tmp/ppaseo-client-')
+  const home = mkdtempSync(join(tmpdir(), 'ppaseo-client-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ pid: process.pid, listen: '127.0.0.1:7001' }))
   return home

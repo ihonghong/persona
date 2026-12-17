@@ -5,6 +5,7 @@ import android.os.*
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import persona.core.contracts.api.PhoneToolResult
+import persona.platform.phonetools.control.ClipboardProvenanceLedger
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import java.time.ZoneId
@@ -61,7 +62,16 @@ class AndroidPhoneTools(context: Context, private val foreground: () -> Boolean)
                     // An empty string is a request too: it clears the clipboard (iOS keeps it writable).
                     val text = args.raw("text") ?: invalid("text is required")
                     clipboard.setPrimaryClip(ClipData.newPlainText("Persona", text))
-                    PhoneToolResult.text(buildJsonObject { put("ok", true); put("characters", text.characters()) }.toString())
+                    val proof = if (text.isEmpty()) null else ClipboardProvenanceLedger.shared.record(text)
+                    PhoneToolResult.text(buildJsonObject {
+                        put("ok", true)
+                        put("characters", text.characters())
+                        if (proof != null) {
+                            // Proof for the verified phone_control paste path; no plaintext is returned.
+                            put("sha256", proof.sha256)
+                            put("nonce", proof.nonce)
+                        }
+                    }.toString())
                 } else {
                     val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
                     PhoneToolResult.text(buildJsonObject {

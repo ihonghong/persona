@@ -135,6 +135,8 @@ func requestPreviewGrant(t *testing.T, client *http.Client, hubBase, token, mid 
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -451,7 +453,7 @@ func TestPreviewOriginProxyHTTPAndWebSocket(t *testing.T) {
 	defer browser.CloseIdleConnections()
 
 	req, _ := http.NewRequest(http.MethodGet, grant.Origin+"/app/page?x=1&y=2", nil)
-	req.Header.Set("Authorization", "Bearer "+devTok)
+	req.Header = http.Header{"Authorization": {"Bearer " + devTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	req.Header.Add("Cookie", "__Host-persona_admin=secret-host; persona_admin_tls=secret-admin; "+compat.AdminCookieNames(false)[1]+"=old-admin; __Host-persona_web_shell=focus-ui/focus-4layer; dev_in=keepme")
 	req.Header.Set("X-Persona-CSRF", "csrf-secret")
 	req.Header.Set(compat.HeaderName("X-Persona-Client"), "old-client")
@@ -718,7 +720,7 @@ func TestPreviewOriginAuthRevocationAndRestart(t *testing.T) {
 		t.Fatalf("unopened non-agent port: got %d, want 403", res.StatusCode)
 	}
 	openReq, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://hub.example.test/api/v1/machines/m1/ports/%d/open", openedPort), nil)
-	openReq.Header.Set("Authorization", "Bearer "+devTok)
+	openReq.Header = http.Header{"Authorization": {"Bearer " + devTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	openRes, err := client.Do(openReq)
 	if err != nil {
 		t.Fatal(err)
@@ -868,7 +870,7 @@ func TestPreviewOriginAuthRevocationAndRestart(t *testing.T) {
 
 	// Revoke device via hub API.
 	revReq, _ := http.NewRequest(http.MethodDelete, "http://hub.example.test/api/v1/auth/tokens/dev_web3", nil)
-	revReq.Header.Set("Authorization", "Bearer "+h2.cfg.Token)
+	revReq.Header = http.Header{"Authorization": {"Bearer " + h2.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	revRes, err := client2.Do(revReq)
 	if err != nil {
 		t.Fatal(err)

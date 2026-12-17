@@ -33,6 +33,25 @@ func TestNamesExecutionMachine(t *testing.T) {
 	}
 }
 
+func TestTodoOwnerRoute(t *testing.T) {
+	for pattern, want := range map[string]bool{
+		"PUT /api/v1/todos/{id}/thread":    true,
+		"DELETE /api/v1/todos/{id}/thread": true,
+		"PUT /api/v1/todos/{id}":           true,
+		"PATCH /api/v1/todos/{id}":         true,
+		"GET /api/v1/todos/{id}/decisions": true,
+		"PUT /api/v1/tasks/{id}/thread":    true, // Wave 0 twin keeps the {id} owner routing
+		"DELETE /api/v1/tasks/{id}/thread": true,
+		"PUT /api/v1/tasks/{id}":           false, // other task routes use their own selector
+		"GET /api/v1/tasks/{id}/timeline":  false,
+		"POST /api/v1/todos":               false, // the collection has no {id}
+	} {
+		if got := TodoOwnerRoute(pattern); got != want {
+			t.Errorf("%s: %v, want %v", pattern, got, want)
+		}
+	}
+}
+
 // The machine comes from the catalog's query or the verdict's body, and the body is forwarded byte for byte after it
 // was read, whether it named one, was not JSON, or was longer than what is read.
 func TestExecutionMachine(t *testing.T) {

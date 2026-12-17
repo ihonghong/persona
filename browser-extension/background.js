@@ -3,12 +3,14 @@ import { listAnnotationDestinations, prepareDelivery, submitDelivery } from "./l
 // url-rules.js installs globalThis.PersonaUrlRules (no ESM exports) so the same
 // file also runs as a classic content script; import it for its side effect.
 import "./lib/url-rules.js";
+import "./lib/actions.js";
 import { STORAGE_KEYS, saveUrlRules, readState, toggleShowSelectionButton } from "./lib/storage.js";
 
 const { appendRule, hostRuleForUrl } = globalThis.PersonaUrlRules;
 
-const CONTEXT_MENU_ID = "persona-comment-selection";
-const DISABLE_SITE_MENU_ID = "persona-disable-site";
+const { tools, shortcuts, contextMenu } = globalThis.PersonaActions;
+const CONTEXT_MENU_ID = contextMenu.comment.id;
+const DISABLE_SITE_MENU_ID = contextMenu.disableSite.id;
 
 function msg(key, substitutions) {
   try {
@@ -29,14 +31,14 @@ async function registerContextMenu() {
     if (version !== menuVersion || !state?.contextMenusEnabled) return;
     chrome.contextMenus.create({
       id: CONTEXT_MENU_ID,
-      title: msg("contextMenuSend"),
-      contexts: ["selection"],
+      title: msg(contextMenu.comment.title),
+      contexts: contextMenu.comment.contexts,
     });
     // One-click "disable on this site"; available both on page and selection contexts.
     chrome.contextMenus.create({
       id: DISABLE_SITE_MENU_ID,
-      title: msg("contextMenuDisableSite"),
-      contexts: ["page", "selection", "action"],
+      title: msg(contextMenu.disableSite.title),
+      contexts: contextMenu.disableSite.contexts,
     });
   });
 }
@@ -59,7 +61,7 @@ async function disableOnSite(pageUrl) {
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (!(await readState()).contextMenusEnabled) return;
+  if (!tools.menus(await readState())) return;
   if (info.menuItemId === DISABLE_SITE_MENU_ID) {
     const pageUrl = info.pageUrl || tab?.url || "";
     await disableOnSite(pageUrl);
@@ -70,7 +72,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   chrome.tabs.sendMessage(
     tab.id,
     {
-      type: "persona.openPopover",
+      type: contextMenu.comment.message,
       selectionText,
       pageUrl: info.pageUrl || tab.url || "",
       pageTitle: tab.title || "",
@@ -88,7 +90,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // same chord in shells that deliver commands late; collapse toggles within 600ms.
 let lastToggleAt = 0;
 async function runTogglePersona() {
-  if (!(await readState()).inPageHotkeys) return null;
+  if (!shortcuts.toggle.enabled(await readState())) return null;
   const now = Date.now();
   if (now - lastToggleAt < 600) return null;
   lastToggleAt = now;
@@ -98,16 +100,15 @@ async function runTogglePersona() {
 if (chrome.commands?.onCommand) {
   chrome.commands.onCommand.addListener(async (command) => {
     try {
-      if (command === "toggle-persona") {
+      if (command === shortcuts.toggle.command) {
         await runTogglePersona();
         return;
       }
-      if (command === "annotate-page") {
-        const { inPageHotkeys, annotateEnabled } = await readState();
-        if (!inPageHotkeys || !annotateEnabled) return;
+      if (command === shortcuts.annotate.command) {
+        if (!shortcuts.annotate.enabled(await readState())) return;
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tab?.id) {
-          chrome.tabs.sendMessage(tab.id, { type: "persona.startAnnotation" }, () => void chrome.runtime.lastError);
+          chrome.tabs.sendMessage(tab.id, { type: shortcuts.annotate.message }, () => void chrome.runtime.lastError);
         }
       }
     } catch {
@@ -212,7 +213,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "persona.toggleEnabled") {
+  if (message.type === shortcuts.toggle.message) {
     runTogglePersona()
       .then((enabled) => sendResponse({ ok: true, enabled }))
       .catch((err) => sendResponse({ ok: false, error: err?.message || "toggle failed" }));
@@ -247,7 +248,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "persona.disableOnSite") {
+  if (message.type === contextMenu.disableSite.message) {
     disableOnSite(message.url || "")
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, reason: "error", error: err?.message || "Unexpected error" }));

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
 	"github.com/nwverse/persona/server/internal/assistant/turnresume"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -476,7 +477,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			if err != nil {
 				return err
 			}
-			if target.Engine != active.Engine {
+			route := current.Route(active.ID)
+			if target.Engine != active.Engine || s.models().LeavesPrivateProfile(ctx, models.ModelPick{Launcher: active.Launcher, Runtime: route.Runtime, Channel: route.Channel}, models.ModelPick{Launcher: launcher}) {
 				return logicalRefusal(ctx, "explicit_switch_required")
 			}
 		}
@@ -621,6 +623,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 	if method == "session.fork" || method == DeviceAssistantAside {
 		// The response identifies the newly created branch (or side chat), not its source.
 		return out, true, nil
+	}
+	if method == proto.MethodSessionSwarm {
+		return swarmboard.RewriteLogicalBoard(out, c.MachineID, c.SessionID, active.MachineID, active.SessionID), true, nil
 	}
 	// Control replies may contain the physical session row. Only the public root
 	// is returned to the application; source references stay inside the manager.
@@ -775,9 +780,9 @@ func (s *Service) resolveLogicalSendModel(ctx context.Context, machine, session 
 		if err != nil {
 			return true, err
 		}
-		engine := target.Engine
-		if engine != a.Engine {
-			return true, logicalRefusal(ctx, "explicit_switch_required")
+		route := c.Route(a.ID)
+		if target.Engine != a.Engine || s.models().LeavesPrivateProfile(ctx, models.ModelPick{Launcher: a.Launcher, Runtime: route.Runtime, Channel: route.Channel}, models.ModelPick{Launcher: launcher}) {
+			return true, logicalRefusal(ctx, "explicit_switch_required") // another engine, or out of the segment's managed profile
 		}
 	} else {
 		launcher = a.Launcher

@@ -496,9 +496,12 @@ export class SidebarTaskHistory {
     const token=++this.sequence, repo=owner.repo();
     try {
       const pages=await Promise.all([repo.call('/api/v1/assistant/tasks'),repo.call('/api/v1/assistant/runs')]);
+      const runRows=Array.isArray(pages[1]['run_states']) ? Wire.rows(pages[1],'run_states') :
+        (Array.isArray(pages[1]['runs']) ? Wire.rows(pages[1],'runs') : []);
+      const hasRunsList=Array.isArray(pages[1]['run_states']) || Array.isArray(pages[1]['runs']);
       if (token!==this.sequence || !owner.owns(generation,scope) || owner.repo()!==repo ||
-          !Array.isArray(pages[0]['tasks']) || !Array.isArray(pages[1]['runs'])) return;
-      this.cache.set(scope,new ScheduledChatOrigins(Wire.rows(pages[0],'tasks'),Wire.rows(pages[1],'runs')));
+          !Array.isArray(pages[0]['tasks']) || !hasRunsList) return;
+      this.cache.set(scope,new ScheduledChatOrigins(Wire.rows(pages[0],'tasks'),runRows));
       this.revision++;
     } catch (_) { /* Keep the last successful read for this Hub and assistant. */ }
   }

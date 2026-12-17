@@ -712,6 +712,8 @@ extension APIClient {
         }
     }
 
+    /// The Wave 0 `/tasks` twin of the spaces route has no released-Hub capability yet; keep the legacy write route
+    /// until the Hub advertises the wave's write routes (#34278).
     func linkTodoSpace(todoID: String, machineID: String, space: String) async throws {
         _ = try await request("PUT", TodosLogic.spacePath(todoID: todoID, machineID: machineID, space: space))
     }
@@ -825,23 +827,53 @@ extension APIClient {
         return try JSON.decoder.decode(TodoResponse.self, from: data).todo
     }
 
+    /// Siri's New To-Do: creates a plain to-do through the personal-todos module route (#34278), so it stays a
+    /// Personal To-do rather than the item_type task `POST /api/v1/tasks` forces. A Hub without the module route uses
+    /// the legacy to-do create.
+    public func createPersonalTodo(title: String, notes: String? = nil) async throws -> TodoItem {
+        struct Body: Encodable { var title: String; var notes: String? }
+        struct Reply: Decodable { var item: TodoItem }
+        let body = Body(title: title, notes: notes)
+        let item = try await TaskRouteFallback.write(canonical: personalTodosModule) {
+            let data = try await request("POST", "/api/v1/modules/personal-todos/items", body: body)
+            return try JSON.decoder.decode(Reply.self, from: data).item
+        } legacy: {
+            try await post("/api/v1/todos", body: body, as: TodoResponse.self).todo
+        }
+        var normalized = item
+        if normalized.notes?.isEmpty == true { normalized.notes = nil }
+        return normalized
+    }
+
     public func deleteTodo(id: String) async throws {
         let encId = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        _ = try await request("DELETE", "/api/v1/todos/\(encId)")
+        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("DELETE", "/api/v1/tasks/\(encId)")
+        } legacy: {
+            try await request("DELETE", "/api/v1/todos/\(encId)")
+        }
     }
 
     public func linkTodoAgent(todoID: String, machineID: String, sessionID: String) async throws {
         let encTodo = todoID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? todoID
         let encMid = machineID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machineID
         let encSid = sessionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionID
-        _ = try await request("PUT", "/api/v1/todos/\(encTodo)/agents/\(encMid)/\(encSid)")
+        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("PUT", "/api/v1/tasks/\(encTodo)/agents/\(encMid)/\(encSid)")
+        } legacy: {
+            try await request("PUT", "/api/v1/todos/\(encTodo)/agents/\(encMid)/\(encSid)")
+        }
     }
 
     public func unlinkTodoAgent(todoID: String, machineID: String, sessionID: String) async throws {
         let encTodo = todoID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? todoID
         let encMid = machineID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? machineID
         let encSid = sessionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionID
-        _ = try await request("DELETE", "/api/v1/todos/\(encTodo)/agents/\(encMid)/\(encSid)")
+        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("DELETE", "/api/v1/tasks/\(encTodo)/agents/\(encMid)/\(encSid)")
+        } legacy: {
+            try await request("DELETE", "/api/v1/todos/\(encTodo)/agents/\(encMid)/\(encSid)")
+        }
     }
 }
 

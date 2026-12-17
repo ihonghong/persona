@@ -20,15 +20,32 @@ func (c *Component) ResolveModelEdit(ctx context.Context, p ModelPurpose, b assi
 	if err != nil {
 		return result.effective, err
 	}
-	switch p.ID {
-	case "inbox.triage":
+	switch {
+	case screeningPurpose(p.ID):
 		err = c.requireUsableTriage(live.ctx, result.effective)
-	case "kb":
+	case p.ID == "kb":
 		next := live
 		next.overlay = map[string]assistantwire.ModelBinding{p.ID: b}
 		err = next.checkFinalTriage(live, false)
 	}
 	return result.effective, err
+}
+
+// screeningPurpose says whether purpose id's model is the one the plugins that need screening use (requireUsableTriage):
+// Sorting's, and that of its operations that can't be switched off, single items and external routing
+// (triage_operations.go), which run on it unless the owner gave them a model of their own.
+func screeningPurpose(id string) bool {
+	return id == "inbox.triage" || TriageOperation(id) && !assistantwire.PurposeCanDisable(id)
+}
+
+// requireUsableScreening is requireUsableTriage for screening use id (screeningPurpose) as it would resolve after the
+// change next holds.
+func (next modelEvaluator) requireUsableScreening(id string) error {
+	binding, err := next.resolve(id, nil)
+	if err != nil {
+		return err
+	}
+	return next.c.requireUsableTriage(next.ctx, binding)
 }
 
 func (next modelEvaluator) checkProfileTriage(live modelEvaluator, launcherEdits bool) error {

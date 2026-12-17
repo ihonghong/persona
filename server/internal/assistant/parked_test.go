@@ -840,3 +840,26 @@ func exerciseParkRestoreTimeline(t *testing.T, s *Service, f *fakeHub, todo Todo
 		t.Fatalf("original 22:40 reminder missing: %+v", due)
 	}
 }
+
+func TestMatterReviewActiveDropsUnwokenParksPastUntil(t *testing.T) {
+	now := time.Now().UTC()
+	at, until := now.Add(-72*time.Hour), now.Add(-48*time.Hour)
+	for _, tc := range []struct {
+		name       string
+		r          TaskReview
+		wantActive bool
+	}{
+		{"handoff_park", TaskReview{Verdict: reviewParked, WaitingOn: parkSomeoneElse, Reason: "waiting on receiver", At: at, Until: until, Handoff: &taskHandoff{ID: "h1"}}, false},
+		{"todo_handoff_park", TaskReview{Verdict: reviewParked, WaitingOn: parkTodoHandoff, Reason: "waiting on receiver", At: at, Until: until, Handoff: &taskHandoff{ID: "h2"}}, false},
+		{"todo_wait_park", TaskReview{Verdict: reviewParked, WaitingOn: parkExternalEvent, Reason: "release", At: at, Until: until, By: todoWaitReviewBy}, false},
+		{"due_resends_exhausted_undelivered", TaskReview{Verdict: reviewParked, WaitingOn: parkExternalEvent, Reason: "release", At: at, Until: until, DueAt: until, DueResends: maxParkedDueResends}, false},
+		{"plain_due_not_yet_sent", TaskReview{Verdict: reviewParked, WaitingOn: parkExternalEvent, Reason: "release", At: at, Until: until}, true},
+	} {
+		for _, later := range []time.Duration{0, 30 * 24 * time.Hour} {
+			todo := Todo{ID: "t1", Supervision: &Supervision{Supervisor: "lead", State: reviewParked, Reviews: []TaskReview{tc.r}}}
+			if got := (&Service{}).matterReviewActive(todo, now.Add(later)); got != tc.wantActive {
+				t.Errorf("%s +%v: matterReviewActive=%v, want %v", tc.name, later, got, tc.wantActive)
+			}
+		}
+	}
+}

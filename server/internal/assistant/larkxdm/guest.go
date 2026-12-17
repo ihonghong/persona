@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -33,29 +33,36 @@ const (
 // record is one sender+chat conversation. Draft and question are stored only for a pending owner decision;
 // terminal records keep metadata and hashes, not the message body.
 type record struct {
-	Key           string    `json:"key"`
-	ChatID        string    `json:"chat_id"`
-	SenderID      string    `json:"sender_id"`
-	MachineID     string    `json:"machine_id"`
-	SessionID     string    `json:"session_id"`
-	RequestID     string    `json:"request_id"`
-	State         string    `json:"state"`
-	Started       bool      `json:"started,omitempty"`
-	Answering     bool      `json:"-"`
-	Mode          string    `json:"mode"`
-	Review        string    `json:"review,omitempty"`
-	OnReviewError string    `json:"on_review_error,omitempty"`
-	ReadOnly      bool      `json:"readonly_tools,omitempty"`
-	FullSession   bool      `json:"full_session,omitempty"`
-	VisitorRules  string    `json:"visitor_rules,omitempty"`
-	Revision      string    `json:"revision,omitempty"`
-	DecisionID    string    `json:"decision_id,omitempty"`
-	Question      string    `json:"question,omitempty"`
-	Draft         string    `json:"draft,omitempty"`
-	DraftHash     string    `json:"draft_hash,omitempty"`
-	Reason        string    `json:"reason,omitempty"`
-	At            time.Time `json:"at"`
-	ExpiresAt     time.Time `json:"expires_at,omitempty"`
+	Key           string `json:"key"`
+	ChatID        string `json:"chat_id"`
+	SenderID      string `json:"sender_id"`
+	MachineID     string `json:"machine_id"`
+	SessionID     string `json:"session_id"`
+	RequestID     string `json:"request_id"`
+	State         string `json:"state"`
+	Started       bool   `json:"started,omitempty"`
+	Answering     bool   `json:"-"`
+	Mode          string `json:"mode"`
+	Review        string `json:"review,omitempty"`
+	OnReviewError string `json:"on_review_error,omitempty"`
+	// OwnerBoundary is the resolved owner answer boundary for this request (per-visitor rules win over the global
+	// note); it is passed to the review model as data and can only relax business-boundary judgments.
+	OwnerBoundary string `json:"owner_boundary,omitempty"`
+	ReviewPrompt  string `json:"review_prompt,omitempty"`
+	HoldNotice    string `json:"hold_notice,omitempty"`
+	// HoldNoticeSent records that the one-time visitor placeholder for this request was durably sent.
+	HoldNoticeSent bool      `json:"hold_notice_sent,omitempty"`
+	ReadOnly       bool      `json:"readonly_tools,omitempty"`
+	FullSession    bool      `json:"full_session,omitempty"`
+	VisitorRules   string    `json:"visitor_rules,omitempty"`
+	Revision       string    `json:"revision,omitempty"`
+	DecisionID     string    `json:"decision_id,omitempty"`
+	Question       string    `json:"question,omitempty"`
+	Draft          string    `json:"draft,omitempty"`
+	DraftHash      string    `json:"draft_hash,omitempty"`
+	Reason         string    `json:"reason,omitempty"`
+	At             time.Time `json:"at"`
+	ExpiresAt      time.Time `json:"expires_at,omitempty"`
 
 	// Workspace research binding and per-request budgets (native guest backend).
 	WorkspaceRevision    string `json:"workspace_revision,omitempty"`
@@ -156,9 +163,21 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 		b.records[k] = rec
 	}
 	isNew := rec.SessionID == "" || rec.MachineID == ""
+	// A per-visitor rule text wins over the global owner note; empty means fall back to the global note.
+	ownerNote := strings.TrimSpace(turn.OwnerNote)
+	if rules := strings.TrimSpace(turn.VisitorRules); rules != "" {
+		ownerNote = rules
+	}
 	rec.RequestID, rec.State, rec.Mode = requestID, stateAsked, turn.Mode
 	rec.Started = false
+	// Ownership moved to this request: any in-flight ReplyCall for the previous request must not keep the delivery
+	// lock (its deferred clear matches the old RequestID and will not touch this record).
+	rec.Answering = false
 	rec.Review, rec.OnReviewError = turn.Review, turn.OnReviewError
+	rec.OwnerBoundary = clipRunes(ownerNote, 4000)
+	rec.ReviewPrompt = clipRunes(strings.TrimSpace(turn.ReviewPrompt), 4000)
+	rec.HoldNotice = clipRunes(strings.TrimSpace(turn.HoldNotice), 500)
+	rec.HoldNoticeSent = false
 	rec.ReadOnly = turn.ReadOnlyTools
 	rec.FullSession = fullSession
 	rec.VisitorRules = strings.TrimSpace(turn.VisitorRules)
@@ -185,11 +204,7 @@ func (s *Service) Start(ctx context.Context, turn assistantwire.LarkxDMGuestTurn
 		s.supersedeDecision(ctx, supersededDecision, supersededRequest, turn, session)
 	}
 
-	// A per-visitor rule text wins over the global owner note; empty means fall back to the global note.
-	ownerNote := turn.OwnerNote
-	if rules := strings.TrimSpace(turn.VisitorRules); rules != "" {
-		ownerNote = rules
-	}
+	// ownerNote was resolved above and stored on the record; the prompt render uses the same value.
 	var prompt string
 	var err error
 	if fullSession {
@@ -275,7 +290,7 @@ func (s *Service) supersedeDecision(ctx context.Context, decisionID, oldRequest 
 	s.host.Audit(ctx, "review_superseded", "new_question", old, session)
 }
 
-var emptyRequest = regexp.MustCompile(`^（只发了 \S+：看上面的上下文和引用的消息，判断要做什么。）$`) // i18n-ignore: matches larkx's empty-request text
+var emptyRequest = lazyre.New(`^（只发了 \S+：看上面的上下文和引用的消息，判断要做什么。）$`) // i18n-ignore: matches larkx's empty-request text
 
 func emptyQuestion(q string) bool {
 	q = strings.TrimSpace(q)

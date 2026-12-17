@@ -21,9 +21,10 @@ type sentWords struct {
 	cards      []string  // the cards it says wait on the screen (asks.go): not said once they are all gone
 	// run is the run it is about (a heartbeat: it goes when the run has more to say); expires, when it is not said by
 	// then it is not said (a heartbeat gone stale).
-	run     string
-	expires time.Time
-	nudge   bool // the nudge of a model that owes the user an answer (nudge.go): never owed one itself
+	run       string
+	expires   time.Time
+	nudge     bool // the nudge of a model that owes the user an answer (nudge.go): never owed one itself
+	immediate bool // outbound call opener: speak immediately on answer without waiting for pacing silence
 }
 
 // deliver sends s once the insertion gate lets it (gate.go; a tool's result on its call goes at once).
@@ -87,7 +88,7 @@ func (c *conversation) nextToSay(now time.Time) *sentWords {
 	best := -1
 	for i, s := range c.queue {
 		say := s.delegation == "" || s.gen != c.gen
-		if now.Before(c.pace.readyAt(say, s.queued)) {
+		if !s.immediate && now.Before(c.pace.readyAt(say, s.queued)) {
 			continue
 		}
 		if best < 0 || s.prio > c.queue[best].prio {

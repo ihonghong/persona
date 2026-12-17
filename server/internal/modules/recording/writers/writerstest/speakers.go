@@ -2,9 +2,9 @@ package writerstest
 
 import (
 	"fmt"
-	"regexp"
 
 	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -21,7 +21,7 @@ type SpeakerLiveScenario struct {
 }
 
 // leakedSpeakerNumberRe catches anonymous speaker labels (S1, S2, Speaker 1, 发言人 1, 話者 1) leaking into text fields.
-var leakedSpeakerNumberRe = regexp.MustCompile(`(?i)(〔\s*s[0-9]+\s*\??\s*〕|\bS[1-9][0-9]*\b|\bSpeaker\s+[1-9][0-9]*\b|发言人\s*[1-9][0-9]*|話者\s*[1-9][0-9]*)`)
+var leakedSpeakerNumberRe = lazyre.New(`(?i)(〔\s*s[0-9]+\s*\??\s*〕|\bS[1-9][0-9]*\b|\bSpeaker\s+[1-9][0-9]*\b|发言人\s*[1-9][0-9]*|話者\s*[1-9][0-9]*)`)
 
 // minutesTextHasSpeakerNumber returns the first offending text field if any text field in m contains a speaker number.
 func minutesTextHasSpeakerNumber(m *recordingwire.Minutes) string {

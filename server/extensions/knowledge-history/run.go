@@ -37,9 +37,14 @@ func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *hi
 	if err != nil {
 		return false, halt(true, "state_unreadable", "chat", historyHash(d.key, w.chat.FiledAs, w.chat.ID))
 	}
+	read, saved := st.Read, st.UpdatedAt
 	defer func() {
 		work.retryAt = st.RetryAt
 		work.retrying = st.Retries > 0
+		if !st.UpdatedAt.Equal(saved) {
+			// The step saved its checkpoint: a page (or a deferred answer) came back, and what it read is the yield.
+			d.observeYield(work.id, st.Read-read)
+		}
 	}()
 	if st.Finished() {
 		return true, nil
@@ -95,13 +100,21 @@ func (d *historyDriver) matchesCheckpoint(st history.HistoryState, chat planChat
 // of the chat than the state's read covers (it starts over; what was written stays, and a page read twice adds
 // nothing). A read that goes on under a narrower selection covers only that from then on (State.Plan).
 func (d *historyDriver) loadState(e Assets, w historyWork) (history.HistoryState, error) {
+	st, _, err := d.loadCheckpoint(e, w)
+	return st, err
+}
+
+// loadCheckpoint is loadState, and whether the saved checkpoint was left by a run that stopped in the middle of the
+// chat's turn (historyInterrupted): loadState turns that pause back into running, so only the queue sees it.
+func (d *historyDriver) loadCheckpoint(e Assets, w historyWork) (history.HistoryState, bool, error) {
 	st, ok, err := e.HistoryState(w.id)
 	if err != nil {
-		return history.HistoryState{}, err
+		return history.HistoryState{}, false, err
 	}
 	if ok && !d.matchesCheckpoint(st, w.chat) {
-		return history.HistoryState{}, errCheckpointOwner
+		return history.HistoryState{}, false, errCheckpointOwner
 	}
+	interrupted := ok && historyInterrupted(st)
 	mode := historyMode(w.need)
 	if !ok || !Covers(st.Plan, w.need) {
 		st = history.HistoryState{Source: w.chat.FiledAs, Mode: mode, State: history.HistoryRunning, Read: st.Read, Written: st.Written,
@@ -119,7 +132,7 @@ func (d *historyDriver) loadState(e Assets, w historyWork) (history.HistoryState
 	if st.State == history.HistoryPaused {
 		st.State = history.HistoryRunning
 	}
-	return st, nil
+	return st, interrupted, nil
 }
 
 func (d *historyDriver) saveState(ctx context.Context, e Assets, w historyWork, st *history.HistoryState) error {

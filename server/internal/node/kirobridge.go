@@ -7,12 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
@@ -121,46 +121,12 @@ func (rh *RuntimeHost) setKiroBridge(on bool) {
 }
 
 // kiroBridgeDisabled: PERSONA_BUILTIN_KIRO=0 keeps the node from starting the companion on this machine.
-func kiroBridgeDisabled() bool {
-	v := strings.TrimSpace(strings.ToLower(os.Getenv("PERSONA_BUILTIN_KIRO")))
-	return v == "0" || v == "false" || v == "no" || v == "off"
-}
+func kiroBridgeDisabled() bool { return light.BridgeDisabled("PERSONA_BUILTIN_KIRO") }
 
-// findKiroExecutable finds an installed `kiro-cli` without spawning a login shell: PERSONA_KIRO_BIN or KIRO_BIN
-// (the companion's own variable), PATH, then the installer's and the usual system directories.
+// findKiroExecutable finds an installed `kiro-cli` without spawning a login shell. It is a var so tests can point it
+// at a fixture; the search itself lives in agentexec/light/discovery.go.
 var findKiroExecutable = func() string {
-	for _, envKey := range []string{"PERSONA_KIRO_BIN", "KIRO_BIN"} {
-		if p := strings.TrimSpace(os.Getenv(envKey)); p != "" {
-			if isOpencodeExecutableFile(p) {
-				return p
-			}
-			if looked, err := exec.LookPath(p); err == nil {
-				return looked
-			}
-		}
-	}
-	bin := "kiro-cli"
-	if runtime.GOOS == "windows" {
-		bin = "kiro-cli.exe"
-	}
-	if p, err := exec.LookPath(bin); err == nil {
-		return p
-	}
-	candidates := []string{filepath.Join(userHome(), ".local", "bin", bin)}
-	if runtime.GOOS == "windows" {
-		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			candidates = append(candidates, filepath.Join(local, "Programs", "kiro-cli", bin))
-		}
-	}
-	for _, dir := range agentSystemDirs {
-		candidates = append(candidates, filepath.Join(dir, bin))
-	}
-	for _, p := range candidates {
-		if isOpencodeExecutableFile(p) {
-			return p
-		}
-	}
-	return ""
+	return light.FindKiroExecutable(agentSystemDirs, userHome())
 }
 
 var kiroBridgeCommand = func(ctx context.Context, rh *RuntimeHost, kiroBin, instance string) (*exec.Cmd, error) {

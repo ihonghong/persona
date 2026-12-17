@@ -56,7 +56,7 @@ func (n *Node) noteHerdrTabMark(ctx context.Context, hh *herdrHost, pane host.Pa
 	if hh == nil || pane.ID == "" || id == "" {
 		return
 	}
-	server := hh.serverID(ctx, pane)
+	server := hh.ServerID(ctx, pane)
 	if server == "" {
 		return
 	}
@@ -113,7 +113,7 @@ func (n *Node) reconcileHerdrTabMarks(ctx context.Context) map[string]string {
 	valid := map[string]string{}
 	for pane, mark := range pending {
 		ref := host.ParsePane(pane)
-		cur := hh.serverID(ctx, ref)
+		cur := hh.ServerID(ctx, ref)
 		if cur == "" {
 			continue
 		}
@@ -154,7 +154,7 @@ func (n *Node) updatePersonaTabOnSessionMove(ctx context.Context, hh *herdrHost,
 	_, pending := n.herdrTabMarks[pane]
 	n.mu.Unlock()
 	if !owned && pending {
-		cur := hh.serverID(ctx, host.ParsePane(pane))
+		cur := hh.ServerID(ctx, host.ParsePane(pane))
 		n.mu.Lock()
 		if m, ok := n.herdrTabMarks[pane]; ok && cur != "" && m.server == cur {
 			owned = true
@@ -253,7 +253,7 @@ func (n *Node) namePersonaTab(ctx context.Context, pane, id string) {
 		repair := false
 		if mark == "" {
 			if hh, ok := r.(*herdrHost); ok && hasPending {
-				if cur := hh.serverID(ctx, ref); cur != "" && cur == pendingMark.server {
+				if cur := hh.ServerID(ctx, ref); cur != "" && cur == pendingMark.server {
 					repair = true
 				}
 			}

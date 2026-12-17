@@ -49,6 +49,10 @@ func setupRequest(t *testing.T, client *http.Client, url, method, path, token, b
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// These functional route tests exercise current clients; the dedicated
+	// admission tests build their own old-protocol requests.
+	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	res, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)

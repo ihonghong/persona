@@ -249,7 +249,11 @@ func JSONBytes(v any) int {
 // (preserving existing bare-array callers) and wraps truncated results in the session
 // envelope with session_total, session_returned, session_truncated and truncation_hint so
 // callers are never misled into thinking omitted machines have no sessions.
-func SessionsResponse(catalogOnly, presets bool, scope string, peers []assistantwire.A2ASessionPeer, total, returned int, truncated bool, computers any, dispatchLimit int) any {
+func SessionsResponse(catalogOnly, presets bool, scope string, peers []assistantwire.A2ASessionPeer, total, returned int, truncated bool, computers any, dispatchLimit int, basis ...string) any {
+	dispatchBasis := ""
+	if len(basis) > 0 {
+		dispatchBasis = basis[0]
+	}
 	if peers == nil {
 		peers = []assistantwire.A2ASessionPeer{}
 	}
@@ -259,6 +263,9 @@ func SessionsResponse(catalogOnly, presets bool, scope string, peers []assistant
 			"dispatch_limit": dispatchLimit, "catalog_only": true,
 			"scope": scope, "scope_effective": scope,
 			"session_total": total, "session_returned": 0, "session_truncated": truncated,
+		}
+		if dispatchBasis != "" {
+			out["dispatch_limit_basis"] = dispatchBasis
 		}
 		if truncated {
 			out["truncation_hint"] = TruncationHint(0, total)
@@ -280,6 +287,9 @@ func SessionsResponse(catalogOnly, presets bool, scope string, peers []assistant
 		"sessions": peers, "computers": computers,
 		"dispatch_limit": dispatchLimit, "scope": scope, "scope_effective": scope,
 		"session_total": total, "session_returned": returned, "session_truncated": truncated,
+	}
+	if dispatchBasis != "" {
+		out["dispatch_limit_basis"] = dispatchBasis
 	}
 	if truncated {
 		out["truncation_hint"] = TruncationHint(returned, total)

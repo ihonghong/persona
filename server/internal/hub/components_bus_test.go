@@ -151,7 +151,7 @@ func TestComponentBus(t *testing.T) {
 	requireEqual(t, code, http.StatusOK, "HTTP relay")
 	requireEqual(t, who[extwire.HeaderRole], roleFull, "authenticated caller on relay")
 
-	headers := http.Header{"Authorization": {"Bearer " + h.cfg.Token}}
+	headers := http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+route+"/events", nil)
 	requireNoError(t, err)
 	req.Header = headers.Clone()

@@ -2,8 +2,10 @@ package extmgr
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -47,16 +49,16 @@ var (
 
 // collabHost is the engine and its Messages adapter, made on first use.
 type collabHost struct {
-	mu      sync.Mutex
-	known   bool // enabled was read from the store
-	enabled bool
-	engine  *collab.Engine
-	adapter *collab.MessagingAdapter
-	handler http.Handler
-	// executor hands issued turns to the members (collab_executor.go); pollInterval is how often a transport looks
-	// for an answer (0: defaultCollabPollInterval; the tests set it).
-	executor     *collab.Executor
-	pollInterval time.Duration
+	settingsMu sync.Mutex // serialize disable, lease revocation and re-enable
+	relayMu    sync.Mutex // a draft has at most one in-flight send
+	mu         sync.Mutex
+	known      bool // enabled was read from the store
+	enabled    bool
+	engine     *collab.Engine
+	adapter    *collab.MessagingAdapter
+	handler    http.Handler
+	// executor hands issued turns to the members (collab_executor.go).
+	executor *collab.Executor
 	// transport, when set, reaches the members instead of the real transports (the tests).
 	transport collab.TurnTransport
 
@@ -103,6 +105,21 @@ func (h *Manager) collabOnNow() bool {
 
 func (h *Manager) setCollab(ctx context.Context, enabled bool) (collabSetting, error) {
 	c := &h.collab
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	if !enabled {
+		if err := h.disableCollabLark(ctx); err != nil {
+			return collabSetting{}, err
+		}
+	}
+	c.mu.Lock()
+	eng, wasOn := c.engine, c.enabled
+	c.mu.Unlock()
+	if enabled && !wasOn && eng != nil {
+		if err := eng.InterruptDeliveries(ctx); err != nil {
+			return collabSetting{}, err
+		}
+	}
 	c.mu.Lock()
 	if h.store != nil {
 		if err := h.store.PutSetting(ctx, collabEnabledKey, enabled); err != nil {
@@ -112,7 +129,13 @@ func (h *Manager) setCollab(ctx context.Context, enabled bool) (collabSetting, e
 	}
 	changed := !c.known || c.enabled != enabled
 	c.known, c.enabled = true, enabled
+	eng = c.engine
 	c.mu.Unlock()
+	if !enabled && eng != nil {
+		if err := eng.InterruptDeliveries(ctx); err != nil {
+			return collabSetting{}, err
+		}
+	}
 	if changed {
 		// The apps read the sources again (settings_changed) and the hub its features (messaging).
 		h.pushCollabChanged(wire.MessagingChanged{Source: collabwire.MessagingSourceID, SettingsChanged: true})
@@ -151,7 +174,11 @@ func (h *Manager) collabEngine(ctx context.Context) (*collab.Engine, *collab.Mes
 		}
 		store = kv
 	}
-	c.engine = collab.NewEngine(store, collab.WithMessagingChangedSink(h.pushCollabChanged))
+	engine := collab.NewEngine(store, collab.WithMessagingChangedSink(h.pushCollabChanged))
+	if err := engine.InterruptDeliveries(ctx); err != nil {
+		return nil, nil, nil, err
+	}
+	c.engine = engine
 	c.adapter = collab.NewMessagingAdapter(c.engine, collab.WithOwnerParticipant(collabOwnerID, h.collabOwnerName()))
 	c.handler = c.adapter.Handler()
 	h.collabStarted(c.engine)
@@ -168,6 +195,7 @@ func (h *Manager) collabStarted(eng *collab.Engine) {
 	x := collab.NewExecutor(eng, tr, h.logf)
 	x.Start()
 	h.collab.executor = x
+	h.collabLarkRecover(eng)
 }
 
 // stopCollab cancels the turns in flight (the manager stopping, a test ending).
@@ -241,6 +269,10 @@ func (h *Manager) serveCollabMessaging(w http.ResponseWriter, r *http.Request, r
 		writeErrCode(w, http.StatusNotFound, "not_found", errors.New("no such messaging route"))
 		return
 	}
+	if p := principalOf(r.Context()); p.Role != roleFull || p.Paired || p.Extension != "" {
+		writeErr(w, http.StatusForbidden, errCollabFullAccess)
+		return
+	}
 	if refuseMessagingWrite(w, r) {
 		return
 	}
@@ -282,6 +314,7 @@ func (h *Manager) collabRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/takeover", h.collabAPI(h.collabRunControl("takeover")))
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/runs/{run}/pause", h.collabAPI(h.collabRunControl("pause")))
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/runs/{run}/stop", h.collabAPI(h.collabRunControl("stop")))
+	api.HandleFunc("POST /api/v1/collab/groups/{id}/runs/{run}/summary", h.collabAPI(h.requestCollabSummary))
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/messages/{msg}/relay", h.collabAPI(h.postCollabRelay))
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/roundtable", h.collabAPI(h.startCollabRoundtable))
 	api.HandleFunc("POST /api/v1/collab/groups/{id}/messages/{msg}/annotations", h.collabAPI(h.annotateCollabMessage))
@@ -301,7 +334,11 @@ func (h *Manager) collabSettingsHTTP(w http.ResponseWriter, r *http.Request) {
 			writeErrCode(w, http.StatusServiceUnavailable, "collab_unavailable", errCollabUnavailable)
 			return
 		}
-		writeJSON(w, collabSetting{Enabled: on, Writable: true})
+		writeJSON(w, collabSetting{Enabled: on, Writable: byOwnDevice(r.Context())})
+		return
+	}
+	if !byOwnDevice(r.Context()) {
+		writeErrCode(w, http.StatusForbidden, codeMessagingWriteNeedsDevice, errCollabNeedsDevice)
 		return
 	}
 	var in struct {
@@ -397,7 +434,31 @@ func (in collabMemberIn) check() error {
 	if in.ParticipantID == collabOwnerID || in.Kind == collabwire.ParticipantKindHuman || in.Role == collabwire.GroupMemberRoleOwner {
 		return errCollabValue // the owner is added by the hub, never by a request
 	}
-	if !in.Kind.Valid() || !in.Role.Valid() || !in.Binding.EndpointKind.Valid() {
+	if !in.Kind.Valid() || !in.Role.Valid() || !in.Binding.EndpointKind.Valid() || in.ParticipantID == "system" {
+		return errCollabValue
+	}
+	// Capabilities come from the server. An app can select a destination but cannot claim
+	// non-impersonating sends or structured replies on behalf of a source.
+	b := in.Binding
+	if len(b.Capabilities) > 0 {
+		return errCollabValue
+	}
+	id := strings.TrimSpace(string(b.ConversationID))
+	switch in.Kind {
+	case collabwire.ParticipantKindPersonaAgent, collabwire.ParticipantKindLeaderAgent:
+		if b.EndpointKind != collabwire.BindingEndpointKindPersonaConversation || id == "" || b.AgentRef != nil {
+			return errCollabValue
+		}
+	case collabwire.ParticipantKindCodingAgent:
+		if b.EndpointKind != collabwire.BindingEndpointKindCodingA2a || b.AgentRef == nil || id != "" {
+			return errCollabValue
+		}
+	case collabwire.ParticipantKindPersonalAgent:
+		if _, _, err := agents.SplitID(id); err != nil || b.EndpointKind != collabwire.BindingEndpointKindEnsembleRelay ||
+			b.AgentRef != nil || in.Role == collabwire.GroupMemberRoleChair {
+			return errCollabValue
+		}
+	default:
 		return errCollabValue
 	}
 	return nil
@@ -504,7 +565,7 @@ func (h *Manager) addCollabMember(w http.ResponseWriter, r *http.Request, eng *c
 		h.writeCollabErr(w, err)
 		return
 	}
-	m, err := eng.AddMember(r.Context(), in.request(groupID))
+	m, err := eng.JoinMember(r.Context(), in.request(groupID))
 	if err != nil {
 		h.writeCollabErr(w, err)
 		return
@@ -608,6 +669,16 @@ func (h *Manager) postCollabRelay(w http.ResponseWriter, r *http.Request, eng *c
 		writeErr(w, http.StatusBadRequest, errCollabValue)
 		return
 	}
+	h.collab.relayMu.Lock()
+	defer h.collab.relayMu.Unlock()
+	group, err := eng.GetGroup(ctx, groupID)
+	if err != nil || group.Epoch != draft.Epoch {
+		writeErrCode(w, http.StatusConflict, "stale_draft", errCollabValue)
+		return
+	}
+	if !h.collabReady(w, r) {
+		return
+	}
 	members, err := eng.ListMembers(ctx, groupID)
 	if err != nil {
 		h.writeCollabErr(w, err)
@@ -615,7 +686,8 @@ func (h *Manager) postCollabRelay(w http.ResponseWriter, r *http.Request, eng *c
 	}
 	var conv string
 	for _, m := range members {
-		if m.ParticipantID == draft.SenderID {
+		if m.ParticipantID == draft.SenderID && m.Kind == collabwire.ParticipantKindPersonalAgent &&
+			m.Binding.EndpointKind == collabwire.BindingEndpointKindEnsembleRelay {
 			conv = strings.TrimSpace(string(m.Binding.ConversationID))
 		}
 	}
@@ -623,7 +695,12 @@ func (h *Manager) postCollabRelay(w http.ResponseWriter, r *http.Request, eng *c
 		writeErrCode(w, http.StatusConflict, "unreachable", errCollabUnavailable)
 		return
 	}
-	res, err := h.agents.Send(ctx, conv, agents.NewClientID(), text, "collab")
+	// Stable for this draft across retries and manager restarts. The Agents outbox checks
+	// both target and payload, and forwards the same client ID to the source on uncertain sends.
+	key := sha256.Sum256([]byte("collab-relay\x00" + string(groupID) + "\x00" + string(msgID)))
+	key[6], key[8] = key[6]&0x0f|0x80, key[8]&0x3f|0x80
+	clientID := fmt.Sprintf("%x-%x-%x-%x-%x", key[:4], key[4:6], key[6:8], key[8:10], key[10:16])
+	res, err := h.agents.Send(ctx, conv, clientID, text, "collab")
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
@@ -653,6 +730,37 @@ func (h *Manager) startCollabRoundtable(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	writeJSON(w, collabwire.RoundtableResult{Run: run})
+}
+
+// requestCollabSummary schedules the same private chair approval as a paired owner request.
+// The 202 only acknowledges the request. The run carries its eventual answer or failure.
+func (h *Manager) requestCollabSummary(w http.ResponseWriter, r *http.Request, eng *collab.Engine) {
+	if !decodeCollabBody(w, r, &struct{}{}) {
+		return
+	}
+	groupID, runID := collabwire.GroupID(r.PathValue("id")), collabwire.GroupRunID(r.PathValue("run"))
+	run, err := eng.GetRun(r.Context(), runID)
+	if err != nil || run.GroupID != groupID {
+		h.writeCollabErr(w, collab.ErrNotFound)
+		return
+	}
+	if run.Status != collabwire.GroupRunStatusRunning || run.RoundtablePhase != collabwire.RoundtablePhaseFeedbackWindow || run.ActiveTurn != nil {
+		h.writeCollabErr(w, collab.ErrInvalidTransition)
+		return
+	}
+	h.collab.mu.Lock()
+	x := h.collab.executor
+	h.collab.mu.Unlock()
+	if x == nil {
+		h.writeCollabErr(w, errCollabUnavailable)
+		return
+	}
+	x.Summarize(groupID, runID, i18n.T(h.requestLang(r), "hub-collab.lark_language_name"), nil)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(struct {
+		Accepted bool `json:"accepted"`
+	}{true})
 }
 
 // annotateCollabMessage pins the owner's comment, critique, evidence or objection to a message's current revision.

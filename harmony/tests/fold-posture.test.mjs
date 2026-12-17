@@ -277,6 +277,7 @@ test('deduplicateAgentPlace suppresses redundant title echoes while keeping dist
 
 test('64vp icon rail, 3-dot header, 3-tab Live Workbench, relay wiring, and borderless grouped cards maintain structural invariants', () => {
   const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const indexHelpers = readFileSync(new URL('../entry/src/main/ets/pages/IndexRouteHelpers.ets', import.meta.url), 'utf8');
   const agents = readFileSync(new URL('../entry/src/main/ets/components/AgentListPage.ets', import.meta.url), 'utf8');
   const rowContent = readFileSync(new URL('../entry/src/main/ets/components/AgentDirectoryRowContent.ets', import.meta.url), 'utf8');
   const projects = readFileSync(new URL('../entry/src/main/ets/components/ProjectsPage.ets', import.meta.url), 'utf8');
@@ -292,7 +293,7 @@ test('64vp icon rail, 3-dot header, 3-tab Live Workbench, relay wiring, and bord
   // Hardware keyboard shortcuts wired into root Stack, including Ctrl/Cmd+1/2/3 and [/] + trifold_angled label.
   assert.match(index, /\.onKeyEvent\(\(event: KeyEvent\) => this\.handleFoldKeyEvent\(event\)\)/);
   assert.match(index, /resolveFoldShortcut\(/);
-  assert.match(index, /KEYCODE_1[\s\S]*KEYCODE_2[\s\S]*KEYCODE_3[\s\S]*KEYCODE_LEFT_BRACKET[\s\S]*KEYCODE_RIGHT_BRACKET/);
+  assert.match(indexHelpers, /KEYCODE_1[\s\S]*KEYCODE_2[\s\S]*KEYCODE_3[\s\S]*KEYCODE_LEFT_BRACKET[\s\S]*KEYCODE_RIGHT_BRACKET/);
   assert.match(index, /fold_posture_trifold_angled/);
   assert.match(index, /pickRelaySessionIndex\(/);
   // Inspector onOpenToolsTab and onStepRelay wired live.
@@ -419,6 +420,7 @@ test('Mate XT / Mate XT 2 portrait 3-screen, floating/split windows, outward-fol
 
 test('wide XiaoYi settings, SettingsDirectory tint, module.json5 window modes, and Index posture transitions stay aligned', () => {
   const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const indexHelpers = readFileSync(new URL('../entry/src/main/ets/pages/IndexRouteHelpers.ets', import.meta.url), 'utf8');
   const settingsDir = readFileSync(new URL('../entry/src/main/ets/components/SettingsDirectory.ets', import.meta.url), 'utf8');
   const xiaoyiPage = readFileSync(new URL('../entry/src/main/ets/components/XiaoYiSettingsPage.ets', import.meta.url), 'utf8');
   const moduleJson = JSON.parse(readFileSync(new URL('../entry/src/main/module.json5', import.meta.url), 'utf8'));
@@ -428,7 +430,7 @@ test('wide XiaoYi settings, SettingsDirectory tint, module.json5 window modes, a
   const firstRun = readFileSync(new URL('../entry/src/main/ets/components/PhoneFirstRun.ets', import.meta.url), 'utf8');
   assert.match(index, /if \(!this\.model\.profile\.id\) \{[\s\S]*PhoneFirstRun\(/);
   assert.match(firstRun, /constraintSize\(\{\s*maxWidth:\s*this\.viewportWidth\s*>=\s*600\s*\?\s*380\s*:\s*360\s*\}\)/);
-  assert.match(index, /if \(!this\.wide\(\) \|\| !this\.model\.profile\.id\)[\s\S]*phone_xiaoyi/);
+  assert.match(indexHelpers, /dest === 'settings_xiaoyi'[\s\S]*if \(!host\.wide\(\) \|\| !model\.profile\.id\) host\.openPhoneSettingsPage\(page\)/);
   assert.match(index, /bindSheet\(!this\.model\.profile\.id && this\.phoneSettingsShown/);
 
   const tintBlock = settingsDir.slice(settingsDir.indexOf('function settingTint('), settingsDir.indexOf('function settingArtwork('));
@@ -470,10 +472,11 @@ test('Ctrl/Meta+0 opens XiaoYi, and Hover Tabletop + Workbench quick controls st
   assert.equal(resolveFoldShortcut('0', false, true), 'none');
 
   const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const indexHelpers = readFileSync(new URL('../entry/src/main/ets/pages/IndexRouteHelpers.ets', import.meta.url), 'utf8');
   const hoverDeck = readFileSync(new URL('../entry/src/main/ets/components/ShellHoverDeck.ets', import.meta.url), 'utf8');
   const inspector = readFileSync(new URL('../entry/src/main/ets/components/FoldInspectorPanel.ets', import.meta.url), 'utf8');
 
-  assert.match(index, /KEYCODE_0/);
+  assert.match(indexHelpers, /KEYCODE_0/);
   assert.match(index, /open_xiaoyi/);
   assert.match(index, /resolveHoverSplitGeometry\(/);
   assert.match(index, /id\('fold\.hover\.crease'\)/);
@@ -513,6 +516,7 @@ test('MatePad Pro 13 (1440x960vp, isFoldable: false) enables 3-pane wide workben
   assert.deepEqual(moduleJson.module.deviceTypes, ['phone', 'tablet', '2in1']);
 
   const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const indexHelpers = readFileSync(new URL('../entry/src/main/ets/pages/IndexRouteHelpers.ets', import.meta.url), 'utf8');
   assert.match(index, /fold_posture_wide_workbench/);
   assert.match(index, /this\.environment\.isFoldable\s*\?\s*tr\('fold_posture_trifold'\)\s*:\s*tr\('fold_posture_wide_workbench'\)/);
 

@@ -34,6 +34,9 @@ func (e *Engine) ObserveChanges() {
 }
 
 func (s *Store) notify(kind, id, what string) {
+	if kind == KindProject || kind == KindChat {
+		s.invalidatePrompt()
+	}
 	s.observeMu.RLock()
 	f := s.changed
 	s.observeMu.RUnlock()
@@ -147,7 +150,7 @@ func (s *Store) putEntity(kind, id string, v any, t *Tagging, manual bool, repla
 		// Other project writers may have read their copy while a digest was running.
 		keys := []string{"field_coverage", "one_line_needs_summary_review", "one_line"}
 		if !manual {
-			keys = append(keys, "project_mode", "source_urls")
+			keys = append(keys, "summary_origin", "project_mode", "source_urls")
 			if string(current["project_mode"]) == `"reference-only"` {
 				keys = append(keys, "goal", "my_role", "note", "keywords", "status", "kind")
 			}
@@ -346,6 +349,11 @@ func (s *Store) putSummary(kind, id, text string, manual bool, writer ...string)
 	metaChanged := false
 	if err == nil && changed && kind == KindProject {
 		if p, ok := s.Project(id); ok {
+			if len(writer) > 0 && writer[0] == UserWriter {
+				p.SummaryOrigin = OriginHuman
+			} else if len(writer) > 0 || !manual {
+				p.SummaryOrigin = OriginAgent
+			}
 			if len(writer) > 0 {
 				p.recordProjectField("summary", string(next), writer[0], "kb.update", nil)
 			} else {

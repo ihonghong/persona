@@ -115,7 +115,7 @@ func TestHerdrCoreNativeManagedAndCodexHelper(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := herdrCoreProgramIn(ctx).Argv; len(got) != 5 || got[3] != "-File" {
+		if got := herdrCoreProgramIn(ctx).Argv(); len(got) != 5 || got[3] != "-File" {
 			t.Fatal(got)
 		}
 	}
@@ -135,7 +135,7 @@ func TestHerdrCoreNativePowerShellFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	argv := herdrCoreProgramIn(ctx).Argv
+	argv := herdrCoreProgramIn(ctx).Argv()
 	if argv[0] != ps || len(argv) != 5 || argv[3] != "-File" {
 		t.Fatal(argv)
 	}

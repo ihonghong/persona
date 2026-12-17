@@ -83,7 +83,8 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		views: make([]assistantwire.TodoSummary, len(list)), waits: make([]*assistantwire.TodoWait, len(list)),
 		sections: make([]string, len(list)), primaryWaits: make([]*assistantwire.TodoPrimaryWait, len(list)),
 		tasks: make([]taskReadProjection, len(list))}
-	checklist := s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule) // none loaded: Tasks is every owner to-do's home (#26743)
+	checklist := s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule) // without a checklist Tasks also lists personal items
+	observeTodoListInput(ctx, checklist, func(ctx context.Context) bool { return s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule) })
 	b := &s.tbriefs
 	b.mu.Lock()
 	for i := range facts {
@@ -677,7 +678,10 @@ func hasParkInteractionLink(v *Supervision) bool {
 // todoFactsOf are the rows of list as the projection reads them, with their active runs' sessions and those runs'
 // pending cards (todoRunCards), which say what a run that asks is asking.
 func (s *Service) todoFactsOf(ctx context.Context, list []listedTodo, loc *time.Location) []projection.Facts {
-	want := map[string]map[string]bool{} // by computer, the session ids of the open to-dos' active runs
+	if ctx.Value(workspaceHistoryKey{}) == true {
+		return s.todoFactsWithRuns(list, loc, todoRunInputs{})
+	}
+	want := map[string]map[string]bool{}
 	for i := range list {
 		t := &list[i]
 		linked := hasParkInteractionLink(t.Supervision)
@@ -698,6 +702,10 @@ func (s *Service) todoFactsOf(ctx context.Context, list []listedTodo, loc *time.
 	if len(want) != 0 {
 		observeTodoListInput(ctx, runs, func(ctx context.Context) todoRunInputs { return s.readTodoRunInputs(ctx, want) })
 	}
+	return s.todoFactsWithRuns(list, loc, runs)
+}
+
+func (s *Service) todoFactsWithRuns(list []listedTodo, loc *time.Location, runs todoRunInputs) []projection.Facts {
 	facts := make([]projection.Facts, len(list))
 	for i := range list {
 		t := &list[i]
@@ -736,9 +744,20 @@ type todoRunInputs struct {
 
 func (s *Service) readTodoRunInputs(ctx context.Context, want map[string]map[string]bool) todoRunInputs {
 	inputs := todoRunInputs{sessions: map[[2]string]proto.Session{}, failed: map[string]bool{}}
+	var remote map[string][]proto.Session
+	if !s.fleetOn() {
+		remote = s.todoListResponses.sessions.Lists(ctx, want, s.sessionsMuted)
+	}
 	for machine, ids := range want {
-		list, err := s.todoRunSessions(ctx, machine, ids)
-		if err != nil {
+		list, ok := remote[machine]
+		if remote == nil {
+			var err error
+			list, err = s.todoRunSessions(ctx, machine, ids)
+			ok = err == nil
+		} else if ok {
+			list = s.deletionRows(ctx, machine, list, false)
+		}
+		if !ok {
 			rejectTodoListCache(ctx)
 			inputs.failed[machine] = true
 			continue
@@ -887,7 +906,7 @@ func (s *Service) todoProjectTitleMap(ctx context.Context, projects map[string]b
 func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *time.Location) projection.Facts {
 	linked := hasParkInteractionLink(t.Supervision)
 	f := projection.Facts{ID: t.ID, Title: t.Title, DoneAt: t.DoneAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
-		Origin: t.Origin, DirectionID: t.DirectionID, PlanID: t.PlanID, StartError: t.StartError, DoneBy: t.DoneBy, ReopenedAt: t.ReopenedAt,
+		Origin: t.Origin, DirectionID: t.DirectionID, EffectiveDirectionID: t.EffectiveDirectionID, EffectiveDirectionName: t.EffectiveDirectionName, PlanID: t.PlanID, StartError: t.StartError, DoneBy: t.DoneBy, ReopenedAt: t.ReopenedAt,
 		CancelledAt: t.CancelledAt, CancelledReason: t.CancelledReason, Quiet: t.Quiet, PRURL: t.PRURL, WaitingKind: t.WaitingKind,
 		Phase: t.Phase, WaitState: t.WaitState, RuntimeAt: t.runtimeAt, ObservedDeploymentWait: t.observedDeploymentWait(),
 		DueAt: t.DueAt, DueDate: t.DueDate, Priority: t.Priority, OwnerRequested: t.OwnerRequested, OwnerPriorityOverride: t.OwnerPriorityOverride, Project: t.Project, Kind: t.Kind, SeenAt: t.SeenAt,

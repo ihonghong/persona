@@ -266,6 +266,9 @@ func (w *noticeKindWord) VisitNoticePairSwitchedSignedOut() {
 func (w *noticeKindWord) VisitNoticePairSwitchedUnhealthy() {
 	w.s = assistantwire.LaunchNoticePairSwitchedUnhealthy
 }
+func (w *noticeKindWord) VisitNoticePairUsedUnhealthy() {
+	w.s = assistantwire.LaunchNoticePairUsedUnhealthy
+}
 
 func readNoticeKind(k launch.NoticeKind) assistantwire.LaunchNoticeKind {
 	var w noticeKindWord

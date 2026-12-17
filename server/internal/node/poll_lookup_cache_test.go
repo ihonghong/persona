@@ -70,8 +70,8 @@ func TestAgyListPassReadsMetadataOncePerConversation(t *testing.T) {
 	check := func(pass *codexListPass, conversation string, wantOutput int, wantReadable bool) {
 		t.Helper()
 		meta, readable := pass.agyMetaOf(conversation, read)
-		if meta.outputTokens != wantOutput || readable != wantReadable {
-			t.Fatalf("metadata = (%d, %t), want (%d, %t)", meta.outputTokens, readable, wantOutput, wantReadable)
+		if meta.OutputTokens() != wantOutput || readable != wantReadable {
+			t.Fatalf("metadata = (%d, %t), want (%d, %t)", meta.OutputTokens(), readable, wantOutput, wantReadable)
 		}
 	}
 	first := newCodexListPass()
@@ -99,7 +99,7 @@ func TestAgyListCompactionRefreshesPassMetadata(t *testing.T) {
 	n := &Node{home: t.TempDir()}
 	file := agyTestFile(t, n.agyDataRoot(), agyTestID, pollAgyFirst)
 	pass := newCodexListPass()
-	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass); !ok || meta.outputTokens != 10 {
+	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass); !ok || meta.OutputTokens() != 10 {
 		t.Fatal("could not warm the list pass")
 	}
 	agyTestAppend(t, file, pollAgySecond)
@@ -112,8 +112,8 @@ func TestAgyListCompactionRefreshesPassMetadata(t *testing.T) {
 	if cursor := n.observeAgyCompactionsLockedIn(id, false, pass); cursor == nil {
 		t.Fatal("compaction observation did not read the transcript")
 	}
-	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass); !ok || meta.outputTokens != 30 {
-		t.Fatalf("metadata after the locked observation = (%d, %t), want (30, true)", meta.outputTokens, ok)
+	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass); !ok || meta.OutputTokens() != 30 {
+		t.Fatalf("metadata after the locked observation = (%d, %t), want (30, true)", meta.OutputTokens(), ok)
 	}
 }
 
@@ -152,8 +152,8 @@ func TestAgyMetaCacheRechecksDirectoryReadPermissions(t *testing.T) {
 			read := func() (agySessionMeta, bool) {
 				return n.agyTranscriptMetaIn(dir, agyTestID, now, agyTranscriptPath)
 			}
-			if meta, ok := read(); !ok || meta.outputTokens != 10 {
-				t.Fatalf("warm-up returned (%d, %t), want (10, true)", meta.outputTokens, ok)
+			if meta, ok := read(); !ok || meta.OutputTokens() != 10 {
+				t.Fatalf("warm-up returned (%d, %t), want (10, true)", meta.OutputTokens(), ok)
 			}
 			cached := n.cachedAgyMeta(filepath.Join(dir, agyTestID))
 			if cached == nil || cached.dirs[0] == nil {
@@ -177,8 +177,8 @@ func TestAgyMetaCacheRechecksDirectoryReadPermissions(t *testing.T) {
 			if err := os.Chmod(level.path, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if meta, ok := read(); !ok || meta.outputTokens != 10 {
-				t.Fatalf("permission restore returned (%d, %t), want (10, true)", meta.outputTokens, ok)
+			if meta, ok := read(); !ok || meta.OutputTokens() != 10 {
+				t.Fatalf("permission restore returned (%d, %t), want (10, true)", meta.OutputTokens(), ok)
 			}
 		})
 	}
@@ -200,8 +200,8 @@ func TestAgyMetaCacheRevalidatesDirectoryChangeTime(t *testing.T) {
 	read := func() *agyMetaEntry {
 		t.Helper()
 		meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyTranscriptPath)
-		if !ok || meta.outputTokens != 10 {
-			t.Fatalf("metadata = (%d, %t), want (10, true)", meta.outputTokens, ok)
+		if !ok || meta.OutputTokens() != 10 {
+			t.Fatalf("metadata = (%d, %t), want (10, true)", meta.OutputTokens(), ok)
 		}
 		entry := n.cachedAgyMeta(key)
 		if entry == nil || entry.dirs[0] == nil {
@@ -291,8 +291,8 @@ func TestAgyMetaCacheRevalidatesExportsAndDropsMissingConversation(t *testing.T)
 		t.Helper()
 		meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyTranscriptPath)
 		cached := n.cachedAgyMeta(key)
-		if !ok || meta.outputTokens != output || cached == nil || cached.path != selected {
-			t.Fatalf("metadata: output %d, readable %t, cache %+v; want %d from %q", meta.outputTokens, ok, cached, output, selected)
+		if !ok || meta.OutputTokens() != output || cached == nil || cached.path != selected {
+			t.Fatalf("metadata: output %d, readable %t, cache %+v; want %d from %q", meta.OutputTokens(), ok, cached, output, selected)
 		}
 		return cached
 	}
@@ -343,8 +343,8 @@ func TestAgyMetaCacheSeparatesCompactAndFullTranscripts(t *testing.T) {
 	fullKey := filepath.Join(dir, agyTestID, agyFullTranscriptPath)
 
 	metaCompact, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyTranscriptPath)
-	if !ok || metaCompact.outputTokens != 10 {
-		t.Fatalf("compact read = (%d, %t), want (10, true)", metaCompact.outputTokens, ok)
+	if !ok || metaCompact.OutputTokens() != 10 {
+		t.Fatalf("compact read = (%d, %t), want (10, true)", metaCompact.OutputTokens(), ok)
 	}
 	pCompact := n.cachedAgyMeta(compactKey)
 	if pCompact == nil || pCompact.path != agyTranscriptPath {
@@ -352,8 +352,8 @@ func TestAgyMetaCacheSeparatesCompactAndFullTranscripts(t *testing.T) {
 	}
 
 	metaFull, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyFullTranscriptPath)
-	if !ok || metaFull.outputTokens != 30 {
-		t.Fatalf("full read = (%d, %t), want (30, true)", metaFull.outputTokens, ok)
+	if !ok || metaFull.OutputTokens() != 30 {
+		t.Fatalf("full read = (%d, %t), want (30, true)", metaFull.OutputTokens(), ok)
 	}
 	pFull := n.cachedAgyMeta(fullKey)
 	if pFull == nil || pFull.path != agyFullTranscriptPath {
@@ -364,14 +364,14 @@ func TestAgyMetaCacheSeparatesCompactAndFullTranscripts(t *testing.T) {
 	}
 
 	// Alternating reads must hit both cache entries without re-parsing or replacing pointers.
-	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyTranscriptPath); !ok || meta.outputTokens != 10 {
-		t.Fatalf("second compact read = (%d, %t), want (10, true)", meta.outputTokens, ok)
+	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyTranscriptPath); !ok || meta.OutputTokens() != 10 {
+		t.Fatalf("second compact read = (%d, %t), want (10, true)", meta.OutputTokens(), ok)
 	}
 	if got := n.cachedAgyMeta(compactKey); got != pCompact {
 		t.Fatalf("second compact read missed cache: got %p, want %p", got, pCompact)
 	}
-	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyFullTranscriptPath); !ok || meta.outputTokens != 30 {
-		t.Fatalf("second full read = (%d, %t), want (30, true)", meta.outputTokens, ok)
+	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyFullTranscriptPath); !ok || meta.OutputTokens() != 30 {
+		t.Fatalf("second full read = (%d, %t), want (30, true)", meta.OutputTokens(), ok)
 	}
 	if got := n.cachedAgyMeta(fullKey); got != pFull {
 		t.Fatalf("second full read missed cache: got %p, want %p", got, pFull)
@@ -381,14 +381,14 @@ func TestAgyMetaCacheSeparatesCompactAndFullTranscripts(t *testing.T) {
 	if err := os.Remove(full); err != nil {
 		t.Fatal(err)
 	}
-	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyFullTranscriptPath); !ok || meta.outputTokens != 10 {
-		t.Fatalf("fallback full read = (%d, %t), want (10, true)", meta.outputTokens, ok)
+	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyFullTranscriptPath); !ok || meta.OutputTokens() != 10 {
+		t.Fatalf("fallback full read = (%d, %t), want (10, true)", meta.OutputTokens(), ok)
 	}
 	pFallback := n.cachedAgyMeta(fullKey)
 	if pFallback == nil || pFallback.path != agyTranscriptPath {
 		t.Fatalf("fallback cache entry = %+v", pFallback)
 	}
-	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyFullTranscriptPath); !ok || meta.outputTokens != 10 || n.cachedAgyMeta(fullKey) != pFallback {
+	if meta, ok := n.agyTranscriptMetaIn(dir, agyTestID, now, agyFullTranscriptPath); !ok || meta.OutputTokens() != 10 || n.cachedAgyMeta(fullKey) != pFallback {
 		t.Fatal("repeated fallback full read missed cache")
 	}
 

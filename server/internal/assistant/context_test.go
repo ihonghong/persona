@@ -529,3 +529,44 @@ func TestSnapshotStillWaitsWhenItShould(t *testing.T) {
 		})
 	})
 }
+
+// usageDevs answers UsageAccounts after delay.
+type usageDevs struct {
+	*fakeDevices
+	delay    time.Duration
+	accounts []proto.UsageAccount
+}
+
+func (d *usageDevs) UsageAccounts(context.Context) []proto.UsageAccount {
+	time.Sleep(d.delay)
+	return d.accounts
+}
+
+// The snapshot reads the merged accounts once per read and fills the line in at the message's own time; a slow
+// usage refresh never holds the read up, and the last accounts read stay in the line meanwhile.
+func TestSnapshotQuotaFromDevices(t *testing.T) {
+	f := newFakeHub()
+	f.settings = &Settings{Timezone: "UTC"}
+	s := newStorelessService(t, f)
+	resets := time.Now().Add(3 * time.Hour)
+	devs := &usageDevs{fakeDevices: &fakeDevices{}, accounts: []proto.UsageAccount{{ID: "c", Name: "Claude", SampledAt: time.Now(),
+		Windows: []proto.UsageWindow{{Label: "5h", UsedPercent: 50, ResetsAt: &resets}}}}}
+	s.devs = devs
+
+	done := make(chan struct{})
+	s.takeSnapshot(done)
+	<-done
+	got := s.contextSnapshot(context.Background(), "", false, nil)
+	if !strings.Contains(got, "- Model allowances (") || !strings.Contains(got, "Claude 5h 50%, resets ") {
+		t.Fatalf("no allowance line:\n%s", got)
+	}
+
+	devs.delay = 3 * snapshotQuotaWait
+	start := time.Now()
+	if accounts := s.snapshotUsage(context.Background()); len(accounts) != 1 || accounts[0].Name != "Claude" {
+		t.Fatalf("slow refresh lost the last accounts: %+v", accounts)
+	}
+	if d := time.Since(start); d > snapshotQuotaWait+500*time.Millisecond {
+		t.Fatalf("waited %v for a slow usage refresh", d)
+	}
+}

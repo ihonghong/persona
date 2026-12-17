@@ -53,7 +53,7 @@ func (n *Node) closeAfterExit(ctx context.Context, id string, st sessionState, b
 	if !ok {
 		return false, unsupported(h)
 	}
-	target, err := hh.target(ctx, ref.ID)
+	target, err := hh.Target(ctx, ref.ID)
 	if err != nil {
 		return false, err
 	}
@@ -83,7 +83,7 @@ func (n *Node) closeAfterExit(ctx context.Context, id string, st sessionState, b
 				return false, err
 			}
 		}
-		err := target.c.PaneClose(ctx, target.id)
+		err := target.Client().PaneClose(ctx, target.PaneID())
 		if herdr.IsPaneNotFound(err) {
 			return n.herdrPaneGone(ctx, id, pane)
 		}

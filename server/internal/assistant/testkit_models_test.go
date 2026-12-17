@@ -111,7 +111,7 @@ func pickFixture(t *testing.T) (*Service, *fakeHub) {
 	f.ownServices = map[string]proto.OwnServiceState{"server/claude": {Agent: "claude", Known: true, Own: true}}
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.gw"})
 	setSettings(t, s, func(v *Settings) { v.Main = "main" })
-	f.setSessions("server", proto.Session{SessionID: "main", Assistant: true, Launcher: "gw"},
+	f.setSessions("server", proto.Session{SessionID: "main", Assistant: true, Launcher: "claude"}, // native: its picks stay in its profile
 		proto.Session{SessionID: "side", Assistant: true, Launcher: "cx", Model: "gpt-5"},
 		proto.Session{SessionID: "agent", Launcher: "claude"})
 	return s, f

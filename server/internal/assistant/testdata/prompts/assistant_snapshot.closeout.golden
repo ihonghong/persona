@@ -2,6 +2,7 @@
 - 开放任务：共 0 件（完整列表用 task_list）
 - 模型档位：unavailable (model_profiles_list to retry)
 - 默认编程 Agent：Claude Code (claude)（launcher 留空即走这里）
+- Model allowances (per account: used %, reset time, time left; choose accounts and models from this before dispatching, never run a model just to check): no computer or gateway reported any (unknown, not unlimited)
 - 在线的电脑：服务器（server）
 - Agents：需要你 0 个，完成未看 2 个，工作中 0 个（详情用 agents_list）
   - 完成未看：2 个，agents_list state=unread 查；其中停在等用户决定的：改重试（server，session_id=bbbbbbbb）：没做完：还差线上验证〔它自述未合并〕；发版（server，session_id=cccccccc）：说已部署，但线上不是这次的改动〔它自述已合并、已部署；hub 查到线上还不是这次改动，以 hub 为准〕

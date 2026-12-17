@@ -83,8 +83,8 @@ const (
 	// by itself) with the launcher and model it runs on, and what
 	// the old main conversation left before the text of the first one to a new main conversation started empty.
 	MethodSendParams = "assistant.send_params"
-	// MethodRename: RenameParams → the node's answer: the user renames one of its conversations in the app (the main
-	// one has no title to change, a Codex one only its tab); the new title is the user's from now on.
+	// MethodRename: RenameParams → the node's answer. The main chat has no title to change. New Codex chats
+	// can follow the user's saved Assistant title through a separate native name update.
 	MethodRename = "assistant.rename"
 	// MethodKeepUndelivered: KeepUndeliveredParams → {undelivered}: the owner's message to one of its conversations
 	// went nowhere (nothing was typed: its process did not start, its computer was away), its transport outcome is

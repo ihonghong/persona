@@ -23,7 +23,7 @@
             },
             "url": {
               "type": "string",
-              "description": "Public HTTP(S) or abs .md/.markdown/.txt (file://) in manager scratch/artifact root/owner .scratch"
+              "description": "HTTP(S) or file:// .md/.txt in scratch/artifact roots"
             }
           }
         }
@@ -277,6 +277,9 @@
               "maxLength": 80
             },
             "grants_execute": {
+              "type": "boolean"
+            },
+            "attests_delivery": {
               "type": "boolean"
             },
             "follow_up_message": {

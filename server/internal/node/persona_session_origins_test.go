@@ -134,14 +134,14 @@ func TestPersonaStartedSessionsKeepShortForkAfterReconnect(t *testing.T) {
 	if _, err := nodeCall(t, n, "node.configure", map[string]any{"machine_id": "m1", opt: true}); err != nil {
 		t.Fatal(err)
 	}
-	before := listedSessions(t, n)
-	if len(before) != 1 || before[0].SessionID != fork.ID {
+	if before := listedSessions(t, n); len(before) != 1 || before[0].SessionID != fork.ID {
 		t.Fatalf("unexpected initial list: %+v", before)
 	}
-	query := map[string]any{"since": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), "source": "claude"}
-	priorHistory := historyCall(t, n, query)
-	if len(priorHistory.Rows) != 1 || priorHistory.Rows[0].Session.SessionID != fork.ID {
-		t.Fatalf("unexpected initial history rows=%d", len(priorHistory.Rows))
+	// Either copy's mtime can land in the query's own millisecond, which an implicit exclusive end omits.
+	now := time.Now().UTC()
+	query := map[string]any{"source": "claude", "since": now.Add(-time.Hour), "until": now.Add(time.Hour)}
+	if prior := historyCall(t, n, query).Rows; len(prior) != 1 || prior[0].Session.SessionID != fork.ID {
+		t.Fatalf("unexpected initial history rows=%d", len(prior))
 	}
 	st, ok := n.state.get(fork.ID)
 	if !ok {
@@ -175,10 +175,9 @@ func TestPersonaStartedSessionsKeepShortForkAfterReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := listedSessions(t, next)
-	hist := historyCall(t, next, query)
-	t.Logf("branch transcript bytes=%d; filtered rows before reconnect=%d; after state.load current=%d history=%d", len(data), len(before), len(rows), len(hist.Rows))
-	if len(rows) != 1 || len(hist.Rows) != 1 {
-		t.Fatal("fresh node fails to list a Persona branch with its saved transcript and restored state")
+	hist := historyCall(t, next, query).Rows
+	if len(rows) != 1 || rows[0].SessionID != fork.ID || len(hist) != 1 || hist[0].Session.SessionID != fork.ID {
+		t.Fatalf("missing or wrong restored branch (%d bytes): current=%d history=%d", len(data), len(rows), len(hist))
 	}
 }
 

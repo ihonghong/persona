@@ -13,6 +13,14 @@ import (
 
 type preparationSpentKey struct{}
 
+// StartContext returns ctx when non-nil, else context.Background().
+func StartContext(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 // PreparationSpent marks ctx with the time spent preparing a send once its caller deadline has passed,
 // so a settings request that then fails reports preparation_timeout instead of an unreached stage.
 func PreparationSpent(ctx context.Context, began time.Time) context.Context {

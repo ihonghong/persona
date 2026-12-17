@@ -199,7 +199,7 @@ func TestClaudeDesktopProjectRootUsesGitSharedDirectory(t *testing.T) {
 	run("init")
 	run("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Initial")
 	run("worktree", "add", "--detach", linked)
-	index := claudeDesktopIndex{about: map[string]claudeDesktopAbout{sidA: {cwd: linked}}}
+	index := claudeDesktopIndex{About: map[string]claudeDesktopAbout{sidA: {Cwd: linked}}}
 	n := &Node{home: home}
 	s := proto.Session{SessionID: sidA, Agent: "claude", Cwd: linked}
 	n.decorateClaudeDesktop(&s, index, map[string]string{})
@@ -215,11 +215,11 @@ func TestClaudeDesktopDirectoryProjectsExcludeHomeAndAncestors(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, desktop := useDesktopDirs(t)
-	index := claudeDesktopIndex{about: map[string]claudeDesktopAbout{}}
+	index := claudeDesktopIndex{About: map[string]claudeDesktopAbout{}}
 	n := &Node{home: home}
 	for _, cwd := range []string{home, filepath.Dir(home), root} {
 		id := newUUID()
-		index.about[id] = claudeDesktopAbout{cwd: cwd}
+		index.About[id] = claudeDesktopAbout{Cwd: cwd}
 		desktopCatalogJSON(t, filepath.Join(desktop, "claude-code-sessions", "account", "org", "local_"+id+".json"),
 			map[string]any{"cliSessionId": id, "cwd": cwd})
 		s := proto.Session{SessionID: id, Agent: "claude", Cwd: cwd}
@@ -242,8 +242,8 @@ func TestClaudeDesktopDecorationPreservesOwnedSpaces(t *testing.T) {
 	home := physicalTempDir(t)
 	environment := claudeDesktopEnvironmentID("profile", "account", "saved")
 	index := claudeDesktopIndex{
-		about:        map[string]claudeDesktopAbout{sidA: {cwd: home, environment: environment}},
-		environments: map[string]claudeDesktopEnvironment{environment: {Name: "Saved environment", Cwd: home}},
+		About:        map[string]claudeDesktopAbout{sidA: {Cwd: home, Environment: environment}},
+		Environments: map[string]claudeDesktopEnvironment{environment: {Name: "Saved environment", Cwd: home}},
 	}
 	n := &Node{home: home}
 	for _, row := range []proto.Session{

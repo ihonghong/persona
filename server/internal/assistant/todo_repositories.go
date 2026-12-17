@@ -253,7 +253,7 @@ func taskRepositoryBody(w http.ResponseWriter, r *http.Request, out any) bool {
 	return true
 }
 func (s *Service) todoRepositoryRoutes() {
-	s.handle("GET /api/v1/todos/{id}/repositories", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("GET /api/v1/todos/{id}/repositories", func(w http.ResponseWriter, r *http.Request) {
 		set, err := s.readTodoRepositories(r.Context(), r.PathValue("id"))
 		if err != nil {
 			taskRepositoriesError(w, err)
@@ -261,7 +261,7 @@ func (s *Service) todoRepositoryRoutes() {
 		}
 		apierr.WriteJSON(w, set)
 	})
-	s.handle("PUT /api/v1/todos/{id}/repositories", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("PUT /api/v1/todos/{id}/repositories", func(w http.ResponseWriter, r *http.Request) {
 		var in repository.SetInput
 		if !taskRepositoryBody(w, r, &in) {
 			return
@@ -273,7 +273,7 @@ func (s *Service) todoRepositoryRoutes() {
 		}
 		apierr.WriteJSON(w, set)
 	})
-	s.handle("PUT /api/v1/todos/{id}/repositories/{repo_id}/links", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWorkspaceWave0("PUT /api/v1/todos/{id}/repositories/{repo_id}/links", func(w http.ResponseWriter, r *http.Request) {
 		var in repository.LinksInput
 		if !taskRepositoryBody(w, r, &in) {
 			return

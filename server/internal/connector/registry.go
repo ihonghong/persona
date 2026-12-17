@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -784,6 +785,17 @@ func (r *Registry) applyApproved(ctx context.Context, connectorID, action string
 // it returns a PreparedAction without executing the write yet.
 func (r *Registry) PrepareCall(ctx context.Context, name string, args json.RawMessage) (*PreparedAction, *proto.ToolResult) {
 	c := r.Owner(name)
+	source, chat, _, delegated := DelegatedReadOf(ctx, name)
+	if delegated {
+		if !DelegableRead(c, name) || source != "connector:"+c.ID() || chat != ChatProvider(c) || chat && !c.Manifest().Has(CapInboxVisibility) {
+			res := proto.TextResult("Read access unavailable.", true)
+			return nil, &res
+		}
+		if chat {
+			ctx = connectorwire.WithGroupRead(ctx)
+			args = bytes.TrimSpace(args)
+		}
+	}
 	if c == nil || !permittedWriter(ctx, c, name) {
 		res := proto.TextResult("unknown tool "+name, true)
 		return nil, &res
@@ -816,6 +828,10 @@ func (r *Registry) PrepareCall(ctx context.Context, name string, args json.RawMe
 			return nil, &res
 		}
 		res := result(t.Call(ctx, name, args))
+		return nil, &res
+	}
+	if delegated {
+		res := proto.TextResult("Read access unavailable.", true)
 		return nil, &res
 	}
 	a, ok := As[Actions](c)

@@ -109,19 +109,20 @@ func TestUnrelatedChannelEndKeepsNextTurnMirrors(t *testing.T) {
 func TestUnrelatedChannelEndDiscoveredAtCompletion(t *testing.T) {
 	needsLarkLayer(t)
 	for _, tc := range []struct {
-		name    string
-		card    bool
-		pending bool
+		name             string
+		card             bool
+		pending, passive bool
 	}{
 		{name: "no card"},
 		{name: "existing card", card: true},
 		{name: "another pending run", card: true, pending: true},
+		{name: "passive receipt", card: true, passive: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, r, p := unrelatedAnswerService(t, tc.card)
-			if tc.pending {
+			if tc.pending || tc.passive {
 				s.chans.mu.Lock()
-				s.chans.st.Runs = append(s.chans.st.Runs, &channel.Run{ID: "pending", Channel: "examplechat",
+				s.chans.st.Runs = append(s.chans.st.Runs, &channel.Run{ID: "pending", Channel: "examplechat", ReceiptPending: tc.passive,
 					MachineID: r.MachineID, SessionID: r.SessionID, Base: r.Base, Started: time.Now(), MsgIDs: []string{"not-delivered-yet"}})
 				s.chans.live["pending"] = &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
 				s.chans.mu.Unlock()
@@ -138,6 +139,8 @@ func TestUnrelatedChannelEndDiscoveredAtCompletion(t *testing.T) {
 			wantPosts, wantSends := 1, 2
 			if tc.pending {
 				wantPosts, wantSends = 0, 0
+			}
+			if tc.pending || tc.passive {
 				if run, _ := s.channelRunByID("pending"); run == nil {
 					t.Fatal("completion removed the valid pending run")
 				}
@@ -150,11 +153,7 @@ func TestUnrelatedChannelEndDiscoveredAtCompletion(t *testing.T) {
 				t.Errorf("extension mirrors after checking ownership = %v, want %d", sends, wantSends)
 			}
 			updates := f.appParams(AppFeishu, FeishuUpdateCard)
-			wantUpdates := 0
-			if tc.card {
-				wantUpdates = 1
-			}
-			if len(updates) != wantUpdates {
+			if len(updates) > 1 || (len(updates) == 1) != tc.card {
 				t.Fatalf("old-card updates = %v", updates)
 			}
 			for _, update := range updates {

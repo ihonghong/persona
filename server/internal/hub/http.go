@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/hub/extterminal"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
@@ -1470,7 +1471,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	if requirePoolLauncher {
 		params["require_launcher"] = true
 	}
-	note, err := h.agentStartParams(ctx, owner, m, p, params, name)
+	note, results, err := h.agentStartParams(ctx, owner, m, p, params, name)
 	delete(params, "tier")
 	delete(params, "capability")
 	cancel()
@@ -1567,6 +1568,15 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		return
 	}
 	err = m.call(ctx, method, params, &res)
+	model, _ := params["model"].(string)
+	report := assistantwire.StartEnded{MachineID: m.cfg.ID, SessionID: p.ResumeSessionID, Launcher: resolvedLauncher, OK: err == nil}
+	if results != nil {
+		report.Result = &assistantwire.AgentStartResult{
+			ID: assistantwire.AgentStartResultID(randomHex(16)), SessionID: wireids.SessionID(res.Session.SessionID),
+			Starting: res.Session.Starting, PickedModel: p.Model, PlannedModel: model,
+			Launcher: res.Session.Launcher, Model: res.Session.Model, Instead: res.Instead,
+		}
+	}
 	if replay != nil {
 		replay.nodeCalled, replay.nodeErr = true, err
 	}
@@ -1574,7 +1584,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		if canHold && errors.Is(err, errOffline) && h.tryHoldStart(ctx, w, r, m, orig, opID, false) {
 			return
 		}
-		h.startEnded(m.cfg.ID, p.ResumeSessionID, params, nil, err)
+		h.startEnded(owner, results, report, err)
 		if re := (*rpc.Error)(nil); checkedResume && errors.As(err, &re) && re.Code == proto.CodeResumeUnknown {
 			// Use the same hidden-session error when the node rejects the guarded resume.
 			writeErr(w, http.StatusNotFound, errDeleteUnknown)
@@ -1583,19 +1593,17 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		startErr(apierr.OnMachine(err, m.name())) // a launcher the new tab cannot run "on <name>'s MacBook"
 		return
 	}
-	// Record the actual fallback launcher for health tracking.
-	if res.Instead != nil && res.Instead.Launcher != "" && res.Session.Launcher != "" {
-		params["launcher"] = res.Session.Launcher
+	if !async && p.ResumeSessionID == "" && res.Session.SessionID != "" && res.Session.SourceKind == proto.SourceClaudeDesktop {
+		report.Started = &assistantwire.StartedSession{SessionID: assistantwire.AgentSessionID(res.Session.SessionID),
+			Title: res.Session.Title, NameFrom: cutNameFrom(nameFrom)}
 	}
-	if !async {
-		var started *assistantwire.StartedSession
-		if p.ResumeSessionID == "" && res.Session.SessionID != "" && res.Session.SourceKind == proto.SourceClaudeDesktop {
-			// Seeded under a placeholder title (node/claudedesktop_new.go): the manager names it from what the start
-			// asked, off the start's path (assistant/agentnaming/desktop_start_naming.go, #13728).
-			started = &assistantwire.StartedSession{SessionID: assistantwire.AgentSessionID(res.Session.SessionID),
-				Title: res.Session.Title, NameFrom: cutNameFrom(nameFrom)}
-		}
-		h.startEnded(m.cfg.ID, p.ResumeSessionID, params, started, nil)
+	// Legacy managers expect the Hub to supply the final launcher and to
+	// report a model separately, once the session is actually running.
+	if results == nil && res.Instead != nil && res.Instead.Launcher != "" && res.Session.Launcher != "" {
+		report.Launcher = res.Session.Launcher
+	}
+	if results != nil || !async {
+		h.startEnded(owner, results, report, nil)
 	}
 	recordFirstInput := func() {
 		// Before the machine lists it, the returned session says where it runs.
@@ -1607,14 +1615,12 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		// Record accepted input before the listing wait can be interrupted.
 		recordFirstInput()
 	}
-	if model, _ := params["model"].(string); p.Model != "" && p.ResumeSessionID == "" && model == strings.TrimSpace(p.Model) &&
-		(res.Instead == nil || res.Instead.Model == "") { // a model the launcher that ran does not offer did not run
-		launcher, _ := params["launcher"].(string) // the one it ran with: the manager filled it in
+	if results == nil && p.Model != "" && p.ResumeSessionID == "" && model == strings.TrimSpace(p.Model) &&
+		(res.Instead == nil || res.Instead.Model == "") {
 		if async {
-			// Acknowledged before it ran: the launcher's check and the agent coming up are still to come.
-			go h.modelUsedOnceStarted(m.cfg.ID, res.Session.SessionID, launcher, model)
+			go h.modelUsedOnceStarted(owner, m.cfg.ID, res.Session.SessionID, report.Launcher, model)
 		} else {
-			h.modelUsed(h.machineOwner(m.cfg.ID), m.cfg.ID, launcher, model)
+			h.modelUsed(owner, m.cfg.ID, report.Launcher, model)
 		}
 	}
 	res.Session.MachineID = m.cfg.ID
@@ -1727,28 +1733,16 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	}
 }
 
-// startEnded reports launcher health and hands a new desktop session to the manager for naming.
-func (h *Hub) startEnded(mid, resume string, params map[string]any, started *assistantwire.StartedSession, err error) {
-	launcher, _ := params["launcher"].(string)
-	if launcher == "" && resume != "" {
+// A negotiated report belongs to the connection that supplied the plan.
+func (h *Hub) startEnded(owner string, results *busConn, report assistantwire.StartEnded, err error) {
+	if !clientop.StartReport(&report, err) {
 		return
 	}
-	r := assistantwire.StartEnded{MachineID: mid, SessionID: resume, Launcher: launcher, OK: err == nil, Started: started}
-	if err != nil {
-		if code := apierr.NodeCode(err); code == "timeout" || code == "node_unreachable" || errors.Is(err, context.Canceled) {
-			return
-		}
-		r.Error = err.Error()
-		var re *rpc.Error
-		if errors.As(err, &re) {
-			// A work-picker refusal says nothing about the launcher's health.
-			if strings.HasPrefix(re.Code, "work_") || re.Code == proto.CodeResumeUnknown {
-				return
-			}
-			r.Code, r.Data = re.Code, re.Data
-		}
+	if results != nil {
+		_ = results.peer.Notify(assistantwire.EventStartEnded, report)
+		return
 	}
-	h.asstOf(h.machineOwner(mid)).notify(assistantwire.EventStartEnded, r)
+	h.asstOf(owner).notify(assistantwire.EventStartEnded, report)
 }
 
 func startEngine(info proto.NodeInfo) string {

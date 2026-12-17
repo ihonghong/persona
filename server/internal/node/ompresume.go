@@ -1,23 +1,20 @@
 package node
 
-// Resuming a stopped omp (docs/integrations/omp.md): `omp --resume <session file>` in a new herdr tab, then the phone's
-// message once the extension lists the session again. The file comes from omp's sessions on disk (ompdisk.go) or from
-// what herdr's omp integration reported while it ran; a file is never taken from the client, and one that is gone, has
-// an apostrophe (herdr's resume command cannot be said) or lies outside the agent's sessions directory is refused
-// rather than guessed at.
+// Resuming a stopped omp. The session-file safety rule and the typed resume payload live in
+// server/internal/agentexec/light (resume.go); this file keeps the Node lookup across disk, herdr-reported and live
+// files and the engine resume orchestration.
 
 import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
-	"strings"
 
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const ompResumeUnknownNote = "这个 omp 会话找不到会话文件，请在电脑上恢复，这次没有发送。"
+const ompResumeUnknownNote = light.ResumeUnknownNote
 
 // orcaResumeRefusal refuses a resume Orca does not carry out from the phone: an omp session's. Nothing was started or
 // sent; the hub words it in the request's language (apierr, rpc-errors.orca_resume).
@@ -71,16 +68,8 @@ func (n *Node) ompResumeSession(id string) (ompDiskSession, bool) {
 	return s, true
 }
 
-// ompResumePath says whether path may be run as an omp resume: a .jsonl file under <agent dir>/sessions, without an
-// apostrophe.
-func ompResumePath(home, path string) bool {
-	if path == "" || !strings.HasSuffix(path, ".jsonl") || strings.Contains(path, "'") {
-		return false
-	}
-	root := filepath.Join(ompAgentDir(home), "sessions")
-	rel, err := filepath.Rel(root, filepath.Clean(path))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
+// ompResumePath says whether path may be run as an omp resume.
+func ompResumePath(home, path string) bool { return light.ResumePath(home, path) }
 
 // ompResumeSendKey carries what a session.start resuming a session brought besides its prompt (node.go): the images and
 // the client_msg_id, so the message a resumed omp gets is the one the client sent, deduplicated like any send.
@@ -102,18 +91,7 @@ func withOmpResumeSend(ctx context.Context, images []proto.Image, clientMsgID st
 // send (the session is started to be watched).
 func ompResumeParams(ctx context.Context, id, prompt string) json.RawMessage {
 	extra, _ := ctx.Value(ompResumeSendKey{}).(ompResumeSend)
-	if prompt == "" && len(extra.images) == 0 {
-		return nil
-	}
-	m := map[string]any{"session_id": id, "text": prompt}
-	if len(extra.images) > 0 {
-		m["images"] = extra.images
-	}
-	if extra.clientMsgID != "" {
-		m["client_msg_id"] = extra.clientMsgID
-	}
-	b, _ := json.Marshal(m)
-	return b
+	return light.BuildResumeParams(id, prompt, light.ResumeSend{Images: extra.images, ClientMsgID: extra.clientMsgID})
 }
 
 // resumeOmp resumes a stopped omp in herdr and sends the phone's message there. Without a usable session file nothing

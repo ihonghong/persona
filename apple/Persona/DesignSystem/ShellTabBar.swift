@@ -11,7 +11,7 @@ enum ShellTabBar {
     static func messagesPlacement(on model: AppModel) -> UIPlacementVisibility? {
         #if os(iOS)
         guard HubLink.placementScope == .iPhone else { return nil }
-        return model.hub?.uiPlacementProjection(in: PhoneTabPlacement.region.id)?.deviceVisibility(of: PhoneTabPlacement.messages)
+        return model.hub?.phoneTabShellPlacements.phoneTabs?.deviceVisibility(of: PhoneTabPlacement.messages)
         #else
         return nil
         #endif

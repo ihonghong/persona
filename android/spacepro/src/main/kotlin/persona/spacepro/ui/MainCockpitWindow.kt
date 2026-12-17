@@ -216,11 +216,12 @@ private fun CockpitContent(
                 true
             },
     ) {
+        val reduceMotion = LocalSpatialReduceMotion.current
         Row(modifier = cockpitSemantics.fillMaxSize()) {
             AnimatedVisibility(
                 visible = state.workspaceMode != WorkspaceMode.Unpaired && !state.sidebarCollapsed,
-                enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
-                exit = fadeOut(tween(150)) + shrinkHorizontally(tween(200)),
+                enter = SpatialMotion.sidebarEnter(reduceMotion),
+                exit = SpatialMotion.sidebarExit(reduceMotion),
             ) {
                 CockpitContextPane(
                     state = state,
@@ -255,7 +256,11 @@ private fun CockpitContent(
                 val photoNoticeText = state.photoNotice?.let { stringResource(photoFailureTextRes(it)) }
                 val receiptNoticeText = state.approvalReceipt?.let { formatApprovalReceipt(it) }
                 val notice = state.bannerNotice?.let { localizedNotice(it) } ?: photoNoticeText ?: receiptNoticeText
-                AnimatedVisibility(visible = notice != null) {
+                AnimatedVisibility(
+                    visible = notice != null,
+                    enter = SpatialMotion.revealEnter(reduceMotion),
+                    exit = SpatialMotion.revealExit(reduceMotion),
+                ) {
                     notice?.let {
                         NoticeStrip(notice = it, onDismiss = controller::dismissBannerNotice)
                     }
@@ -366,6 +371,21 @@ private fun CockpitContent(
                                         onStartQuickAgentOnMachine = { machineId ->
                                             controller.openHubWebDestination(null)
                                             controller.startQuickAgentSession(machineId = machineId)
+                                        },
+                                        onSelectKnowledgeKind = controller::selectKnowledgeKind,
+                                        onRefreshKnowledge = controller::refreshKnowledge,
+                                        onKnowledgeSearchChange = controller::updateKnowledgeSearch,
+                                        onOpenKnowledgeEntry = controller::openKnowledgeEntry,
+                                        onCloseKnowledgeEntry = controller::closeKnowledgeEntry,
+                                        onLoadInboxThread = controller::loadInboxThread,
+                                        onReplyInboxItem = controller::replyToInboxItem,
+                                        onLoadInboxDoneHistory = controller::loadInboxDoneHistory,
+                                        onAnswerTodoAsk = controller::answerTodoAsk,
+                                        onStartTodoPlan = controller::startTodoPlan,
+                                        onDismissTodoPlan = controller::dismissTodoPlan,
+                                        onAcceptTodoDelivery = controller::acceptTodoDelivery,
+                                        onRequestSecondOpinion = { targetKey, req ->
+                                            controller.requestSecondOpinion(targetKey, req)
                                         },
                                     )
                                 } else {
@@ -490,13 +510,14 @@ private fun CockpitContent(
 
         AnimatedVisibility(
             visibleState = switcher,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
+            enter = SpatialMotion.fadeEnter(reduceMotion, durationMillis = 150),
+            exit = SpatialMotion.fadeExit(reduceMotion, durationMillis = 120),
         ) {
             SpatialQuickSwitcherOverlay(
                 state = state,
                 savedWorkspace = state.savedWorkspace,
                 onDismiss = controller::closeQuickSwitcher,
+                onSearchChats = controller::searchAssistantChats,
                 onSelect = { target ->
                     controller.closeQuickSwitcher()
                     when (target) {
@@ -506,6 +527,13 @@ private fun CockpitContent(
                         is QuickSwitchTarget.AssistantChat -> {
                             controller.selectPrimaryDestination(PrimaryDestination.Assistant)
                             controller.selectAssistantSession(target.session.key)
+                        }
+                        is QuickSwitchTarget.RemoteChatHit -> {
+                            controller.openAssistantSearchResult(
+                                sessionKey = target.sessionKey,
+                                title = target.title,
+                                updatedAt = target.updatedAt,
+                            )
                         }
                         is QuickSwitchTarget.AgentSession -> {
                             controller.openAgentInSubwindow(target.session.key, SubwindowTab.Chat)
@@ -561,6 +589,8 @@ private fun CockpitDetail(
         onRefreshSessionReview = controller::refreshSessionReview,
         onStartSessionReview = controller::startSessionReview,
         onCloseSessionReviewPicker = controller::closeSessionReviewPicker,
+        onRefreshSessionFiles = controller::refreshSessionFiles,
+        onToggleSessionFileDiff = controller::toggleSessionFileDiff,
     )
 }
 
@@ -1134,12 +1164,13 @@ private fun VisionNeedsYouOrnament(
 
     if (!mounted) return
 
+    val reduceMotion = LocalSpatialReduceMotion.current
     Toolbar(followViewpoints = followPoints) {
         AnimatedVisibility(
             modifier = modifier,
             visible = visible,
-            enter = SpatialMotion.OrnamentEnter,
-            exit = SpatialMotion.OrnamentExit,
+            enter = SpatialMotion.ornamentEnter(reduceMotion),
+            exit = SpatialMotion.ornamentExit(reduceMotion),
         ) {
             Row(
                 modifier = Modifier

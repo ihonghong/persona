@@ -5,7 +5,9 @@ import test from 'node:test';
 
 registerHooks({
   resolve(specifier,context,next) {
-    if (specifier.endsWith('/core/PhoneSettingsPermissions')) return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
+    if (specifier.endsWith('/core/PhoneSettingsPermissions') || specifier.endsWith('/core/AutomationGovernanceGuards')) {
+      return {url:new URL(specifier+'.ts',context.parentURL).href,shortCircuit:true};
+    }
     if (context.parentURL?.endsWith('/PhoneAgentSettings.ets') && specifier==='./Wire')
       return {url:new URL('./Wire.ets',context.parentURL).href,shortCircuit:true};
     return next(specifier,context);

@@ -87,12 +87,17 @@ func SOTACoreForScene(scene Scene) []string { return slices.Clone(sotaSurfaces[s
 // SOTARequiredForScene returns the scene's direct-connect tools protected from pinning and discovery.
 func SOTARequiredForScene(scene Scene) []string { return slices.Clone(sotaSurfaces[scene].required) }
 
-// SOTABudget caps the compact Assistant budget by a positive limit declared by the client.
-func SOTABudget(clientBytes int) int {
-	if clientBytes > 0 {
-		return min(clientBytes, MainSOTABudget)
+// SOTABudget caps the compact Assistant budget by a positive limit declared by the client. An optional
+// configured startup budget replaces MainSOTABudget; zero or absent keeps the shipped default.
+func SOTABudget(clientBytes int, configured ...int) int {
+	capacity := MainSOTABudget
+	if len(configured) > 0 && configured[0] > 0 {
+		capacity = configured[0]
 	}
-	return MainSOTABudget
+	if clientBytes > 0 {
+		return min(clientBytes, capacity)
+	}
+	return capacity
 }
 
 // WeightedDefinitionBytes measures the model-facing name, description and portable input schema, plus declaration overhead.

@@ -161,9 +161,6 @@ func (svc *service) activity(ctx context.Context, selector wire.ActivityReadPara
 	if rpcCode(err) == "kb_disabled" {
 		return wire.ActivityReadResult{}, nil
 	}
-	if err == nil && result.Truncated {
-		return wire.ActivityReadResult{}, errIncompleteActivity
-	}
 	return result, err
 }
 

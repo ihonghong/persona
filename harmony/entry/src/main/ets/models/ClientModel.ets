@@ -1,3 +1,8 @@
+import type { CallFirstStartOptions, StartGateLock } from '../core/StarterCallCoordinator';
+import {
+  canAcknowledgeMissingReceiptFields,
+  canReleaseUnconfirmedWriteFields
+} from '../core/PendingWriteSummary';
 import { requestHome } from '../core/RequestSource';
 import {
   buildInterjectBackgroundPayload,
@@ -43,12 +48,30 @@ import {
 } from '../core/ConversationOrder';
 import type { ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
 import {
+  PendingContinuationDraft,
+  PhoneListRead,
+  defaultClientTodosV2Prefs,
   emptyColdStartMetrics,
   executeColdStartStages,
   finalizeColdStartMetrics,
-  formatColdStartMetricsSummary
+  formatColdStartMetricsSummary,
+  machineSessionCacheKey,
+  managerHeaderMap,
+  parseAssistantLabsSeen,
+  resolveClientTodosV2Prefs,
+  validTodosV2QuietHours
 } from './ClientBootstrap';
-import type { ColdStartMetrics } from './ClientBootstrap';
+import type {
+  CachedComputerStatus,
+  ClientTodosV2AttentionPrefs,
+  ClientViewLease,
+  ColdStartMetrics,
+  DevicePreferenceChange,
+  ExpandedAttachmentList,
+  OptimisticArchiveState,
+  SidebarChatTotal,
+  WidgetTodoToggleResult
+} from './ClientBootstrap';
 import type { BotmuxAttachmentMeta, BotmuxDisplayMode, BotmuxMessage } from '../core/BotmuxPresentation';
 import type { BackgroundRound } from '../core/BackgroundActivity';
 import { activityFeedRound, splitBackgroundRounds } from '../core/BackgroundActivity';
@@ -163,7 +186,6 @@ import type { WithdrawnPendingRef } from '../core/WithdrawnMessages';
 import { RosterMembershipRead } from './ConversationMembership';
 import { Wire, ResourceRow, ChatMessage, Decision, HubProfile, HeldAgentMessage, ImageLimits } from './Wire';
 import type { HeldBlockerMeta, UndeliveredBackgroundTask } from '../core/HeldMessagePresentation';
-export type { HeldBlockerMeta, UndeliveredBackgroundTask };
 import { tr, Strings } from '../design/Strings';
 import { withSourceContext, messageDisplay } from './Compatibility';
 import { MutationRecord, MutationStore } from './MutationStore';
@@ -291,6 +313,13 @@ import type { ConfidentialVaultStatus } from '../platform/ConfidentialVault';
 import type { LocalRagAnswer, LocalRagCitation, VisualSearchHit } from '../core/LocalRagEngine';
 import { nativePushKit } from '../platform/NativePushKit';
 import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
+export type {
+  ClientTodosV2AttentionPrefs,
+  ClientViewLease,
+  HeldBlockerMeta,
+  UndeliveredBackgroundTask,
+  WidgetTodoToggleResult
+};
 
 export interface ActiveBackgroundBlockedHeld {
   readonly message: ChatMessage;
@@ -302,75 +331,8 @@ export interface LocalAiDiagnosticsSnapshot {
   readonly vault: ConfidentialVaultStatus;
 }
 
-interface OptimisticArchiveState {
-  readonly archived: boolean;
-  readonly epoch: number;
-}
-
-const CLIENT_CLOSEOUT_MARKDOWN_FEATURE: string = 'closeout.markdown.v1';
-
-const TODOS_V2_AUTO_SEEN_CHOICES: string[] = ['off', 'subtasks', 'all_autonomous'];
-const TODOS_V2_REVIEW_SLA_CHOICES: number[] = [0, 12, 24, 48];
-const TODOS_V2_CAN_WAIT_SLA_CHOICES: number[] = [0, 24, 48, 72];
-const TODOS_V2_DIGEST_CHOICES: number[] = [0, 30, 60, 120];
-const TODOS_V2_QUIET_RE: RegExp = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
-
-export interface ClientTodosV2AttentionPrefs {
-  readonly todos_v2_auto_seen: string;
-  readonly todos_v2_pending_review_sla_hours: number;
-  readonly todos_v2_can_wait_sla_hours: number;
-  readonly todos_v2_fold_children: boolean;
-  readonly todos_v2_quiet_hours: string;
-  readonly todos_v2_digest_window_minutes: number;
-}
-
-function validTodosV2QuietHours(raw: string): boolean {
-  if (raw === '') return true;
-  const m = TODOS_V2_QUIET_RE.exec(raw);
-  return !!m && `${m[1]}:${m[2]}` !== `${m[3]}:${m[4]}`;
-}
-
-function defaultClientTodosV2Prefs(): ClientTodosV2AttentionPrefs {
-  return {
-    todos_v2_auto_seen: 'all_autonomous',
-    todos_v2_pending_review_sla_hours: 24,
-    todos_v2_can_wait_sla_hours: 48,
-    todos_v2_fold_children: true,
-    todos_v2_quiet_hours: '',
-    todos_v2_digest_window_minutes: 0
-  };
-}
-
-function resolveClientTodosV2Prefs(raw: Record<string, Object> | undefined, prev?: ClientTodosV2AttentionPrefs): ClientTodosV2AttentionPrefs {
-  const base = prev || defaultClientTodosV2Prefs();
-  if (!raw) return base;
-  const autoRaw = raw['todos_v2_auto_seen'];
-  const autoSeen = typeof autoRaw === 'string' && TODOS_V2_AUTO_SEEN_CHOICES.includes(autoRaw) ? autoRaw : base.todos_v2_auto_seen;
-  const pendingRaw = raw['todos_v2_pending_review_sla_hours'];
-  const pending = typeof pendingRaw === 'number' && TODOS_V2_REVIEW_SLA_CHOICES.includes(pendingRaw) ? pendingRaw : base.todos_v2_pending_review_sla_hours;
-  const waitRaw = raw['todos_v2_can_wait_sla_hours'];
-  const wait = typeof waitRaw === 'number' && TODOS_V2_CAN_WAIT_SLA_CHOICES.includes(waitRaw) ? waitRaw : base.todos_v2_can_wait_sla_hours;
-  const foldRaw = raw['todos_v2_fold_children'];
-  const fold = typeof foldRaw === 'boolean' ? foldRaw : base.todos_v2_fold_children;
-  const quietRaw = raw['todos_v2_quiet_hours'];
-  const quiet = typeof quietRaw === 'string' && validTodosV2QuietHours(quietRaw.trim()) ? quietRaw.trim() : base.todos_v2_quiet_hours;
-  const digestRaw = raw['todos_v2_digest_window_minutes'];
-  const digest = typeof digestRaw === 'number' && TODOS_V2_DIGEST_CHOICES.includes(digestRaw) ? digestRaw : base.todos_v2_digest_window_minutes;
-  return {
-    todos_v2_auto_seen: autoSeen,
-    todos_v2_pending_review_sla_hours: pending,
-    todos_v2_can_wait_sla_hours: wait,
-    todos_v2_fold_children: fold,
-    todos_v2_quiet_hours: quiet,
-    todos_v2_digest_window_minutes: digest
-  };
-}
-
-function machineSessionCacheKey(machine: string, id: string): string {
-  return JSON.stringify([machine, id]);
-}
-
 /** Retain the first eligible row when a legacy conversation omits the machine. */
+const CLIENT_CLOSEOUT_MARKDOWN_FEATURE: string = 'closeout.markdown.v1';
 class ConversationRowIndex {
   private source: readonly ResourceRow[] | undefined;
   private readonly first: Map<string, ResourceRow> = new Map();
@@ -404,35 +366,6 @@ class ConversationRowIndex {
   }
 }
 
-function managerHeaderMap(managerId: string): Record<string, string> {
-  const clean = (managerId || '').trim();
-  const headers: Record<string, string> = {};
-  if (clean) headers['X-Persona-Manager'] = clean;
-  return headers;
-}
-
-function parseAssistantLabsSeen(raw: Record<string, Object> | undefined): string[] | null {
-  if (!raw || !Array.isArray(raw['labs_seen'])) return null;
-  const out: string[] = [];
-  for (const item of raw['labs_seen'] as Object[]) {
-    if (typeof item === 'string' && item.trim() && !out.includes(item.trim())) out.push(item.trim());
-  }
-  return out;
-}
-
-
-
-
-interface ExpandedAttachmentList {
-  attachmentOnly: boolean;
-  history: string;
-  seq: number;
-  at: number;
-  preview: string;
-  images: string[];
-  files: string[];
-}
-
 interface ComposerSessionSnapshot {
   row: ResourceRow;
   raw: string;
@@ -440,19 +373,8 @@ interface ComposerSessionSnapshot {
   capabilities: EffectiveSessionCapabilities;
 }
 
-interface SidebarChatTotal { owner: string; value: number; }
 interface DirectoryCopy { row: ResourceRow; key: string; assistant: boolean; }
-interface DevicePreferenceChange { appearance?: number; style?: string; alerts?: boolean; }
 interface HeldActionReceipt { scope: string; pairing: number; target: string; expected: HeldAgentMessage; deleted: boolean; }
-
-export interface ClientViewLease {
-  readonly storageKey?:string;
-  readonly epoch: number;
-  valid: () => boolean;
-  read: () => Promise<string>;
-  write: (value: string) => Promise<void>;
-  clearIfUnchanged: (expected: string) => Promise<void>;
-}
 
 class LocalLiveViewPrefsStorage implements LiveViewPrefsStorage {
   private readonly store: LocalStore;
@@ -469,26 +391,6 @@ class LocalHealthSnapshotStorage implements HealthSnapshotBacking {
   remove(key: string): Promise<void> { return this.store.remove(key); }
 }
 
-class PhoneListRead {
-  change: number = 0;
-  snapshot: string = '';
-  pendingKey: string = '';
-  pending: Promise<void> | undefined;
-}
-
-class PendingContinuationDraft {
-  readonly profileScope: string;
-  readonly machineId: string;
-  readonly sessionId: string;
-  readonly draft: string;
-  constructor(profileScope: string, machineId: string, sessionId: string, draft: string) {
-    this.profileScope = profileScope;
-    this.machineId = machineId;
-    this.sessionId = sessionId;
-    this.draft = draft;
-  }
-}
-
 export class SideLandingTarget {
   readonly parentKey: string;
   readonly sideRow: ResourceRow;
@@ -496,15 +398,6 @@ export class SideLandingTarget {
     this.parentKey = parentKey;
     this.sideRow = sideRow;
   }
-}
-
-export type WidgetTodoToggleResult = 'applied' | 'drop' | 'retry';
-
-interface CachedComputerStatus {
-  data: Record<string, Object>;
-  fetchedAt: number;
-  generation: number;
-  scope: string;
 }
 
 @ObservedV2
@@ -1824,6 +1717,27 @@ export class ClientModel {
   private generation: number = 0;
   private selectionGeneration: number = 0;
   private newConversationSelection: number = -1;
+  private startLockLeases: Map<string, number> = new Map();
+  private nextStartLockToken: number = 1;
+  readonly startGate: StartGateLock = {
+    tryAcquire: (scopeKey: string, _kind: 'typed' | 'call'): number => {
+      const key = scopeKey.trim() || 'default';
+      if (this.startLockLeases.has(key)) return 0;
+      const token = this.nextStartLockToken++;
+      this.startLockLeases.set(key, token);
+      return token;
+    },
+    release: (scopeKey: string, token: number): void => {
+      const key = scopeKey.trim() || 'default';
+      if (this.startLockLeases.get(key) === token) {
+        this.startLockLeases.delete(key);
+      }
+    },
+    isLocked: (scopeKey: string): boolean => {
+      const key = scopeKey.trim() || 'default';
+      return this.startLockLeases.has(key);
+    }
+  };
   @Trace unresolvedWrites: MutationRecord[] = [];
 
   private forgettingProfiles: Set<string> = new Set();
@@ -4909,10 +4823,16 @@ export class ClientModel {
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
     let row = this.conversations.find((item: ResourceRow) => item.id === this.mainId && (!this.mainMachineId || item.machine === this.mainMachineId));
     if (!row) {
-      row = await this.repo().newConversation(true, util.generateRandomUUID());
-      if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
-      row.group = this.profile.id;
-      await this.refresh();
+      const token = this.startGate.tryAcquire(scope, 'typed');
+      if (token === 0) throw new Error('start_in_progress');
+      try {
+        row = await this.repo().newConversation(true, util.generateRandomUUID());
+        if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
+        row.group = this.profile.id;
+        await this.refresh();
+      } finally {
+        this.startGate.release(scope, token);
+      }
     }
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
     if (!row.title) row.title = tr('main_chat'); await this.select(row);
@@ -4940,13 +4860,47 @@ export class ClientModel {
   }
   async newConversation(machineId: string = ''): Promise<ResourceRow> {
     const generation = this.generation, scope = this.scope(), repository = this.repo();
-    const row = await repository.newConversation(false, util.generateRandomUUID(), machineId);
-    if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
-    if (!row.title) row.title = tr('new_chat'); row.group = this.profile.id; await this.refresh();
+    const token = this.startGate.tryAcquire(scope, 'typed');
+    if (token === 0) throw new Error('start_in_progress');
+    let row: ResourceRow;
+    try {
+      row = await repository.newConversation(false, util.generateRandomUUID(), machineId);
+      if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
+      if (!row.title) row.title = tr('new_chat'); row.group = this.profile.id; await this.refresh();
+    } finally {
+      this.startGate.release(scope, token);
+    }
     if (!this.owns(generation, scope) || this.repository !== repository) throw new Error('request_updated');
     await this.select(row);
     if (!this.owns(generation, scope) || this.selected.key() !== row.key()) throw new Error('request_updated');
     this.newConversationSelection = this.selectionGeneration;
+    return row;
+  }
+
+  /**
+   * Opens an idle assistant conversation via call-first start (`{ prompt: "" }`),
+   * adopting it into the session list while selecting it only if `wanted()` still holds.
+   */
+  async openConversationForCall(
+    main: boolean,
+    machineId: string = '',
+    options?: CallFirstStartOptions,
+    wanted?: () => boolean
+  ): Promise<ResourceRow | undefined> {
+    const generation = this.generation, scope = this.scope(), repository = this.repo();
+    const opId = (options?.deferStartId || '').trim() || util.generateRandomUUID();
+    const row = await repository.newConversation(main, opId, machineId, options);
+    if (!this.owns(generation, scope) || this.repository !== repository) return undefined;
+    if (!row.title) row.title = tr(main ? 'main_chat' : 'new_chat');
+    row.group = this.profile.id;
+    await this.refresh();
+    if (!this.owns(generation, scope) || this.repository !== repository) return undefined;
+    if (wanted && !wanted()) {
+      return row;
+    }
+    await this.select(row);
+    if (!this.owns(generation, scope) || this.selected.key() !== row.key()) return row;
+    if (!main) this.newConversationSelection = this.selectionGeneration;
     return row;
   }
   async fetchAssistantLeaders(): Promise<AssistantLeaderInfo[]> {
@@ -6596,7 +6550,7 @@ export class ClientModel {
       this.selected.kind === 'session' && Wire.text(data, 'status', row.state) === 'blocked';
   }
   assistantReplyWorking(): boolean { return this.selected.kind === 'conversation' && this.turnWorking(); }
-  followUpDeliveryOptions(row?: ResourceRow): FollowUpDeliveryOptions {
+  followUpDeliveryOptions(row?: ResourceRow, controlOrEdit?: boolean): FollowUpDeliveryOptions {
     const targetRow = row ?? this.selected;
     const liveRow = this.sessionRow(targetRow);
     const data = liveRow.data();
@@ -6611,14 +6565,15 @@ export class ClientModel {
       interjectAvailable: this.interjectBackgroundSupported,
       backgroundEnded: isBackgroundOnlySession(data),
       heldBackground,
-      cardWaits
+      cardWaits,
+      controlOrEdit
     };
   }
   followUpSendPlanFor(row: ResourceRow, text: string, controlOrEdit: boolean = false): FollowUpSendPlan {
     const liveRow = this.sessionRow(row);
     const trimmed = text.trim();
     const isControl = controlOrEdit || trimmed === '/clear' || trimmed === '/compact';
-    return followUpSendPlan(liveRow.data(), this.followUpDeliveryOptions(row), { controlOrEdit: isControl });
+    return followUpSendPlan(liveRow.data(), this.followUpDeliveryOptions(row, isControl));
   }
   followUpWillQueue(): boolean {
     if (!this.isChat()) return false;
@@ -7558,7 +7513,22 @@ export class ClientModel {
   machineName(id: string): string { return this.inputMachine(id)?.title || id; }
   async reconcileWrites(): Promise<void> {
     const repo = this.repo(), generation = this.generation, scope = this.scope();
-    if (!this.features.includes('client_ops')) return;
+    if (!this.features.includes('client_ops')) {
+      const journal = repo.mutations;
+      if (journal) {
+        for (const record of journal.blocked().slice()) {
+          if (journal.record(record.id) === record && canReleaseUnconfirmedWriteFields(record.state, record.requiresReceipt, record.confirmedPending)) {
+            await journal.finish(record, 'unknown', () => this.owns(generation, scope) && journal.blocked().includes(record));
+          }
+        }
+      }
+      if (this.owns(generation, scope)) {
+        this.unresolvedWrites = repo.mutations?.blocked() || [];
+        await this.restoreOutbox(generation, scope);
+        await this.loadOfflineQueueForCurrentChat(generation, scope, this.target());
+      }
+      return;
+    }
     const records = (repo.mutations?.blocked() || []).slice();
     for (const entry of await new ChatDraftStore(this.local).list(scope)) if (['pending', 'unknown'].includes(entry.state) && !records.some((record: MutationRecord) => record.id === entry.id) && !this.activeMessages.has(entry.id)) { const record = new MutationRecord(); record.id = entry.id; record.state = entry.state; records.push(record); }
     for (const record of records) {
@@ -7575,7 +7545,15 @@ export class ClientModel {
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry) => item.id === record.id);
           if (entry) { if (state === 'done') await this.completeLocalDelivery(entry, scope); else await new ChatDraftStore(this.local).settle(scope, entry.id, state); }
         }
-      } catch (_) { /* A missing receipt never proves that a write did not execute. */ }
+      } catch (error) {
+        if (error instanceof HttpFailure && error.status === 404) {
+          const journal = repo.mutations;
+          if (journal && journal.record(record.id) === record && canReleaseUnconfirmedWriteFields(record.state, record.requiresReceipt, record.confirmedPending)) {
+            await journal.finish(record, 'unknown', () => this.owns(generation, scope) && journal.blocked().includes(record));
+          }
+        }
+        /* A missing receipt never proves that a write did not execute. */
+      }
     }
     if (this.owns(generation, scope)) { this.unresolvedWrites = repo.mutations?.blocked() || [];
       await this.restoreOutbox(generation, scope);
@@ -7596,8 +7574,20 @@ export class ClientModel {
         }
       } catch (error) {
         const localOnly = !(repo.mutations?.blocked().some((record: MutationRecord) => record.id === id));
-        if (!(error instanceof HttpFailure && error.status === 404 && localOnly)) { if (this.owns(generation, scope)) this.failure(error as Error); return; }
-        if (!this.owns(generation, scope) || !this.canCheckLocalMessage(id)) return;
+        const blockedRecord = repo.mutations?.record(id);
+        const allowMissingReceipt = error instanceof HttpFailure && error.status === 404 && !localOnly &&
+          !!blockedRecord && canAcknowledgeMissingReceiptFields(blockedRecord.state, blockedRecord.confirmedPending);
+        if (allowMissingReceipt && repo.mutations && blockedRecord) {
+          if (canReleaseUnconfirmedWriteFields(blockedRecord.state, blockedRecord.requiresReceipt, blockedRecord.confirmedPending)) {
+            await repo.mutations.finish(blockedRecord, 'unknown', () => this.owns(generation, scope) && !!repo.mutations?.blocked().includes(blockedRecord));
+          }
+          if (!this.owns(generation, scope)) return;
+        } else if (!(error instanceof HttpFailure && error.status === 404 && localOnly)) {
+          if (this.owns(generation, scope)) this.failure(error as Error);
+          return;
+        } else if (!this.owns(generation, scope) || !this.canCheckLocalMessage(id)) {
+          return;
+        }
       }
     }
     await repo.mutations?.acknowledge(id);

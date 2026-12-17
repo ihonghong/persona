@@ -2,52 +2,51 @@ package node
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
-	"slices"
-	"strconv"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/dialogwire"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// herdrCoreHost is herdr-core (hc), the runtime behind the Herdr desktop app (docs/integrations/herdr-core.md "herdr-core
-// host"). A pane is a terminal, its id the terminal's address ("t7"), which a core never gives to another terminal.
-// Listing, state, plain-text reads, prompts and keys, process → session, events, closing; starting and renaming through
-// the app's layout document (hostherdrcore_launch.go). Passive live/color viewing uses hostherdrcore_stream.go.
-type herdrCoreHost struct {
-	c         *herdrcore.Client
-	listProcs func(context.Context) (map[int]proc, error) // nil uses listProcs; overridden in tests
-	observer  atomic.Pointer[atomic.Bool]                 // the current event connection's capability
+// This file is the node-side shim for the Herdr-core terminal-host cluster,
+// which now lives in server/internal/agentexec/termhost/herdr. The node keeps
+// the type alias so every existing reference and the host registry keep
+// working, and wires the platform capabilities the execution package cannot
+// own: the process scan, the agy presence probe and the Windows login shell.
 
-	mu       sync.Mutex
-	failedAt time.Time // when the last terminal.list failed (failErr), for Agents right after a failed Snapshot
-	failErr  error
+// herdrCoreHost is the moved herdr.CoreHost.
+type herdrCoreHost = herdr.CoreHost
+
+// newHerdrCoreHost builds the Herdr-core host with the node's platform adapters.
+func newHerdrCoreHost(c *herdrcore.Client) *herdrCoreHost {
+	return herdr.NewCoreHost(c,
+		herdr.WithProcLister(nodeHostProcLister),
+		herdr.WithPresenceSession(agyPresenceSession),
+		herdr.WithWindowsLoginShell(windowsLoginShell),
+	)
 }
 
-var (
-	_ host.Host        = (*herdrCoreHost)(nil)
-	_ host.Watcher     = (*herdrCoreHost)(nil)
-	_ host.PlainScreen = (*herdrCoreHost)(nil)
-	_ host.TextTyper   = (*herdrCoreHost)(nil)
-	_ host.Organizer   = (*herdrCoreHost)(nil)
-	_ host.Launcher    = (*herdrCoreHost)(nil)
-	_ host.EnvLauncher = (*herdrCoreHost)(nil)
-)
+// nodeHostProcLister adapts the node's rich process table to the typed hostproc
+// projection the execution domain consumes.
+func nodeHostProcLister(ctx context.Context) (map[int]hostproc.Proc, error) {
+	procs, err := listProcs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int]hostproc.Proc, len(procs))
+	for pid, p := range procs {
+		out[pid] = hostproc.NewProc(p.ppid, p.tty, p.cmd)
+	}
+	return out, nil
+}
 
 // herdrCorePaneEnv is the variable herdr-core sets in every terminal: its address.
 const herdrCorePaneEnv = nodeclient.HerdrCorePaneEnv
 
-// herdrAppDoc is the Herdr app's layout document on the core: its spaces, each with tabs holding terminals. Terminals
-// the app opened also carry its ids as labels (herdrSpaceLabel, herdrTabLabel) and its "<space> / <tab>" as where.
+// herdrAppDoc is the Herdr app's layout document on the core.
 const herdrAppDoc = "herdr-app"
 
 const (
@@ -59,130 +58,22 @@ const (
 // dirSpace prefixes the space of a terminal the Herdr app does not place (started with hc run): its directory.
 const dirSpace = "dir:"
 
-func (h *herdrCoreHost) Kind() string      { return host.HerdrCore }
-func (h *herdrCoreHost) PaneEnv() string   { return herdrCorePaneEnv }
-func (h *herdrCoreHost) PlainScreen() bool { return !h.CanObserve() }
-func (h *herdrCoreHost) CanTypeText() bool { return false }
+// herdrSeenLabel is the turn the app last showed of a terminal; a new one has shown none.
+const herdrSeenLabel = "herdr.seen"
 
-func (h *herdrCoreHost) Version(ctx context.Context) string { return h.c.Version(ctx) }
+// layoutTries bounds one change of the layout document on conflict.
+const layoutTries = 4
 
-// hcErr marks herdr-core not running (no socket) as host.ErrNotRunning: it then has no terminals.
-func hcErr(err error) error {
-	if errors.Is(err, herdrcore.ErrNoSocket) {
-		return host.Mark(err, host.ErrNotRunning)
-	}
-	return err
-}
+// hcAppTerminalEnv is the terminal identity the Herdr app gives the shells it opens.
+var hcAppTerminalEnv = map[string]string{"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "ghostty"}
 
-// terminals are this machine's live terminals (a core also lists the machines connected to it: their own nodes list
-// those). A list that failed a moment ago fails again at once: the node asks for Agents right after a failed Snapshot,
-// and a wedged core must not cost it twice.
-func (h *herdrCoreHost) terminals(ctx context.Context) ([]herdrcore.Terminal, error) {
-	h.mu.Lock()
-	if h.failErr != nil && time.Since(h.failedAt) < time.Second {
-		err := h.failErr
-		h.mu.Unlock()
-		return nil, err
-	}
-	h.mu.Unlock()
-	all, err := h.c.List(ctx)
-	if err != nil {
-		err = hcErr(err)
-		h.mu.Lock()
-		h.failedAt, h.failErr = time.Now(), err
-		h.mu.Unlock()
-		return nil, err
-	}
-	h.mu.Lock()
-	h.failErr = nil
-	h.mu.Unlock()
-	out := all[:0]
-	for _, t := range all {
-		if !t.Remote() && t.State == "live" {
-			out = append(out, t)
-		}
-	}
-	agentForegrounds(ctx, out, h.listProcs)
-	return out, nil
-}
+// shellEnv is the node-side name for the moved implementation, used by the
+// environment tests and any node caller.
+func shellEnv(env []string) map[string]string { return herdr.ShellEnv(env) }
 
-// get is terminal.get, with the agent in front where herdr-core names a program above it (agentForegrounds).
-func (h *herdrCoreHost) get(ctx context.Context, terminal string) (*herdrcore.Terminal, error) {
-	t, err := h.c.Get(ctx, terminal)
-	if err != nil {
-		return nil, err
-	}
-	one := []herdrcore.Terminal{*t}
-	agentForegrounds(ctx, one, h.listProcs)
-	return &one[0], nil
-}
-
-func (h *herdrCoreHost) Snapshot(ctx context.Context) (*host.Layout, error) {
-	return h.snapshot(ctx, false)
-}
-
-func (h *herdrCoreHost) Spaces(ctx context.Context) ([]host.Space, error) {
-	l, err := h.snapshot(ctx, true)
-	if err != nil {
-		return nil, err
-	}
-	return l.Spaces, nil
-}
-
-func (h *herdrCoreHost) snapshot(ctx context.Context, requireDoc bool) (*host.Layout, error) {
-	terms, err := h.terminals(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var doc struct {
-		Spaces []struct {
-			ID     string `json:"id"`
-			Name   string `json:"name"`
-			Folder string `json:"folder"`
-			Tabs   []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"tabs"`
-		} `json:"spaces"`
-	}
-	// Agent discovery can place terminals by labels when the app document is unavailable.
-	if err := h.c.Doc(ctx, herdrAppDoc, &doc); err != nil && requireDoc {
-		return nil, hcErr(err)
-	}
-	// What the app shows for a space / tab: its name, else the terminal's where label, else the folder / number.
-	whereSpace, whereTab := map[string]string{}, map[string]string{}
-	for _, t := range terms {
-		if i := strings.LastIndex(t.Labels[herdrWhereLabel], " / "); i >= 0 {
-			whereSpace[t.Labels[herdrSpaceLabel]] = t.Labels[herdrWhereLabel][:i]
-			whereTab[t.Labels[herdrTabLabel]] = t.Labels[herdrWhereLabel][i+3:]
-		}
-	}
-	l := &host.Layout{}
-	known := map[string]bool{}
-	for i, s := range doc.Spaces {
-		label := firstOf(s.Name, whereSpace[s.ID], filepath.Base(s.Folder))
-		l.Spaces = append(l.Spaces, host.Space{ID: s.ID, Label: label, Number: i + 1, Cwd: s.Folder})
-		known[s.ID] = true
-		for j, t := range s.Tabs {
-			l.Slots = append(l.Slots, host.Slot{ID: t.ID, SpaceID: s.ID, Label: firstOf(t.Name, whereTab[t.ID], strconv.Itoa(j+1)),
-				Number: j + 1})
-		}
-	}
-	for _, t := range terms {
-		a := fromTerminal(t)
-		if !known[a.WorkspaceID] {
-			known[a.WorkspaceID] = true
-			label := whereSpace[a.WorkspaceID]
-			if strings.HasPrefix(a.WorkspaceID, dirSpace) {
-				label = filepath.Base(t.Cwd)
-			}
-			l.Spaces = append(l.Spaces, host.Space{ID: a.WorkspaceID, Label: label, Number: len(l.Spaces) + 1})
-		}
-		l.Panes = append(l.Panes, a)
-	}
-	l.Agents = withAgentParents(l.Panes)
-	fillSpaceDirectories(l.Spaces, l.Panes)
-	return l, nil
+// fromTerminal is the node-side projection with the node's agy presence probe.
+func fromTerminal(t herdrcore.Terminal) host.Agent {
+	return herdr.FromTerminal(t, agyPresenceSession)
 }
 
 func firstOf(s ...string) string {
@@ -194,331 +85,22 @@ func firstOf(s ...string) string {
 	return ""
 }
 
-func (h *herdrCoreHost) Agents(ctx context.Context) ([]host.Agent, error) {
-	terms, err := h.terminals(ctx)
-	if err != nil {
-		return nil, err
-	}
-	panes := make([]host.Agent, 0, len(terms))
-	for _, t := range terms {
-		panes = append(panes, fromTerminal(t))
-	}
-	return withAgentParents(panes), nil
-}
-
-// withAgentParents keeps the panes that run an agent, each linked to the nearest agent that started it.
-func withAgentParents(panes []host.Agent) []host.Agent {
-	byAddress := make(map[string]host.Agent, len(panes))
-	for _, p := range panes {
-		byAddress[host.ParsePane(p.PaneID).ID] = p
-	}
-	var out []host.Agent
-	for _, p := range panes {
-		if p.Agent != "" {
-			out = append(out, withAgentParent(p, byAddress))
-		}
-	}
-	return out
-}
-
-// withAgentParent points a terminal's parent at the nearest ancestor terminal that runs an agent: a sub-agent started
-// through a shell or script still belongs to the agent that started the chain. A parent on another machine or with no
-// agent above it links nothing.
-func withAgentParent(a host.Agent, byAddress map[string]host.Agent) host.Agent {
-	seen := map[string]bool{}
-	for p := host.ParsePane(a.ParentPaneID).ID; p != "" && !seen[p]; p = host.ParsePane(byAddress[p].ParentPaneID).ID {
-		seen[p] = true
-		parent, ok := byAddress[p]
-		if !ok {
-			break
-		}
-		if parent.Agent != "" {
-			a.ParentPaneID = parent.PaneID
-			return a
-		}
-	}
-	a.ParentPaneID = ""
-	return a
-}
-
-func (h *herdrCoreHost) Agent(ctx context.Context, pane host.PaneRef) (*host.Agent, error) {
-	t, err := h.get(ctx, pane.ID)
-	if err != nil {
-		return nil, hcErr(err)
-	}
-	a := fromTerminal(*t)
-	return &a, nil
-}
-
-// Read uses a passive attach for ANSI, or terminal.read (lines 0) for plain text with soft wraps joined. Asking for history
-// makes herdr-core scroll a full-screen program with wheel events to stitch it, holding the user's keys meanwhile, so
-// "recent" reads the screen too. Lines cuts it to its last rows.
-func (h *herdrCoreHost) Read(ctx context.Context, pane host.PaneRef, o host.ReadOpts) (string, error) {
-	if o.ANSI {
-		if !h.CanObserve() {
-			return "", fmt.Errorf("%w: herdr-core observer size notifications unavailable", host.ErrUnsupported)
-		}
-		text, err := h.c.ReadANSI(ctx, pane.ID)
-		if err != nil {
-			return "", hcErr(err)
-		}
-		if o.Lines > 0 {
-			rows := strings.Split(text, "\r\n")
-			if len(rows) > o.Lines {
-				text = strings.Join(rows[len(rows)-o.Lines:], "\r\n")
-			}
-		}
-		return text, nil
-	}
-	text, err := h.c.Read(ctx, pane.ID, 0)
-	if err != nil {
-		return "", hcErr(err)
-	}
-	if o.Lines > 0 {
-		if rows := strings.Split(strings.TrimRight(text, "\n"), "\n"); len(rows) > o.Lines {
-			text = strings.Join(rows[len(rows)-o.Lines:], "\n") + "\n"
-		}
-	}
-	return text, nil
-}
-
-// SendText: herdr-core cannot type text without submitting it (terminal.send always presses enter; raw input exists
-// only on an active attach, which changes viewer size/focus; observer input is ignored).
-func (h *herdrCoreHost) SendText(context.Context, host.PaneRef, string) error {
-	return fmt.Errorf("%w: herdr-core cannot type text without submitting it", host.ErrUnsupported)
-}
-
-// SendKeys passes Persona's key names through: herdr-core takes the same spelling ("enter", "esc", "shift+tab",
-// "ctrl+u", "up", "backspace"…).
-func (h *herdrCoreHost) SendKeys(ctx context.Context, pane host.PaneRef, keys ...string) error {
-	return inputErr(herdrCoreSendKeys(ctx, h.c, pane.ID, keys...))
-}
-
-// Prompt is terminal.send: a paste and a submit. The terminal is looked at first: once the agent has exited, its last
-// state stays on the terminal and the shell under it would run the text as a command, so that is refused with nothing
-// typed.
-func (h *herdrCoreHost) Prompt(ctx context.Context, pane host.PaneRef, text string) error {
-	t, err := h.get(ctx, pane.ID)
-	if err != nil {
-		return inputErr(err)
-	}
-	if fromTerminal(*t).Agent == "" {
-		err := host.Mark(fmt.Errorf("herdr-core: no agent runs in %s any more", pane.ID), host.ErrNotDelivered)
-		if t.State != "live" || (t.Foreground != nil && isShell(t.Foreground)) {
-			return host.Mark(err, errTerminalFinished)
-		}
-		return err
-	}
-	return inputErr(h.c.Send(ctx, pane.ID, text))
-}
-
-// inputErr marks the herdr-core refusals that typed nothing (host.ErrNotDelivered): a program reporting a dialog
-// (blocked, also host.ErrDialogOpen), a finished or missing terminal (also errTerminalFinished), or a transient refusal.
-func inputErr(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case herdrcore.IsKind(err, "blocked"):
-		return host.Mark(host.Mark(err, host.ErrNotDelivered), host.ErrDialogOpen)
-	case herdrcore.IsKind(err, "finished"), herdrcore.IsKind(err, "not_found"):
-		return host.Mark(host.Mark(hcErr(err), host.ErrNotDelivered), errTerminalFinished)
-	case herdrcore.IsKind(err, "status_mismatch"), herdrcore.IsKind(err, "unavailable"), errors.Is(err, herdrcore.ErrNoSocket):
-		return host.Mark(hcErr(err), host.ErrNotDelivered)
-	}
-	return err
-}
-
-// Close ends the terminal with terminal.kill, which is what closing a pane in the Herdr app does: the app then drops
-// the pane (its tab when it was the only one) on its own. A kill is final even for a keep terminal (the app's shells
-// are kept; keep restarts a shell only after a loss). The finished record is left for the app, as it leaves it: no
-// terminal.rm. A terminal that already finished or is gone counts as closed.
-func (h *herdrCoreHost) Close(ctx context.Context, pane host.PaneRef, _, _ string) error {
-	t, err := h.c.Kill(ctx, pane.ID)
-	if herdrcore.IsKind(err, "not_found") {
-		return nil
-	}
-	if err != nil {
-		return hcErr(err)
-	}
-	if t.State == "live" {
-		return fmt.Errorf("herdr-core: %s still runs after terminal.kill", pane.ID)
-	}
-	return nil
-}
-
-// PaneProcesses returns the foreground PID resolved by agentForegrounds, then the terminal's initial PID.
-func (h *herdrCoreHost) PaneProcesses(ctx context.Context, pane host.PaneRef) ([]int, error) {
-	t, err := h.get(ctx, pane.ID)
-	if err != nil {
-		return nil, hcErr(err)
-	}
-	var pids []int
-	if t.Foreground != nil && t.Foreground.Pid > 0 {
-		pids = append(pids, t.Foreground.Pid)
-	}
-	if t.Pid > 0 && !slices.Contains(pids, t.Pid) {
-		pids = append(pids, t.Pid)
-	}
-	return pids, nil
-}
-
-// Watch is one events.subscribe for every terminal (the core has no per-terminal subscriptions to keep up to date,
-// so panes are not needed). Size and keep changes do not change a session. A status into or out of blocked is
-// urgent.
-func (h *herdrCoreHost) Watch(ctx context.Context, _ []host.PaneRef, changed func(urgent bool)) error {
-	support := new(atomic.Bool)
-	h.observer.Store(support)
-	defer h.observer.CompareAndSwap(support, nil)
-	var w waits
-	return h.c.SubscribeWithObserverSupport(ctx, func(canObserve bool) {
-		support.Store(canObserve)
-		changed(false)
-	}, func(ev herdrcore.Event) {
-		if ev.Type == "size" || ev.Type == "keep" || strings.Contains(ev.Terminal, "/") {
-			return
-		}
-		blocked := ev.Data.Status != nil && ev.Data.Status.State == "blocked"
-		changed(ev.Type == "status" && w.changed(ev.Terminal, blocked))
-	})
-}
-
-// hcAgents names the agents herdr-core's status reports (status.app, the program's own word) the way the node does.
-var hcAgents = map[string]string{
-	"claude-code": "claude",
-	"claude":      "claude",
-	"codex":       "codex",
-	"antigravity": agyAgent,
-	"traex":       traexAgent,
-	"traecli":     traexAgent,
-	"trae-cli":    traexAgent,
-	"trae_cli":    traexAgent,
-}
-
-// hcStatus maps OSC 7501 states to the node's; error has no counterpart (the program said something failed, not what
-// it does now). Keep blocked here: liveStatus cross-checks AGY hooks, summary and screen before healing it.
-var hcStatus = map[dialogwire.OSC7501State]string{
-	dialogwire.OSC7501Idle: proto.StatusIdle, dialogwire.OSC7501Working: proto.StatusWorking,
-	dialogwire.OSC7501Blocked: proto.StatusBlocked, dialogwire.OSC7501Done: proto.StatusDone,
-}
-
-// hcProgramStatus keeps the protocol's closed values and maps newer ones to unknown.
-func hcProgramStatus(s *herdrcore.Status) *dialogwire.OSC7501Status {
-	if s == nil {
-		return nil
-	}
-	state := dialogwire.OSC7501State(s.State)
-	if hcStatus[state] == "" && state != dialogwire.OSC7501Error {
-		state = dialogwire.OSC7501Unknown
-	}
-	kind := dialogwire.OSC7501Kind(s.Kind)
-	switch kind {
-	case dialogwire.OSC7501Permission, dialogwire.OSC7501Question, dialogwire.OSC7501Auth:
-	default:
-		kind = dialogwire.OSC7501KindUnknown
-	}
-	return &dialogwire.OSC7501Status{App: s.App, State: state, Kind: kind, Message: s.Msg}
-}
-
-// fromTerminal is a terminal as an agent pane. Its agent is what its status names (claude, codex, agy, or traex), else
-// what runs in it (an agent that has not reported yet) — none when a shell, classic herdr or nothing is in the
-// foreground; its space and slot are the Herdr app's when the app opened it, else its directory.
-func fromTerminal(t herdrcore.Terminal) host.Agent {
-	a := host.Agent{
-		Name: t.Name, Cwd: t.Cwd, PaneID: host.PaneRef{Kind: host.HerdrCore, ID: t.Address}.String(),
-		WorkspaceID: t.Labels[herdrSpaceLabel], TabID: t.Labels[herdrTabLabel],
-		Title: stripSpinner(t.Title), RawTitle: t.Title,
-	}
-	if t.Parent != "" {
-		a.ParentPaneID = host.PaneRef{Kind: host.HerdrCore, ID: t.Parent}.String()
-	}
-	if a.WorkspaceID == "" {
-		a.WorkspaceID, a.TabID = dirSpace+t.Cwd, ""
-	}
-	if t.State == "finished" || t.Foreground == nil {
-		return a // nothing runs (finished): a status left behind is not an agent
-	}
-	a.ForegroundCwd = t.Foreground.Cwd
-	a.ForegroundPID = t.Foreground.Pid
-	if len(t.Foreground.Argv) > 0 {
-		a.ForegroundArgv = slices.Clone(t.Foreground.Argv)
-	}
-	if nestedHerdr(t.Foreground) || isShell(t.Foreground) {
-		// Classic herdr's client: whatever runs inside belongs to herdr. A shell: the agent that reported the status
-		// has exited (herdr-core keeps a program's last status until the terminal's own program ends).
-		return a
-	}
-	fgAgent := ""
-	if len(t.Foreground.Argv) > 0 {
-		fgAgent = host.AgentProgram(t.Foreground.Argv[0])
-	}
-	if fgAgent == "" && t.Foreground.Name != "" {
-		fgAgent = host.AgentProgram(t.Foreground.Name)
-	}
-	a.OSC7501 = hcProgramStatus(t.Status)
-	if t.Status != nil && t.Status.App != "" {
-		app := strings.ToLower(t.Status.App)
-		k, ok := hcAgents[app]
-		if !ok && fgAgent == traexAgent && app == "trae" {
-			k, ok = traexAgent, true
-		}
-		if !ok {
-			return a // a program the node does not drive: left to the panes a compatible CLI may claim
-		}
-		// TRAE CLI is Codex-compatible and may report OSC 7501 under app "codex".
-		// When the terminal's foreground program is TRAE CLI, keep it as traex with its native status.
-		if k == "codex" && fgAgent == traexAgent {
-			k = traexAgent
-		}
-		state := a.OSC7501.State
-		status := hcStatus[state]
-		a.OSC7501.Authoritative = t.Foreground.Pid > 0 && k == fgAgent && (k == "claude" || k == "codex") &&
-			status != "" && (state == dialogwire.OSC7501Blocked || t.Status.Kind == "")
-		if fgAgent != "" && fgAgent != k {
-			// A report can survive the program that emitted it while the pane's foreground changes.
-			a.Agent, a.AgentStatus = fgAgent, proto.StatusUnknown
-			return withAgyPresence(a, t.Foreground)
-		}
-		a.Agent = k
-		a.AgentStatus = status
-		if a.AgentStatus == "" {
-			a.AgentStatus = proto.StatusUnknown
-		}
-		return withAgyPresence(a, t.Foreground)
-	}
-	if fgAgent != "" {
-		a.Agent, a.AgentStatus = fgAgent, proto.StatusUnknown
-	}
-	return withAgyPresence(a, t.Foreground)
-}
-
-// withAgyPresence names an agy terminal's conversation: herdr-core does not report it, the presence lock its agy holds
-// open does (agypresence.go, #13603).
-func withAgyPresence(a host.Agent, fg *herdrcore.Foreground) host.Agent {
-	if a.Agent == agyAgent && fg != nil {
-		a.AgentSession = agyPresenceSession(fg.Pid)
-	}
-	return a
-}
-
 // shells are the programs a terminal returns to when its agent exits.
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "fish": true, "dash": true, "ksh": true, "tcsh": true,
 	"csh": true, "nu": true, "pwsh": true, "elvish": true, "xonsh": true}
 
-// isShell: the foreground program is a shell (a login shell's name starts with "-").
+// shellProgram reports whether a foreground program's name or path identifies a shell.
+func shellProgram(name string) bool { return host.ShellProgram(name) }
+
+// hcShell: a program herdr-core runs as a terminal's shell, including Windows PowerShell names.
+func hcShell(name string) bool { return shellProgram(name) || windowsPowerShellProgram(name) }
+
+// isShell reports whether the foreground program is a shell (a login shell's name starts with "-").
 func isShell(fg *herdrcore.Foreground) bool {
 	return hcShell(fg.Name) || len(fg.Argv) > 0 && hcShell(fg.Argv[0])
 }
 
-// hcShell: a program herdr-core runs as a terminal's shell. Besides shellProgram's, Windows PowerShell under any of
-// its Windows names (`powershell.exe`, a full path to it), which herdr-core opens by default on Windows; the start
-// then takes the PowerShell handoff (windowsPaneShellDecision).
-func hcShell(name string) bool { return shellProgram(name) || windowsPowerShellProgram(name) }
-
-// shellProgram reports whether a foreground program's name or path identifies a shell.
-func shellProgram(name string) bool { return host.ShellProgram(name) }
-
-// nestedHerdr: the terminal's foreground program is classic herdr's client. The claude in one of herdr's panes may
-// report its OSC 7501 state through it, so this terminal would look like claude's own; it is not an agent here.
+// nestedHerdr reports whether the foreground is classic herdr's client.
 func nestedHerdr(fg *herdrcore.Foreground) bool {
 	if fg.Name == "herdr" {
 		return true
@@ -526,5 +108,5 @@ func nestedHerdr(fg *herdrcore.Foreground) bool {
 	return len(fg.Argv) > 0 && filepath.Base(fg.Argv[0]) == "herdr"
 }
 
-// stripSpinner drops the glyph a busy TUI puts before its title ("✳ fix the build", "⠸ fix the build").
+// stripSpinner drops the glyph a busy TUI puts before its title.
 func stripSpinner(title string) string { return host.StripSpinner(title) }

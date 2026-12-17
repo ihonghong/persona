@@ -111,9 +111,13 @@ struct AssistantTopBar: View {
     private var canShare: Bool { key != nil && !model.isDemo }
 
     #if os(iOS)
+    private var shellPlacements: AppleShellPlacements {
+        (key.map { model.link($0.group) } ?? model.hub)?.headerShellPlacements
+            ?? AppleShellPlacements(scope: HubLink.placementScope)
+    }
+
     private func headerVisibility(_ action: ConversationHeaderPlacement) -> UIPlacementVisibility? {
-        guard let link = key.map({ model.link($0.group) }) ?? model.hub else { return nil }
-        return link.uiPlacementProjection?.visibility(of: action.id)
+        shellPlacements.headerVisibility(action)
     }
     #endif
 

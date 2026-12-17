@@ -159,7 +159,7 @@ func TestMeetingBotOutdatedVoiceExtensionListensAndSaysWhy(t *testing.T) {
 	if !sess.SupportsSpeak() || sess.canSpeak() {
 		t.Fatalf("uplink %v, can speak %v: the uplink stays, the bot cannot speak", sess.SupportsSpeak(), sess.canSpeak())
 	}
-	data, _, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording)
+	data, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording)
 	if data.CanSpeak || data.SpeakUnavailable != recordingwire.SpeakVoiceOutdated {
 		t.Fatalf("live card data = can_speak %v, reason %q", data.CanSpeak, data.SpeakUnavailable)
 	}
@@ -214,7 +214,7 @@ func TestMeetingBotOutdatedVoiceExtensionListensAndSaysWhy(t *testing.T) {
 		defer feed.mu.Unlock()
 		return sess.speakUnavailable() == "" && feed.canSpeak && feed.speakWhy[len(feed.speakWhy)-1] == ""
 	})
-	if data, _, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording); !data.CanSpeak || data.SpeakUnavailable != "" {
+	if data, _ := sess.buildLiveCardData(t.Context(), larkmeetingwire.MeetingCardRecording); !data.CanSpeak || data.SpeakUnavailable != "" {
 		t.Fatalf("live card data after the upgrade = can_speak %v, reason %q", data.CanSpeak, data.SpeakUnavailable)
 	}
 	if !host.logged("the voice extension can talk in meetings again") {

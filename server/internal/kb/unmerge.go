@@ -8,12 +8,23 @@ import (
 	"time"
 )
 
+// memoryRetire is one retire_memory entry: tombstone the project memory record with ID (an outcome, decision or
+// pitfall id from kb_get section=memory), optionally saying why. The tombstone is append-only and idempotent.
+type memoryRetire struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // UserUpdate is an Update from the user's own paths (the assistant's kb_update, HTTP PUT). Unmerge is not part of
 // kbwire.Update, so the extension protocol (kb.update) has no way to send it.
 type UserUpdate struct {
 	Update
 	AckTimelineThrough *int64 `json:"ack_timeline_through,omitempty"`
 	AckTimelineHash    string `json:"ack_timeline_hash,omitempty"`
+	// RetireMemory asks the kb_update tool to append memory_retired tombstones for project memory.jsonl records
+	// (#33599). It is handled before ApplyUser and never reaches the entity fields; the HTTP PUT route rejects it
+	// until the owner memory route lands in the follow-up PR.
+	RetireMemory []memoryRetire `json:"retire_memory,omitempty"`
 	// ExpectedPinned guards a recording correction; omission keeps the original unconditional update.
 	ExpectedPinned *string `json:"expected_pinned,omitempty"`
 	// ProjectMode and SourceURLs are the owner's project settings. An empty SourceURLs list clears the pointers.
@@ -45,6 +56,11 @@ type UserUpdate struct {
 
 // ApplyUser is Apply, or Unmerge when u asks for it.
 func (e *Engine) ApplyUser(kind, id string, u UserUpdate) (string, error) {
+	if len(u.RetireMemory) > 0 {
+		// RetireMemory is a memory.jsonl tombstone operation handled by the kb_update tool before ApplyUser. The HTTP
+		// entity update must not silently drop it; the owner DELETE route follows in a later PR (#33599).
+		return "", errors.New("retire_memory is handled by the kb_update tool, not the kb entity update")
+	}
 	if e.Store.ReadOnly() {
 		return "", ErrReadOnly
 	}
@@ -60,6 +76,11 @@ func (e *Engine) ApplyUser(kind, id string, u UserUpdate) (string, error) {
 }
 
 func (e *Engine) applyUserLocked(kind, id string, u UserUpdate) (string, error) {
+	if len(u.RetireMemory) > 0 {
+		// RetireMemory is a memory.jsonl tombstone operation handled by the kb_update tool before ApplyUser. The HTTP
+		// entity update must not silently drop it; the owner DELETE route follows in a later PR (#33599).
+		return "", errors.New("retire_memory is handled by the kb_update tool, not the kb entity update")
+	}
 	if u.OpID != "" && (u.Unmerge || u.MergeInto != "") {
 		return "", errors.New("kb_update: merge and unmerge do not accept op_id")
 	}

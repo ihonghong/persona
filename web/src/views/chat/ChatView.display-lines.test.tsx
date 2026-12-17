@@ -268,14 +268,26 @@ describe("ChatView assistant displayLines memoization", () => {
     expect(host.textContent).not.toContain("Historical task card #0");
     expect(host.textContent).not.toContain("Historical task card #17");
     expect(host.textContent).toContain("Historical task card #18");
+    // The feed rows are mounted through the bidirectional virtualizer, whose visible window at the end starts at #18;
+    // the last loaded card is in the window too.
     expect(host.textContent).toContain("Historical task card #23");
 
-    // Truly empty loaded conversation (!loading && !items.length) keeps rendering its feed items.
+    // Truly empty loaded conversation (!loading && !items.length) keeps its feed items in the timeline window.
     await act(async () => {
       transcriptState.update({ items: [], loading: false, firstRead: true, hasMore: false });
       await vi.advanceTimersByTimeAsync(100);
     });
+    await act(async () => {
+      const sc = host.querySelector<HTMLElement>("[data-chat-scroll]");
+      sc?.dispatchEvent(new Event("scroll"));
+      await Promise.resolve();
+    });
+    // The bidirectional virtualizer loads on demand once the timeline crosses VIRTUAL_TRANSCRIPT_MIN_ROWS.
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelector("[data-virtual-transcript]")).not.toBeNull();
     expect(host.textContent).toContain("Historical task card #0");
-    expect(host.textContent).toContain("Historical task card #23");
+    // the window is bounded, not one row per feed item
+    expect(host.querySelectorAll("[data-virtual-row]").length).toBeGreaterThan(0);
+    expect(host.querySelectorAll("[data-virtual-row]").length).toBeLessThan(24);
   });
 });

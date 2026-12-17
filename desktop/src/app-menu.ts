@@ -1,6 +1,12 @@
 import type { EntryPreferences } from "./entry-preferences.js";
 import type { MenuItemConstructorOptions } from "electron";
+import { SHORTCUTS, TRAY, type NATIVE_ROLES, type ShortcutOn } from "./shell-actions.js";
 import type { DesktopStrings } from "./strings.js";
+
+type AppItem = Omit<MenuItemConstructorOptions, "role" | "submenu"> & {
+  role?: typeof NATIVE_ROLES[number];
+  submenu?: AppItem[];
+};
 
 /** The macOS menu keeps Electron's default roles even when no shortcuts are enabled. */
 export function appMenuTemplate(
@@ -8,7 +14,7 @@ export function appMenuTemplate(
   appName: string,
   strings: DesktopStrings,
   entries: EntryPreferences,
-  actions: { readonly locateInSidebar: () => void },
+  actions: Readonly<Record<ShortcutOn<"view">, () => void>>,
 ): MenuItemConstructorOptions[] | null {
   if (platform !== "darwin") return null;
   const showLocate = entries.enabled("locateInSidebar");
@@ -23,7 +29,7 @@ export function appMenuTemplate(
         { role: "hideOthers", type: "normal" },
         { role: "unhide", type: "normal" },
         { type: "separator" },
-        { label: strings.tray_quit ?? "Quit Persona", role: "quit", type: "normal" },
+        { label: strings[TRAY.quit] ?? "Quit Persona", role: "quit", type: "normal" },
       ],
     },
     {
@@ -72,7 +78,7 @@ export function appMenuTemplate(
         { type: "separator" },
         { role: "togglefullscreen", type: "normal" },
         { type: "separator", visible: showLocate },
-        { label: strings.view_locate_in_sidebar ?? "Locate Current Conversation in Sidebar", type: "normal", visible: showLocate, click: actions.locateInSidebar },
+        { label: strings[SHORTCUTS.locateInSidebar.title] ?? "Locate Current Conversation in Sidebar", type: "normal", visible: showLocate, click: actions.locateInSidebar },
       ],
     },
     {
@@ -83,5 +89,5 @@ export function appMenuTemplate(
         { role: "front", type: "normal" },
       ],
     },
-  ];
+  ] satisfies AppItem[];
 }

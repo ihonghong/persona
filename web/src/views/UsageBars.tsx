@@ -11,10 +11,11 @@ import { cx } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { useEscapeClose } from "../ui/overlay";
 import { lazyDialog } from "./LazyOverlay";
+import type { RootOverlayProps } from "./shell/root-overlays";
 import type { SidebarUsageVariant } from "./sidebar-placements";
 import { UsageUnconnectedLoader } from "./UsageUnconnectedLoader";
 
-const UsagePopover = lazyDialog<{ open: boolean; accounts: UsageAccount[]; unconnected?: readonly UnconnectedProvider[]; anchor?: HTMLElement | null; fitAnchor?: boolean; onClose: () => void }>(
+const UsagePopover = lazyDialog<RootOverlayProps<"core/shell.usage-popover"> & { open: boolean; onClose: () => void }>(
   () => import("./UsagePopover").then((m) => m.UsagePopover),
 );
 

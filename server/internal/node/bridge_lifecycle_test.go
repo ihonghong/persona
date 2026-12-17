@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/orcart"
 )
 
@@ -451,17 +452,16 @@ func TestBridgeLifecycleConcurrentStopAndToggle(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(userDir, "server-runtime.json"), stateBytes, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				oldAlive := t3codeAlive
-				oldRun := t3codeRun
-				t3codeAlive = func(int) bool { return true }
-				t3codeRun = func(context.Context, string, ...string) ([]byte, error) {
+				oldAlive := t3code.Alive
+				oldRun := t3code.Run
+				t3code.Alive = func(int) bool { return true }
+				t3code.Run = func(context.Context, string, ...string) ([]byte, error) {
 					gate.hold()
 					return nil, errors.New("test stop")
 				}
 				t.Cleanup(func() {
 					gate.releaseAll()
-					t3codeAlive = oldAlive
-					t3codeRun = oldRun
+					t3code.Alive, t3code.Run = oldAlive, oldRun
 				})
 				return testRuntimeHost(t, "test", filepath.Join(t.TempDir(), "runtime.sock"))
 			},

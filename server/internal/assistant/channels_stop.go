@@ -12,7 +12,7 @@ import (
 func (h larkHost) FindInterruptibleRun(match func(*channel.Run) bool) func(proto.Session, func(string) string) {
 	c := &h.s.chans
 	c.mu.Lock()
-	index := slices.IndexFunc(c.st.Runs, match)
+	index := slices.IndexFunc(c.st.Runs, func(r *channel.Run) bool { return !r.ReceiptPending && match(r) })
 	if index < 0 {
 		c.mu.Unlock()
 		return nil
@@ -30,7 +30,7 @@ func (h larkHost) FindInterruptibleRun(match func(*channel.Run) bool) func(proto
 		defer prog.mu.Unlock()
 		c.mu.Lock()
 		current := slices.Contains(c.st.Runs, run) && c.live[run.ID] == prog && match(run) &&
-			!run.Recalled && !c.answering[run.ID] && !prog.finished && prog.failing.IsZero() &&
+			!run.Recalled && !run.ReceiptPending && !c.answering[run.ID] && !prog.finished && prog.failing.IsZero() &&
 			(!turnOver(session) || !run.Seen && !run.Held)
 		c.mu.Unlock()
 		if current {
@@ -62,7 +62,7 @@ func (s *Service) turnPending(machine, session string) bool {
 		return false
 	}
 	for _, r := range s.channelRuns(channel.Feishu) {
-		if r.MachineID == machine && r.SessionID == session && !r.Seen {
+		if r.MachineID == machine && r.SessionID == session && !r.Seen && !r.ReceiptPending {
 			return true
 		}
 	}

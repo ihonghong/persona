@@ -160,8 +160,8 @@ type Host interface {
 	SnapshotOld()
 	// SpaceCwd is Service.spaceCwd (4 uses).
 	SpaceCwd(ctx context.Context, d assistantwire.Device, space string) string
-	// SpaceTracked is Service.spaceTracked (1 uses).
-	SpaceTracked(ctx context.Context, space string) bool
+	// CheckSpaceTaskCwd validates a Space task's optional target directory on machine (1 uses).
+	CheckSpaceTaskCwd(ctx context.Context, machine string, space string, cwd string) error
 	// StartTaskConversation is Service.startTaskConversation (1 uses).
 	StartTaskConversation(ctx context.Context, t Task, text string, ex TaskExecution, newSessionID string) (proto.Session, error)
 	// StoreInstalled is Service.storeInstalled (1 uses).

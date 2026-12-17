@@ -27,7 +27,7 @@ func TestLiveToolsBeforeCompletionOverWebSocket(t *testing.T) {
 	subscribe := func() *websocket.Conn {
 		t.Helper()
 		url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?features=session_live_tools"
-		ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}}})
+		ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		if err != nil {
 			t.Fatal(err)
 		}

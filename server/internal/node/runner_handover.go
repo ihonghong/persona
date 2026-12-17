@@ -84,6 +84,7 @@ type runnerRecord struct {
 	Cwd             string                        `json:"cwd"`
 	Born            time.Time                     `json:"born"`
 	LastActive      time.Time                     `json:"last_active"`
+	ParentTextAt    time.Time                     `json:"parent_text_at,omitzero"`
 	Mode            string                        `json:"mode,omitempty"`
 	Effort          string                        `json:"effort,omitempty"`
 	Model           modelExecution                `json:"model"`

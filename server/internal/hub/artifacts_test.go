@@ -73,7 +73,7 @@ func TestArtifactsEndToEndServingIsolationHKDFAndHumanOnly(t *testing.T) {
 		req := httptest.NewRequest(method, "https://"+host+path, bytes.NewReader(body))
 		req.Host = host
 		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)
@@ -462,7 +462,7 @@ func TestArtifactsHumanOnlyRefusalsAllSixActionsAndBus(t *testing.T) {
 		req := httptest.NewRequest(method, "https://app.example.com"+path, bytes.NewReader(body))
 		req.Host = "app.example.com"
 		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		if ct != "" {
 			req.Header.Set("Content-Type", ct)
@@ -662,8 +662,7 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 		body, _ := json.Marshal(res)
 		req := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/interactions/"+ixID+"/resolve", bytes.NewReader(body))
 		req.Host = "app.example.com"
-		req.Header.Set("Authorization", "Bearer "+tok)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		w := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(w, req)
 		return w
@@ -696,7 +695,7 @@ func TestArtifactsInteractionResolveAutoUpdateBoundariesAndCrossOwner(t *testing
 	// Cross-owner isolation: Owner B cannot read or mutate Owner A's artifact.
 	reqB := httptest.NewRequest(http.MethodGet, "https://app.example.com/api/v1/artifacts/"+resolvedOut.ArtifactID, nil)
 	reqB.Host = "app.example.com"
-	reqB.Header.Set("Authorization", "Bearer "+tokB)
+	reqB.Header = http.Header{"Authorization": {"Bearer " + tokB}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	wb := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(wb, reqB)
 	if wb.Code != http.StatusNotFound {
@@ -816,8 +815,7 @@ func TestArtifactsAdminTokenlessPauseForceOfflineAndLogMasking(t *testing.T) {
 	humanTok := artifactTestDevice(t, store, db.DeviceToken{Name: "web", Kind: "web", Role: roleFull})
 	draftReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts?title=SecretLinkSite", strings.NewReader("<!doctype html><html><body>Live</body></html>"))
 	draftReq.Host = "app.example.com"
-	draftReq.Header.Set("Authorization", "Bearer "+humanTok)
-	draftReq.Header.Set("Content-Type", "text/html")
+	draftReq.Header = http.Header{"Authorization": {"Bearer " + humanTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"text/html"}}
 	dw := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(dw, draftReq)
 	if dw.Code != http.StatusCreated {
@@ -839,8 +837,7 @@ func TestArtifactsAdminTokenlessPauseForceOfflineAndLogMasking(t *testing.T) {
 	})
 	pubReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts/"+dOut.Draft.DraftID+"/publish", bytes.NewReader(pubBody))
 	pubReq.Host = "app.example.com"
-	pubReq.Header.Set("Authorization", "Bearer "+humanTok)
-	pubReq.Header.Set("Content-Type", "application/json")
+	pubReq.Header = http.Header{"Authorization": {"Bearer " + humanTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	pw := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(pw, pubReq)
 	if pw.Code != http.StatusOK {
@@ -991,8 +988,7 @@ func TestArtifactsQuotasAndZipBomb(t *testing.T) {
 	postDraft := func(html string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts?title=Q", strings.NewReader(html))
 		req.Host = "app.example.com"
-		req.Header.Set("Authorization", "Bearer "+humanTok)
-		req.Header.Set("Content-Type", "text/html")
+		req.Header = http.Header{"Authorization": {"Bearer " + humanTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"text/html"}}
 		w := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(w, req)
 		return w
@@ -1034,8 +1030,7 @@ func TestArtifactsQuotasAndZipBomb(t *testing.T) {
 		})
 		req := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts/"+d.Draft.DraftID+"/publish", bytes.NewReader(body))
 		req.Host = "app.example.com"
-		req.Header.Set("Authorization", "Bearer "+humanTok)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + humanTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		pw := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(pw, req)
 		return pw
@@ -1064,8 +1059,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 	humanTok := artifactTestDevice(t, store, db.DeviceToken{Name: "web", Kind: "web", Role: roleFull})
 	draftReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts?title=MeshSite", strings.NewReader("<!doctype html><html><body>FromCenter</body></html>"))
 	draftReq.Host = "app.example.com"
-	draftReq.Header.Set("Authorization", "Bearer "+humanTok)
-	draftReq.Header.Set("Content-Type", "text/html")
+	draftReq.Header = http.Header{"Authorization": {"Bearer " + humanTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"text/html"}}
 	dw := httptest.NewRecorder()
 	centerSrv.Config.Handler.ServeHTTP(dw, draftReq)
 	if dw.Code != http.StatusCreated {
@@ -1087,8 +1081,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 	})
 	pubReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts/"+dOut.Draft.DraftID+"/publish", bytes.NewReader(pubBody))
 	pubReq.Host = "app.example.com"
-	pubReq.Header.Set("Authorization", "Bearer "+humanTok)
-	pubReq.Header.Set("Content-Type", "application/json")
+	pubReq.Header = http.Header{"Authorization": {"Bearer " + humanTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	pw := httptest.NewRecorder()
 	centerSrv.Config.Handler.ServeHTTP(pw, pubReq)
 	if pw.Code != http.StatusOK {
@@ -1146,8 +1139,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 	delBody, _ := json.Marshal(map[string]any{"expected_revision": pOut.Artifact.Revision})
 	delReq := httptest.NewRequest(http.MethodDelete, "https://app.example.com/api/v1/artifacts/"+pOut.Artifact.ArtifactID, bytes.NewReader(delBody))
 	delReq.Host = "app.example.com"
-	delReq.Header.Set("Authorization", "Bearer "+humanTok)
-	delReq.Header.Set("Content-Type", "application/json")
+	delReq.Header = http.Header{"Authorization": {"Bearer " + humanTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	dw2 := httptest.NewRecorder()
 	centerSrv.Config.Handler.ServeHTTP(dw2, delReq)
 	if dw2.Code != http.StatusOK {
@@ -1230,7 +1222,7 @@ func TestArtifactsPermanentDeleteUniform404GCAndAudit(t *testing.T) {
 		req := httptest.NewRequest(method, "https://"+host+path, bytes.NewReader(body))
 		req.Host = host
 		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		if ct != "" {
 			req.Header.Set("Content-Type", ct)
@@ -1627,8 +1619,7 @@ func TestArtifactsAdminPermanentDeleteAuditAndOwnerNotification(t *testing.T) {
 	draftReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts?title="+strings.ReplaceAll(pageTitle, " ", "%20"),
 		strings.NewReader("<!doctype html><html><body>AdminDeleteTest</body></html>"))
 	draftReq.Host = "app.example.com"
-	draftReq.Header.Set("Authorization", "Bearer "+tokA)
-	draftReq.Header.Set("Content-Type", "text/html")
+	draftReq.Header = http.Header{"Authorization": {"Bearer " + tokA}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"text/html"}}
 	dw := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(dw, draftReq)
 	if dw.Code != http.StatusCreated {
@@ -1650,8 +1641,7 @@ func TestArtifactsAdminPermanentDeleteAuditAndOwnerNotification(t *testing.T) {
 	})
 	pubReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts/"+dOut.Draft.DraftID+"/publish", bytes.NewReader(pubBody))
 	pubReq.Host = "app.example.com"
-	pubReq.Header.Set("Authorization", "Bearer "+tokA)
-	pubReq.Header.Set("Content-Type", "application/json")
+	pubReq.Header = http.Header{"Authorization": {"Bearer " + tokA}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	pw := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(pw, pubReq)
 	if pw.Code != http.StatusOK {
@@ -1817,8 +1807,7 @@ func TestArtifactsSingleOwnerAutoBindAndAssistantUnpublish(t *testing.T) {
 	})
 	pubReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts/"+string(draftRes.DraftID)+"/publish", bytes.NewReader(pubBody))
 	pubReq.Host = "app.example.com"
-	pubReq.Header.Set("Authorization", "Bearer "+tokSolo)
-	pubReq.Header.Set("Content-Type", "application/json")
+	pubReq.Header = http.Header{"Authorization": {"Bearer " + tokSolo}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	pw := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(pw, pubReq)
 	if pw.Code != http.StatusOK {
@@ -1970,7 +1959,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	// GET /api/v1/artifact-drafts exposes stable provenance fields for Web & iOS.
 	reqDrafts := httptest.NewRequest(http.MethodGet, "https://app.example.com/api/v1/artifact-drafts", nil)
 	reqDrafts.Host = "app.example.com"
-	reqDrafts.Header.Set("Authorization", "Bearer "+ownerTok)
+	reqDrafts.Header = http.Header{"Authorization": {"Bearer " + ownerTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	wd := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(wd, reqDrafts)
 	if wd.Code != http.StatusOK {
@@ -2000,8 +1989,7 @@ func TestArtifactsAgentSessionEndToEndProvenanceAndAutoUpdateIsolation(t *testin
 	})
 	pubReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/v1/artifact-drafts/"+string(sub.DraftID)+"/publish", bytes.NewReader(pubBody))
 	pubReq.Host = "app.example.com"
-	pubReq.Header.Set("Authorization", "Bearer "+ownerTok)
-	pubReq.Header.Set("Content-Type", "application/json")
+	pubReq.Header = http.Header{"Authorization": {"Bearer " + ownerTok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	wp := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(wp, pubReq)
 	if wp.Code != http.StatusOK {
@@ -2199,7 +2187,7 @@ func TestArtifactsOwnerUploadNewVersionInPlace(t *testing.T) {
 		req := httptest.NewRequest(method, "https://"+host+path, bytes.NewReader(body))
 		req.Host = host
 		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)
@@ -2516,7 +2504,7 @@ func TestArtifactsUpdatePreservesExpiryAndSummaryAndDraftReuseAndRestoreActiveOn
 		req := httptest.NewRequest(method, "https://"+host+path, bytes.NewReader(body))
 		req.Host = host
 		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		if ct != "" {
 			req.Header.Set("Content-Type", ct)

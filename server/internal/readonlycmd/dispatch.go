@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 func isReadonlyPersonaTool(name string) bool {
@@ -63,24 +64,37 @@ func (policy scope) safeReadonlyPersonaTool(args []string, cwd string) bool {
 	}
 }
 
+var (
+	findOptLevelRe  = lazyre.New(`^-O[0-3]$`)
+	findSignedNumRe = lazyre.New(`^[+-]?[0-9]+$`)
+	findSizeRe      = lazyre.New(`^[+-]?[0-9]+[bcwkMGTP]?$`)
+	findPermRe      = lazyre.New(`^[-/+]?(?:[0-7]{1,4}|[ugoa]*(?:=[rwxXstugo]*|[+-][rwxXstugo]+)(?:,[ugoa]*(?:=[rwxXstugo]*|[+-][rwxXstugo]+))*)$`)
+)
+
 // Parse a small common BSD/GNU find grammar. Unknown actions, output files,
 // follow modes and execution predicates never become path operands.
 func (policy scope) safeFind(args []string, cwd string) bool {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") || args[0] == "!" || args[0] == "(" {
-		if !policy.readPath(".", cwd, true) {
-			return false
-		}
+	// Reject -L / -H symlink-following flags; allow only -P (no-follow), -E (BSD extended regex), and -O[0-3].
+	for len(args) > 0 && (args[0] == "-P" || args[0] == "-E" || findOptLevelRe.MatchString(args[0])) {
+		args = args[1:]
 	}
-	depth := 0
+	hasPath := false
 	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		if args[0] == "!" || args[0] == "(" {
+		if args[0] == "!" || args[0] == "(" || args[0] == "," {
 			break
 		}
 		if args[0] == ")" || !policy.readPath(args[0], cwd, true) {
 			return false
 		}
+		hasPath = true
 		args = args[1:]
 	}
+	if !hasPath {
+		if !policy.readPath(".", cwd, true) {
+			return false
+		}
+	}
+	depth := 0
 	for len(args) > 0 {
 		switch args[0] {
 		case "(":
@@ -90,9 +104,43 @@ func (policy scope) safeFind(args []string, cwd string) bool {
 			if depth < 0 {
 				return false
 			}
-		case "-print", "-print0", "-empty", "-a", "-o", "!", "-not", "-prune":
-		case "-name", "-iname", "-path", "-ipath", "-type", "-mindepth", "-maxdepth":
+		case "-print", "-print0", "-ls", "-empty", "-a", "-and", "-o", "-or", "!", "-not", ",",
+			"-prune", "-quit", "-depth", "-mount", "-xdev",
+			"-readable", "-writable", "-executable", "-true", "-false",
+			"-daystart", "-noleaf", "-nowarn", "-warn",
+			"-ignore_readdir_race", "-noignore_readdir_race",
+			"-nogroup", "-nouser":
+		case "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename",
+			"-lname", "-ilname", "-regex", "-iregex", "-regextype",
+			"-type", "-xtype", "-mindepth", "-maxdepth",
+			"-user", "-group", "-fstype", "-printf":
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				return false
+			}
+			args = args[1:]
+		case "-newermt", "-newerat", "-newerct", "-newerBt":
+			if len(args) < 2 || args[1] == "" {
+				return false
+			}
+			args = args[1:]
+		case "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin",
+			"-links", "-inum", "-uid", "-gid", "-used":
+			if len(args) < 2 || !findSignedNumRe.MatchString(args[1]) {
+				return false
+			}
+			args = args[1:]
+		case "-size":
+			if len(args) < 2 || !findSizeRe.MatchString(args[1]) {
+				return false
+			}
+			args = args[1:]
+		case "-perm":
+			if len(args) < 2 || !findPermRe.MatchString(args[1]) {
+				return false
+			}
+			args = args[1:]
+		case "-samefile", "-newer", "-anewer", "-cnewer":
+			if len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "-") || !policy.readPath(args[1], cwd, false) {
 				return false
 			}
 			args = args[1:]

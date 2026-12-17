@@ -3,6 +3,8 @@ import { supportedInterfaceLocale } from '../core/ClientLocale';
 import { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
 import { normalizeScheduleTags, sameScheduleTags, scheduleTagError } from '../core/ScheduleTags';
+import { extractScheduledRunRecords, resolveScheduledRunChatTarget } from '../core/ScheduledRunOutcomes';
+import type { ScheduledRunChatTarget, ScheduledRunRecord } from '../core/ScheduledRunOutcomes';
 import { HttpFailure } from '../platform/HubTransport';
 import {
   buildScheduleTaskPayload,
@@ -423,9 +425,13 @@ export class ManagementModel {
         try {
           const runs = await this.read('/api/v1/assistant/runs', model);
           if (!this.active(model, generation, scope) || this.scheduleForgetEpoch(model, group) !== forgetEpoch) return;
-          this.scheduleRuns = Wire.rows(runs, 'runs').map((item: Record<string, Object>) => {
-            const row = new ManagementRow(Wire.text(item, 'id'), Wire.text(item, 'title', Wire.text(item, 'kind')),
-              Wire.text(item, 'status', Wire.text(item, 'error')), item);
+          this.scheduleRuns = extractScheduledRunRecords(runs).map((parsed: ScheduledRunRecord) => {
+            const row = new ManagementRow(
+              parsed.id,
+              parsed.title || Wire.text(parsed.raw, 'kind'),
+              parsed.phase,
+              parsed.raw
+            );
             row.group = group; row.manager = owner; row.forgetEpoch = forgetEpoch; row.scope = scope;
             return row;
           });
@@ -918,6 +924,27 @@ export class ManagementModel {
       this.receiptForgetEpoch, this.receiptTitle);
   }
 
+  /** Return raw wire object for the schedule task currently open in `scheduleDraft`, if loaded. */
+  selectedScheduleRaw(): Record<string, Object> | undefined {
+    const id = this.scheduleDraft.id;
+    if (!id) return undefined;
+    return this.rows.find((row: ManagementRow) => row.id === id)?.raw;
+  }
+
+  /** Return execution or explicitly identified source chat metadata for a loaded history run. */
+  scheduleRunChatTarget(model: ClientModel, run: ManagementRow): ScheduledRunChatTarget | null {
+    if (this.page !== 'schedules' || !this.scheduleRuns.includes(run) || !this.active(model, this.generation, this.scope) ||
+      run.group !== model.profile.id || run.manager !== model.profile.manager ||
+      run.forgetEpoch !== this.scheduleForgetEpoch(model, model.profile.id) || run.scope !== this.scope ||
+      !run.group || run.forgetEpoch !== this.ownerForgetEpoch) return null;
+    return resolveScheduledRunChatTarget({
+      machineId: Wire.text(run.raw, 'machine_id'),
+      sessionId: Wire.text(run.raw, 'session_id'),
+      originMachineId: Wire.text(run.raw, 'origin_machine_id'),
+      originSessionId: Wire.text(run.raw, 'origin_session_id')
+    });
+  }
+
   /** Open only a history entry that belongs to the currently loaded schedule owner. */
   scheduleRunChat(model: ClientModel, run: ManagementRow): ResourceRow | undefined {
     if (this.page !== 'schedules' || !this.scheduleRuns.includes(run) || !this.active(model, this.generation, this.scope) ||
@@ -930,11 +957,16 @@ export class ManagementModel {
     title: string): ResourceRow | undefined {
     if (!group || forgetEpoch !== this.ownerForgetEpoch) return undefined;
     // These are the run API's documented destination fields; history IDs and task IDs are not chat IDs.
-    const machine = Wire.text(data, 'machine_id'), session = Wire.text(data, 'session_id');
-    if (!machine || !session) return undefined;
-    const row = new ResourceRow(session, title, 'session');
-    row.group = group; row.manager = manager; row.machine = machine; row.session = session;
-    row.raw = JSON.stringify(Wire.payload(['id', 'session_id', 'machine_id', 'title'], [session, session, machine, title]));
+    const target = resolveScheduledRunChatTarget({
+      machineId: Wire.text(data, 'machine_id'),
+      sessionId: Wire.text(data, 'session_id'),
+      originMachineId: Wire.text(data, 'origin_machine_id'),
+      originSessionId: Wire.text(data, 'origin_session_id')
+    });
+    if (!target) return undefined;
+    const row = new ResourceRow(target.sessionId, title, 'session');
+    row.group = group; row.manager = manager; row.machine = target.machineId; row.session = target.sessionId;
+    row.raw = JSON.stringify(Wire.payload(['id', 'session_id', 'machine_id', 'title'], [target.sessionId, target.sessionId, target.machineId, title]));
     return row;
   }
 

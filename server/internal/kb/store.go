@@ -96,6 +96,8 @@ type Chat struct {
 	// CommunicationStyle is an optional, bounded note describing how the owner writes in this conversation
 	// (cold-start fallback when fewer than 3 pure human historical samples exist).
 	CommunicationStyle string `json:"communication_style,omitempty"`
+	// SummaryOrigin records whether summary.md was last written by an automated agent ("agent") or manually by a human ("human").
+	SummaryOrigin string `json:"summary_origin,omitempty"`
 }
 
 // Ended reports whether the conversation has ended at its source (a pull request merged or closed, an issue closed).
@@ -148,8 +150,10 @@ type Project struct {
 	Parent string `json:"parent,omitempty"`
 	// Milestones: the user's milestone flags on it (project_tree.go).
 	Milestones []Milestone `json:"milestones,omitempty"`
-	Created    time.Time   `json:"created"`
-	Updated    time.Time   `json:"updated"`
+	// SummaryOrigin records whether summary.md was last written by an automated agent ("agent") or manually by a human ("human").
+	SummaryOrigin string    `json:"summary_origin,omitempty"`
+	Created       time.Time `json:"created"`
+	Updated       time.Time `json:"updated"`
 	Tagging
 }
 
@@ -243,6 +247,7 @@ type Item struct {
 
 // Store reads and writes the data dir. Writes of one entity are serialized; files are replaced atomically.
 type Store struct {
+	prompt   atomic.Pointer[promptSnapshot]
 	readOnly bool
 	Dir      string
 	meta     metaCache // decoded chats' and projects' meta.json (meta_cache.go)

@@ -64,7 +64,7 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 			return s.nodeEvent(machine, event, raw)
 		}
 		s.logical.index.InvalidateCoalesced()
-		rows, _, err := s.readLogicalIndex(false, true)
+		rows, index, err := s.readLogicalIndex(false, true)
 		if err != nil {
 			return false
 		}
@@ -76,8 +76,13 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 				}
 			}
 		}
+		// Project all affected roots from the same snapshot as the alias lookup.
+		sessions := s.devs.Sessions
+		if d, ok := s.devs.(*logicalDevices); ok {
+			sessions = func(root string) ([]proto.Session, bool) { return d.projectSessions(nil, root, rows, index) }
+		}
 		for root := range roots {
-			if list, known := s.devs.Sessions(root); known {
+			if list, known := sessions(root); known {
 				s.setSessions(root, list)
 			}
 		}

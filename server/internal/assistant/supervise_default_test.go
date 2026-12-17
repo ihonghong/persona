@@ -61,6 +61,7 @@ func TestSideConversationTaskIsSupervisedByMain(t *testing.T) {
 	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted"}); err == nil {
 		t.Fatal("the main conversation accepted a side-supervised task")
 	}
+	reportCleanFindings(t, s, todo)
 	if _, err := runJSON(t, s, "side1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "PR 已合并",
 		"checks": []map[string]any{{"criterion": "PR 合并到 main", "met": true, "evidence": "pull/7"}}}); err != nil {
 		t.Fatal(err)
@@ -309,6 +310,7 @@ func TestBackfilledLeadPlanReplaysQueuedReviewToLead(t *testing.T) {
 	if got := strings.Join(f.noticesTo("side1"), "\n"); strings.Contains(got, "legacy-review-marker-5732") {
 		t.Fatalf("the former supervisor received the backfilled review:\n%s", got)
 	}
+	reportCleanFindings(t, s, todo)
 	if _, err := runJSON(t, s, "lead1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "验收通过", "checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
 		t.Fatalf("the lead could not accept its backfilled task: %v", err)
 	}
@@ -638,6 +640,7 @@ func TestLegacySideDrainingReviewRehomesAfterRestart(t *testing.T) {
 	if got := h.count("lead1"); got != before {
 		t.Fatalf("the detached head generated another lead turn after restart: before %d, after %d", before, got)
 	}
+	reportCleanFindings(t, s, todo)
 	if _, err := runJSON(t, s, "lead1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "验收通过", "checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
 		t.Fatalf("the lead could not accept the review replayed during the old side's drain: %v", err)
 	}
@@ -688,6 +691,7 @@ func TestLegacySideDrainingTextNoticeRehomesAfterRestart(t *testing.T) {
 	if got := h.count("lead1"); got != before {
 		t.Fatalf("the text fallback repeated after its head was detached: before %d, after %d", before, got)
 	}
+	reportCleanFindings(t, s, todo)
 	if _, err := runJSON(t, s, "lead1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "验收通过", "checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
 		t.Fatalf("the lead could not accept the pre-structured notice's task: %v", err)
 	}

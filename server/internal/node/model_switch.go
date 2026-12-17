@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/claudemodelpick"
+	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -495,4 +497,41 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 		return pending, true, applied, partialModesErr(err)
 	}
 	return pending, changed || modesChanged, applied, err
+}
+
+// adoptClaudeTerminalModel stores a /model <id> Claude Code confirmed in a Persona-started terminal's running claude as
+// its pick, as a stopped session's is: requested_model and the next resume use it (#34074, claudemodelpick).
+func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *codexListPass) {
+	id := s.SessionID
+	st, ok := n.state.personaStart(id)
+	if !ok || st.Launcher == "" || m.claudeModelSetAt.IsZero() || s.Assistant || n.isAssistantSessionIn(id, pass) || n.runtimeAssistantIn(id, pass) {
+		return
+	}
+	if guest, _, _, _, _ := n.guestSessionInfo(id, ""); guest {
+		return
+	}
+	model := "" // "default": the launcher's
+	if !isDefaultAlias(m.claudeModelSet) {
+		model = n.claudeModelArg(st.Launcher, m.claudeModelSet)
+	}
+	pending, pendingAt := "", time.Time{}
+	n.mu.Lock()
+	if p := n.modes[id].Model; p != nil {
+		pending, pendingAt = p.Model, p.At
+	}
+	n.mu.Unlock()
+	if !claudemodelpick.Needed(model, m.claudeModelSetAt, st.Model, st.ModelFingerprint, pending, pendingAt) {
+		return
+	}
+	pid, _ := n.agentProcessIn(id, pass)
+	if started, _ := procinfo.StartTime(pid); !claudemodelpick.Current(m.claudeModelSetAt, started) {
+		return // pid 0 (no running claude) has no start time
+	}
+	n.state.update(id, func(v *sessionState) bool {
+		changed := v.Model != model || v.ModelFingerprint != ""
+		v.Model, v.ModelFingerprint = model, ""
+		return changed
+	})
+	n.noteSwitchedModel(id, proto.PendingSwitch{Model: model}) // the app's pick in memory is this one, or none
+	s.RequestedModel = &model
 }

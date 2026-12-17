@@ -343,11 +343,15 @@ func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad UsageSource,
 	var before, pending tokenuse.Record
 	allowed := true
 	keep := func(r tokenuse.Record) {
-		if r.Time.IsZero() || !r.Time.Before(end) || r.Zero() {
+		if r.TimeNanos == 0 {
 			return
 		}
-		if r.Time.Before(start) {
-			if !r.Time.Before(before.Time) {
+		recordTime := time.Unix(0, r.TimeNanos).UTC()
+		if !recordTime.Before(end) || r.Zero() {
+			return
+		}
+		if recordTime.Before(start) {
+			if r.TimeNanos >= before.TimeNanos {
 				before = r
 			}
 			return
@@ -376,7 +380,7 @@ func readLocalUsageFile(ctx context.Context, g *localUsageGuard, ad UsageSource,
 		return nil, false
 	}
 	keep(pending)
-	if !before.Time.IsZero() {
+	if before.TimeNanos != 0 {
 		out = append(out, before)
 	}
 	return out, true

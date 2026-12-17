@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/titleguard"
 	"github.com/nwverse/persona/server/internal/assistant/titlelang"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -331,7 +332,7 @@ func (s *Component) SessionsChanged(d assistantwire.DeviceSessions) {
 		ctx, cancel := context.WithTimeout(s.host.RunCtx(), 2*time.Minute)
 		defer cancel()
 		prefs, ok := s.host.NamingPrefs(ctx)
-		if !ok || !prefs.on {
+		if !ok || !prefs.on || s.SwitchedOff(ctx) {
 			return
 		}
 		preferTab := s.host.UseHerdrTabName(ctx)
@@ -379,6 +380,9 @@ func (c *Component) armAgentNamesLocked() {
 }
 
 func (s *Component) TryName(ctx context.Context, machine string, c proto.Session, now time.Time, scannedTab ...string) bool {
+	if s.SwitchedOff(ctx) {
+		return false // no lease, no read of the dialogue and no failure counted: switched back on, it names as before
+	}
 	if _, isAssistant, found := s.host.FleetMachine(machine); found {
 		c.Assistant = isAssistant(c)
 	}
@@ -482,6 +486,9 @@ func (s *Component) TryName(ctx context.Context, machine string, c proto.Session
 			s.host.Logf("agent naming: session=%q/%q reason=%s: %v", machine, c.SessionID, failureReason, err)
 		}
 	}
+	if failureReason == reasonSwitchedOff {
+		return true // switched off during the call: not a failure (the lease only puts the next try off)
+	}
 	if failureReason == "no_dialogue" {
 		// No dialogue yet is not a permanent naming failure: record observed activity so we wait for new
 		// transcript activity instead of burning Failures or spamming logs (#22224).
@@ -542,6 +549,17 @@ func (s *Component) TryName(ctx context.Context, machine string, c proto.Session
 	return true
 }
 
+// reasonSwitchedOff is the failure reason of a call the owner switched off (Settings › Models, agent.naming).
+const reasonSwitchedOff = "model_switched_off"
+
+// SwitchedOff says whether the owner switched Agent session naming off in Settings › Models (agent.naming, one of
+// Sorting's operations: models/triage_operations.go). Then nothing is named: the background pass, a desktop start and
+// a requested name stop before they read a dialogue, and the ledger is left as it is.
+func (s *Component) SwitchedOff(ctx context.Context) bool {
+	m := s.host.Models()
+	return m != nil && m.PurposeDisabled(ctx, assistantwire.PurposeAgentNaming)
+}
+
 func (s *Component) namingTab(ctx context.Context, c proto.Session) string {
 	if name := c.HerdrTabName(); name != "" && s.host.UseHerdrTabName(ctx) {
 		return name
@@ -593,8 +611,11 @@ func (c *Component) NameFromDialogue(ctx context.Context, first, recent string) 
 	}
 	lang := titlelang.Hint(titlelang.Source(first, recent))
 	reason = "model_call_failed"
-	reply, err := c.host.Models().PurposeModel("inbox.triage").Chat(ctx, ai.Request{System: prompts.RenderAgentSessionName(), Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderAgentSessionNameInput(prompts.AgentSessionNameInput{First: first, Recent: recent, Language: lang})}}, MaxTokens: 256, BoundOutput: true})
-	if ai.IsNotConfigured(err) {
+	reply, err := c.host.Models().PurposeModel(assistantwire.PurposeAgentNaming).Chat(ctx, ai.Request{System: prompts.RenderAgentSessionName(), Messages: []ai.Message{{Role: ai.RoleUser, Content: prompts.RenderAgentSessionNameInput(prompts.AgentSessionNameInput{First: first, Recent: recent, Language: lang})}}, MaxTokens: 256, BoundOutput: true})
+	switch {
+	case models.IsPurposeDisabled(err):
+		reason = reasonSwitchedOff
+	case ai.IsNotConfigured(err):
 		reason = "model_not_configured"
 	}
 	title = FinalizeTitle(reply.Text, first, lang, false)

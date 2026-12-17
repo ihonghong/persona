@@ -1,0 +1,3293 @@
+{
+  "a2a_send/en": {
+    "Name": "a2a_send",
+    "Description": "Send a text request to another Persona session, start a new cross-machine or cross-harness subagent, or supply input on an existing A2A task. Use a new message_id for each message and reuse it on retries. Set machine_id and session_id to message an existing independent peer session; sending to an idle-released assistant conversation wakes it once no user turn is running, subject to wake coalescing, rate limits, and hop limits, whereas other offline sessions are not woken and fail after 10 minutes. Optional priority (\"normal\", \"urgent\", or \"p0\"), owner_authorized (main conversation or owner device only), and interrupt (requires urgent/p0 or owner_authorized) request queue jump or turn preemption when enabled by hub configuration (off by default, preserving standard FIFO delivery). Set machine_id and cwd (with optional runtime, channel, launcher, model, effort, speed, capability or permission_mode, defaulting to readonly/plan and capped at your own level) to launch a new subagent on the same or another enrolled computer; launched sessions are folded under your session rather than listed separately. tier is a preset shortcut that fills default runtime/channel/launcher, model, effort and speed (not permission mode); explicit fields override it; a2a_sessions with presets true lists each computer's runnable runtimes, channels, models and preset shortcuts, excluding channels whose sign-in or health checks failed. When you do not name a channel, Persona picks the next healthy combination on that computer and the receipt's launch note states the combination actually used (a switch notice names the skipped unhealthy one). If you explicitly name a channel or runtime+channel combination that is signed out or failing, the call is refused before anything starts and the error lists that computer's current healthy alternatives; pick one from the list and resend. At most dispatch_limit (default 3) of your dispatched subagents may work at once; when the cap is reached the error tells you to read the tasks with a2a_get or list the agents with agents_list and wait for one to stop. For a reply set task_id. With wake enabled (the default), questions and results return to your session after your current turn ends. You can stop your turn while waiting.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "message_id",
+        "text"
+      ],
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "wake": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "urgent",
+            "p0"
+          ]
+        },
+        "owner_authorized": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ]
+        },
+        "capability": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "plan",
+            "workspace",
+            "full"
+          ]
+        },
+        "tier": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "a2a_send/ja": {
+    "Name": "a2a_send",
+    "Description": "Send a text request to another Persona session, start a new cross-machine or cross-harness subagent, or supply input on an existing A2A task. Use a new message_id for each message and reuse it on retries. Set machine_id and session_id to message an existing independent peer session; sending to an idle-released assistant conversation wakes it once no user turn is running, subject to wake coalescing, rate limits, and hop limits, whereas other offline sessions are not woken and fail after 10 minutes. Optional priority (\"normal\", \"urgent\", or \"p0\"), owner_authorized (main conversation or owner device only), and interrupt (requires urgent/p0 or owner_authorized) request queue jump or turn preemption when enabled by hub configuration (off by default, preserving standard FIFO delivery). Set machine_id and cwd (with optional runtime, channel, launcher, model, effort, speed, capability or permission_mode, defaulting to readonly/plan and capped at your own level) to launch a new subagent on the same or another enrolled computer; launched sessions are folded under your session rather than listed separately. tier is a preset shortcut that fills default runtime/channel/launcher, model, effort and speed (not permission mode); explicit fields override it; a2a_sessions with presets true lists each computer's runnable runtimes, channels, models and preset shortcuts, excluding channels whose sign-in or health checks failed. When you do not name a channel, Persona picks the next healthy combination on that computer and the receipt's launch note states the combination actually used (a switch notice names the skipped unhealthy one). If you explicitly name a channel or runtime+channel combination that is signed out or failing, the call is refused before anything starts and the error lists that computer's current healthy alternatives; pick one from the list and resend. At most dispatch_limit (default 3) of your dispatched subagents may work at once; when the cap is reached the error tells you to read the tasks with a2a_get or list the agents with agents_list and wait for one to stop. For a reply set task_id. With wake enabled (the default), questions and results return to your session after your current turn ends. You can stop your turn while waiting.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "message_id",
+        "text"
+      ],
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "wake": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "urgent",
+            "p0"
+          ]
+        },
+        "owner_authorized": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ]
+        },
+        "capability": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "plan",
+            "workspace",
+            "full"
+          ]
+        },
+        "tier": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "a2a_send/zh-Hans": {
+    "Name": "a2a_send",
+    "Description": "Send a text request to another Persona session, start a new cross-machine or cross-harness subagent, or supply input on an existing A2A task. Use a new message_id for each message and reuse it on retries. Set machine_id and session_id to message an existing independent peer session; sending to an idle-released assistant conversation wakes it once no user turn is running, subject to wake coalescing, rate limits, and hop limits, whereas other offline sessions are not woken and fail after 10 minutes. Optional priority (\"normal\", \"urgent\", or \"p0\"), owner_authorized (main conversation or owner device only), and interrupt (requires urgent/p0 or owner_authorized) request queue jump or turn preemption when enabled by hub configuration (off by default, preserving standard FIFO delivery). Set machine_id and cwd (with optional runtime, channel, launcher, model, effort, speed, capability or permission_mode, defaulting to readonly/plan and capped at your own level) to launch a new subagent on the same or another enrolled computer; launched sessions are folded under your session rather than listed separately. tier is a preset shortcut that fills default runtime/channel/launcher, model, effort and speed (not permission mode); explicit fields override it; a2a_sessions with presets true lists each computer's runnable runtimes, channels, models and preset shortcuts, excluding channels whose sign-in or health checks failed. When you do not name a channel, Persona picks the next healthy combination on that computer and the receipt's launch note states the combination actually used (a switch notice names the skipped unhealthy one). If you explicitly name a channel or runtime+channel combination that is signed out or failing, the call is refused before anything starts and the error lists that computer's current healthy alternatives; pick one from the list and resend. At most dispatch_limit (default 3) of your dispatched subagents may work at once; when the cap is reached the error tells you to read the tasks with a2a_get or list the agents with agents_list and wait for one to stop. For a reply set task_id. With wake enabled (the default), questions and results return to your session after your current turn ends. You can stop your turn while waiting.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "message_id",
+        "text"
+      ],
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "machine_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "wake": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "urgent",
+            "p0"
+          ]
+        },
+        "owner_authorized": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ]
+        },
+        "capability": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "plan",
+            "workspace",
+            "full"
+          ]
+        },
+        "tier": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "agent_start/en": {
+    "Name": "agent_start",
+    "Description": "Start a development Agent with cwd and prompt. Returns session ID and machine. Launcher failure may relocate both Agent and home-relative path. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions.\n\nReuse the Agent or replace via task_plan `continues`. Separate work needs distinct_from. Link supervised work by todo_id or one accessible todo_… in the prompt.\n\nPick `runtime`/`channel` with optional model, effort, speed, capability or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.\n\nParallel work uses worktree.branch from workspace HEAD or a free branch. Never run git worktree add. Busy branches fail.\n\nClaude Code: secret_env maps names to owner-approved references (op://vault/item/field), never values. Only this Agent gets them. Check receipt and never print them. Values under 16 bytes fail.\n\nFor large tasks set ultracode: true (costlier multi-agent work), never in the prompt. Requires Claude Code 2.1.284+ and node support. Check receipt or agents_list for fallback. Respect org readonly. Do not retry refusals.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.\n\nwait_seconds observes ≤50s. Inline observation JSON includes known input/session IDs and completed (this input’s reply), question (interaction_id), timeout/cancelled/unavailable/interrupted/failed. Older nodes can time out. No answers, acceptance, resend or cancellation. Keep supervising with task_review.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "cwd",
+        "prompt"
+      ],
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "distinct_from": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "todo_id",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "todo_id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0/omitted: normal receipt"
+        },
+        "pool": {
+          "type": "string",
+          "description": "id or alias; picks the computer; a named machine must be in it"
+        },
+        "machine": {
+          "type": "string",
+          "description": "required without pool"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "abs path or ~/…; with worktree, a directory of the repo to branch from"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "todo_id": {
+          "type": "string",
+          "description": "existing supervised todo"
+        },
+        "agent_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Rule slugs to include in full"
+        },
+        "skip_project_memory": {
+          "type": "boolean",
+          "description": "default false; true skips project/direction memory in prompt"
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string"
+          },
+          "description": "abs paths of chat files/images; copied and appended with mentions updated; others refused"
+        },
+        "runtime": {
+          "type": "string",
+          "description": "claude, codex, agy, etc."
+        },
+        "channel": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "plan",
+            "workspace",
+            "full"
+          ]
+        },
+        "launcher": {
+          "type": "string",
+          "description": "legacy alias"
+        },
+        "secret_env": {
+          "type": "object",
+          "maxProperties": 8,
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "agy_mode": {
+          "type": "string",
+          "enum": [
+            "boost",
+            "goal",
+            "teamwork"
+          ],
+          "description": "agy only; empty: none"
+        },
+        "worktree": {
+          "type": "object",
+          "description": "engine-made worktree of cwd's repo",
+          "required": [
+            "branch"
+          ],
+          "properties": {
+            "branch": {
+              "type": "string",
+              "description": "branch to check out"
+            }
+          }
+        },
+        "tier": {
+          "type": "string",
+          "description": "preset shortcut; explicit launcher/model/effort/speed override"
+        },
+        "host": {
+          "type": "string",
+          "description": "agy (companion) or enabled engine"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "description": "standard default; Codex fast/ultrafast, Claude fast"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "model_aliases": {
+          "type": "object",
+          "description": "New Claude Code terminal session only: sonnet_model, haiku_model, opus_model, fable_model, subagent_model → concrete IDs; omitted inherit.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "description": "id or alias"
+        }
+      }
+    }
+  },
+  "agent_start/ja": {
+    "Name": "agent_start",
+    "Description": "Start a development Agent with cwd and prompt. Returns session ID and machine. Launcher failure may relocate both Agent and home-relative path. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions.\n\nReuse the Agent or replace via task_plan `continues`. Separate work needs distinct_from. Link supervised work by todo_id or one accessible todo_… in the prompt.\n\nPick `runtime`/`channel` with optional model, effort, speed, capability or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.\n\nParallel work uses worktree.branch from workspace HEAD or a free branch. Never run git worktree add. Busy branches fail.\n\nClaude Code: secret_env maps names to owner-approved references (op://vault/item/field), never values. Only this Agent gets them. Check receipt and never print them. Values under 16 bytes fail.\n\nFor large tasks set ultracode: true (costlier multi-agent work), never in the prompt. Requires Claude Code 2.1.284+ and node support. Check receipt or agents_list for fallback. Respect org readonly. Do not retry refusals.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。\n\nwait_seconds observes ≤50s. Inline observation JSON includes known input/session IDs and completed (this input’s reply), question (interaction_id), timeout/cancelled/unavailable/interrupted/failed. Older nodes can time out. No answers, acceptance, resend or cancellation. Keep supervising with task_review.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "cwd",
+        "prompt"
+      ],
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "distinct_from": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "todo_id",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "todo_id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0/omitted: normal receipt"
+        },
+        "pool": {
+          "type": "string",
+          "description": "id or alias; picks the computer; a named machine must be in it"
+        },
+        "machine": {
+          "type": "string",
+          "description": "required without pool"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "abs path or ~/…; with worktree, a directory of the repo to branch from"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "todo_id": {
+          "type": "string",
+          "description": "existing supervised todo"
+        },
+        "agent_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "全文を含めるルールのスラッグ"
+        },
+        "skip_project_memory": {
+          "type": "boolean",
+          "description": "default false; true skips project/direction memory in prompt"
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string"
+          },
+          "description": "abs paths of chat files/images; copied and appended with mentions updated; others refused"
+        },
+        "runtime": {
+          "type": "string",
+          "description": "claude, codex, agy, etc."
+        },
+        "channel": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "plan",
+            "workspace",
+            "full"
+          ]
+        },
+        "launcher": {
+          "type": "string",
+          "description": "legacy alias"
+        },
+        "secret_env": {
+          "type": "object",
+          "maxProperties": 8,
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "agy_mode": {
+          "type": "string",
+          "enum": [
+            "boost",
+            "goal",
+            "teamwork"
+          ],
+          "description": "agy only; empty: none"
+        },
+        "worktree": {
+          "type": "object",
+          "description": "engine-made worktree of cwd's repo",
+          "required": [
+            "branch"
+          ],
+          "properties": {
+            "branch": {
+              "type": "string",
+              "description": "branch to check out"
+            }
+          }
+        },
+        "tier": {
+          "type": "string",
+          "description": "preset shortcut; explicit launcher/model/effort/speed override"
+        },
+        "host": {
+          "type": "string",
+          "description": "agy (companion) or enabled engine"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "description": "standard default; Codex fast/ultrafast, Claude fast"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "model_aliases": {
+          "type": "object",
+          "description": "New Claude Code terminal session only: sonnet_model, haiku_model, opus_model, fable_model, subagent_model → concrete IDs; omitted inherit.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "description": "id or alias"
+        }
+      }
+    }
+  },
+  "agent_start/zh-Hans": {
+    "Name": "agent_start",
+    "Description": "Start a development Agent with cwd and prompt. Returns session ID and machine. Launcher failure may relocate both Agent and home-relative path. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions.\n\nReuse the Agent or replace via task_plan `continues`. Separate work needs distinct_from. Link supervised work by todo_id or one accessible todo_… in the prompt.\n\nPick `runtime`/`channel` with optional model, effort, speed, capability or `tier` shortcut; Persona resolves against that computer's catalog and refuses mismatches with alternatives.\n\nParallel work uses worktree.branch from workspace HEAD or a free branch. Never run git worktree add. Busy branches fail.\n\nClaude Code: secret_env maps names to owner-approved references (op://vault/item/field), never values. Only this Agent gets them. Check receipt and never print them. Values under 16 bytes fail.\n\nFor large tasks set ultracode: true (costlier multi-agent work), never in the prompt. Requires Claude Code 2.1.284+ and node support. Check receipt or agents_list for fallback. Respect org readonly. Do not retry refusals.\n\nwait_seconds observes ≤50s. Inline observation JSON includes known input/session IDs and completed (this input’s reply), question (interaction_id), timeout/cancelled/unavailable/interrupted/failed. Older nodes can time out. No answers, acceptance, resend or cancellation. Keep supervising with task_review.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "cwd",
+        "prompt"
+      ],
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "distinct_from": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "todo_id",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "todo_id": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "0/omitted: normal receipt"
+        },
+        "pool": {
+          "type": "string",
+          "description": "id or alias; picks the computer; a named machine must be in it"
+        },
+        "machine": {
+          "type": "string",
+          "description": "required without pool"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "abs path or ~/…; with worktree, a directory of the repo to branch from"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "todo_id": {
+          "type": "string",
+          "description": "existing supervised todo"
+        },
+        "agent_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Rule slugs to include in full"
+        },
+        "skip_project_memory": {
+          "type": "boolean",
+          "description": "default false; true skips project/direction memory in prompt"
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "string"
+          },
+          "description": "abs paths of chat files/images; copied and appended with mentions updated; others refused"
+        },
+        "runtime": {
+          "type": "string",
+          "description": "claude, codex, agy, etc."
+        },
+        "channel": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "enum": [
+            "readonly",
+            "plan",
+            "workspace",
+            "full"
+          ]
+        },
+        "launcher": {
+          "type": "string",
+          "description": "legacy alias"
+        },
+        "secret_env": {
+          "type": "object",
+          "maxProperties": 8,
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "ultracode": {
+          "type": "boolean"
+        },
+        "agy_mode": {
+          "type": "string",
+          "enum": [
+            "boost",
+            "goal",
+            "teamwork"
+          ],
+          "description": "agy only; empty: none"
+        },
+        "worktree": {
+          "type": "object",
+          "description": "engine-made worktree of cwd's repo",
+          "required": [
+            "branch"
+          ],
+          "properties": {
+            "branch": {
+              "type": "string",
+              "description": "branch to check out"
+            }
+          }
+        },
+        "tier": {
+          "type": "string",
+          "description": "preset shortcut; explicit launcher/model/effort/speed override"
+        },
+        "host": {
+          "type": "string",
+          "description": "agy (companion) or enabled engine"
+        },
+        "speed": {
+          "type": "string",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "description": "standard default; Codex fast/ultrafast, Claude fast"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "model_aliases": {
+          "type": "object",
+          "description": "New Claude Code terminal session only: sonnet_model, haiku_model, opus_model, fable_model, subagent_model → concrete IDs; omitted inherit.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "description": "id or alias"
+        }
+      }
+    }
+  },
+  "leader_task_plan/en": {
+    "Name": "leader_task_plan",
+    "Description": "Same-feature follow-ups use task_scope then agent_send on the original Agent, including user_check. distinct_from needs concrete separate scope or independent validation, not deployed/awaiting acceptance/new requirements.\n\nHand part of your own task to workers. Only delegated leaders have this tool. Each subtask requests a new coding Agent immediately, without a user start card. Set role=worker and omit todo_id (refused). Workers cannot delegate. Run at most 8 workers per task at once. Writable tasks use the default mode unless specified. Set readonly true for read-only work to constrain the first message. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions. Codex read-only tasks keep the plan-mode sandbox. Leave machine and cwd out to start the worker where you run. What a worker reports, and when it stops, stalls or waits for review, reaches you as a message that starts with \"Persona · supervision\"; your own reports still go to whoever handed your task to you. You supervise each worker: give it done_when, and review it with task_review when its supervision message comes. Returns at once, with each worker's to-do; it does not confirm the agent started.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "prompt",
+              "role",
+              "readonly"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "read_scopes": {
+                "type": "object",
+                "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+                "properties": {
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "chat_scope": {
+                    "type": "object",
+                    "properties": {
+                      "allowed_chats": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "title": {
+                "type": "string",
+                "description": "the worker's task in a short line"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "the worker's first message: everything it needs to do the work without asking you"
+              },
+              "agent_notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Rule slugs to include in full"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "worker"
+                ],
+                "description": "required: worker; a worker cannot hand work on"
+              },
+              "role_pipeline": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "stages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "machine": {
+                "type": "string",
+                "description": "machine id; empty: the computer you run on"
+              },
+              "machine_policy": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "flexible"
+                ],
+                "description": "fixed (default): keep this machine; flexible: a failed launcher health check may move it to another computer"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "the project directory: absolute path or ~/…; empty: your own directory when the worker runs on your computer"
+              },
+              "runtime": {
+                "type": "string",
+                "description": "runtime (claude, codex, agy, etc.)"
+              },
+              "channel": {
+                "type": "string",
+                "description": "channel on that computer"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ],
+                "description": "capability ceiling"
+              },
+              "launcher": {
+                "type": "string",
+                "description": "legacy launcher alias; empty: default"
+              },
+              "host": {
+                "type": "string",
+                "description": "agy (companion) or enabled engine"
+              },
+              "model": {
+                "type": "string",
+                "description": "model id; empty: default"
+              },
+              "tier": {
+                "type": "string",
+                "description": "optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed"
+              },
+              "speed": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "fast",
+                  "ultrafast"
+                ],
+                "description": "speed: standard default; Codex fast/ultrafast, Claude fast"
+              },
+              "effort": {
+                "type": "string",
+                "description": "explicit effort; omit for default"
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "bypassPermissions",
+                  "plan"
+                ],
+                "description": "legacy mode; empty: default"
+              },
+              "multi_issue_report": {
+                "type": "boolean",
+                "description": "Only for a report investigating several issues; requires a findings list before park or close."
+              },
+              "readonly": {
+                "type": "boolean",
+                "description": "true when the worker only reads (no project file edits); false when it writes files"
+              },
+              "done_when": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "what done means: results the worker must show, one each; the worker is told them"
+              },
+              "goal": {
+                "type": "string",
+                "description": "a read-only worker's goal: what you get from it, in one sentence (a writable worker needs done_when instead); estimates are automatic for both"
+              },
+              "distinct_from": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "todo_id",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "todo_id": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "description": "required for each open todo whose saved repository issue/PR link this worker references: its todo_id and why this is separate work, kept in the brief"
+              },
+              "expect_minutes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "optional minutes override; omit/0 for comparable history or the 60-minute system_default. Review at 1×; stuck at 1.5× (min 20m); overdue at 3× (min 24h)"
+              },
+              "why": {
+                "type": "string",
+                "description": "optional: one line on why this machine and directory"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "leader_task_plan/ja": {
+    "Name": "leader_task_plan",
+    "Description": "Same-feature follow-ups use task_scope then agent_send on the original Agent, including user_check. distinct_from needs concrete separate scope or independent validation, not deployed/awaiting acceptance/new requirements.\n\nHand part of your own task to workers. Only delegated leaders have this tool. Each subtask requests a new coding Agent immediately, without a user start card. Set role=worker and omit todo_id (refused). Workers cannot delegate. Run at most 8 workers per task at once. Writable tasks use the default mode unless specified. Set readonly true for read-only work to constrain the first message. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions. Codex read-only tasks keep the plan-mode sandbox. Leave machine and cwd out to start the worker where you run. What a worker reports, and when it stops, stalls or waits for review, reaches you as a message that starts with \"Persona · supervision\"; your own reports still go to whoever handed your task to you. You supervise each worker: give it done_when, and review it with task_review when its supervision message comes. Returns at once, with each worker's to-do; it does not confirm the agent started.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "prompt",
+              "role",
+              "readonly"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "read_scopes": {
+                "type": "object",
+                "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+                "properties": {
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "chat_scope": {
+                    "type": "object",
+                    "properties": {
+                      "allowed_chats": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "title": {
+                "type": "string",
+                "description": "the worker's task in a short line"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "the worker's first message: everything it needs to do the work without asking you"
+              },
+              "agent_notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "全文を含めるルールのスラッグ"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "worker"
+                ],
+                "description": "required: worker; a worker cannot hand work on"
+              },
+              "role_pipeline": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "stages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "machine": {
+                "type": "string",
+                "description": "machine id; empty: the computer you run on"
+              },
+              "machine_policy": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "flexible"
+                ],
+                "description": "fixed (default): keep this machine; flexible: a failed launcher health check may move it to another computer"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "the project directory: absolute path or ~/…; empty: your own directory when the worker runs on your computer"
+              },
+              "runtime": {
+                "type": "string",
+                "description": "runtime (claude, codex, agy, etc.)"
+              },
+              "channel": {
+                "type": "string",
+                "description": "channel on that computer"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ],
+                "description": "capability ceiling"
+              },
+              "launcher": {
+                "type": "string",
+                "description": "legacy launcher alias; empty: default"
+              },
+              "host": {
+                "type": "string",
+                "description": "agy (companion) or enabled engine"
+              },
+              "model": {
+                "type": "string",
+                "description": "model id; empty: default"
+              },
+              "tier": {
+                "type": "string",
+                "description": "optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed"
+              },
+              "speed": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "fast",
+                  "ultrafast"
+                ],
+                "description": "speed: standard default; Codex fast/ultrafast, Claude fast"
+              },
+              "effort": {
+                "type": "string",
+                "description": "explicit effort; omit for default"
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "bypassPermissions",
+                  "plan"
+                ],
+                "description": "legacy mode; empty: default"
+              },
+              "multi_issue_report": {
+                "type": "boolean",
+                "description": "Only for a report investigating several issues; requires a findings list before park or close."
+              },
+              "readonly": {
+                "type": "boolean",
+                "description": "true when the worker only reads (no project file edits); false when it writes files"
+              },
+              "done_when": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "what done means: results the worker must show, one each; the worker is told them"
+              },
+              "goal": {
+                "type": "string",
+                "description": "a read-only worker's goal: what you get from it, in one sentence (a writable worker needs done_when instead); estimates are automatic for both"
+              },
+              "distinct_from": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "todo_id",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "todo_id": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "description": "required for each open todo whose saved repository issue/PR link this worker references: its todo_id and why this is separate work, kept in the brief"
+              },
+              "expect_minutes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "optional minutes override; omit/0 for comparable history or the 60-minute system_default. Review at 1×; stuck at 1.5× (min 20m); overdue at 3× (min 24h)"
+              },
+              "why": {
+                "type": "string",
+                "description": "optional: one line on why this machine and directory"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "leader_task_plan/zh-Hans": {
+    "Name": "leader_task_plan",
+    "Description": "Same-feature follow-ups use task_scope then agent_send on the original Agent, including user_check. distinct_from needs concrete separate scope or independent validation, not deployed/awaiting acceptance/new requirements.\n\nHand part of your own task to workers. Only delegated leaders have this tool. Each subtask requests a new coding Agent immediately, without a user start card. Set role=worker and omit todo_id (refused). Workers cannot delegate. Run at most 8 workers per task at once. Writable tasks use the default mode unless specified. Set readonly true for read-only work to constrain the first message. The caller's ceiling and runtime support limit permissions. Presets only select launcher, model, effort and speed. They never raise permissions. Codex read-only tasks keep the plan-mode sandbox. Leave machine and cwd out to start the worker where you run. What a worker reports, and when it stops, stalls or waits for review, reaches you as a message that starts with \"Persona · supervision\"; your own reports still go to whoever handed your task to you. You supervise each worker: give it done_when, and review it with task_review when its supervision message comes. Returns at once, with each worker's to-do; it does not confirm the agent started.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "tasks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "prompt",
+              "role",
+              "readonly"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "read_scopes": {
+                "type": "object",
+                "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+                "properties": {
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "chat_scope": {
+                    "type": "object",
+                    "properties": {
+                      "allowed_chats": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "title": {
+                "type": "string",
+                "description": "the worker's task in a short line"
+              },
+              "prompt": {
+                "type": "string",
+                "description": "the worker's first message: everything it needs to do the work without asking you"
+              },
+              "agent_notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Rule slugs to include in full"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "worker"
+                ],
+                "description": "required: worker; a worker cannot hand work on"
+              },
+              "role_pipeline": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "stages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "machine": {
+                "type": "string",
+                "description": "machine id; empty: the computer you run on"
+              },
+              "machine_policy": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "flexible"
+                ],
+                "description": "fixed (default): keep this machine; flexible: a failed launcher health check may move it to another computer"
+              },
+              "cwd": {
+                "type": "string",
+                "description": "the project directory: absolute path or ~/…; empty: your own directory when the worker runs on your computer"
+              },
+              "runtime": {
+                "type": "string",
+                "description": "runtime (claude, codex, agy, etc.)"
+              },
+              "channel": {
+                "type": "string",
+                "description": "channel on that computer"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ],
+                "description": "capability ceiling"
+              },
+              "launcher": {
+                "type": "string",
+                "description": "legacy launcher alias; empty: default"
+              },
+              "host": {
+                "type": "string",
+                "description": "agy (companion) or enabled engine"
+              },
+              "model": {
+                "type": "string",
+                "description": "model id; empty: default"
+              },
+              "tier": {
+                "type": "string",
+                "description": "optional collaboration role handle; use the snapshot and honor explicit launcher/model/effort/speed"
+              },
+              "speed": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "fast",
+                  "ultrafast"
+                ],
+                "description": "speed: standard default; Codex fast/ultrafast, Claude fast"
+              },
+              "effort": {
+                "type": "string",
+                "description": "explicit effort; omit for default"
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "bypassPermissions",
+                  "plan"
+                ],
+                "description": "legacy mode; empty: default"
+              },
+              "multi_issue_report": {
+                "type": "boolean",
+                "description": "Only for a report investigating several issues; requires a findings list before park or close."
+              },
+              "readonly": {
+                "type": "boolean",
+                "description": "true when the worker only reads (no project file edits); false when it writes files"
+              },
+              "done_when": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "what done means: results the worker must show, one each; the worker is told them"
+              },
+              "goal": {
+                "type": "string",
+                "description": "a read-only worker's goal: what you get from it, in one sentence (a writable worker needs done_when instead); estimates are automatic for both"
+              },
+              "distinct_from": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "todo_id",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "todo_id": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "description": "required for each open todo whose saved repository issue/PR link this worker references: its todo_id and why this is separate work, kept in the brief"
+              },
+              "expect_minutes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "optional minutes override; omit/0 for comparable history or the 60-minute system_default. Review at 1×; stuck at 1.5× (min 20m); overdue at 3× (min 24h)"
+              },
+              "why": {
+                "type": "string",
+                "description": "optional: one line on why this machine and directory"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "task_plan/en": {
+    "Name": "task_plan",
+    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. See persona-work references/task-plan.md.\n\nwait_seconds observes one immediate start ≤50s. Returns IDs and completed(reply), question(interaction_id), timeout/cancelled/unavailable/interrupted/failed. No answers, acceptance, resend or cancel. Keep task_review. Older nodes may time out.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "tasks"
+      ],
+      "properties": {
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "supervisor": {
+          "type": "string",
+          "description": "leader id; omit: planner"
+        },
+        "preview_parents": {
+          "type": "boolean",
+          "description": "Parent candidates + evidence"
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "prompt",
+              "role",
+              "readonly",
+              "user_requested",
+              "why"
+            ],
+            "properties": {
+              "read_scopes": {
+                "type": "object",
+                "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+                "properties": {
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "chat_scope": {
+                    "type": "object",
+                    "properties": {
+                      "allowed_chats": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "title": {
+                "type": "string",
+                "description": "English card title, under 20 chars."
+              },
+              "context": {
+                "type": "string"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "agent_notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Rule slugs to include in full"
+              },
+              "skip_project_memory": {
+                "type": "boolean",
+                "description": "default false; no project/direction memory in prompt"
+              },
+              "machine": {
+                "type": "string",
+                "description": "omit for auto placement"
+              },
+              "machine_policy": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "flexible"
+                ],
+                "description": "fixed (default) or flexible (overflow)"
+              },
+              "placement_constraints": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "os": {
+                    "type": "string",
+                    "enum": [
+                      "linux",
+                      "darwin",
+                      "windows"
+                    ]
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "require_hub": {
+                    "type": "boolean"
+                  },
+                  "workload": {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "standard",
+                      "heavy"
+                    ]
+                  },
+                  "candidate_machines": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "cwd": {
+                "type": "string",
+                "description": "abs or ~/ dir; optional in Space"
+              },
+              "workspace": {
+                "type": [
+                  "string",
+                  "object"
+                ],
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "none",
+                      "scratch"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "none"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "none": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "scratch"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "scratch": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "backend"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "backend": {
+                        "type": "object",
+                        "required": [
+                          "operation_id"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "operation_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "host": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "container"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "container": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "selected_repo_ids": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "operation_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "host": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "existing"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "existing": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "queue": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "new"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "new": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "runtime": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ]
+              },
+              "launcher": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "model_aliases": {
+                "type": "object",
+                "description": "Claude Code ids",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "default",
+                  "acceptEdits",
+                  "plan",
+                  "auto",
+                  "bypassPermissions"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "worker",
+                  "leader"
+                ],
+                "description": "leader starts/reviews workers"
+              },
+              "ultracode": {
+                "type": "boolean",
+                "description": "large tasks; not in prompt"
+              },
+              "agy_mode": {
+                "type": "string",
+                "enum": [
+                  "boost",
+                  "goal",
+                  "teamwork"
+                ]
+              },
+              "multi_issue_report": {
+                "type": "boolean",
+                "description": "needs findings"
+              },
+              "readonly": {
+                "type": "boolean"
+              },
+              "work_mode": {
+                "type": "string",
+                "enum": [
+                  "execute",
+                  "research",
+                  "coordinate"
+                ]
+              },
+              "completion_mode": {
+                "type": "string",
+                "enum": [
+                  "inherit",
+                  "draft",
+                  "ready",
+                  "landed",
+                  "verified"
+                ]
+              },
+              "user_requested": {
+                "type": "boolean",
+                "description": "if user's last message asked"
+              },
+              "owner_step": {
+                "type": "string",
+                "enum": [
+                  "money",
+                  "outward",
+                  "irreversible"
+                ]
+              },
+              "why": {
+                "type": "string",
+                "description": "English reason: dir/model."
+              },
+              "done_when": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Checkable results (English). Guided writes require; model-led optional."
+              },
+              "goal": {
+                "type": "string",
+                "description": "English outcome; readonly."
+              },
+              "out_of_bounds": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Forbidden bounds (English)."
+              },
+              "due": {
+                "type": "string",
+                "description": "RFC3339 or 2h/3d"
+              },
+              "continues": {
+                "type": "string",
+                "description": "original todo id + continues_why"
+              },
+              "scope_revision": {
+                "type": "string",
+                "description": "task_scope revision"
+              },
+              "continues_why": {
+                "type": "string"
+              },
+              "distinct_from": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "todo_id",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "todo_id": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "description": "why each open todo differs"
+              },
+              "started_why": {
+                "type": "string",
+                "description": "why start unrequested"
+              },
+              "attachments": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect_minutes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "project": {
+                "type": "string",
+                "description": "existing kb project"
+              },
+              "audience": {
+                "type": "string",
+                "description": "autonomous: caller; human: owner",
+                "enum": [
+                  "human",
+                  "autonomous"
+                ]
+              },
+              "direction_id": {
+                "type": "string"
+              },
+              "part_of": {
+                "type": "string",
+                "description": "matter root; separate acceptance"
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "start prerequisites only"
+              },
+              "todo_id": {
+                "type": "string",
+                "description": "own todo, no live Agent"
+              },
+              "inbox_item": {
+                "type": "string",
+                "description": "Inbox id or none"
+              },
+              "tier": {
+                "type": "string",
+                "description": "preset; launcher/model/effort/speed win"
+              },
+              "speed": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "fast",
+                  "ultrafast"
+                ]
+              },
+              "effort": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "task_plan/ja": {
+    "Name": "task_plan",
+    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. See persona-work references/task-plan.md.\n\nwait_seconds observes one immediate start ≤50s. Returns IDs and completed(reply), question(interaction_id), timeout/cancelled/unavailable/interrupted/failed. No answers, acceptance, resend or cancel. Keep task_review. Older nodes may time out.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "tasks"
+      ],
+      "properties": {
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "supervisor": {
+          "type": "string",
+          "description": "leader id; omit: planner"
+        },
+        "preview_parents": {
+          "type": "boolean",
+          "description": "Parent candidates + evidence"
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "prompt",
+              "role",
+              "readonly",
+              "user_requested",
+              "why"
+            ],
+            "properties": {
+              "read_scopes": {
+                "type": "object",
+                "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+                "properties": {
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "chat_scope": {
+                    "type": "object",
+                    "properties": {
+                      "allowed_chats": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "title": {
+                "type": "string",
+                "description": "カードに表示する日本語のタイトル（20文字未満）。"
+              },
+              "context": {
+                "type": "string"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "agent_notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "全文を含めるルールのスラッグ"
+              },
+              "skip_project_memory": {
+                "type": "boolean",
+                "description": "default false; no project/direction memory in prompt"
+              },
+              "machine": {
+                "type": "string",
+                "description": "omit for auto placement"
+              },
+              "machine_policy": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "flexible"
+                ],
+                "description": "fixed (default) or flexible (overflow)"
+              },
+              "placement_constraints": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "os": {
+                    "type": "string",
+                    "enum": [
+                      "linux",
+                      "darwin",
+                      "windows"
+                    ]
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "require_hub": {
+                    "type": "boolean"
+                  },
+                  "workload": {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "standard",
+                      "heavy"
+                    ]
+                  },
+                  "candidate_machines": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "cwd": {
+                "type": "string",
+                "description": "絶対パスか ~/（Space は省略可）"
+              },
+              "workspace": {
+                "type": [
+                  "string",
+                  "object"
+                ],
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "none",
+                      "scratch"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "none"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "none": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "scratch"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "scratch": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "backend"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "backend": {
+                        "type": "object",
+                        "required": [
+                          "operation_id"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "operation_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "host": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "container"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "container": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "selected_repo_ids": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "operation_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "host": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "existing"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "existing": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "queue": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "new"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "new": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "runtime": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ]
+              },
+              "launcher": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "model_aliases": {
+                "type": "object",
+                "description": "Claude Code ids",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "default",
+                  "acceptEdits",
+                  "plan",
+                  "auto",
+                  "bypassPermissions"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "worker",
+                  "leader"
+                ],
+                "description": "leader starts/reviews workers"
+              },
+              "ultracode": {
+                "type": "boolean",
+                "description": "large tasks; not in prompt"
+              },
+              "agy_mode": {
+                "type": "string",
+                "enum": [
+                  "boost",
+                  "goal",
+                  "teamwork"
+                ]
+              },
+              "multi_issue_report": {
+                "type": "boolean",
+                "description": "needs findings"
+              },
+              "readonly": {
+                "type": "boolean"
+              },
+              "work_mode": {
+                "type": "string",
+                "enum": [
+                  "execute",
+                  "research",
+                  "coordinate"
+                ]
+              },
+              "completion_mode": {
+                "type": "string",
+                "enum": [
+                  "inherit",
+                  "draft",
+                  "ready",
+                  "landed",
+                  "verified"
+                ]
+              },
+              "user_requested": {
+                "type": "boolean",
+                "description": "if user's last message asked"
+              },
+              "owner_step": {
+                "type": "string",
+                "enum": [
+                  "money",
+                  "outward",
+                  "irreversible"
+                ]
+              },
+              "why": {
+                "type": "string",
+                "description": "ディレクトリ・モデルの理由（日本語）。"
+              },
+              "done_when": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "検証可能な完了条件（日本語）。 Guided writes require; model-led optional."
+              },
+              "goal": {
+                "type": "string",
+                "description": "得られる結果（日本語）。読み取り専用タスクは必須。"
+              },
+              "out_of_bounds": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "禁止事項・対象外（日本語）。"
+              },
+              "due": {
+                "type": "string",
+                "description": "RFC3339 or 2h/3d"
+              },
+              "continues": {
+                "type": "string",
+                "description": "original todo id + continues_why"
+              },
+              "scope_revision": {
+                "type": "string",
+                "description": "task_scope revision"
+              },
+              "continues_why": {
+                "type": "string"
+              },
+              "distinct_from": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "todo_id",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "todo_id": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "description": "why each open todo differs"
+              },
+              "started_why": {
+                "type": "string",
+                "description": "why start unrequested"
+              },
+              "attachments": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect_minutes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "project": {
+                "type": "string",
+                "description": "existing kb project"
+              },
+              "audience": {
+                "type": "string",
+                "description": "autonomous: caller; human: owner",
+                "enum": [
+                  "human",
+                  "autonomous"
+                ]
+              },
+              "direction_id": {
+                "type": "string"
+              },
+              "part_of": {
+                "type": "string",
+                "description": "matter root; separate acceptance"
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "start prerequisites only"
+              },
+              "todo_id": {
+                "type": "string",
+                "description": "own todo, no live Agent"
+              },
+              "inbox_item": {
+                "type": "string",
+                "description": "Inbox id or none"
+              },
+              "tier": {
+                "type": "string",
+                "description": "preset; launcher/model/effort/speed win"
+              },
+              "speed": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "fast",
+                  "ultrafast"
+                ]
+              },
+              "effort": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "task_plan/zh-Hans": {
+    "Name": "task_plan",
+    "Description": "Main/lead, readonly, user_requested, preapproved start now. Others/owner steps need 开始. Queued≠started. Edits: readonly=false. Honor org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. See persona-work references/task-plan.md.\n\nwait_seconds observes one immediate start ≤50s. Returns IDs and completed(reply), question(interaction_id), timeout/cancelled/unavailable/interrupted/failed. No answers, acceptance, resend or cancel. Keep task_review. Older nodes may time out.",
+    "InputSchema": {
+      "type": "object",
+      "required": [
+        "tasks"
+      ],
+      "properties": {
+        "wait_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "supervisor": {
+          "type": "string",
+          "description": "leader id; omit: planner"
+        },
+        "preview_parents": {
+          "type": "boolean",
+          "description": "Parent candidates + evidence"
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "title",
+              "prompt",
+              "role",
+              "readonly",
+              "user_requested",
+              "why"
+            ],
+            "properties": {
+              "read_scopes": {
+                "type": "object",
+                "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+                "properties": {
+                  "sources": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "chat_scope": {
+                    "type": "object",
+                    "properties": {
+                      "allowed_chats": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "title": {
+                "type": "string",
+                "description": "Chinese card title, \u003c20 chars."
+              },
+              "context": {
+                "type": "string"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "agent_notes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Rule slugs to include in full"
+              },
+              "skip_project_memory": {
+                "type": "boolean",
+                "description": "default false; no project/direction memory in prompt"
+              },
+              "machine": {
+                "type": "string",
+                "description": "omit for auto placement"
+              },
+              "machine_policy": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "flexible"
+                ],
+                "description": "fixed (default) or flexible (overflow)"
+              },
+              "placement_constraints": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "os": {
+                    "type": "string",
+                    "enum": [
+                      "linux",
+                      "darwin",
+                      "windows"
+                    ]
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "require_hub": {
+                    "type": "boolean"
+                  },
+                  "workload": {
+                    "type": "string",
+                    "enum": [
+                      "light",
+                      "standard",
+                      "heavy"
+                    ]
+                  },
+                  "candidate_machines": {
+                    "type": "array",
+                    "maxItems": 32,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "cwd": {
+                "type": "string",
+                "description": "绝对路径或 ~/；空间可省略"
+              },
+              "workspace": {
+                "type": [
+                  "string",
+                  "object"
+                ],
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "new",
+                      "none",
+                      "scratch"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "none"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "none": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "scratch"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "scratch": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "backend"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "backend": {
+                        "type": "object",
+                        "required": [
+                          "operation_id"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "operation_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "host": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "container"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "container": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "selected_repo_ids": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "operation_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "host": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "existing"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "existing": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "queue": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "new"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "new": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "runtime": {
+                "type": "string"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "capability": {
+                "type": "string",
+                "enum": [
+                  "readonly",
+                  "plan",
+                  "workspace",
+                  "full"
+                ]
+              },
+              "launcher": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "model_aliases": {
+                "type": "object",
+                "description": "Claude Code ids",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "permission": {
+                "type": "string",
+                "enum": [
+                  "default",
+                  "acceptEdits",
+                  "plan",
+                  "auto",
+                  "bypassPermissions"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "worker",
+                  "leader"
+                ],
+                "description": "leader starts/reviews workers"
+              },
+              "ultracode": {
+                "type": "boolean",
+                "description": "large tasks; not in prompt"
+              },
+              "agy_mode": {
+                "type": "string",
+                "enum": [
+                  "boost",
+                  "goal",
+                  "teamwork"
+                ]
+              },
+              "multi_issue_report": {
+                "type": "boolean",
+                "description": "needs findings"
+              },
+              "readonly": {
+                "type": "boolean"
+              },
+              "work_mode": {
+                "type": "string",
+                "enum": [
+                  "execute",
+                  "research",
+                  "coordinate"
+                ]
+              },
+              "completion_mode": {
+                "type": "string",
+                "enum": [
+                  "inherit",
+                  "draft",
+                  "ready",
+                  "landed",
+                  "verified"
+                ]
+              },
+              "user_requested": {
+                "type": "boolean",
+                "description": "if user's last message asked"
+              },
+              "owner_step": {
+                "type": "string",
+                "enum": [
+                  "money",
+                  "outward",
+                  "irreversible"
+                ]
+              },
+              "why": {
+                "type": "string",
+                "description": "Chinese reason: dir/model."
+              },
+              "done_when": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Checkable results (Chinese). Guided writes require; model-led optional."
+              },
+              "goal": {
+                "type": "string",
+                "description": "Chinese outcome; readonly."
+              },
+              "out_of_bounds": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Forbidden bounds (Chinese)."
+              },
+              "due": {
+                "type": "string",
+                "description": "RFC3339 or 2h/3d"
+              },
+              "continues": {
+                "type": "string",
+                "description": "original todo id + continues_why"
+              },
+              "scope_revision": {
+                "type": "string",
+                "description": "task_scope revision"
+              },
+              "continues_why": {
+                "type": "string"
+              },
+              "distinct_from": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "todo_id",
+                    "reason"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "todo_id": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "description": "why each open todo differs"
+              },
+              "started_why": {
+                "type": "string",
+                "description": "why start unrequested"
+              },
+              "attachments": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect_minutes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "project": {
+                "type": "string",
+                "description": "existing kb project"
+              },
+              "audience": {
+                "type": "string",
+                "description": "autonomous: caller; human: owner",
+                "enum": [
+                  "human",
+                  "autonomous"
+                ]
+              },
+              "direction_id": {
+                "type": "string"
+              },
+              "part_of": {
+                "type": "string",
+                "description": "matter root; separate acceptance"
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "start prerequisites only"
+              },
+              "todo_id": {
+                "type": "string",
+                "description": "own todo, no live Agent"
+              },
+              "inbox_item": {
+                "type": "string",
+                "description": "Inbox id or none"
+              },
+              "tier": {
+                "type": "string",
+                "description": "preset; launcher/model/effort/speed win"
+              },
+              "speed": {
+                "type": "string",
+                "enum": [
+                  "standard",
+                  "fast",
+                  "ultrafast"
+                ]
+              },
+              "effort": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "task_spawn/en": {
+    "Name": "task_spawn",
+    "Description": "Spawn an Agent for one bounded part of your assignment in your directory, with the same to-do and supervisor. Define the subtask's scope, what it must not do, and the evidence it must return; never copy the parent assignment verbatim or hand over the whole task. There is one supervised handoff layer: a session already linked as source spawned cannot call task_spawn and must do its own work here. It inherits launch defaults unless you choose a role or override model, effort, or speed. Permissions are capped by yours; unknown permissions stay read-only. The receipt identifies the child and its launch. Ask your supervisor before retrying an uncertain start.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "InputSchema": {
+      "type": "object",
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "title": {
+          "type": "string",
+          "description": "Short title for this part of the existing task"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Bounded subtask within the current task: state its scope, what not to do, and the evidence to return; do not copy the parent assignment"
+        },
+        "tier": {
+          "type": "string",
+          "description": "Collaboration role handle, such as fast or review"
+        },
+        "model": {
+          "type": "string",
+          "description": "Explicit model override"
+        },
+        "effort": {
+          "type": "string",
+          "description": "Explicit reasoning effort override"
+        },
+        "speed": {
+          "type": "string",
+          "description": "Explicit execution speed override"
+        }
+      },
+      "required": [
+        "title",
+        "prompt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "task_spawn/ja": {
+    "Name": "task_spawn",
+    "Description": "Spawn an Agent for one bounded part of your assignment in your directory, with the same to-do and supervisor. Define the subtask's scope, what it must not do, and the evidence it must return; never copy the parent assignment verbatim or hand over the whole task. There is one supervised handoff layer: a session already linked as source spawned cannot call task_spawn and must do its own work here. It inherits launch defaults unless you choose a role or override model, effort, or speed. Permissions are capped by yours; unknown permissions stay read-only. The receipt identifies the child and its launch. Ask your supervisor before retrying an uncertain start.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "InputSchema": {
+      "type": "object",
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "title": {
+          "type": "string",
+          "description": "Short title for this part of the existing task"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Bounded subtask within the current task: state its scope, what not to do, and the evidence to return; do not copy the parent assignment"
+        },
+        "tier": {
+          "type": "string",
+          "description": "Collaboration role handle, such as fast or review"
+        },
+        "model": {
+          "type": "string",
+          "description": "Explicit model override"
+        },
+        "effort": {
+          "type": "string",
+          "description": "Explicit reasoning effort override"
+        },
+        "speed": {
+          "type": "string",
+          "description": "Explicit execution speed override"
+        }
+      },
+      "required": [
+        "title",
+        "prompt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "task_spawn/zh-Hans": {
+    "Name": "task_spawn",
+    "Description": "Spawn an Agent for one bounded part of your assignment in your directory, with the same to-do and supervisor. Define the subtask's scope, what it must not do, and the evidence it must return; never copy the parent assignment verbatim or hand over the whole task. There is one supervised handoff layer: a session already linked as source spawned cannot call task_spawn and must do its own work here. It inherits launch defaults unless you choose a role or override model, effort, or speed. Permissions are capped by yours; unknown permissions stay read-only. The receipt identifies the child and its launch. Ask your supervisor before retrying an uncertain start.",
+    "InputSchema": {
+      "type": "object",
+      "properties": {
+        "read_scopes": {
+          "type": "object",
+          "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+          "properties": {
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "chat_scope": {
+              "type": "object",
+              "properties": {
+                "allowed_chats": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "title": {
+          "type": "string",
+          "description": "Short title for this part of the existing task"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Bounded subtask within the current task: state its scope, what not to do, and the evidence to return; do not copy the parent assignment"
+        },
+        "tier": {
+          "type": "string",
+          "description": "Collaboration role handle, such as fast or review"
+        },
+        "model": {
+          "type": "string",
+          "description": "Explicit model override"
+        },
+        "effort": {
+          "type": "string",
+          "description": "Explicit reasoning effort override"
+        },
+        "speed": {
+          "type": "string",
+          "description": "Explicit execution speed override"
+        }
+      },
+      "required": [
+        "title",
+        "prompt"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

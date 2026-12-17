@@ -136,7 +136,7 @@ func (n *Node) ensureHerdr(ctx context.Context, why string) error {
 		return nil
 	}
 	h, ok := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !ok || h.c == nil || n.hstart.off.Load() {
+	if !ok || h.Client() == nil || n.hstart.off.Load() {
 		return nil
 	}
 	return n.startOrInstallHerdr(ctx, h, why, n.hinstall.auto.Load()) // hub.json machines[].herdr_autoinstall
@@ -150,18 +150,18 @@ func (n *Node) startHerdrServer(ctx context.Context) (map[string]any, error) {
 		return nil, fmt.Errorf("这台电脑没有启用 herdr 引擎")
 	}
 	h, ok := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !ok || h.c == nil {
+	if !ok || h.Client() == nil {
 		return nil, fmt.Errorf("这台电脑没有 herdr")
 	}
 	if err := n.startOrInstallHerdr(ctx, h, "the user asked for it", true); err != nil { // the user's "Start" installs it
 		return nil, err
 	}
-	return map[string]any{"running": herdrAlive(ctx, h.c.Socket)}, nil
+	return map[string]any{"running": herdrAlive(ctx, h.Client().Socket)}, nil
 }
 
 // startHerdr starts herdr's server unless it already answers or its probe timed out (busy), whatever asked for it.
 func (n *Node) startHerdr(ctx context.Context, h *herdrHost, why string) error {
-	sock := h.c.Socket
+	sock := h.Client().Socket
 	if running, known := herdrProbe(ctx, sock); running {
 		return nil
 	} else if !known {
@@ -191,12 +191,12 @@ func (n *Node) startHerdr(ctx context.Context, h *herdrHost, why string) error {
 		n.logf("herdr: probe timed out on %s (%s); leaving server alone", sock, why)
 		return errHerdrBusy
 	}
-	bin := findHerdr(ctx, h.c.Bin)
+	bin := findHerdr(ctx, h.Client().Bin)
 	if bin == "" {
 		n.logf("herdr: not running and not installed, not started (%s)", why)
 		return errHerdrNotInstalled
 	}
-	n.logf("herdr: not running, starting its server (%s): %s%s", why, bin, sessionNote(h.c.Session))
+	n.logf("herdr: not running, starting its server (%s): %s%s", why, bin, sessionNote(h.Client().Session))
 	start := time.Now()
 	exited, err := launchHerdr(ctx, bin, sock)
 	if err != nil {

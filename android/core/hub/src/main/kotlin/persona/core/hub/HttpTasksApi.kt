@@ -81,6 +81,17 @@ private const val TODO_CLOSED_LIMIT = "50"
 private const val MAX_TODO_IMAGE_DOWNLOAD_BYTES = 8L * 1024L * 1024L
 private const val OP_ID_HEADER = "X-Persona-Op-Id"
 
+/** Statuses that mean a Hub build does not register a route (an N-1 hub still on the legacy prefix). */
+private val ROUTE_ABSENT_STATUSES = setOf(404, 405, 501)
+
+/** Route-level error codes that permit a `/tasks` -> `/todos` legacy retry; the kernel gate rejects before the handler. */
+private val ROUTE_ABSENT_CODES = setOf(
+    "route_not_found",
+    "method_not_allowed",
+    "not_implemented",
+    "tasks_contracts_unavailable",
+)
+
 /** The feature a feed read declares: the app clips the feed itself, so a read without since gets all of it (#23048). */
 internal const val FeedFullFeature = "feed_full"
 
@@ -141,6 +152,34 @@ class HttpTasksApi internal constructor(
             val text = it.body?.string().orEmpty()
             if (text.isBlank()) JsonObject(emptyMap()) else JsonCodec.parseToJsonElement(text).jsonObject
         }
+
+    /**
+     * Wave 1 of the `/api/v1/todos` retirement (#34278): call the Core `/tasks` twin first and, on an N-1 hub that only
+     * knows the legacy `/todos` prefix, retry the identical call once at [legacySegments]. Wave 0 S1 mounts the very same
+     * handler at both patterns, so the request and response contract is unchanged.
+     *
+     * Only a route-level absence permits the retry (the hub's 404/405/501 or its route/not-implemented codes, plus the
+     * pre-handler `tasks_contracts_unavailable` kernel gate); every other refusal is rethrown without re-executing the
+     * request. The last failure (the legacy call when the twin is absent) is what callers map to their unsupported error.
+     */
+    private suspend fun callTasksTwin(
+        newSegments: List<String>,
+        legacySegments: List<String>,
+        method: String = "GET",
+        body: JsonElement? = null,
+        slow: Boolean = false,
+        headers: Map<String, String> = emptyMap(),
+    ): JsonObject {
+        try {
+            return call(path(*newSegments.toTypedArray()), method, body, slow, headers)
+        } catch (failure: HubFailure) {
+            if (!failure.isRouteAbsent()) throw failure
+            return call(path(*legacySegments.toTypedArray()), method, body, slow, headers)
+        }
+    }
+
+    private fun HubFailure.isRouteAbsent(): Boolean =
+        status in ROUTE_ABSENT_STATUSES || code in ROUTE_ABSENT_CODES
 
     @OptIn(ExperimentalSerializationApi::class)
     private fun <T> decodeStream(response: Response, deserializer: DeserializationStrategy<T>, empty: () -> T): T {
@@ -738,11 +777,20 @@ class HttpTasksApi internal constructor(
     }
 
     override suspend fun linkTodoSpace(todoId: String, machineId: String, space: String) {
-        call(path("todos", todoId, "spaces", machineId, space), "PUT", JsonObject(emptyMap()))
+        callTasksTwin(
+            listOf("tasks", todoId, "spaces", machineId, space),
+            listOf("todos", todoId, "spaces", machineId, space),
+            method = "PUT",
+            body = JsonObject(emptyMap()),
+        )
     }
 
     override suspend fun unlinkTodoSpace(todoId: String, machineId: String, space: String) {
-        call(path("todos", todoId, "spaces", machineId, space), "DELETE")
+        callTasksTwin(
+            listOf("tasks", todoId, "spaces", machineId, space),
+            listOf("todos", todoId, "spaces", machineId, space),
+            method = "DELETE",
+        )
     }
 
     private val feedOwners = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -837,9 +885,14 @@ class HttpTasksApi internal constructor(
 
     private suspend fun controlTaskWatch(todoId: String, action: String, parkAt: String) {
         try {
-            call(path("todos", todoId, "watch", action), "POST", buildJsonObject {
-                put("park_at", parkAt)
-            })
+            callTasksTwin(
+                listOf("tasks", todoId, "watch", action),
+                listOf("todos", todoId, "watch", action),
+                method = "POST",
+                body = buildJsonObject {
+                    put("park_at", parkAt)
+                },
+            )
         } catch (failure: HubFailure) {
             if (failure.status == 404 || failure.status == 405 || failure.status == 501) {
                 throw persona.core.contracts.api.TaskWatchUnsupportedException()
@@ -880,7 +933,13 @@ class HttpTasksApi internal constructor(
         return try {
             JsonCodec.decodeFromJsonElement(
                 persona.core.contracts.api.AcceptVerificationsResponse.serializer(),
-                call(path("todos", "accept-verifications"), "POST", body, slow = true),
+                callTasksTwin(
+                    listOf("tasks", "accept-verifications"),
+                    listOf("todos", "accept-verifications"),
+                    method = "POST",
+                    body = body,
+                    slow = true,
+                ),
             )
         } catch (failure: HubFailure) {
             if (failure.status == 404 || failure.status == 405 || failure.status == 501) {

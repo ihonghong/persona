@@ -127,7 +127,7 @@ func (svc *service) usualHours(ctx context.Context) []int {
 	}
 	now := svc.now().In(svc.loc)
 	activity, err := svc.activity(ctx, wire.ActivityReadParamsOwnerActivity, now.AddDate(0, 0, -28), now)
-	if err != nil || messageCount(activity.Hours) < activeMin {
+	if err != nil || activity.Truncated || messageCount(activity.Hours) < activeMin {
 		return usualHours
 	}
 	var counts [24]int

@@ -238,7 +238,8 @@ func EffectiveModel(p ModelPurpose, base, over assistantwire.ModelBinding) assis
 		base = assistantwire.ModelBinding{ConfigDir: base.ConfigDir}
 	}
 	b := MergeModel(base, over)
-	if p.ID == "inbox.triage" && b.Effort == "" {
+	if (p.ID == "inbox.triage" || TriageOperation(p.ID)) && b.Effort == "" {
+		// Sorting's operations are its short calls: one set to a connection of its own does not think either.
 		b.Effort = "off"
 	}
 	return b

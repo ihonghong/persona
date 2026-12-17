@@ -25,10 +25,12 @@ import (
 // fake base for the language and the time zone, and a record of everything else the tools asked of it, in order.
 type fakeHost struct {
 	*platformtest.FakeBase
-	e        *kb.Engine
-	kbErr    error
-	outward  bool
-	checkErr error
+	e           *kb.Engine
+	kbErr       error
+	outward     bool
+	checkErr    error
+	retireFacts CallerFacts
+	retireErr   error
 
 	mu    sync.Mutex
 	asked []string
@@ -42,7 +44,8 @@ func newHost(t *testing.T) *fakeHost {
 	}
 	b := platformtest.NewBase(t)
 	b.SetLocation(time.FixedZone("UTC+8", 8*3600))
-	return &fakeHost{FakeBase: b, e: &kb.Engine{Store: st, EarlierMeetingsInAnswers: true}}
+	return &fakeHost{FakeBase: b, e: &kb.Engine{Store: st, EarlierMeetingsInAnswers: true},
+		retireFacts: CallerFacts{conversation: "main", isMain: true}}
 }
 
 func (h *fakeHost) note(s string) {
@@ -69,6 +72,13 @@ func (h *fakeHost) OutwardReader(context.Context) bool { return h.outward }
 func (h *fakeHost) CheckWrite(_ context.Context, args json.RawMessage) error {
 	h.note("check " + string(args))
 	return h.checkErr
+}
+
+func (h *fakeHost) RetireCallerFacts(context.Context) (CallerFacts, error) {
+	if h.retireErr != nil {
+		return CallerFacts{}, h.retireErr
+	}
+	return h.retireFacts, nil
 }
 
 func (h *fakeHost) MinutesActionLines(_ context.Context, id string, m *kb.Minutes) string {

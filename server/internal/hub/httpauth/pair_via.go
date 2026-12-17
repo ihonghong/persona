@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/linkwire"
 )
 
 var sharedCarrierPrefix = netip.MustParsePrefix("100.64.0.0/10")
@@ -174,4 +176,17 @@ func MemberViaPin(rawURL string, tlsPort int, fp string) string {
 		return ""
 	}
 	return fp
+}
+
+// LinkEntries are SelectPairVia's via and viaFP as the entry hubs a hub tells Persona Link of (linkwire.Entry): the
+// same members, in the same order, each with its pin or none.
+func LinkEntries(via, viaFP []string) []linkwire.Entry {
+	out := make([]linkwire.Entry, len(via))
+	for i, u := range via {
+		out[i].URL = u
+		if i < len(viaFP) {
+			out[i].FP = viaFP[i]
+		}
+	}
+	return out
 }

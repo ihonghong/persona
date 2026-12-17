@@ -11,6 +11,7 @@
 // one card, and each goes as a block of its own, in the chat's order, each cut at its share (forward-block.ts forwardLimit).
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
+import { useCanPickMessages } from "./message-action-model";
 import { errorText, fullItem, imageURL } from "../../lib/api";
 import { fetchWithAuth } from "../../lib/url-sign";
 import { imagePayload, MAX_IMAGE } from "../../lib/attachments";
@@ -173,11 +174,12 @@ export function ForwardDialog(props: { batch: ForwardBatch; open: boolean; onClo
 
 /** The message menu's Select messages (#9469): picking starts with that message, the picker never shown. */
 function StartNow({ batch, onClose }: { batch: ForwardBatch; onClose: () => void }) {
+  const canPick = useCanPickMessages();
   useEffect(() => {
     const s = batch.select;
-    if (s) s.start(startPick(s.first));
+    if (canPick && s) s.start(startPick(s.first));
     onClose();
-  }, [batch, onClose]);
+  }, [batch, canPick, onClose]);
   return null;
 }
 
@@ -197,7 +199,8 @@ function ForwardPicker({ batch, open, onClose }: { batch: ForwardBatch; open: bo
     return forwardRuns(refs).map((run) => run.map((i) => refs[i]));
   }, [drafts]);
   // Select messages… (#3838): one message of a chat that can pick more
-  const select = drafts.length === 1 ? batch.select : undefined;
+  const canPick = useCanPickMessages();
+  const select = drafts.length === 1 && canPick ? batch.select : undefined;
   const blocks = useMemo(
     () =>
       forwardBlocks({

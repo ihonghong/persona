@@ -132,12 +132,12 @@ def pair_code(base, master):
 
 
 def core_reads(base, token):
-    paths = {"sessions": "/api/v1/sessions", "inbox_items": "/api/v1/inbox", "todos": "/api/v1/todos"}
+    paths = {"sessions": "/api/v1/sessions", "inbox_items": "/api/v1/inbox", "tasks": "/api/v1/tasks"}
     out = {}
     for name, path in paths.items():
         status, answer = request(base, path, token)
         check(status == 200, f"core read {path} returned {status}")
-        key = {"sessions": "sessions", "inbox_items": "items", "todos": "todos"}[name]
+        key = {"sessions": "sessions", "inbox_items": "items", "tasks": "tasks"}[name]
         values = answer.get(key)
         check(isinstance(values, list) and not values, f"fresh-hub {path} did not return a well-formed empty list")
         out[name] = len(values)
@@ -697,7 +697,7 @@ def validate_proof(proof, edition, run_id, shots):
           "the iOS proof does not belong to this hub phase")
     check(proof.get("device_credential_issued") is True and proof.get("current_device_confirmed") is True,
           f"{edition}: no issued/current device proof")
-    check(proof.get("core_reads") == {"sessions": 0, "inbox_items": 0, "todos": 0},
+    check(proof.get("core_reads") == {"sessions": 0, "inbox_items": 0, "tasks": 0},
           f"{edition}: core API reads are missing or not empty")
     check(proof.get("paired_devices", 0) >= 1, f"{edition}: the hub lists no paired device")
     expected_registry = {"health", "screen-share", "voice"}

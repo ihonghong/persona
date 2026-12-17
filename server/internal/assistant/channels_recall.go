@@ -53,7 +53,12 @@ func (s *Service) recallChannelRun(ch, ref, msgID string) {
 	s.saveChannelStateLocked()
 	prog := c.live[r.ID]
 	in := prog != nil && prog.from != 0
+	pending := r.ReceiptPending
 	c.mu.Unlock()
+	if pending {
+		s.finishChannelRun(r, recalledResult()) // the current turn may belong to another request
+		return
+	}
 	if !in {
 		in = s.runMessageIn(ctx, r)
 	}
@@ -97,5 +102,5 @@ func (s *Service) runMessageIn(ctx context.Context, r *channel.Run) bool {
 	if !historyChanged && !shrunk {
 		return false
 	}
-	return len(locateItemsByMsgID(ctx, busTranscript{s: s, machine: r.MachineID, session: r.SessionID}, msgIDs)) > 0
+	return len(channel.LocateItemsByMsgID(ctx, busTranscript{s: s, machine: r.MachineID, session: r.SessionID}, msgIDs)) > 0
 }

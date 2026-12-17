@@ -96,28 +96,44 @@ func TestCheckResumeTodoAgent(t *testing.T) {
 		taskapp.NewResumeTodoCandidate("box", "wrk1", "Work", "/code", "claude", now, true),
 	}
 
-	if _, _, err := taskapp.CheckResumeTodoAgent(" ", "lead", "lead", "", false, "wrk1", "box", "wrk1", false, "", rel); err == nil || !strings.Contains(err.Error(), "empty") {
+	if _, _, err := taskapp.CheckResumeTodoAgent(" ", "lead", "lead", "", false, false, nil, "wrk1", "box", "wrk1", false, "", rel); err == nil || !strings.Contains(err.Error(), "empty") {
 		t.Fatalf("blank todoID err = %v", err)
 	}
-	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead", "lead", "", true, "wrk1", "box", "wrk1", true, "", act); err == nil || !strings.Contains(err.Error(), "waiting for the user") {
+	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead", "lead", "", true, false, nil, "wrk1", "box", "wrk1", true, "", act); err == nil || !strings.Contains(err.Error(), "waiting for the user") {
 		t.Fatalf("waitingForUser err = %v", err)
 	}
-	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead2", "lead1", "lead1", true, "wrk1", "box", "wrk1", false, "", act); err == nil || !strings.Contains(err.Error(), "not opened from this conversation") {
+	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead2", "lead1", "lead1", true, false, nil, "wrk1", "box", "wrk1", false, "", act); err == nil || !strings.Contains(err.Error(), "not opened from this conversation") {
 		t.Fatalf("wrong owner err = %v", err)
 	}
-	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", true, "wrk1", "box", "wrk1", false, "todo_other", act); err == nil || !strings.Contains(err.Error(), "still on to-do todo_other") {
+	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", true, false, nil, "wrk1", "box", "wrk1", false, "todo_other", act); err == nil || !strings.Contains(err.Error(), "still on to-do todo_other") {
 		t.Fatalf("other open todo err = %v", err)
 	}
-	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", true, "other", "box", "other", false, "", act); err == nil || !strings.Contains(err.Error(), "task_plan with continues") {
+	if _, _, err := taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", true, false, nil, "other", "box", "other", false, "", act); err == nil || !strings.Contains(err.Error(), "task_plan with continues") {
 		t.Fatalf("non-latest on closed todo err = %v", err)
 	}
-	picked, needsReopen, err := taskapp.CheckResumeTodoAgent("todo_1", "sup1", "origin1", "sup1", true, "wrk1", "box", "wrk1", false, "", act)
+	picked, needsReopen, err := taskapp.CheckResumeTodoAgent("todo_1", "sup1", "origin1", "sup1", true, false, nil, "wrk1", "box", "wrk1", false, "", act)
 	if err != nil || !needsReopen || picked.SessionID() != "wrk1" {
 		t.Fatalf("supervisor closed todo: picked=%+v needsReopen=%v err=%v", picked, needsReopen, err)
 	}
-	picked, needsReopen, err = taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", false, "wrk1", "box", "wrk1", false, "", rel)
+	picked, needsReopen, err = taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", false, false, nil, "wrk1", "box", "wrk1", false, "", rel)
 	if err != nil || needsReopen || picked.SessionID() != "wrk1" {
 		t.Fatalf("open todo: picked=%+v needsReopen=%v err=%v", picked, needsReopen, err)
+	}
+
+	// An archived Agent on its closed to-do is the task_retired dead end: fast refusal, never a reopen card.
+	retired := &proto.ArchiveSource{Kind: proto.ArchiveSourceTaskRetired, Action: proto.ArchiveActionTaskRetired, TodoID: proto.ArchiveTodoID("todo_1")}
+	_, needsReopen, err = taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", true, true, retired, "wrk1", "box", "wrk1", false, "", rel)
+	if err == nil || needsReopen {
+		t.Fatalf("archived+closed must refuse without reopen: needsReopen=%v err=%v", needsReopen, err)
+	}
+	for _, want := range []string{"archived (task_retired)", "already done", "task_plan", `continues": "todo_1"`, "Nothing was started or sent", "todo_reopen"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("archived refusal missing %q: %v", want, err)
+		}
+	}
+	// An unarchived Agent on a closed to-do keeps the owner reopen-card path.
+	if _, needsReopen, err = taskapp.CheckResumeTodoAgent("todo_1", "lead1", "lead1", "", true, false, nil, "wrk1", "box", "wrk1", false, "", rel); err != nil || !needsReopen {
+		t.Fatalf("unarchived closed todo keeps reopen path: needsReopen=%v err=%v", needsReopen, err)
 	}
 }
 

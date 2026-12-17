@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -84,12 +85,15 @@ func (s *Service) noteTodoCustody(ctx context.Context, todoID, machine, session,
 	if !ok {
 		return
 	}
-	parent := supervisorOf(t)
-	if parent == "" {
-		parent = t.Origin
+	kind, mid, sid := todoCustodyParent(cmp.Or(supervisorOf(t), t.Origin))
+	s.noteCustody(ctx, db.CustodyRow{ChildMachine: machine, ChildSession: session, ParentKind: kind, ParentMachine: mid, ParentSession: sid, Origin: "todo", TodoID: todoID})
+}
+
+func todoCustodyParent(ref string) (string, string, string) {
+	if machine, session, ok := parseLeaderRef(ref); ok {
+		return db.CustodyParentAgent, machine, session
 	}
-	s.noteCustody(ctx, db.CustodyRow{ChildMachine: machine, ChildSession: session, ParentKind: db.CustodyParentConversation,
-		ParentSession: parent, Origin: "todo", TodoID: todoID})
+	return db.CustodyParentConversation, "", ref
 }
 
 // custodyParentKind tells whether the party machine/session that started an agent is an assistant conversation or an
@@ -168,19 +172,16 @@ func (s *Service) custodyOfTodo(ctx context.Context, machine, session string, st
 	s.todos.mu.RLock()
 	id := s.todos.activeBySession[[2]string{machine, session}]
 	t := s.todos.todos[id]
-	parent, origin := "", ""
+	var parent string
 	if t != nil {
-		parent, origin = supervisorOf(*t), t.Origin
+		parent = cmp.Or(supervisorOf(*t), t.Origin)
 	}
 	s.todos.mu.RUnlock()
-	if parent == "" {
-		parent = origin
-	}
 	if id == "" || parent == "" {
 		return db.CustodyRow{}, false
 	}
-	return db.CustodyRow{ChildMachine: machine, ChildSession: session, ParentKind: db.CustodyParentConversation,
-		ParentSession: parent, Origin: "todo", TodoID: id}, true
+	kind, mid, sid := todoCustodyParent(parent)
+	return db.CustodyRow{ChildMachine: machine, ChildSession: session, ParentKind: kind, ParentMachine: mid, ParentSession: sid, Origin: "todo", TodoID: id}, true
 }
 
 // custodyChain is the chain the cards of the agent machine/session climb, and whether one could be told: an agent no

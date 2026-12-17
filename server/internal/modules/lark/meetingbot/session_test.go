@@ -477,6 +477,7 @@ type fakeCapturePort struct {
 	artifactUpsert []recordingwire.ArtifactUpsert
 	cardIDs        map[string]recordingwire.CaptureCardID
 	cardChatIDs    map[string]recordingwire.CaptureChatID
+	owners         map[string]recordingwire.CaptureOwnerID
 	liveSegs       map[string][]recordingwire.LiveSegment
 	liveTopics     map[string][]recordingwire.LiveTopic
 	liveHighlights map[string][]recordingwire.LiveHighlight
@@ -484,6 +485,9 @@ type fakeCapturePort struct {
 	liveRooms      map[string]*recordingwire.RoomView
 	attendanceSet  map[string]string
 	waitStopper    recordingwire.CaptureWaitStopper
+	activesErr     error // what ActiveCaptures fails with (nil: it reads)
+	noMeeting      bool  // Put answers without the meeting.json after it (a store that does not say)
+	noSnapOwner    bool  // LiveSnapshot does not say whom the recording is for
 }
 
 func newFakeCapturePort(hubReady bool) *fakeCapturePort {
@@ -498,6 +502,7 @@ func newFakeCapturePort(hubReady bool) *fakeCapturePort {
 		artifacts:      map[string][]recordingwire.Artifact{},
 		cardIDs:        map[string]recordingwire.CaptureCardID{},
 		cardChatIDs:    map[string]recordingwire.CaptureChatID{},
+		owners:         map[string]recordingwire.CaptureOwnerID{},
 		liveSegs:       map[string][]recordingwire.LiveSegment{},
 		liveTopics:     map[string][]recordingwire.LiveTopic{},
 		liveHighlights: map[string][]recordingwire.LiveHighlight{},
@@ -516,6 +521,7 @@ func (c *fakeCapturePort) Put(_ context.Context, id string, u recordingwire.Reco
 			Revision:      cur,
 			Transcription: c.effectiveModeLocked(u.Transcription),
 			Stopped:       c.stopped[id],
+			Meeting:       c.meetingLocked(id),
 		}, nil
 	}
 	mode := c.effectiveModeLocked(u.Transcription)
@@ -550,6 +556,10 @@ func (c *fakeCapturePort) Put(_ context.Context, id string, u recordingwire.Reco
 		} else {
 			c.cardChatIDs[id] = capCopy.CardChatID
 		}
+		if c.owners[id] == "" {
+			c.owners[id] = capCopy.Owner // kept once, never another (as the recordings keep it)
+		}
+		capCopy.Owner = c.owners[id]
 		c.actives[id] = recordingwire.ActiveCapture{
 			ID:            recordingwire.ID(id),
 			Revision:      u.Revision,
@@ -570,7 +580,17 @@ func (c *fakeCapturePort) Put(_ context.Context, id string, u recordingwire.Reco
 		Revision:      u.Revision,
 		Transcription: mode,
 		Stopped:       c.stopped[id],
+		Meeting:       c.meetingLocked(id),
 	}, nil
+}
+
+// meetingLocked is what a Put answers of the recording's meeting.json after it: its capture's owner, as kept (nil
+// when it keeps none, or noMeeting).
+func (c *fakeCapturePort) meetingLocked(id string) *recordingwire.Meeting {
+	if c.noMeeting || c.owners[id] == "" {
+		return nil
+	}
+	return &recordingwire.Meeting{Capture: &recordingwire.MeetingCapture{Kind: recordingwire.CaptureKindLark, Owner: c.owners[id]}}
 }
 
 func (c *fakeCapturePort) effectiveModeLocked(asked string) string {
@@ -680,6 +700,7 @@ func (c *fakeCapturePort) LiveSnapshot(_ context.Context, id string) (recordingw
 		Artifacts:      slices.Clone(c.artifacts[id]),
 		CardMessageID:  c.cardIDs[id],
 		CardChatID:     c.cardChatIDs[id],
+		Owner:          c.owners[id],
 		Complete:       c.completed[id],
 		Stopped:        c.stopped[id],
 	}
@@ -702,6 +723,12 @@ func (c *fakeCapturePort) LiveSnapshot(_ context.Context, id string) (recordingw
 		if snap.CardChatID == "" {
 			snap.CardChatID = ac.Capture.CardChatID
 		}
+		if snap.Owner == "" {
+			snap.Owner = ac.Capture.Owner
+		}
+	}
+	if c.noSnapOwner {
+		snap.Owner = ""
 	}
 	return snap, nil
 }
@@ -721,6 +748,9 @@ func (c *fakeCapturePort) RegisterDocReader(_ recordingwire.CaptureKind, _ recor
 func (c *fakeCapturePort) ActiveCaptures(_ context.Context, kind recordingwire.CaptureKind) ([]recordingwire.ActiveCapture, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.activesErr != nil {
+		return nil, c.activesErr
+	}
 	out := make([]recordingwire.ActiveCapture, 0, len(c.actives))
 	for _, ac := range c.actives {
 		if kind == "" || ac.Capture.Kind == kind {

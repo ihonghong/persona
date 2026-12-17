@@ -71,12 +71,12 @@ func (n *Node) taskTerminalRoute(ctx context.Context, target devicewire.TaskTerm
 	if err != nil || !ok {
 		return herdrRoute{}, false
 	}
-	route, err := hh.target(ctx, ref.ID)
+	route, err := hh.Target(ctx, ref.ID)
 	return route, err == nil
 }
 
 func taskTerminalProcess(ctx context.Context, route herdrRoute) (int, string) {
-	procs, err := route.c.PaneForeground(ctx, route.id)
+	procs, err := route.Client().PaneForeground(ctx, route.PaneID())
 	if err != nil || len(procs) != 1 || procs[0].PID <= 0 {
 		return 0, ""
 	}
@@ -126,11 +126,11 @@ func (n *Node) closeTaskTerminal(ctx context.Context, target devicewire.TaskTerm
 	if pid != target.PID || process != target.Process || !taskTerminalProcessesIdle(ctx, pid) {
 		return skipped
 	}
-	tail, err := route.c.PaneRead(ctx, route.id, "recent", 24)
+	tail, err := route.Client().PaneRead(ctx, route.PaneID(), "recent", 24)
 	if err != nil || n.writeFinishedTerminalTail(id, target.PaneID, tail) != nil {
 		return skipped
 	}
-	attempted, err := route.c.PaneCloseIf(ctx, route.id, func() bool {
+	attempted, err := route.Client().PaneCloseIf(ctx, route.PaneID(), func() bool {
 		if !n.taskTerminalAtRest(ctx, target, agent) || !authorize() {
 			return false
 		}
@@ -155,9 +155,9 @@ func (n *Node) closeTaskTerminal(ctx context.Context, target devicewire.TaskTerm
 // taskTerminalAgent reads the selected server directly. Closing the workspace's
 // last tab could remove the workspace, so even an exclusive tab needs a neighbor.
 func taskTerminalAgent(ctx context.Context, route herdrRoute, target devicewire.TaskTerminal) (host.Agent, bool) {
-	snap, err := route.c.Snapshot(ctx)
+	snap, err := route.Client().Snapshot(ctx)
 	if err != nil || snap.InventoryIncomplete || snap.FocusedPaneID == "" || snap.FocusedTabID == "" ||
-		snap.FocusedPaneID == route.id || route.qualify(snap.FocusedTabID) == target.TabID {
+		snap.FocusedPaneID == route.PaneID() || route.Qualify(snap.FocusedTabID) == target.TabID {
 		return host.Agent{}, false
 	}
 	var panes, otherTabs int
@@ -165,17 +165,17 @@ func taskTerminalAgent(ctx context.Context, route herdrRoute, target devicewire.
 		if p.PaneID == "" || p.TabID == "" || p.WorkspaceID == "" {
 			return host.Agent{}, false
 		}
-		if route.qualify(p.TabID) == target.TabID && route.qualify(p.WorkspaceID) != target.WorkspaceID {
+		if route.Qualify(p.TabID) == target.TabID && route.Qualify(p.WorkspaceID) != target.WorkspaceID {
 			return host.Agent{}, false
 		}
-		if route.qualify(p.WorkspaceID) != target.WorkspaceID {
+		if route.Qualify(p.WorkspaceID) != target.WorkspaceID {
 			continue
 		}
-		if p.TabID != "" && route.qualify(p.TabID) != target.TabID {
+		if p.TabID != "" && route.Qualify(p.TabID) != target.TabID {
 			otherTabs++
 			continue
 		}
-		if p.RestoreError != "" || p.PaneID != route.id || route.qualify(p.TabID) != target.TabID ||
+		if p.RestoreError != "" || p.PaneID != route.PaneID() || route.Qualify(p.TabID) != target.TabID ||
 			p.Tokens[taskTerminalToken] != target.Token || p.Tokens[personaTabToken] != target.SessionID {
 			return host.Agent{}, false
 		}
@@ -185,7 +185,7 @@ func taskTerminalAgent(ctx context.Context, route herdrRoute, target devicewire.
 		return host.Agent{}, false
 	}
 	var matched host.Agent
-	for _, a := range fromHerdrAgents(route.session, snap.Agents) {
+	for _, a := range fromHerdrAgents(route.SessionName(), snap.Agents) {
 		if a.PaneID != target.PaneID && a.SessionID() != target.SessionID {
 			continue
 		}

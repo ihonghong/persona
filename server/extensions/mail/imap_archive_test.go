@@ -100,7 +100,7 @@ func TestArchiveCancelledRebuildKeepsCheckpoint(t *testing.T) {
 	const broken = `{"acc":`
 	a := NewArchive(broken, func(ctx context.Context, _ ListOptions) (*ListResult, error) { return nil, ctx.Err() }, time.Now())
 	result, err := a.ReadFolder(ctx, "acc", "INBOX")
-	if err != nil || !errors.Is(result.FirstErr, context.Canceled) || a.Cursor(false) != broken {
+	if !errors.Is(err, context.Canceled) || a.Cursor(false) != broken {
 		t.Fatalf("replaced checkpoint: %+v %v %q", result, err, a.Cursor(false))
 	}
 }
@@ -116,5 +116,43 @@ func TestArchivePartialRebuildRetainsUnlistedFolders(t *testing.T) {
 	}
 	if a.Cursor(true) != `{"acc":42,"acc#v":2}` {
 		t.Fatalf("complete replacement = %q", a.Cursor(true))
+	}
+}
+
+func TestArchiveCanceledDuringList(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a := NewArchive("{}", func(context.Context, ListOptions) (*ListResult, error) {
+		cancel()
+		return nil, errors.New("interrupted")
+	}, time.Now())
+	if _, err := a.ReadFolder(ctx, "alpha", "INBOX"); !errors.Is(err, context.Canceled) || a.Cursor(true) != "{}" {
+		t.Fatalf("cancellation: %v cursor %s", err, a.Cursor(true))
+	}
+}
+
+func TestArchiveCanceledWhileFillingGap(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const cursor = `{"alpha":9,"alpha#f":1,"alpha#h":8}`
+	calls := 0
+	a := NewArchive(cursor, func(_ context.Context, o ListOptions) (*ListResult, error) {
+		calls++
+		switch o.BeforeUID {
+		case 0:
+			return &ListResult{Messages: []MailSummary{{UID: 10}}}, nil
+		case 8:
+			return &ListResult{Messages: []MailSummary{{UID: 7}}, HasMore: true, NextBeforeUID: 7}, nil
+		case 7:
+			cancel()
+			return nil, ctx.Err()
+		default:
+			t.Fatalf("unexpected boundary %d", o.BeforeUID)
+			return nil, nil
+		}
+	}, time.Now())
+	page, err := a.ReadFolder(ctx, "alpha", "INBOX")
+	if !errors.Is(err, context.Canceled) || calls != 3 || len(page.Messages) != 0 || a.Cursor(true) != cursor {
+		t.Fatalf("calls %d page %+v error %v cursor %s", calls, page, err, a.Cursor(true))
 	}
 }

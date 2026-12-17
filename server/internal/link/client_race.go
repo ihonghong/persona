@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/coder/websocket"
 	"golang.org/x/net/http/httpproxy"
@@ -343,7 +344,7 @@ func kindText(l i18n.Lang, kind string) string {
 	switch kind {
 	case KindSSH:
 		return "SSH"
-	case "lan", "ipv6", "name", "ipv4", KindProxy:
+	case "lan", "ipv6", "name", "ipv4", KindProxy, KindEntry:
 	default:
 		kind = "address"
 	}
@@ -351,7 +352,7 @@ func kindText(l i18n.Lang, kind string) string {
 }
 
 // textKinds are the kinds kindText names ("other" for the rest).
-var textKinds = []string{"lan", "ipv6", "name", "ipv4", KindSSH, KindProxy, "other"}
+var textKinds = []string{"lan", "ipv6", "name", "ipv4", KindSSH, KindProxy, KindEntry, "other"}
 
 // summary says in one line why the link failed, in the canonical language saved for other processes.
 func summary(err error) string { return summaryText(i18n.Default, err) }
@@ -486,7 +487,8 @@ var savedCatalog = sync.OnceValue(func() *savedIndex {
 	for _, group := range []struct{ prefix, names string }{
 		{"link-errors.", `node_down_self node_down_marker node_how_windows node_how_darwin node_how_linux node_how_other pin_mismatch
 proxy_invalid proxy_unreachable proxy_tls_failed proxy_tls_handshake proxy_connect_failed proxy_rejected
-proxy_only_none manual_reconnect repaired direct_ready credential_refused replaced credential_revoked
+proxy_only_none entry_unreachable entry_tls_failed entry_tls_handshake entry_connect_failed entry_rejected entry_busy
+entry_no_hub entry_hub_silent manual_reconnect repaired direct_ready credential_refused replaced credential_revoked
 heartbeat_timeout heartbeat_after_network_change network_address_gone stream_open_failed no_candidates
 hub_restarted hello_refused http_response hostname_mismatch certificate_untrusted timeout connection_refused
 unreachable dns_failed pair_link_invalid pair_token_missing pair_pin_without_tls pair_tls_required
@@ -586,14 +588,27 @@ func statusErrorText(l i18n.Lang, text string, depth int) string {
 	if left, detail, ok := strings.Cut(text, separator); ok && detail != "" {
 		for prefix, kind := range catalog.kinds {
 			if host, found := strings.CutPrefix(left, prefix); found {
-				hostOnly, _, _ := strings.Cut(host, "/")
-				if _, _, err := net.SplitHostPort(hostOnly); err == nil {
+				if hostOnly, _, _ := strings.Cut(host, "/"); savedHost(kind, hostOnly) {
 					return i18n.T(l, "link-errors.attempt", i18n.Args{"kind": kindText(l, kind), "host": host, "error": statusErrorText(l, detail, depth+1)})
 				}
 			}
 		}
 	}
 	return text
+}
+
+// savedHost: host, as a saved attempt line of kind names it, is an address. host:port; or, for an entry hub, which
+// goes by its URL and so without the port on 443, a public name (it has a dot) or a bracketed IPv6 literal alone.
+func savedHost(kind, host string) bool {
+	if _, _, err := net.SplitHostPort(host); err == nil {
+		return true
+	}
+	if kind != KindEntry || !strings.ContainsAny(host, ".[") ||
+		strings.ContainsFunc(host, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return false
+	}
+	u, err := url.Parse("https://" + host)
+	return err == nil && u.User == nil && u.Host == host && u.Hostname() != "" && u.Port() == "" && !strings.HasSuffix(host, ":")
 }
 
 // nodeMissingErrorText recognizes the adjacent placeholders in the canonical node-down diagnostic.
@@ -677,6 +692,7 @@ const ProxyOff = "off"
 type proxyError struct {
 	key    string
 	status int
+	retry  time.Duration // an entry hub's 429: its Retry-After
 	cause  error
 }
 
@@ -1272,7 +1288,7 @@ func TestSSH(ctx context.Context, sshCfg SSH, rawLink string, c *Config, sshBin 
 func dialActive(ctx context.Context, c *Config, sshBin string, last string, memory *routeMemory) (*link, error) {
 	l, err := dialRoutes(c, last, func(eps []Endpoint, p *url.URL) (*link, error) {
 		return dialViaNetwork(ctx, c, eps, p, memory)
-	}, func() (*link, error) { return dialSSH(ctx, c, sshBin) }, func(err error) bool {
+	}, func() (*link, error) { return dialEntry(ctx, c) }, func() (*link, error) { return dialSSH(ctx, c, sshBin) }, func(err error) bool {
 		return ctx.Err() != nil || (c.FP != "" && errors.Is(err, errCredentialRefused)) || terminalControlClose(err) != nil
 	})
 	if closeErr := terminalControlClose(err); closeErr != nil {
@@ -1300,12 +1316,14 @@ func terminalControlClose(err error) error {
 	}
 }
 
-func dialRoutes[T any](c *Config, last string, via func([]Endpoint, *url.URL) (T, error), ssh func() (T, error), stop func(error) bool) (T, error) {
+func dialRoutes[T any](c *Config, last string, via func([]Endpoint, *url.URL) (T, error), entry, ssh func() (T, error), stop func(error) bool) (T, error) {
 	p, eps, perr := proxyRoute(c)
 	return tryRoutes(routeOrder(c, p != nil || perr != nil, last), func(kind string) (T, error) {
 		switch kind {
 		case KindSSH:
 			return ssh()
+		case KindEntry:
+			return entry()
 		case KindProxy:
 			if perr != nil {
 				var zero T
@@ -1318,7 +1336,8 @@ func dialRoutes[T any](c *Config, last string, via func([]Endpoint, *url.URL) (T
 	}, stop)
 }
 
-// routeOrder honors exclusive routes first, then the last successful route.
+// routeOrder honors exclusive routes first, then the last successful route. The hub's entry hubs come after the
+// computer's own proxy, which the last route never moves them ahead of, and before the SSH tunnel.
 func routeOrder(c *Config, proxy bool, last string) []string {
 	if c.SSH != nil && c.SSH.Always {
 		return []string{KindSSH}
@@ -1326,11 +1345,18 @@ func routeOrder(c *Config, proxy bool, last string) []string {
 	if c.ProxyAlways {
 		return []string{KindProxy}
 	}
-	if c.ProxyFirst && proxy {
-		if c.SSH != nil {
-			return []string{KindProxy, "", KindSSH}
+	_, entries := entryRoute(c)
+	fallbacks := func(order ...string) []string {
+		if len(entries) > 0 {
+			order = append(order, KindEntry)
 		}
-		return []string{KindProxy, ""}
+		if c.SSH != nil {
+			order = append(order, KindSSH)
+		}
+		return order
+	}
+	if c.ProxyFirst && proxy {
+		return fallbacks(KindProxy, "")
 	}
 	if c.SSH != nil && len(c.Endpoints) == 0 {
 		return []string{KindSSH}
@@ -1339,8 +1365,9 @@ func routeOrder(c *Config, proxy bool, last string) []string {
 	if proxy {
 		order = append(order, KindProxy)
 	}
-	if c.SSH != nil {
-		order = append(order, KindSSH)
+	order = fallbacks(order...)
+	if last == KindEntry && proxy && c.Proxy != "" {
+		return order // a proxy set on this computer stays ahead of the hub's entry hubs
 	}
 	if i := slices.Index(order, last); i > 0 {
 		order = slices.Insert(slices.Delete(order, i, i+1), 0, last)

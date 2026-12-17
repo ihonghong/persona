@@ -82,7 +82,7 @@ func homeSpaceIn(h host.Host, l layout) string {
 // keepsHomeSpace says whether host h keeps the home space: the classic herdr host, with its own server to make it on.
 func keepsHomeSpace(h host.Host) bool {
 	hh, ok := h.(*herdrHost)
-	return ok && hh.c != nil
+	return ok && hh.Client() != nil
 }
 
 // openHomeShell is panes.home: a shell in the home space, made on first use. Calls take turns (homeSpaceMu), each
@@ -111,7 +111,7 @@ func (n *Node) openHomeShell(ctx context.Context, p nodeproto.PanesHomeRequest) 
 	ws := homeSpaceAmong(h, snap.Spaces)
 	taken := map[string]bool{}
 	if ws == "" {
-		created, err := h.createHomeSpace(ctx, home)
+		created, err := h.CreateHomeSpace(ctx, home)
 		if err != nil {
 			return proto.NewShellResult{}, hostFailure(ctx, "terminal_open_failed", err)
 		}

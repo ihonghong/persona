@@ -50,6 +50,13 @@ type CaptureChatID string
 // String returns the ID as stored on disk and on the wire.
 func (v CaptureChatID) String() string { return string(v) }
 
+// CaptureOwnerID is whom a server-captured meeting was recorded for: the bot's owner paired when the bot joined it,
+// as the bot addresses them (for Lark, their open_id, or "chat:" and their chat ID for an owner known by chat only).
+type CaptureOwnerID string
+
+// String returns the ID as stored on disk and on the wire.
+func (v CaptureOwnerID) String() string { return string(v) }
+
 // MeetingCapture is the server-internal capture state persisted in meeting.json under "capture", used to
 // store pagination state, live card message identity, and recover active captures across restarts.
 // Apps do not read it, so its changes raise no live-view revision.
@@ -66,6 +73,11 @@ type MeetingCapture struct {
 	JoinedAt      time.Time        `json:"joined_at,omitzero"`
 	CardMessageID CaptureCardID    `json:"card_message_id,omitempty"`
 	CardChatID    CaptureChatID    `json:"card_chat_id,omitempty"`
+	// Owner is whom the meeting was recorded for, kept once the meeting is theirs for good (an invite's at once, a
+	// pick's once the bot was let in for it) and never changed after: what the bot tells about the meeting, and the
+	// authorization it uses for it, are that owner's only. Empty: not known (a recording kept by an older version, or a
+	// pick revoked before it was let in), and nothing is told about it.
+	Owner CaptureOwnerID `json:"owner,omitempty"`
 	// OwnerAskedAt is when the owner was sent the card that authorizes hearing this meeting as them (meetingbot
 	// owner_identity.go): one card a meeting, also across a restart.
 	OwnerAskedAt time.Time `json:"owner_asked_at,omitzero"`
@@ -93,6 +105,7 @@ type CaptureLiveSnapshot struct {
 	ArtifactsRev      int64
 	CardMessageID     CaptureCardID
 	CardChatID        CaptureChatID
+	Owner             CaptureOwnerID
 	Room              *RoomView
 	Minutes           *Minutes
 }
@@ -299,9 +312,22 @@ type CaptureDoc struct {
 	UsedOwnerToken   bool
 }
 
-// CaptureDocReader reads a cloud document URL in read-only mode on behalf of a capture kind.
-// ok is false when rawURL is not recognized as a document URL for that capture kind.
-// When allowOwnerFallback is true (the URL matches a document or link captured in this meeting), the reader
-// may fall back to the owner's read-only user grant if the bot lacks access. When false, only the bot's own
-// identity is used.
-type CaptureDocReader func(ctx context.Context, rawURL string, allowOwnerFallback bool) (doc CaptureDoc, ok bool, err error)
+// CaptureDocRead is what a live meeting room asks a capture kind's CaptureDocReader to read.
+type CaptureDocRead struct {
+	// URL is the cloud document's link.
+	URL string
+	// RecordingID is the room's recording ("" not known).
+	RecordingID ID
+	// Owner is whom the room's recording was made for, as its capture keeps it (MeetingCapture.Owner; "" none known).
+	// The owner's grant is only ever used for them, and only while the capture kind may still speak for them (its
+	// session's own say while it goes on).
+	Owner CaptureOwnerID
+	// AllowOwnerFallback: the URL matches a document or link captured in this meeting, so the reader may fall back to
+	// Owner's read-only user grant if the bot lacks access. When false, only the bot's own identity is used.
+	AllowOwnerFallback bool
+}
+
+// CaptureDocReader reads a cloud document in read-only mode on behalf of a capture kind (in: CaptureDocRead).
+// ok is false when in.URL is not recognized as a document URL for that capture kind, or the capture kind reads
+// nothing now.
+type CaptureDocReader func(ctx context.Context, in CaptureDocRead) (doc CaptureDoc, ok bool, err error)

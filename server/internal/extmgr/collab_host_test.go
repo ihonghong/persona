@@ -110,6 +110,12 @@ func TestCollabSourceIsOffByDefaultAndAppearsOnceTurnedOn(t *testing.T) {
 
 	// A write needs one of the owner's own devices: a watch (answer role) cannot create groups.
 	watch := deviceToken("watch-collab", "answer")
+	if ids := collabSourceIDs(t, mux, watch); slices.Contains(ids, "collab") {
+		t.Fatal("collaboration listed for a restricted device")
+	}
+	if code, _ := call(t, mux, http.MethodGet, "/api/v1/messaging/collab/conversations/"+groupID+"/messages", watch, ""); code != http.StatusForbidden {
+		t.Fatalf("restricted history: %d", code)
+	}
 	if code, _ := call(t, mux, http.MethodPost, "/api/v1/collab/groups", watch, `{"name":"x"}`); code != http.StatusForbidden {
 		t.Fatalf("answer-role create: %d, want 403", code)
 	}
@@ -130,6 +136,9 @@ func TestCollabSourceIsOffByDefaultAndAppearsOnceTurnedOn(t *testing.T) {
 	// Turning it off hides the source again.
 	if code, _ := call(t, mux2, http.MethodPut, "/api/v1/settings/collab", tok, `{"enabled":false}`); code != http.StatusOK {
 		t.Fatalf("turning off: %d", code)
+	}
+	if code, _ := call(t, mux2, http.MethodPost, "/api/v1/messaging/collab/conversations/"+groupID+"/messages?first_party=collab", tok, `{"client_id":"late","text":"late message"}`); code != http.StatusNotFound {
+		t.Fatalf("stale built-in send: %d", code)
 	}
 	if ids := collabSourceIDs(t, mux2, tok); slices.Contains(ids, "collab") {
 		t.Fatalf("collab listed after turning off: %v", ids)

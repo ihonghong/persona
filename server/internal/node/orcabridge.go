@@ -2,20 +2,15 @@ package node
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/localpath"
-	"github.com/nwverse/persona/server/internal/node/orcahost"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/orca"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost/orcawire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -164,7 +159,7 @@ func (local orcaBridgeLocal) NoteChat(orca, agent, provider, title string, tree 
 	return entry.Persona, entry.Title, entry.Updated
 }
 
-func (local orcaBridgeLocal) AppendClosed(rows []map[string]any, open map[string]bool, taken map[string]string, closed map[string]bool, now time.Time) []map[string]any {
+func (local orcaBridgeLocal) AppendClosed(rows []*orcawire.SessionRow, open map[string]bool, taken map[string]string, closed map[string]bool, now time.Time) []*orcawire.SessionRow {
 	for _, entry := range local.closed(open, taken, now) {
 		rows = append(rows, orcaClosedRow(entry))
 		taken[entry.Persona] = entry.Orca
@@ -203,58 +198,14 @@ func (orcaBridgeLocal) StartID(requested string) string {
 	return requested
 }
 
-// orcaClosedRow is the row of a chat closed in Orca, from the book: not running, its content read as when it was open,
-// and a message to it opens it in Orca again. Nothing else is offered on it.
-func orcaClosedRow(e orcaBookEntry) map[string]any {
-	updated := time.UnixMilli(max(e.Updated, e.Seen)).UTC()
-	row := map[string]any{"session_id": e.Persona, "title": firstOf(e.Title, filepath.Base(e.Cwd)), "cwd": e.Cwd,
-		"status": proto.StatusOffline, "updated_at": updated, "rev": max(e.Updated, e.Seen), "space_id": e.Space,
-		"space_name":   orcaSpaceLabel(e.Branch, e.Cwd),
-		"capabilities": map[string]any{"modes": false, "model": false, "rewind": false}}
-	orcahost.AgentFields(row, e.Agent, e.Provider)
-	if e.Parent != "" {
-		row["parent_space_id"] = e.Parent
-	}
-	return row
-}
+// orcaClosedRow is the row of a chat closed in Orca, from the book; the typed builder lives in the orca package.
+func orcaClosedRow(e orcaBookEntry) *orcawire.SessionRow { return orca.ClosedRow(e) }
 
-// orcaImageKeep is how long an image written for Orca stays: it only has to last until Orca has read it.
-const orcaImageKeep = 24 * time.Hour
+// orcaImageKeep is how long an image written for Orca stays.
+const orcaImageKeep = orca.ImageKeep
 
-// orcaImages writes the phone's images out as files for Orca (Orca takes images as files on this machine), named by
-// their content, in a folder of this user only; images older than orcaImageKeep go first.
-func orcaImages(images []proto.Image) ([]string, error) {
-	if len(images) == 0 {
-		return nil, nil
-	}
-	dir, err := localpath.PrivateCacheDir("orca-images")
-	if err != nil {
-		return nil, fmt.Errorf("image: %w", err)
-	}
-	pruneOlder(dir, orcaImageKeep)
-	var paths []string
-	for _, img := range images {
-		data := img.Data
-		if _, after, ok := strings.Cut(data, ";base64,"); ok {
-			data = after
-		}
-		raw, err := base64.StdEncoding.DecodeString(data)
-		if err != nil {
-			return nil, fmt.Errorf("image: %w", err)
-		}
-		ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}[img.Mime]
-		if ext == "" {
-			ext = ".png"
-		}
-		sum := sha256.Sum256(raw)
-		p := filepath.Join(dir, hex.EncodeToString(sum[:12])+ext)
-		if err := os.WriteFile(p, raw, 0o600); err != nil {
-			return nil, err
-		}
-		paths = append(paths, p)
-	}
-	return paths, nil
-}
+// orcaImages writes the phone's images out as files for Orca; the implementation lives in the orca package.
+func orcaImages(images []proto.Image) ([]string, error) { return orca.Images(images) }
 
 func (n *Node) handleAgentBot(ctx context.Context, method string, raw json.RawMessage) (any, error) {
 	return orcahost.HandleAgentBot(ctx, method, raw, orcaClient)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { backgroundRow, extractBackground, runningLimit } from '../lib/background.js'
+import { backgroundRow, extractBackground, nonDaemonShell, priorBackgroundNotice, runningLimit } from '../lib/background.js'
 
 const conversation = '11111111-2222-4333-8444-555555555555'
 const id = `${conversation}/task-1`
@@ -1268,4 +1268,124 @@ test('extractBackground allSubagents retains invoked and listed children across 
   ], conversation)
   assert.deepEqual([...res.invokedSubagents.entries()], [], 'invokedSubagents still clears on kill_all/restart')
   assert.deepEqual([...res.allSubagents].sort(), [child1, child2], 'allSubagents retains historical child subagents')
+})
+
+test('extractBackground handles default_api: tool names, CORTEX_STEP_* enums, failed planners, and errored DONE steps', () => {
+  const child1 = '11111111-1111-4111-8111-111111111111'
+  const t0 = '2026-12-16T10:00:00.000Z'
+  const t1 = '2026-12-16T10:01:00.000Z'
+  const t2 = '2026-12-16T10:02:00.000Z'
+  const t3 = '2026-12-16T10:03:00.000Z'
+
+  // 1) priorBackgroundNotice recognizes CORTEX_STEP_STATUS_RUNNING.
+  assert.ok(
+    priorBackgroundNotice(bgStep(0, 'CORTEX_STEP_STATUS_RUNNING', t0, 1, 'Cortex running')),
+    'priorBackgroundNotice must recognize CORTEX_STEP_STATUS_RUNNING',
+  )
+
+  // 2) default_api: tool names + CORTEX_STEP_STATUS_DONE + manage_task/manage_subagents/invoke_subagent/send_message.
+  {
+    const res = extractBackground([
+      {
+        step_index: 0, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', created_at: t0,
+        tool_calls: [
+          { name: 'default_api:run_command', args: { CommandLine: 'echo hi' } },
+          { name: 'default_api:schedule', args: { DurationSeconds: 3600, TimerCondition: 'any' } },
+          { name: 'default_api:run_workflow', args: {} },
+          { name: 'default_api:invoke_subagent', args: {} },
+        ],
+      },
+      bgStep(1, 'CORTEX_STEP_STATUS_RUNNING', t0, 1, 'Shell cmd'),
+      bgStep(2, 'CORTEX_STEP_STATUS_RUNNING', t0, 2, 'Timer: 1h'),
+      bgStep(3, 'CORTEX_STEP_STATUS_RUNNING', t0, 3, 'Workflow run'),
+      {
+        step_index: 4, type: 'GENERIC', status: 'CORTEX_STEP_STATUS_DONE', created_at: t0,
+        content: `Created At: ${t0}\nCompleted At: ${t0}\nCreated the following subagent:\n${JSON.stringify({ conversationId: child1 })}\nThe subagent will send you a message when done.`,
+      },
+      {
+        step_index: 5, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', created_at: t1,
+        tool_calls: [
+          { name: 'default_api:send_message', args: { Recipient: child1, Message: 'ping' } },
+          { name: 'default_api:manage_task', args: { Action: 'status', TaskId: 'task-3' } },
+        ],
+      },
+      {
+        step_index: 6, type: 'GENERIC', status: 'CORTEX_STEP_STATUS_DONE', created_at: t1,
+        content: `Created At: ${t1}\nCompleted At: ${t1}\nMessage sent to "${child1}".`,
+      },
+      {
+        step_index: 7, type: 'GENERIC', status: 'CORTEX_STEP_STATUS_DONE', created_at: t1,
+        content: `Created At: ${t1}\nCompleted At: ${t1}\nTask: ${conversation}/task-3\nStatus: CORTEX_STEP_STATUS_DONE\n`,
+      },
+    ], conversation)
+
+    assert.equal(res.running.length, 2, `want task-1 and task-2 running, got ${JSON.stringify(res.running)}`)
+    const tShell = res.running.find(t => t.id === `${conversation}/task-1`)
+    const tTimer = res.running.find(t => t.id === `${conversation}/task-2`)
+    assert.equal(tShell?.command, 'echo hi')
+    assert.equal(tShell?.[nonDaemonShell], true)
+    assert.equal(tTimer?.kind, 'monitor')
+    assert.equal(res.ended.length, 1)
+    assert.equal(res.ended[0].id, `${conversation}/task-3`)
+    assert.equal(res.ended[0].kind, 'workflow')
+    assert.equal(res.ended[0].status, 'completed')
+    assert.deepEqual([...res.invokedSubagents.entries()], [[child1, t1]])
+  }
+
+  // 3) Failed PLANNER_RESPONSE (CORTEX_STEP_STATUS_ERROR or DONE with error) must not kill running tasks,
+  //    while a valid default_api:manage_task(kill) does.
+  {
+    const keptAlive = extractBackground([
+      { step_index: 0, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: t0, tool_calls: [{ name: 'default_api:run_command', args: { CommandLine: 'sleep 60' } }] },
+      bgStep(1, 'RUNNING', t0, 1, 'Long job'),
+      { step_index: 2, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_ERROR', created_at: t1, tool_calls: [{ name: 'default_api:manage_task', args: { Action: 'kill', TaskId: 'task-1' } }] },
+      { step_index: 3, type: 'PLANNER_RESPONSE', status: 'DONE', error: 'quota exceeded', created_at: t2, tool_calls: [{ name: 'default_api:manage_task', args: { Action: 'kill', TaskId: 'task-1' } }] },
+    ], conversation)
+    assert.equal(keptAlive.running.length, 1, 'failed planner manage_task(kill) must not kill running task')
+    assert.equal(keptAlive.ended.length, 0)
+
+    const killed = extractBackground([
+      { step_index: 0, type: 'PLANNER_RESPONSE', status: 'DONE', created_at: t0, tool_calls: [{ name: 'default_api:run_command', args: { CommandLine: 'sleep 60' } }] },
+      bgStep(1, 'RUNNING', t0, 1, 'Long job'),
+      { step_index: 2, type: 'PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', created_at: t1, tool_calls: [{ name: 'default_api:manage_task', args: { Action: 'kill', TaskId: 'task-1' } }] },
+    ], conversation)
+    assert.equal(killed.running.length, 0)
+    assert.equal(killed.ended.length, 1)
+    assert.equal(killed.ended[0].status, 'killed')
+  }
+
+  // 4) CORTEX_STEP_TYPE_SYSTEM_MESSAGE finishes tasks and triggers restart reconciliation.
+  {
+    const res = extractBackground([
+      bgStep(0, 'CORTEX_STEP_STATUS_RUNNING', t0, 1, 'Job 1'),
+      bgStep(1, 'CORTEX_STEP_STATUS_RUNNING', t0, 2, 'Job 2'),
+      {
+        step_index: 2, type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', created_at: t1,
+        content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${t1} sender=${conversation}/task-1 priority=MESSAGE_PRIORITY_HIGH content=Task id "${conversation}/task-1" finished with result: ok\n</SYSTEM_MESSAGE>`,
+      },
+      {
+        step_index: 3, type: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE', created_at: t2,
+        content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${t2} sender=system priority=MESSAGE_PRIORITY_HIGH content=All your subagents and background tasks have been stopped due to server restart.\n</SYSTEM_MESSAGE>`,
+      },
+    ], conversation)
+    assert.equal(res.running.length, 0)
+    assert.equal(res.ended.length, 2)
+    assert.equal(res.ended.find(t => t.id === `${conversation}/task-1`)?.status, 'completed')
+    assert.equal(res.ended.find(t => t.id === `${conversation}/task-2`)?.status, 'killed')
+  }
+
+  // 5) GENERIC step with CORTEX_STEP_STATUS_DONE / DONE and non-empty error finishes as 'failed',
+  //    and CORTEX_STEP_STATUS_ERROR finishes as 'failed'.
+  {
+    const res = extractBackground([
+      bgStep(0, 'CORTEX_STEP_STATUS_DONE', t0, 1, 'Errored done', { error: 'exit status 1', updated_at: t1 }),
+      bgStep(1, 'CORTEX_STEP_STATUS_ERROR', t0, 2, 'Cortex error', { updated_at: t2 }),
+      bgStep(2, 'CORTEX_STEP_STATUS_DONE', t0, 3, 'Clean done', { updated_at: t3 }),
+    ], conversation)
+    assert.equal(res.running.length, 0)
+    assert.equal(res.ended.length, 3)
+    assert.equal(res.ended.find(t => t.id === `${conversation}/task-1`)?.status, 'failed')
+    assert.equal(res.ended.find(t => t.id === `${conversation}/task-2`)?.status, 'failed')
+    assert.equal(res.ended.find(t => t.id === `${conversation}/task-3`)?.status, 'completed')
+  }
 })

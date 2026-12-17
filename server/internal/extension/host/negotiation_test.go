@@ -16,6 +16,7 @@ func initializeResultForTest(t *testing.T, answer extension.InitializeResult) (e
 	hostConn, programConn := net.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	hostPeer := rpc.New("host-negotiation-test", hostConn)
+	hostPeer.Cancels = cancelableMethods(false)
 	programPeer := rpc.New("program-negotiation-test", programConn)
 	programPeer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
 		if method != extension.MInitialize {
@@ -47,6 +48,9 @@ func initializeResultForTest(t *testing.T, answer extension.InitializeResult) (e
 	s := &session{peer: hostPeer}
 	if err := p.initialize(ctx, s); err != nil {
 		t.Fatal(err)
+	}
+	if !hostPeer.Cancels["connector.archive.changes"] || hostPeer.Cancels["ui.page.mount"] != (answer.UIPageCancellation == 1) {
+		t.Fatalf("cancellation methods after initialize: %v", hostPeer.Cancels)
 	}
 	p.mu.Lock()
 	p.sess = s
@@ -98,5 +102,12 @@ func TestInitializeRetainsExplicitHostCapabilities(t *testing.T) {
 	})
 	if answer.Status != negotiation.Supported || answer.Version != 1 || answer.DeadlineMS != 35_000 {
 		t.Fatalf("initialized capabilities negotiated as %+v", answer)
+	}
+}
+
+func TestInitializeKeepsArchiveAndPageCancellation(t *testing.T) {
+	_, ok := initializeResultForTest(t, extension.InitializeResult{Protocol: extension.Protocol, ID: "demo", Version: "1.0.0", UIPageCancellation: 1})
+	if !ok {
+		t.Fatal("missing initialized result")
 	}
 }

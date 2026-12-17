@@ -3,12 +3,13 @@ import { t } from "../../i18n";
 import { lineItemIds } from "../../lib/chat-search";
 import type { FeedItem } from "../../lib/feed";
 import { clock } from "../../lib/format";
+import { distinctReviewSources, parseInternalCardReview } from "../../lib/internal-card-review";
 import type { BackgroundFoldCategory } from "../../lib/main-chat-fold";
 import type { ChatLine } from "../../lib/turns";
 import type { Item } from "../../lib/types";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
 import { StatusMark } from "../../ui/StatusMark";
-import type { BackgroundFoldLine } from "../assistant/Handoff";
+import type { BackgroundFoldLine, FoldGroupLines, InternalReviewLine } from "../assistant/Handoff";
 import { FeedLineView } from "../assistant/Tasks";
 import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
@@ -31,7 +32,7 @@ function lineLastTs(line: ChatLine): string | undefined {
   return line.kind === "recaps" ? line.items.at(-1)?.ts : line.item.ts;
 }
 
-function latestGroupTime(lines: readonly BackgroundFoldLine[], feedByLine?: ReadonlyMap<string, readonly FeedItem[]>): string {
+function latestGroupTime(lines: FoldGroupLines, feedByLine?: ReadonlyMap<string, readonly FeedItem[]>): string {
   let bestTs: string | undefined;
   let bestMs = -Infinity;
   const consider = (ts?: string) => {
@@ -59,11 +60,30 @@ export function summarizeBackgroundGroup(lines: readonly BackgroundFoldLine[]): 
   return t("chat-lines.bg_group_many", { count, breakdown });
 }
 
+/** One restrained summary for a consecutive run of completed internal card reviews. A single shared source names it;
+ *  a mixed run stays a concise count. */
+export function summarizeReviewGroup(lines: readonly InternalReviewLine[]): string {
+  const reviews = lines
+    .map((line) => parseInternalCardReview(line.seg.user))
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+  const sources = distinctReviewSources(reviews);
+  const count = lines.length;
+  if (sources.length === 1) return t("chat-delegate.review_group_same", { count, source: sources[0]! });
+  return t("chat-delegate.review_group_mixed", { count });
+}
+
+/** Summary for any homogeneous inline fold group: classified background rounds or card-review segments. */
+export function summarizeFoldGroup(lines: FoldGroupLines): string {
+  // Groups are homogeneous by construction (Handoff enforces one kind per run).
+  if (lines[0]?.kind === "segment") return summarizeReviewGroup(lines as readonly InternalReviewLine[]);
+  return summarizeBackgroundGroup(lines as readonly BackgroundFoldLine[]);
+}
+
 /** Restrained inline fold bar for consecutive main-chat background rounds; opens lazily in place to the real renderers. */
 export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
   id, lines, feedByLine, mid, sid, expandFold, streamingFor, latestReplyId, dockTurnClock, liveLabel,
 }: {
-  id: string; lines: readonly BackgroundFoldLine[]; feedByLine?: ReadonlyMap<string, readonly FeedItem[]>;
+  id: string; lines: FoldGroupLines; feedByLine?: ReadonlyMap<string, readonly FeedItem[]>;
   mid: string; sid: string; expandFold: (f: Item) => Promise<boolean | void>;
   streamingFor?: (line: ChatLine) => string | undefined; latestReplyId?: string; dockTurnClock?: boolean; liveLabel?: string;
 }) {
@@ -87,11 +107,11 @@ export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
     setOpen(true);
     return () => { if (activeRef.current.key === key && activeRef.current.gen === gen) setOpen(false); };
   });
-  const summary = useMemo(() => summarizeBackgroundGroup(lines), [lines]);
+  const summary = useMemo(() => summarizeFoldGroup(lines), [lines]);
   const timeLabel = useMemo(() => latestGroupTime(lines, feedByLine), [lines, feedByLine]);
   return (
     <section className="flex min-w-0 flex-col" data-background-fold-group={id} data-background-fold-count={lines.length} data-background-fold-live={live ? "true" : "false"} data-background-fold-state={open ? "expanded" : "collapsed"}>
-      <DisclosureHeader open={open} onToggle={() => setOpen((o) => !o)} chevron="end" chevronSize={14} controls={bodyId} testId="background-fold-toggle"
+      <DisclosureHeader open={open} onToggle={() => setOpen((o) => !o)} chevron="end" chevronSize={14} controls={open ? bodyId : undefined} testId="background-fold-toggle"
         className="touch-hit flex w-full min-w-0 items-center gap-2 rounded-control py-1 text-[length:var(--chat-secondary)] text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none pointer-coarse:min-h-11">
         {live && <StatusMark state="working" size="sm" label={false} />}
         <span className="min-w-0 flex-1 truncate">{summary}</span>

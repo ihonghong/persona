@@ -173,8 +173,8 @@ func TestT3CodeLoadWaitingTakesOnlyStartedWaitingSessions(t *testing.T) {
 	}
 	load := func() *t3codeBridge {
 		b := newT3CodeBridge(nil, nil, t.Logf)
-		b.waitFile = file
-		b.loadWaiting()
+		b.SetWaitFileForTest(file)
+		b.LoadWaitingForTest()
 		return b
 	}
 
@@ -187,21 +187,21 @@ func TestT3CodeLoadWaitingTakesOnlyStartedWaitingSessions(t *testing.T) {
 	]}`)
 	b := load()
 	const sid = "t3code-new-11111111-1111-4111-8111-111111111111"
-	if len(b.waiting) != 1 {
-		t.Fatalf("waiting = %v, want only the first entry", b.waiting)
+	if len(b.WaitingForTest()) != 1 {
+		t.Fatalf("waiting = %v, want only the first entry", b.WaitingForTest())
 	}
-	if w := b.waiting[sid]; w == nil || w.thread.ThreadID != "thr-a" || w.thread.ProjectID != "proj-1" || !w.listed {
+	if w := b.WaitingForTest()[sid]; w == nil || w.ThreadForTest().ThreadID != "thr-a" || w.ThreadForTest().ProjectID != "proj-1" || !w.ListedForTest() {
 		t.Fatalf("restored = %+v", w)
 	}
-	if opened := b.openedLocked(); opened["thr-a"] != sid {
+	if opened := b.OpenedLockedForTest(); opened["thr-a"] != sid {
 		t.Fatalf("opened = %v", opened)
 	}
-	if b.threadOf[sid] != "thr-a" { // before the first refresh, a message to it goes to its thread
-		t.Fatalf("threadOf = %v", b.threadOf)
+	if b.ThreadOfForTest()[sid] != "thr-a" { // before the first refresh, a message to it goes to its thread
+		t.Fatalf("threadOf = %v", b.ThreadOfForTest())
 	}
 	// Nothing changed since the read: nothing is written back.
 	before := read()
-	b.keepWaiting()
+	b.KeepWaitingForTest()
 	if after := read(); after != before {
 		t.Fatalf("an unchanged set was rewritten: %s", after)
 	}
@@ -210,10 +210,10 @@ func TestT3CodeLoadWaitingTakesOnlyStartedWaitingSessions(t *testing.T) {
 	for _, bad := range []string{`not json`, `{"sessions":"x"}`} {
 		write(bad)
 		b := load()
-		if len(b.waiting) != 0 {
-			t.Fatalf("%q restored %v", bad, b.waiting)
+		if len(b.WaitingForTest()) != 0 {
+			t.Fatalf("%q restored %v", bad, b.WaitingForTest())
 		}
-		if b.keepWaiting(); read() != bad {
+		if b.KeepWaitingForTest(); read() != bad {
 			t.Fatalf("%q was rewritten with no change: %s", bad, read())
 		}
 	}
@@ -222,9 +222,9 @@ func TestT3CodeLoadWaitingTakesOnlyStartedWaitingSessions(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	if b := load(); len(b.waiting) != 0 {
-		t.Fatalf("no file restored %v", b.waiting)
-	} else if b.keepWaiting(); fileExists(file) {
+	if b := load(); len(b.WaitingForTest()) != 0 {
+		t.Fatalf("no file restored %v", b.WaitingForTest())
+	} else if b.KeepWaitingForTest(); fileExists(file) {
 		t.Fatal("a file was made with nothing to keep")
 	}
 
@@ -233,18 +233,18 @@ func TestT3CodeLoadWaitingTakesOnlyStartedWaitingSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	unread := load()
-	unread.waiting["t3code-new-44444444-4444-4444-8444-444444444444"] = &t3codeWaiting{thread: t3codeThreadListed{ThreadID: "thr-d"}}
-	if unread.keepWaiting(); unread.waitFile != "" || unread.kept != "" {
-		t.Fatalf("an unreadable file was written over: waitFile %q, kept %q", unread.waitFile, unread.kept)
+	unread.WaitingForTest()["t3code-new-44444444-4444-4444-8444-444444444444"] = newT3CodeWaitingForTest(t3codeThreadListed{ThreadID: "thr-d"})
+	if unread.KeepWaitingForTest(); unread.WaitFileForTest() != "" || unread.KeptForTest() != "" {
+		t.Fatalf("an unreadable file was written over: waitFile %q, kept %q", unread.WaitFileForTest(), unread.KeptForTest())
 	}
 	if st, err := os.Stat(file); err != nil || !st.IsDir() {
 		t.Fatalf("the unreadable file was replaced: %v %v", st, err)
 	}
 
 	none := newT3CodeBridge(nil, nil, t.Logf) // no runtime socket, so no file at all
-	none.loadWaiting()
-	none.keepWaiting()
-	if len(none.waiting) != 0 {
+	none.LoadWaitingForTest()
+	none.KeepWaitingForTest()
+	if len(none.WaitingForTest()) != 0 {
 		t.Fatal("a bridge with no file restored sessions")
 	}
 }

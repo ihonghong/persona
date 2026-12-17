@@ -10,9 +10,12 @@ that would disconnect clients. Web, Android, HarmonyOS, iOS and native macOS all
 The Apple declarations are in [RequestClientMetadata.swift](../../apple/Shared/RequestClientMetadata.swift)
 and [HubCompatibility.swift](../../apple/Mac/Sources/PersonaMacKit/HubCompatibility.swift).
 
-`min_hub_protocol = 1` keeps these clients compatible with an N-1 Hub. The Hub still advertises `Protocol = 1`
-and leaves `MinClientProtocol = 0`, so older clients remain admitted. Raising `MinClientProtocol` to `2` and
-removing the legacy server fields require a separate cutover after real upgrade checks on all five clients.
+`min_hub_protocol = 1` keeps these clients compatible with an N-1 Hub. The Hub still advertises `Protocol = 1`.
+The verified stable bridge `v0.20.0` carries protocol 2 on all five clients; the release that retires the legacy
+server shells therefore sets `MinClientProtocol = 2` and pins `recommended_bridge` to `v0.20.0`. A client that
+declares protocol 1 or omits the declaration is refused with `409 app_too_old`; protocol 2 is admitted. The
+database read/write generation floors and cutover declarations are unchanged and must not be raised in the same
+release.
 
 ## Retirement checks
 
@@ -49,6 +52,13 @@ Once all conditions hold and no consumers remain, remove only the named provider
 Set `state` to `removed`, record the release in `removed_in` and keep the selectors to block reintroduction.
 The guard compares with the merge base and follows Git file renames under the same ID. Keep runtime
 preflight rules separate from this source audit.
+
+The `assistant.todos-v2-boolean`, `assistant.integrations-v2-boolean`, `assistant.settings-v2-boolean`,
+`assistant.expected-todos-v2` and `assistant.expected-integrations-v2` shells are removed in `v0.21.0`
+together with the protocol-2 client floor. The L3 `Settings` fields, the six `todos_v2_*` attention
+preferences and the Node `assistant.prepare` `settings_v2` signal for nodes that have not advertised the
+settings-skill default are retained and recorded in `keep`. The mixed `/api/v1/todos` collection and
+`tasks_kernel` keep their own retirement tracks.
 
 ## Persona chat totals (#26180)
 

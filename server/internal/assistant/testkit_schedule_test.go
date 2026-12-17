@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/schedule/scheduletest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -777,101 +779,41 @@ func runNow(t *testing.T, h *Service, id string) (proto.Session, error) {
 	return h.schedule().RunTask(task, now, now, false, false)
 }
 
-// transcriptChat is a conversation's transcript file in one of the two formats the nodes read, paged by the real
-// transcript.File.PageTurns (so also by the real injected-prompt recognition) instead of the fake hub's own paging.
-// The run key tests (schedule_state_set, the watcher's commit) look for the latest scheduled prompt in the last
-// taskStateTurns turns of that page, which start at prompts the node counts as a user's: a scheduled prompt is not
-// one, so the page reaches back past it (#8874, #8935).
+// turnDurationItem is the item the transcript reader makes of Claude Code's system/turn_duration line: the turn it closes ended.
+var testTurnDurationID atomic.Uint64
+
+func turnDurationItem() proto.Item {
+	return proto.Item{ID: fmt.Sprintf("turn-duration-%d", testTurnDurationID.Add(1)), Role: "system", Kind: "turn_duration",
+		TurnDuration: &proto.TurnDuration{DurationMS: 4100, Source: "claude_turn_duration", ParentUUID: "p1"}}
+}
+
+// transcriptChat keeps the root fixtures' method shape while sharing the real transcript implementation.
 type transcriptChat struct {
-	t     *testing.T
-	codex bool
-	file  *transcript.File
-	path  string
-	mu    sync.Mutex
-	n     int
+	*scheduletest.TranscriptChat
+	file *transcript.File
+	mu   *sync.Mutex
 }
 
 func newTranscriptChat(t *testing.T, codex bool) *transcriptChat {
 	t.Helper()
-	c := &transcriptChat{t: t, codex: codex, path: filepath.Join(t.TempDir(), "chat.jsonl")}
-	c.file = transcript.NewFile(c.path)
-	if codex {
-		c.write(`{"timestamp":"2026-10-28T08:42:16.027Z","ordinal":0,"type":"session_meta","payload":{"session_id":"01a1","id":"01a1","cwd":"/r/fake","originator":"traex-tui","cli_version":"0.210.1"}}`)
-	}
-	return c
+	chat := scheduletest.NewTranscriptChat(t, codex)
+	return &transcriptChat{TranscriptChat: chat, file: chat.File(), mu: chat.Mutex()}
 }
-
-func (c *transcriptChat) write(line string) {
-	c.t.Helper()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	f, err := os.OpenFile(c.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	if _, err := f.WriteString(line + "\n"); err != nil {
-		c.t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		c.t.Fatal(err)
-	}
-	if _, err := c.file.Refresh(); err != nil {
-		c.t.Fatal(err)
-	}
-}
-
-func (c *transcriptChat) id(prefix string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.n++
-	return fmt.Sprintf("%s%d", prefix, c.n)
-}
-
-func quoteJSON(text string) string {
-	b, _ := json.Marshal(text)
-	return string(b)
-}
-
-// user is a message that opens a turn: the scheduled run's prompt (an injected one) or the user's own.
-func (c *transcriptChat) user(text string) {
-	c.t.Helper()
-	id := c.id("u")
-	if c.codex {
-		c.write(fmt.Sprintf(`{"timestamp":"2026-10-28T08:42:48.954Z","ordinal":%s,"type":"history_mutation","payload":{"display_completions":[{"turn_id":"t","item":{"type":"UserMessage","id":%q,"content":[{"type":"text","text":%s,"text_elements":[]}]}}],"version":1,"operation":"append","items":[]}}`, id[1:], id, quoteJSON(text)))
-		return
-	}
-	c.write(fmt.Sprintf(`{"type":"user","uuid":%q,"message":{"role":"user","content":%s}}`, id, quoteJSON(text)))
-}
-
-func (c *transcriptChat) assistant(text string) {
-	c.t.Helper()
-	id := c.id("a")
-	if c.codex {
-		c.write(fmt.Sprintf(`{"timestamp":"2026-10-28T08:43:50.000Z","ordinal":%s,"type":"history_mutation","payload":{"display_completions":[{"turn_id":"t","item":{"type":"AgentMessage","id":%q,"content":[{"type":"Text","text":%s}],"phase":"final_answer"}}]}}`, id[1:], id, quoteJSON(text)))
-		return
-	}
-	c.write(fmt.Sprintf(`{"type":"assistant","uuid":%q,"message":{"role":"assistant","content":[{"type":"text","text":%s}]}}`, id, quoteJSON(text)))
-}
-
-// toolCall is a tool call and its result (Claude's transcript carries the result as a user line).
+func (c *transcriptChat) write(line string)     { c.Write(line) }
+func (c *transcriptChat) user(text string)      { c.User(text) }
+func (c *transcriptChat) assistant(text string) { c.Assistant(text) }
+func (c *transcriptChat) end()                  { c.End() }
 func (c *transcriptChat) toolCall(result string) {
-	c.t.Helper()
-	call, line := c.id("tu"), c.id("r")
-	c.write(fmt.Sprintf(`{"type":"assistant","uuid":%q,"message":{"role":"assistant","content":[{"type":"tool_use","id":%q,"name":"Bash","input":{"command":"ls"}}]}}`, c.id("a"), call))
-	c.write(fmt.Sprintf(`{"type":"user","uuid":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":%s}]}}`, line, call, quoteJSON(result)))
+	c.ToolCall(result)
 }
-
-// queued is a message the user sent while the agent worked (Claude's queued_command; Codex does not log one).
-func (c *transcriptChat) queued(text string) {
-	c.t.Helper()
-	c.write(fmt.Sprintf(`{"type":"attachment","uuid":%q,"attachment":{"type":"queued_command","prompt":%s,"commandMode":"prompt","origin":{"kind":"human"}}}`, c.id("q"), quoteJSON(text)))
-}
-
+func (c *transcriptChat) queued(text string) { c.Queued(text) }
 func (c *transcriptChat) page(turns int) []proto.Item {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	items, _, _ := c.file.PageTurns(0, turns, 2000)
-	return items
+	return c.Page(turns)
+}
+
+func guardDiscoveryCursorForTest(s *Service, ctx context.Context, machine, session string, assistant bool, base string) string {
+	cursor, _ := s.guardDiscoveryCursorChecked(ctx, machine, session, assistant, base, visibilityOpen)
+	return cursor
 }
 
 func scheduleState(s *Service) ([]schedule.Task, []schedule.ScheduleRun) {

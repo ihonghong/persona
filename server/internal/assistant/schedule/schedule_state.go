@@ -21,6 +21,7 @@ import (
 const TaskStateMaxBytes = 4096
 
 var errTaskStateChanged = i18n.Err("assistant-schedule.task_state_changed")
+var errTaskStateDraftChanged = errors.New("scheduled run state changed while it was being saved")
 
 // TaskStateNote holds the task's durable cursor. A revision also covers an explicit
 // clear so a run based on an older revision cannot restore the deleted state.
@@ -119,10 +120,14 @@ func TaskStatePrompt(task Task) string {
 // A recurring task's prompt hands the run its key on a line of its own (taskStatePrompt): taskStateRunHead, the key,
 // taskStateRunTail. That line of a prompt the hub sent for a run is the only place a key is taken from
 // (latestRunPrompt).
-const (
-	taskStateRunHead = "（At the end of this run, if the task state changed, call schedule_state_set with run_key "    // i18n-ignore: English prompt delimiters, not Chinese copy
-	taskStateRunTail = " and the updated state text (up to 4096 bytes). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
-)
+const taskStateRunHead = "（At the end of this run, if the task state changed, call schedule_state_set with run_key " // i18n-ignore: English prompt delimiters, not Chinese copy
+
+const taskStateRunTail = " and text set to the updated state (the parameter is named text, not state; up to 4096 bytes). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
+
+// taskStateRunTailLegacy is the previous wording ("the updated state text"), which models misread as a state
+// parameter. It stays parseable so a hub upgrade still reads the key from a prompt an older hub sent for a run in
+// flight (#33593, rolling upgrade).
+const taskStateRunTailLegacy = " and the updated state text (up to 4096 bytes). Keep cursors and what was already reported.）" // i18n-ignore: English prompt delimiters, not Chinese copy
 
 type TaskStateDraft struct {
 	Machine  string `json:"-"`
@@ -168,18 +173,45 @@ func (c *Component) takeTaskStateDraft(key string) TaskStateDraft {
 	return draft
 }
 
+func (c *Component) currentTaskStateDraft(key string) (TaskStateDraft, bool) {
+	c.sched.Mu.Lock()
+	defer c.sched.Mu.Unlock()
+	draft, ok := c.sched.StateDrafts[key]
+	return draft, ok
+}
+
+// deleteTaskStateDraft removes the exact snapshot that was saved. A newer staged revision stays open and makes the
+// run's success unknown instead of letting RunOK claim state that has not been persisted.
+func (c *Component) deleteTaskStateDraft(key string, saved TaskStateDraft) bool {
+	c.sched.Mu.Lock()
+	defer c.sched.Mu.Unlock()
+	if c.sched.StateDrafts[key] != saved {
+		return false
+	}
+	delete(c.sched.StateDrafts, key)
+	return true
+}
+
 func (c *Component) ToolScheduleStateSet(ctx context.Context, machine, session string, args json.RawMessage) (string, error) {
 	var input struct {
 		RunKey string  `json:"run_key"`
 		Text   *string `json:"text"`
+		// State is a tolerated alias for Text: the old prompt wording ("the updated state text") led models to send
+		// state instead of text (#33593). It is intentionally absent from the tool schema. RawMessage keeps a
+		// non-string state (a model may send an object) from failing the whole decode.
+		State json.RawMessage `json:"state"`
 	}
 	if err := json.Unmarshal(args, &input); err != nil {
 		return "", err
 	}
-	if input.RunKey == "" || input.Text == nil || machine == "" || session == "" {
-		return "", fmt.Errorf("schedule_state_set requires the current run key and state text")
+	text, err := resolveScheduleStateText(input.Text, input.State)
+	if err != nil {
+		return "", err
 	}
-	if err := validateTaskState(*input.Text); err != nil {
+	if input.RunKey == "" || text == nil || machine == "" || session == "" {
+		return "", fmt.Errorf("schedule_state_set requires the current run key and text")
+	}
+	if err := validateTaskState(*text); err != nil {
 		return "", err
 	}
 	items, ok := c.taskStateItems(ctx, machine, session)
@@ -193,9 +225,42 @@ func (c *Component) ToolScheduleStateSet(ctx context.Context, machine, session s
 		delete(c.sched.StateDrafts, input.RunKey)
 		return "", fmt.Errorf("this scheduled run is no longer accepting state")
 	}
-	draft.Machine, draft.Session, draft.Text = machine, session, *input.Text
+	draft.Machine, draft.Session, draft.Text = machine, session, *text
 	c.sched.StateDrafts[input.RunKey] = draft
 	return "State staged, but not yet saved. The hub attempts to save it after confirming that this run succeeded.", nil
+}
+
+// resolveScheduleStateText picks the state payload from the documented text parameter and the state alias. A nil
+// result with a nil error means neither was supplied; when both are supplied as strings they must agree. An empty
+// string is a real value (it clears the note), so presence is tracked with pointers. A non-string state is ignored
+// when text is valid, and reported clearly when state is the only payload.
+func resolveScheduleStateText(text *string, state json.RawMessage) (*string, error) {
+	stateValue, stateString, statePresent := scheduleStateAlias(state)
+	if text != nil {
+		if statePresent && stateString && *text != stateValue {
+			return nil, fmt.Errorf("schedule_state_set received both text and state with different values; pass text only")
+		}
+		return text, nil
+	}
+	if !statePresent {
+		return nil, nil
+	}
+	if !stateString {
+		return nil, fmt.Errorf("schedule_state_set state must be a string; pass the updated state as the text parameter")
+	}
+	return &stateValue, nil
+}
+
+// scheduleStateAlias decodes the state alias. An absent or JSON-null field reports present=false; a non-string JSON
+// value reports present=true with isString=false.
+func scheduleStateAlias(raw json.RawMessage) (value string, isString, present bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", false, false
+	}
+	if err := json.Unmarshal(raw, &value); err == nil {
+		return value, true, true
+	}
+	return "", false, true
 }
 
 // latestRunPrompt is where in items the conversation's latest scheduled run's prompt is, and the run key it hands out:
@@ -224,12 +289,23 @@ func runKeyIn(it proto.Item) string {
 	}
 	for line := range strings.SplitSeq(it.Text, "\n") {
 		if rest, ok := strings.CutPrefix(line, taskStateRunHead); ok {
-			if key, ok := strings.CutSuffix(rest, taskStateRunTail); ok && key != "" {
+			if key, ok := runKeyFromTail(rest); ok && key != "" {
 				return key
 			}
 		}
 	}
 	return ""
+}
+
+// runKeyFromTail reads the key between the head and the line's tail. It accepts the current tail and
+// taskStateRunTailLegacy so a hub upgrade still parses a prompt an older hub sent for a run in flight.
+func runKeyFromTail(rest string) (string, bool) {
+	for _, tail := range []string{taskStateRunTail, taskStateRunTailLegacy} {
+		if key, ok := strings.CutSuffix(rest, tail); ok {
+			return key, true
+		}
+	}
+	return "", false
 }
 
 // TaskStateTurns is how many of a conversation's latest turns the run key is looked for in, as the node pages turns:
@@ -285,13 +361,14 @@ const (
 // watchSettlement is the non-private evidence behind one watcher decision. It carries item identifiers and kinds,
 // never prompt or state text.
 type watchSettlement struct {
-	exitReason   string
-	promptStatus string
-	promptFound  bool
-	items        int
-	lastItemID   string
-	lastItemKind string
-	staged       bool
+	exitReason       string
+	promptStatus     string
+	promptFound      bool
+	terminalEvidence bool
+	items            int
+	lastItemID       string
+	lastItemKind     string
+	staged           bool
 }
 
 func (d *watchSettlement) observe(items []proto.Item, key string) {
@@ -352,19 +429,20 @@ func (c *Component) logWatchSettlement(run ScheduleRun, key string, d watchSettl
 	if d.promptStatus == "" {
 		d.promptStatus = promptStatusNotRead
 	}
-	c.host.Logf("scheduled run watch decision run_id=%s session_id=%s exit_reason=%s prompt_status=%s prompt_found=%t last_item_id=%s last_item_kind=%s staged=%t items=%d",
+	c.host.Logf("scheduled run watch decision run_id=%s session_id=%s exit_reason=%s prompt_status=%s prompt_found=%t last_item_id=%s last_item_kind=%s terminal=%t staged=%t items=%d",
 		run.ID, run.SessionID, d.exitReason, d.promptStatus, d.promptFound, d.lastItemID, d.lastItemKind,
-		d.staged || c.taskStateStaged(key), d.items)
+		d.terminalEvidence, d.staged || c.taskStateStaged(key), d.items)
 }
 
-// finishTaskStateRun saves the state a run staged, once the run is over and went well. A run's turn can end while work
-// it sent to the background still runs (background subagents and commands, workflows): their notices wake the
-// conversation and the run carries on there, staging its state only then (#8913). waitTurnEnd ends the run at its first
-// stop (an assistant conversation does not read as working for its background work, backgroundState, and its row does
-// not list its subagents), and the draft was gone by the time it was staged. So when nothing is staged yet and the run
-// has background work that has not reported back, the draft stays open until it has and the conversation is idle, or
-// the run's watch window ends. A run that staged its state already, or sent nothing to the background, is saved at its
-// first stop as before. sess is the conversation as its turn ended.
+// finishTaskStateRun waits for the current-run evidence needed to commit staged state once the run went well. A run's
+// turn can end while work it sent to the background still runs (background subagents and commands, workflows): their
+// notices wake the conversation and the run carries on there, staging its state only then (#8913). waitTurnEnd ends the
+// run at its first stop (an assistant conversation does not read as working for its background work, backgroundState,
+// and its row does not list its subagents), and the draft was gone by the time it was staged. So when nothing is staged
+// yet and the run has background work that has not reported back, the draft stays open until it has and the
+// conversation is idle, or the run's watch window ends. A run that staged its state already, or sent nothing to the
+// background, settles at its first stop as before. sess is the conversation as its turn ended. The caller commits the
+// draft only after independently proving this run's own terminal marker.
 func (c *Component) finishTaskStateRun(baseCtx context.Context, window *scheduledWatchWindow, t Task, run ScheduleRun, machine string, sess proto.Session) (proto.Session, watchSettlement) {
 	d := watchSettlement{promptStatus: promptStatusNotRead}
 	if schedulewatch.SessionHardStopped(sess) {
@@ -380,12 +458,12 @@ func (c *Component) finishTaskStateRun(baseCtx context.Context, window *schedule
 		return sess, d
 	}
 	ctx, cancelVerify := context.WithTimeout(baseCtx, runWatchVerifyTimeout)
-	defer func() { cancelVerify() }()
 	items, read := c.taskStateItems(ctx, machine, run.SessionID)
 	if read {
 		d.observe(items, t.StateRunKey)
 		if runPromptEvidence(items, t.StateRunKey) == promptStatusSuperseded &&
 			c.newestItemInPage(ctx, machine, run.SessionID, items) {
+			cancelVerify()
 			d.exitReason = "prompt_superseded"
 			return sess, d
 		}
@@ -434,11 +512,13 @@ func (c *Component) finishTaskStateRun(baseCtx context.Context, window *schedule
 		}
 		if c.stillEnded(ctx, machine, run.SessionID, items) {
 			d.staged = c.taskStateStaged(t.StateRunKey)
-			if sess.TurnError == "" && c.LastTurnAPIError(ctx, machine, run.SessionID) == "" {
-				c.FinishTaskState(ctx, t, run)
+			d.terminalEvidence = currentRunTerminalEvidence(items, t.StateRunKey)
+			if sess.TurnError != "" || c.LastTurnAPIError(ctx, machine, run.SessionID) != "" {
+				d.exitReason = "turn_error"
+			} else {
+				d.exitReason = "turn_ended"
 			}
 			cancelVerify()
-			d.exitReason = "turn_ended"
 			return sess, d
 		}
 		needWait = true
@@ -474,6 +554,46 @@ func runPromptAnswered(items []proto.Item, key string) bool {
 		return false
 	}
 	return schedulewatch.RunPromptAnswered(items, start, TurnDurationKind)
+}
+
+// currentRunEvidenceSlice returns the exact current-run slice. Queued or automated continuations stay in the turn;
+// a later ordinary user turn cuts it off so its answer can never authorize the earlier run.
+func currentRunEvidenceSlice(items []proto.Item, key string) ([]proto.Item, bool) {
+	start, current := latestRunPrompt(items)
+	if start < 0 || current != key {
+		return nil, false
+	}
+	end := len(items)
+	for i := start + 1; i < len(items); i++ {
+		it := items[i]
+		if it.Role != "user" || it.Kind != proto.KindText || strings.TrimSpace(it.Text) == "" {
+			continue
+		}
+		if it.Queued {
+			continue
+		}
+		source := prompts.ItemSource(it)
+		if source != nil && (source.Kind == proto.SourceConversation || source.Kind == proto.SourceSupervision) {
+			continue
+		}
+		end = i
+		break
+	}
+	return items[start:end], true
+}
+
+// currentRunTerminalEvidence accepts merged automated continuations and normal replies without turn_duration, but
+// never borrows a later ordinary user turn's answer or end marker. It is a terminal boundary, not success by itself.
+func currentRunTerminalEvidence(items []proto.Item, key string) bool {
+	turn, ok := currentRunEvidenceSlice(items, key)
+	return ok && schedulewatch.RunHasTerminalOutput(turn, 0, TurnDurationKind)
+}
+
+// currentRunSuccessOutput adds upstream's strong output predicate to the exact current-run boundary. Placeholder,
+// narration, refusal, and error text never become success merely because they ended a turn.
+func currentRunSuccessOutput(items []proto.Item, key string) bool {
+	turn, ok := currentRunEvidenceSlice(items, key)
+	return ok && schedulewatch.RunHasTerminalOutput(turn, 0, TurnDurationKind) && runOutput(turn)
 }
 
 // waitRunBackground waits for a settled, answered page of this run. A page that does not contain the run prompt is
@@ -519,7 +639,7 @@ func (s *Component) waitRunBackground(window *scheduledWatchWindow, machine, sid
 			quiet = 0
 			it, found := s.lastItem(ctx, machine, sid)
 			if needsYou.Settled(c, it, found, time.Now()) {
-				return nil, proto.Session{}, false, "needs_you"
+				return nil, c, false, "needs_you"
 			}
 			continue
 		}
@@ -589,20 +709,48 @@ func runBackground(items []proto.Item, key string) int {
 	return schedulewatch.RunBackground(items, start)
 }
 
-func (c *Component) FinishTaskState(ctx context.Context, task Task, run ScheduleRun) {
-	draft := c.takeTaskStateDraft(task.StateRunKey)
-	if draft.Session != run.SessionID || draft.Machine != run.MachineID || draft.Session == "" {
-		return
+// FinishTaskState saves the currently staged state without discarding its draft on an unknown outcome. An empty
+// draft means this run had no state change to save. A concurrent newer draft is deliberately not cleared: the caller
+// must not record RunOK until the latest staged text is the text that was persisted.
+func (c *Component) FinishTaskState(ctx context.Context, task Task, run ScheduleRun) error {
+	if task.StateRunKey == "" {
+		return nil
+	}
+	draft, ok := c.currentTaskStateDraft(task.StateRunKey)
+	if !ok {
+		// An externally advanced revision makes this run's old draft irrelevant. It is different from a draft that
+		// vanished at the same revision: the latter can be a lost staged write and must keep success closed.
+		sc, err := c.LockedSchedule(ctx)
+		if err != nil {
+			return err
+		}
+		i := sc.IndexLocked(task.ID)
+		advanced := i >= 0 && sc.Tasks[i].StateNote.Rev() != task.StateNote.Rev()
+		sc.Mu.Unlock()
+		if advanced {
+			return nil
+		}
+		return errors.New("scheduled run state draft is unavailable")
+	}
+	if draft.Session == "" {
+		// No state was staged. Remove only the placeholder this run opened; a concurrently staged draft stays owned.
+		if !c.deleteTaskStateDraft(task.StateRunKey, draft) {
+			return errTaskStateDraftChanged
+		}
+		return nil
+	}
+	if draft.Session != run.SessionID || draft.Machine != run.MachineID {
+		return errors.New("scheduled run state draft belongs to a different session")
 	}
 	sc, err := c.LockedSchedule(ctx)
 	if err != nil {
-		return
+		return err
 	}
 	i := sc.IndexLocked(task.ID)
 	if i < 0 || sc.Tasks[i].Repeat == RepeatOnce || sc.Tasks[i].LastSessionID != run.SessionID ||
 		sc.Tasks[i].StateNote.Rev() != task.StateNote.Rev() {
 		sc.Mu.Unlock()
-		return
+		return errors.New("scheduled run state is no longer current")
 	}
 	tasks := slices.Clone(sc.Tasks)
 	tasks[i].StateNote = NextTaskState(task.StateNote, draft.Text, time.Now())
@@ -610,7 +758,11 @@ func (c *Component) FinishTaskState(ctx context.Context, task Task, run Schedule
 	sc.Mu.Unlock()
 	if err != nil {
 		c.host.Logf("task %s: could not save state for run %s: %v", task.ID, run.ID, err)
-		return
+		return err
 	}
 	c.BroadcastSchedule()
+	if !c.deleteTaskStateDraft(task.StateRunKey, draft) {
+		return errTaskStateDraftChanged
+	}
+	return nil
 }

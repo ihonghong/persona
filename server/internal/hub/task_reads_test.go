@@ -136,7 +136,7 @@ func TestCoreTaskReadsRouteAndMergeByManager(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		if etag != "" {
 			request.Header.Set("If-None-Match", etag)
 		}

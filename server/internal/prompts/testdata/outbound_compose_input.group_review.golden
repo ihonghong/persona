@@ -1,0 +1,11 @@
+AUDIENCE_REGISTER: engineer
+COLD_START: false
+CONVERSATION: group (8 recipients)
+GROUP_REVIEW_CONTRACT: required (purpose=review, members=8)
+ASK: Please confirm chunk window (24h) and retry cap (3) before staging rollout.
+
+AUTHORIZED_SLOTS (preserve exact ⟦rN⟧ tokens):
+- ⟦r1⟧ | entity_ref | Backfill Plan Proposal
+
+DRAFT:
+Please review ⟦r1⟧ before next week.

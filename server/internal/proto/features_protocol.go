@@ -5,6 +5,6 @@ package proto
 // build this hub accepts. Zero disables the corresponding floor.
 const (
 	Protocol          = 1
-	MinClientProtocol = 0
+	MinClientProtocol = 2
 	MinAppBuild       = 0
 )

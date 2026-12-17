@@ -266,3 +266,21 @@ func TestUnknownTaskStartNeverReroutesAFlexibleTask(t *testing.T) {
 		})
 	})
 }
+
+func TestDelegatedLateTaskStart(t *testing.T) {
+	s, f := newQuietServiceOn(t, todoTestDB(t))
+	s.SetExtensions(readExtension{&extToolsBoundaryExt{guestExt: &guestExt{}}})
+	lateSessionAfterTheWait(f, "box")
+	s.hub = &hubOver{Hub: f, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+		data, err := f.DeviceCall(ctx, p)
+		if p.Method == DeviceSessionStart && err == nil {
+			return nil, context.DeadlineExceeded
+		}
+		return data, err
+	}}
+	_, todo := roleContractStartGeneral(t, s, "conv1", "worker", "", "extx_find")
+	if a := todo.Agents[0]; a.SessionID != "s-late" {
+		t.Fatalf("unexpected agent: %+v", a)
+	}
+	checkWorkerRead(t, s, "box", "s-late", true)
+}

@@ -36,6 +36,8 @@ vi.mock("../../lib/ui-placements-client", async (original) => ({
 }));
 
 const { ChatView, Header } = await import("./ChatView");
+const { WORKSPACE_LAB_KEY } = await import("../../lib/labs");
+const { registerShortcut } = await import("../../lib/shortcuts");
 const { chooseManager } = await import("../../lib/manager-choice");
 const { applyCompleteSessions, reset, upsertSession } = await import("../../lib/store");
 const { closePanel, getPanel, openPanel } = await import("../../lib/panel");
@@ -164,6 +166,23 @@ describe("the single-Agent header menu", () => {
 });
 
 describe("conversation tasks in the header", () => {
+  it("opens Main Chat's workspace without restoring the shortcut's last panel from another chat", async () => {
+    media.phone = false;
+    localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+    const restore = vi.fn();
+    const unregister = registerShortcut("right-panel", restore);
+    try {
+      upsertSession(main);
+      act(() => root.render(<ChatView mid="hub" sid="c1" assistant mainCache={{ scope: "test" }} />));
+      await flush();
+      act(() => header().querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-chatview.workspace")}"]`)!.click());
+      expect(restore).not.toHaveBeenCalled();
+      expect(getPanel()).toMatchObject({ kind: "conversation-tasks", sid: "c1", workspaceDefault: true });
+    } finally {
+      unregister();
+    }
+  });
+
   it.each([
     { phone: true, visibility: "pinned", toolbar: true, overflow: false },
     { phone: false, visibility: "more", toolbar: false, overflow: true },
@@ -214,14 +233,13 @@ describe("conversation tasks in the header", () => {
     expect(getPanel()).toEqual({ kind: "conversation-tasks", manager: TASK_MANAGER, mid: "mac", sid: "s1" });
   });
 
-  it("on a phone, the main conversation's menu (its title) has it too", async () => {
+  it("on a phone, the main conversation's More menu has it too", async () => {
     media.phone = true;
     upsertSession(main);
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant mainCache={{ scope: "test" }} onToggleSidebar={() => {}} />));
     await flush();
     expect(tasksButton()).toBeNull();
-    act(() => header().querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!.click());
-    await flush();
+    await openHeaderMenu();
     act(() => tasksRow()!.click());
     await flush();
     expect(getPanel()).toMatchObject({ kind: "conversation-tasks", mid: "hub", sid: "c1" });

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -68,6 +69,9 @@ func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec 
 		key = prefix + "resume_watch"
 	}
 	parts := []string{i18n.T(l, key, i18n.Args{"title": spec.Title, "source": source})}
+	if len(spec.PreFilter.Kinds) > 0 {
+		parts = append(parts, i18n.T(l, prefix+"filter_kinds", i18n.Args{"value": strings.Join(spec.PreFilter.Kinds, ", ")}))
+	}
 	if len(spec.PreFilter.Senders) > 0 {
 		parts = append(parts, i18n.T(l, prefix+"filter_senders", i18n.Args{"value": strings.Join(spec.PreFilter.Senders, ", ")}))
 	}
@@ -75,7 +79,14 @@ func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec 
 		parts = append(parts, i18n.T(l, prefix+"filter_keywords", i18n.Args{"value": strings.Join(spec.PreFilter.Keywords, ", ")}))
 	}
 	if len(spec.PreFilter.Mentions) > 0 {
-		parts = append(parts, i18n.T(l, prefix+"filter_mentions", i18n.Args{"value": strings.Join(spec.PreFilter.Mentions, ", ")}))
+		mentions := make([]string, 0, len(spec.PreFilter.Mentions))
+		for _, term := range spec.PreFilter.Mentions {
+			if label, ok := inboxview.WatchMentionDirectMessagesLabel(l, term); ok {
+				term = label
+			}
+			mentions = append(mentions, term)
+		}
+		parts = append(parts, i18n.T(l, prefix+"filter_mentions", i18n.Args{"value": strings.Join(mentions, ", ")}))
 	}
 	if spec.OnMatch == w.ExternalWatchActionWake {
 		parts = append(parts, i18n.T(l, prefix+"on_match_wake"))

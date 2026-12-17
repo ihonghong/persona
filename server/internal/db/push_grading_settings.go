@@ -9,33 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Settings reads several JSON settings in one statement. A caller merging a base
-// configuration with a layer therefore sees one statement-consistent generation,
-// rather than two reads that a concurrent writer could tear apart.
-func (d *DB) Settings(ctx context.Context, keys ...string) (map[string]json.RawMessage, error) {
-	out := map[string]json.RawMessage{}
-	if len(keys) == 0 {
-		return out, nil
-	}
-	rows, err := d.pool.Query(ctx, `SELECT key, value FROM `+d.settingsTable()+` WHERE key = ANY($1)`, keys)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key string
-		var value json.RawMessage
-		if err := rows.Scan(&key, &value); err != nil {
-			return nil, err
-		}
-		out[key] = value
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 var errPushGradingOwnerConflict = errors.New("push grading layer owner conflict")
 
 // pushGradingWrite serializes every base/layer mutation, including a first

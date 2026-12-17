@@ -443,49 +443,6 @@ func TestFleetKeepSnapshotPartialDoesNotSkipSeed(t *testing.T) {
 	}
 }
 
-// The node's word on a failed turn comes first (a Codex turn's error is no words of its answer, #2185), and only
-// while the agent has stopped.
-func TestTurnErrorFromNode(t *testing.T) {
-	codex := proto.Session{State: proto.StateUnread, LastText: "我先跑一下测试", TurnError: "unexpected status 503 Service Unavailable",
-		TurnErrorKind: proto.TurnErrorTransient}
-	if got, kind := turnError(codex); got != codex.TurnError || kind != proto.TurnErrorTransient {
-		t.Errorf("stopped: %q, %q", got, kind)
-	}
-	codex.State = proto.StateIdle
-	if got, _ := turnError(codex); got != codex.TurnError {
-		t.Errorf("seen: %q", got)
-	}
-	codex.State = proto.StateWorking // it took the "Continue" up: the old error is gone
-	if got, kind := turnError(codex); got != "" || kind != "" {
-		t.Errorf("working: %q, %q", got, kind)
-	}
-	// Without the node's word, Claude Code's answer still says it.
-	claude := proto.Session{State: proto.StateUnread, LastText: "API Error: 529 Overloaded"}
-	if got, kind := turnError(claude); got != claude.LastText || kind != "" {
-		t.Errorf("claude: %q, %q", got, kind)
-	}
-}
-
-func TestTurnError(t *testing.T) {
-	for _, tc := range []struct {
-		state, text string
-		cut         bool
-	}{
-		{proto.StateUnread, "API Error: Connection lost mid-response.", true},
-		{proto.StateIdle, "  API Error: 529 Overloaded", true},
-		{proto.StateUnread, "There's an issue with the selected model (x). It may not exist.", true},
-		{proto.StateUnread, "修好了 API Error: Connection lost 时的崩溃", false},
-		{proto.StateUnread, "修好了", false},
-		{proto.StateWorking, "API Error: Connection lost mid-response.", false},
-		{proto.StateNeedsYou, "API Error: Connection lost mid-response.", false},
-	} {
-		got, kind := turnError(proto.Session{State: tc.state, LastText: tc.text})
-		if (got != "") != tc.cut || kind != "" {
-			t.Errorf("turnError(%s, %q) = %q, %q", tc.state, tc.text, got, kind)
-		}
-	}
-}
-
 // A live terminal row whose node kept StatusBlocked (for example, a generic dialog or approval overlay confirmed by
 // the node's screen read, or before an approval card reaches the manager) must remain StateNeedsYou in the assistant
 // even when PendingInteractions is 0 and ActivityAt keeps advancing.

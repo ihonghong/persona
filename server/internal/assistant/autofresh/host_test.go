@@ -16,66 +16,43 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// fakeHost is the component's Host in its tests: the platform's fake, the owner's roles, each conversation's
-// machine and whether the settings rotate it, as a test gives them, and no switch book, history, models or compaction
-// behind it.
 type fakeHost struct {
+	store                                                        *recoveryStore
+	switches                                                     *convswitch.Component
+	models                                                       *models.Component
+	policy                                                       segmentrotate.Policy
+	disabled, stopping, guest, meeting, question, busy, prepared bool
+	attempts                                                     []convswitch.LogicalSwitchRequest
+	beforeDispatch                                               func()
 	*platformtest.FakeBase
 	roles    Roles
 	machines map[string]string // TargetMachine's answers; a conversation not here answers ""
 	rotates  map[string]bool   // Rotates' answers by machine+"/"+sid; a conversation not here answers false
 }
 
-func (fakeHost) ConversationSwitchBusy(string, string, proto.Session) bool { return false }
+func (*fakeHost) HistoryTimeout() time.Duration { return time.Second }
 
-func (fakeHost) Convswitch() *convswitch.Component { return nil }
+func (*fakeHost) LogicalHistory() *logicalhistory.Component { return nil }
 
-func (fakeHost) ExecutionNow(string, proto.Session, *db.LogicalConversation) models.ConversationExecution {
-	return models.ConversationExecution{}
-}
+func (*fakeHost) MainAutoCompact() *maincompact.Book { return &maincompact.Book{} }
 
-func (fakeHost) HasPendingMainInteraction(string, string) bool { return false }
+func (h *fakeHost) Policy() segmentrotate.Policy { return h.policy }
 
-func (fakeHost) HistoryTimeout() time.Duration { return time.Second }
+func (*fakeHost) QueuedFor(string) int { return 0 }
 
-func (fakeHost) IsGuest(context.Context, string, string) bool { return false }
+func (h *fakeHost) Roles(context.Context) Roles { return h.roles }
 
-func (fakeHost) IsStopping() bool { return false }
-
-func (fakeHost) IsZeroTurnPreparedSegment(context.Context, *db.LogicalConversation, logwire.Segment) bool {
-	return false
-}
-
-func (fakeHost) LogicalHistory() *logicalhistory.Component { return nil }
-
-func (fakeHost) MainAutoCompact() *maincompact.Book { return &maincompact.Book{} }
-
-func (fakeHost) MeetingTurnNow(string, string) bool { return false }
-
-func (fakeHost) Models() *models.Component { return nil }
-
-func (fakeHost) Policy() segmentrotate.Policy { return segmentrotate.Policy{} }
-
-func (fakeHost) QueuedFor(string) int { return 0 }
-
-func (h fakeHost) Roles(context.Context) Roles { return h.roles }
-
-func (h fakeHost) Rotates(_ context.Context, machine string, sid string) bool {
+func (h *fakeHost) Rotates(_ context.Context, machine string, sid string) bool {
 	return h.rotates[machine+"/"+sid]
 }
 
-func (fakeHost) SegmentsEnabled(context.Context) bool { return true }
+func (h *fakeHost) TargetMachine(_ context.Context, sid string) string { return h.machines[sid] }
 
-func (h fakeHost) TargetMachine(_ context.Context, sid string) string { return h.machines[sid] }
-
-// New builds the component on a fake Host alone, so the component's tests compile and run without the assistant's root
-// package, which is what a component is for (docs/server/architecture.md "The assistant root package"). The fake's
-// store switches no logical conversation, so a sweep is not ready to run on it.
+// Without a logical switch store the component cannot run a sweep or read a receipt.
 func TestNewTakesNoService(t *testing.T) {
-	c := New(fakeHost{FakeBase: platformtest.NewBase(t)})
+	c := New(&fakeHost{FakeBase: platformtest.NewBase(t)})
 	if c.host.Store() == nil {
 		t.Fatal("the component's Host hands it no store")
 	}
@@ -141,7 +118,7 @@ func TestLastSegmentReadsTheReceiptsOfARotatedConversation(t *testing.T) {
 				store.ordinal = 0
 			}
 			base.SetStore(store)
-			c := New(fakeHost{FakeBase: base, rotates: map[string]bool{"mac/main": tc.rotates}})
+			c := New(&fakeHost{FakeBase: base, rotates: map[string]bool{"mac/main": tc.rotates}})
 			if got, ok := c.LastSegment(t.Context(), tc.c); ok != (tc.want > 0) || got.Ordinal != tc.want || got.Offset != tc.want*100 {
 				t.Fatalf("last segment %d at %d (found %v), want %d at %d", got.Ordinal, got.Offset, ok, tc.want, tc.want*100)
 			}
@@ -155,7 +132,7 @@ func TestLastSegmentReadsTheReceiptsOfARotatedConversation(t *testing.T) {
 // Targets are the conversations the policy names (the main conversation and the leaders, once each), each on the
 // machine the Host answers, and a conversation whose machine is "" (an outside or ended direction) is left out.
 func TestTargetsAreThePolicysConversationsOnTheirMachines(t *testing.T) {
-	c := New(fakeHost{
+	c := New(&fakeHost{
 		FakeBase: platformtest.NewBase(t),
 		roles:    NewRoles("main", "mac", []string{"lead-a", "lead-ended", "lead-b", "lead-a"}),
 		machines: map[string]string{"main": "mac", "lead-a": "box", "lead-b": "box"},
@@ -194,30 +171,20 @@ func TestRolesIsMainNeedsTheRouteMachine(t *testing.T) {
 	}
 }
 
-// A restarted manager reads the cooldown from the settled automatic batches it saved: a rotation that switched holds
-// the conversation for the policy's cooldown, and a batch that has not settled holds nothing.
 func TestPersistedCooldownReadsSettledAutomaticBatches(t *testing.T) {
-	now := time.Now().UTC()
-	policy := segmentrotate.NewPolicy(true, segmentrotate.DefaultIdleMinutes, segmentrotate.DefaultMinCompactions,
-		segmentrotate.DefaultMaxItems, segmentrotate.DefaultCooldownMinutes, segmentrotate.DefaultFailureCooldownMinutes, true, true)
-	batch := func(settled bool) convswitch.ConversationSwitchState {
-		return convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{{
-			CreatedAt: now.Add(-10 * time.Minute),
-			Items:     []convswitch.ConversationSwitchItem{{Machine: "mac", ConversationID: "main", Outcome: convswitch.Switched}},
-			AutoFresh: &convswitch.ConversationSwitchAutoFresh{Settled: settled},
-		}}}
+	now := time.Now()
+	batch := convswitch.ConversationSwitchBatch{CreatedAt: now.Add(-10 * time.Minute), AutoFresh: &convswitch.ConversationSwitchAutoFresh{Settled: true},
+		Items: []convswitch.ConversationSwitchItem{{Machine: "mac", ConversationID: "main", Outcome: convswitch.Switched}}}
+	state := convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{batch}}
+	cooling := func(id string, at time.Time) bool {
+		return autoFreshPersistedCoolingDown(state, "mac", id, at, segmentrotate.Policy{}, nil)
 	}
-	if !autoFreshPersistedCoolingDown(batch(true), "mac", "main", now, policy, nil) {
-		t.Fatal("a rotation settled ten minutes ago must still cool down")
+	if !cooling("main", now) || cooling("main", now.Add(2*time.Hour)) || cooling("other", now) {
+		t.Fatal("incorrect legacy cooldown")
 	}
-	if autoFreshPersistedCoolingDown(batch(true), "mac", "main", now.Add(2*time.Hour), policy, nil) {
-		t.Fatal("the cooldown must end after the policy's minutes")
-	}
-	if autoFreshPersistedCoolingDown(batch(true), "mac", "other", now, policy, nil) {
-		t.Fatal("another conversation's rotation must not hold this one")
-	}
-	if autoFreshPersistedCoolingDown(batch(false), "mac", "main", now, policy, nil) {
-		t.Fatal("a batch that has not settled must hold nothing")
+	batch.AutoFresh.Settled = false
+	if cooling("main", now) {
+		t.Fatal("unsettled rotation armed cooldown")
 	}
 }
 

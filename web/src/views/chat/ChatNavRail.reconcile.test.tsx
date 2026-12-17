@@ -284,3 +284,45 @@ describe("ChatNavRail stability across tail reconciliation", () => {
     expect(railCalls.tickCounts).toEqual([]);
   });
 });
+
+describe("ChatNavRail internal-review filtering (P2 Nit)", () => {
+  const reviewText = "请审核这张内部卡片（agent_permission）。";
+  const items: Item[] = [
+    { id: "u1#0", seq: 1, role: "user", kind: "text", text: "Real question one" },
+    { id: "a1#0", seq: 2, role: "assistant", kind: "text", text: "Answer one" },
+    { id: "u3#0", seq: 3, role: "user", kind: "text", text: reviewText },
+    { id: "a3#0", seq: 4, role: "assistant", kind: "text", text: "Reviewed" },
+    { id: "u5#0", seq: 5, role: "user", kind: "text", text: "Real question two" },
+    { id: "a5#0", seq: 6, role: "assistant", kind: "text", text: "Answer two" },
+    { id: "u7#0", seq: 7, role: "user", kind: "text", text: reviewText },
+    { id: "a7#0", seq: 8, role: "assistant", kind: "text", text: "Reviewed too" },
+    { id: "u9#0", seq: 9, role: "user", kind: "text", text: "Real question three" },
+    { id: "a9#0", seq: 10, role: "assistant", kind: "text", text: "Answer three" },
+  ];
+
+  it("passes the filtered total/tick count (5 index inputs minus 2 reviews = 3) to NavRail", async () => {
+    const scroller = document.createElement("div");
+    await act(async () => {
+      root.render(
+        <ChatNavRail mid="m" sid="main" lines={chatLines(items)} items={items} history="h1"
+          scroller={scroller} onJump={async () => true} questionsOn={false} loading={false} reload={vi.fn()} />,
+      );
+    });
+    await act(async () => {
+      apiState.pending[0]!.resolve({
+        total: 5,
+        history: "h1",
+        inputs: [
+          { id: "u1#0", seq: 1 },
+          { id: "u3#0", seq: 3 },
+          { id: "u5#0", seq: 5 },
+          { id: "u7#0", seq: 7 },
+          { id: "u9#0", seq: 9 },
+        ],
+      });
+    });
+
+    expect(railCalls.tickCounts.at(-1)).toBe(3);
+    expect(railCalls.totals.at(-1)).toBe(3);
+  });
+});

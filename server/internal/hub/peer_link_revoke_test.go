@@ -179,7 +179,7 @@ func runPeerLinkHelloScenario(t *testing.T, dialerID, tokenID string, onHello fu
 	defer cancel()
 
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
-	clientConn, _, err := websocket.Dial(ctx, wsURL, nil)
+	clientConn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatalf("dial peer: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestRunPeerLinkRejectsRevokedUnpairedAndStoppingDuringHello(t *testing.T) {
 			var wg sync.WaitGroup
 			for range 3 {
 				wg.Go(func() {
-					c, _, err := websocket.Dial(ctx, wsURL, nil)
+					c, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 					if err != nil {
 						return
 					}

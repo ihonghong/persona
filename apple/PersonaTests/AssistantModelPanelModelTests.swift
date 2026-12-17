@@ -11,6 +11,11 @@ struct AssistantModelPanelModelTests {
         var kept: ModelPick?
         var dropped = false
         var keepSucceeded = true
+        /// A refusal PUT …/model answers with; nil answers `keepSucceeded`.
+        var keepError: APIError?
+        /// The `canSwitch` each keep was sent with, and the errors shown to the user (as `AppModel.show` would).
+        var keepCanSwitch: [Bool] = []
+        var shownErrors: [String] = []
         var dropSucceeded = true
         var launcherError: APIError?
         var launcherResponse: APIClient.LaunchersResponse?
@@ -68,9 +73,17 @@ struct AssistantModelPanelModelTests {
                                       models: [], locked: nil, machine: nil)
             },
             executionCatalog: { _ in recorder.catalog },
-            keep: { _, pick in
+            keep: { _, pick, canSwitch in
                 recorder.kept = pick
-                return recorder.keepSucceeded
+                recorder.keepCanSwitch.append(canSwitch)
+                if let error = recorder.keepError {
+                    // As AppModel.keepConversationModel: the hub's words are shown unless the refusal hands off.
+                    let outcome = ConversationModelKeep.refused(error, canSwitch: canSwitch)
+                    if outcome == .failed { recorder.shownErrors.append(error.message) }
+                    return outcome
+                }
+                if !recorder.keepSucceeded { recorder.shownErrors.append("refused") }
+                return recorder.keepSucceeded ? .saved : .failed
             },
             drop: { _ in
                 recorder.dropped = true
@@ -1130,6 +1143,121 @@ struct AssistantModelPanelModelTests {
             #"{"machine_id":"box","session_id":"main","launcher":"claude","agent":"claude","model":"opus","effort":"high","model_pick":{"launcher":"old-gw","model":"opus"}}"#.utf8))
         #expect(await panel.followDefault(session: pickedSession))
         #expect(recorder.dropped)
+    }
+
+    // MARK: - Handoff the hub asks for (explicit_switch_required)
+
+    private func switchRequired(delivered: String? = "none", reason: String? = "explicit_switch_required") -> APIError {
+        var fields: [String: String] = [:]
+        fields["reason"] = reason
+        fields["delivered"] = delivered
+        return APIError(status: 409, message: "Switch required", fields: fields)
+    }
+
+    private var claudeRouteCatalog: ExecutionCatalog {
+        ExecutionCatalog(
+            runtimes: [ExecutionRuntimeCapability(runtime: "claude", protocols: ["messages"], efforts: ["low", "high"], managed: true)],
+            channels: [
+                ExecutionChannelSupply(
+                    name: "gw", displayName: "Gateway", kind: "managed", runtimes: ["claude"],
+                    models: [ExecutionChannelModel(canonical: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: ["low", "high"])],
+                    modelPolicy: ExecutionModelPolicy(mode: "passthrough")
+                )
+            ],
+            machines: [ExecutionMachineReadiness(machine: "box", online: true, known: true, runtimes: ["claude"], channels: ["gw"])],
+            verdicts: nil
+        )
+    }
+
+    /// Picks the same engine in place (no local switch needed) through the launcher row or the passthrough route row.
+    private func pickInPlace(_ entrance: String, panel: AssistantModelPanelModel, session: Session) async throws -> Bool {
+        if entrance == "launcher" { return await panel.choose(launcher: "claude", model: "haiku", session: session) }
+        let route = try #require(panel.executionRoutes.first { $0.runtime == "claude" })
+        return await panel.chooseRoute(route, model: "claude-sonnet-5-5", session: session)
+    }
+
+    @Test func onlyADeliveredNoneExplicitSwitchRefusalOnASwitchableConversationHandsOff() {
+        #expect(ConversationModelKeep.refused(switchRequired(), canSwitch: true) == .handoffRequired)
+        #expect(ConversationModelKeep.refused(switchRequired(), canSwitch: false) == .failed)
+        #expect(ConversationModelKeep.refused(switchRequired(delivered: "unknown"), canSwitch: true) == .failed)
+        #expect(ConversationModelKeep.refused(switchRequired(delivered: nil), canSwitch: true) == .failed)
+        #expect(ConversationModelKeep.refused(switchRequired(reason: "launcher_other_kind"), canSwitch: true) == .failed)
+        #expect(ConversationModelKeep.refused(URLError(.notConnectedToInternet), canSwitch: true) == .failed)
+    }
+
+    @Test(arguments: ["launcher", "route"])
+    func anExplicitSwitchRefusalOpensTheSwitchConfirmationWithoutAnError(entrance: String) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = true
+        recorder.catalog = claudeRouteCatalog
+        recorder.keepError = switchRequired()
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        await panel.load()
+        let session = try session()
+
+        let changed = try await pickInPlace(entrance, panel: panel, session: session)
+
+        // The in-place pick went to the hub first: the client can't predict this refusal.
+        let expected = entrance == "launcher"
+            ? ModelPick(launcher: "claude", model: "haiku", effort: "high")
+            : ModelPick(launcher: "", model: "claude-sonnet-5-5", effort: "high", runtime: "claude", channel: "gw")
+        #expect(!changed && recorder.kept == expected && recorder.keepCanSwitch == [true])
+        #expect(recorder.shownErrors.isEmpty)
+        #expect(panel.switchConfirmationPresented && panel.switchPick == expected && panel.busyLauncher == nil)
+        let route = panel.executionRoutes.first { $0.runtime == "claude" }
+        let claude = response.launchers.first { $0.name == "claude" }
+        #expect(panel.switchDestination == (entrance == "launcher" ? claude?.title : route?.title))
+        #expect(panel.switchError == nil && recorder.switchRequests.isEmpty)
+
+        // Confirming hands off through the switch endpoint with the same pick.
+        panel.switchConfirmationPresented = false
+        #expect(await panel.confirmSwitch(session: session)?.value == .pending)
+        let request = try #require(recorder.switchRequests.first)
+        #expect(recorder.switchRequests.count == 1)
+        #expect(request.launcher == expected.launcher && request.model == expected.model && request.effort == expected.effort)
+        #expect(request.runtime == expected.runtime && request.channel == expected.channel)
+        #expect(recorder.shownErrors.isEmpty && panel.switchError == nil)
+    }
+
+    @Test(arguments: [
+        ["code": "busy", "delivered": "none"],
+        ["reason": "launcher_other_kind", "delivered": "none"],
+        ["reason": "explicit_switch_required", "delivered": "unknown"],
+        ["reason": "explicit_switch_required"],
+    ])
+    func anyOtherConflictStillShowsTheErrorAndOpensNoConfirmation(fields: [String: String]) async throws {
+        for entrance in ["launcher", "route"] {
+            let recorder = Recorder()
+            recorder.canSwitch = true
+            recorder.catalog = claudeRouteCatalog
+            recorder.keepError = APIError(status: 409, message: "Refused", fields: fields)
+            let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+            await panel.load()
+
+            let changed = try await pickInPlace(entrance, panel: panel, session: try session())
+
+            #expect(!changed && recorder.kept != nil && recorder.keepCanSwitch == [true])
+            #expect(recorder.shownErrors == ["Refused"])
+            #expect(!panel.switchConfirmationPresented && panel.switchPick == nil && panel.switchDestination.isEmpty)
+            #expect(recorder.switchRequests.isEmpty && recorder.segmentReads == 1)
+        }
+    }
+
+    @Test(arguments: ["launcher", "route"])
+    func aConversationThatCannotSwitchKeepsTheError(entrance: String) async throws {
+        let recorder = Recorder()
+        recorder.canSwitch = false
+        recorder.catalog = claudeRouteCatalog
+        recorder.keepError = switchRequired()
+        let panel = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        await panel.load()
+
+        let changed = try await pickInPlace(entrance, panel: panel, session: try session())
+
+        #expect(!changed && recorder.kept != nil && recorder.keepCanSwitch == [false])
+        #expect(recorder.shownErrors == ["Switch required"])
+        #expect(!panel.switchConfirmationPresented && panel.switchPick == nil)
+        #expect(recorder.switchRequests.isEmpty && recorder.segmentReads == 0)
     }
 
     private func session(launcher: String = "claude", agent: String = "claude", effort: String = "high") throws -> Session {

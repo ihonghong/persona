@@ -33,7 +33,5 @@
   "terminal_close": "セッションを閉じる",
   "terminal_closed": "セッション終了",
   "terminal_reconnect": "再接続",
-  "terminal_error": "エラー",
-  "terminal_full_device_only": "対話型ターミナルにはフルアクセスデバイスが必要です。",
-  "no_panes": "このマシンに開いているターミナルペインはありません。"
+  "terminal_error": "エラー"
 }

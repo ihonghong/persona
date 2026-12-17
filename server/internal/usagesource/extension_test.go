@@ -2,6 +2,8 @@ package usagesource
 
 import (
 	"encoding/json"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -178,5 +180,45 @@ func TestFromExtensionKeepsExplicitWindowMinutesOverLabel(t *testing.T) {
 	}
 	if got := res.Accounts[0].Windows; got[0].WindowMinutes != 44640 || got[1].WindowMinutes != 180 {
 		t.Fatalf("explicit window_minutes overwritten by label: %+v", got)
+	}
+}
+
+// An extension may send a quota document next to its accounts. It is carried as it came (it is checked where it is
+// read), the accounts are read exactly as without it, and an answer without one has none.
+func TestUsageExtensionQuotaDocumentIsCarriedThrough(t *testing.T) {
+	now := time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)
+	accounts := `"accounts": [{"provider": "alpha", "name": "Pool", "windows": [
+		{"label": "7d", "used_percent": 10},
+		{"label": "7d", "used_percent": 20, "model": "special", "exclusive": true},
+		{"label": "7d", "used_percent": 30, "model": "shared"},
+		{"label": "5h", "used_percent": 40, "exclusive": true}]}]`
+	plain, err := FromExtension(json.RawMessage(`{`+accounts+`}`), now)
+	if err != nil || plain.Quota != nil {
+		t.Fatalf("no quota document: %v %s", err, plain.Quota)
+	}
+	with, err := FromExtension(json.RawMessage(`{`+accounts+`, "quota": {"schema": "quota/9", "anything": [1, 2]}}`), now)
+	if err != nil || string(with.Quota) != `{"schema": "quota/9", "anything": [1, 2]}` {
+		t.Fatalf("quota document: %v %s", err, with.Quota)
+	}
+	if !reflect.DeepEqual(plain.Accounts, with.Accounts) || !reflect.DeepEqual(plain.Seen, with.Seen) {
+		t.Fatalf("the accounts changed with a quota document:\n%+v\n%+v", plain.Accounts, with.Accounts)
+	}
+	// Exclusive is the extension's own word, kept only on a window that names a model.
+	var got []bool
+	for _, w := range with.Accounts[0].Windows {
+		got = append(got, w.Exclusive)
+	}
+	if !slices.Equal(got, []bool{false, true, false, false}) {
+		t.Fatalf("exclusive = %v, want only the window that said so for a model", got)
+	}
+	for _, quota := range []string{`null`, `"quota/1"`, `[1]`, `7`} {
+		res, err := FromExtension(json.RawMessage(`{`+accounts+`, "quota": `+quota+`}`), now)
+		if err != nil || res.Quota != nil || len(res.Accounts) != 1 {
+			t.Errorf("quota %s: %v quota %s accounts %d, want it left out and the accounts kept", quota, err, res.Quota, len(res.Accounts))
+		}
+	}
+	big := `{"schema": "quota/1", "pad": "` + strings.Repeat("x", QuotaMost) + `"}`
+	if res, err := FromExtension(json.RawMessage(`{`+accounts+`, "quota": `+big+`}`), now); err != nil || res.Quota != nil || len(res.Accounts) != 1 {
+		t.Errorf("an oversized quota document: %v, want it left out and the accounts kept", err)
 	}
 }

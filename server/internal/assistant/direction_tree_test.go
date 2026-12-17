@@ -1501,3 +1501,39 @@ func TestDirectionTreeWaitingAndParkedTasks(t *testing.T) {
 		t.Fatalf("direction B: counts=%+v running=%v, want needs_you=1 working=1 running=true", b.Counts, b.Running)
 	}
 }
+
+func TestDirectionTreeBurstDuringSync(t *testing.T) {
+	e := treeEnv(t)
+	session := proto.Session{MachineID: "mac", SessionID: "s-run", State: proto.StateWorking}
+	e.f.setSessions("mac", session)
+	id := e.task("Task", supervisedBy("conv_lead_a"))
+	if err := e.s.linkTodoAgent(t.Context(), id, "mac", session.SessionID, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var scheduled []func()
+	e.s.dtree.after = func(d time.Duration, f func()) {
+		if d == directionTreeSettle {
+			scheduled = append(scheduled, f)
+		}
+	}
+	builds := 0
+	directionArmAfterList(e.f, "mac", func() bool {
+		builds++
+		for range 100 {
+			e.s.directionTreeSoon()
+		}
+		if len(scheduled) != 0 {
+			t.Error("a new comparison was scheduled while the old one was running")
+		}
+		return builds < directionTreeMaxBuilds
+	})
+	e.s.directionTreeSync(listHooked(t.Context()))
+	if builds != directionTreeMaxBuilds || len(scheduled) != 1 {
+		t.Fatalf("got %d builds and %d pending comparisons", builds, len(scheduled))
+	}
+	events := e.directionsEvents()
+	scheduled[0]()
+	if e.s.dtree.latest.gen != e.s.dtree.gen || e.directionsEvents() != events+1 || len(scheduled) != 1 {
+		t.Fatal("pending comparison did not publish the final tree exactly once")
+	}
+}

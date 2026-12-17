@@ -5,13 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
+	"github.com/nwverse/persona/server/internal/assistant/projectreview"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -287,24 +285,7 @@ const projectReviewMaxSends = 5
 // projectReviewMaxSends, instead of holding the target's queue forever.
 const projectReviewEchoWait = 10 * time.Minute
 
-// projectReviewSendID names send n of delivery id. The hub sends a client message ID at most once and refuses one
-// whose outcome it never learned, so every send needs its own. The first keeps the delivery's ID.
-func projectReviewSendID(id string, n int) string {
-	if n <= 1 {
-		return id
-	}
-	return fmt.Sprintf("%s:%d", id, n)
-}
-
-// projectReviewOurs says whether a transcript item's client message ID is one of delivery e's sends.
-func projectReviewOurs(e db.ProjectReviewDelivery, clientID string) bool {
-	for n := 1; n <= max(e.Sends, 1); n++ {
-		if clientID == projectReviewSendID(e.ID, n) {
-			return true
-		}
-	}
-	return false
-}
+func projectReviewSendID(id string, n int) string { return projectreview.SendID(id, n) }
 
 func (s *Service) projectReviewStep(ctx context.Context, now time.Time) (time.Duration, error) {
 	p := s.projectReview
@@ -358,15 +339,15 @@ func (s *Service) projectReviewStep(ctx context.Context, now time.Time) (time.Du
 			return retry("target_history_unavailable")
 		}
 		switch {
-		case r.outcome != "":
-			return settle("review_receipt_" + r.outcome)
-		case r.seen && !r.closed: // the review turn is still running
+		case r.Outcome() != "":
+			return settle("review_receipt_" + r.Outcome())
+		case r.Seen() && !r.Closed(): // the review turn is still running
 			return retry("review_receipt_unconfirmed")
-		case r.seen: // it closed without a valid receipt: send again after it, under a new ID
+		case r.Seen(): // it closed without a valid receipt: send again after it, under a new ID
 			if delivery.Sends >= projectReviewMaxSends {
 				return settle("review_receipt_missing")
 			}
-			if err := p.db.AdvanceProjectReviewHistory(ctx, delivery.ID, r.closedAt); err != nil {
+			if err := p.db.AdvanceProjectReviewHistory(ctx, delivery.ID, r.ClosedAt()); err != nil {
 				return projectReviewIdle, err
 			}
 		case delivery.SendConfirmed && (!ready || now.Sub(delivery.SendConfirmedAt) < projectReviewEchoWait):
@@ -435,93 +416,27 @@ type projectReviewPage struct {
 	MoreAfter bool         `json:"more_after"`
 }
 
-// projectReviewScan is what the transcript after a delivery's saved position shows. seen: the echo of one of its
-// sends. closed: the turn that echo started has ended; closedAt is the seq of the item that ended it. outcome: the
-// valid receipt that turn ended with.
-type projectReviewScan struct {
-	seen, closed bool
-	closedAt     int
-	outcome      string
-}
-
 // Look for the exact native echo and the explicit receipt in the turn that it started.
 // Pages can split the turn; keep the parser state until that turn closes.
-func (s *Service) projectReviewReceipt(ctx context.Context, target SessionRef, model string, e db.ProjectReviewDelivery) (projectReviewScan, error) {
-	after := *e.HistoryAfter
-	var r projectReviewScan
-	var reply proto.Item
-	for {
+func (s *Service) projectReviewReceipt(ctx context.Context, target SessionRef, model string, e db.ProjectReviewDelivery) (projectreview.Scan, error) {
+	d := projectreview.NewDelivery(e.ID, e.Sends, *e.HistoryAfter, e.ReviewOnly, e.Downgraded)
+	fetchPage := func(ctx context.Context, after int) ([]proto.Item, bool, error) {
 		var page projectReviewPage
-		if err := s.call(ctx, target.MachineID, DeviceSessionItems, map[string]any{
+		err := s.call(ctx, target.MachineID, DeviceSessionItems, map[string]any{
 			"session_id": target.SessionID, "after_seq": after, "lazy_images": true,
-		}, &page); err != nil {
-			return r, err
-		}
-		start := after
-		for _, item := range page.Items {
-			if item.Seq <= after {
-				continue
-			}
-			after = item.Seq
-			ours := item.Role == "user" && !item.Queued && projectReviewOurs(e, item.ClientMsgID)
-			if !r.seen {
-				r.seen = ours
-				continue
-			}
-			closed := func() (projectReviewScan, error) {
-				r.closed, r.closedAt = true, item.Seq
-				return r, nil
-			}
-			switch {
-			case ours: // a later send of this delivery landed in the same turn: its reply is the one that counts
-				reply = proto.Item{}
-			case item.Role == "user" && !item.Queued,
-				item.Wake, item.Kind == proto.KindNotice && item.Text == userStoppedNotice:
-				return closed()
-			case item.Kind == "turn_duration":
-				if reply.Model != model {
-					return closed()
-				}
-				if reply.FullSize > 0 {
-					if err := s.call(ctx, target.MachineID, "session.item", map[string]any{
-						"session_id": target.SessionID, "item_id": reply.ID,
-					}, &reply); err != nil {
-						return r, err
-					}
-				}
-				r.outcome = projectReviewOutcome(reply.Text, e.ID, e.ReviewOnly, !e.ReviewOnly || e.Downgraded)
-				return closed()
-			case item.Role == "assistant" && item.Kind == proto.KindText && !item.Narration:
-				reply = item
-			}
-		}
-		if !page.MoreAfter {
-			return r, nil
-		}
-		if after == start {
-			return r, errors.New("project review transcript page did not advance")
-		}
+		}, &page)
+		return page.Items, page.MoreAfter, err
 	}
+	fetchItem := func(ctx context.Context, itemID string) (proto.Item, error) {
+		var item proto.Item
+		err := s.call(ctx, target.MachineID, "session.item", map[string]any{
+			"session_id": target.SessionID, "item_id": itemID,
+		}, &item)
+		return item, err
+	}
+	return projectreview.ScanReceipt(ctx, d, model, userStoppedNotice, fetchPage, fetchItem)
 }
 
-// projectReviewOutcome reads the receipt line. triage: a triage prompt was sent; scoped: a scoped one may have been
-// (a downgraded delivery's first, unconfirmed attempt may have landed before its triage resend).
 func projectReviewOutcome(reply, id string, triage, scoped bool) string {
-	lines := strings.Split(strings.TrimSpace(reply), "\n")
-	fields := strings.Fields(lines[len(lines)-1])
-	if len(fields) != 3 || fields[0] != "PROJECT_REVIEW_RECEIPT" || fields[1] != id {
-		return ""
-	}
-	switch fields[2] {
-	case "triage_only":
-		// Only a review-only event may be settled without reconciling a project.
-		if triage {
-			return fields[2]
-		}
-	case "facts_recorded", "no_change", "needs_evidence":
-		if scoped {
-			return fields[2]
-		}
-	}
-	return ""
+	return projectreview.Outcome(reply, id, triage, scoped)
 }

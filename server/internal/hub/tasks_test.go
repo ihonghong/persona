@@ -205,9 +205,10 @@ func TestTaskPlanReadOnlyStartsAtOnce(t *testing.T) {
 		t.Fatalf("todo = %+v", todo)
 	}
 	starts, _ := tn.calls()
-	wantPrompt := "iPad 横屏时登录页崩溃，修好并补测试\n\n本任务只读：不改项目文件、不提交、不对外写入；向监督者做内部汇报（report_to_supervisor）是允许的，不算对外写入。"
+	wantPrompt := "iPad 横屏时登录页崩溃，修好并补测试\n\n本任务只读：不改项目文件、不提交、不对外写入；向监督者做内部汇报（report_to_supervisor）是允许的，不算对外写入。\n\n" +
+		prompts.RenderTaskInvestigation() + "\n\nPersona task handoffs:"
 	if prompt, _ := starts[0]["prompt"].(string); len(starts) != 1 ||
-		!strings.HasPrefix(prompt, wantPrompt+"\n\nPersona task handoffs:") ||
+		!strings.HasPrefix(prompt, wantPrompt) ||
 		!strings.Contains(prompt, "file: <这台电脑上的绝对路径>") ||
 		starts[0]["cwd"] != "/code/app" || starts[0]["permission_mode"] != "bypassPermissions" {
 		t.Fatalf("session.start = %+v", starts)
@@ -267,7 +268,7 @@ func TestTaskStartFailedEndsTheTodo(t *testing.T) {
 	// Reopening it by hand clears the failure.
 	mux := h.routes()
 	r := todoRequest("PATCH", "/api/v1/todos/"+todo.ID, strings.NewReader(`{"done":false}`))
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
@@ -282,7 +283,7 @@ func TestTaskStartFailedEndsTheTodo(t *testing.T) {
 // writes Hub fields, so concurrent retries must share one).
 func retryReq(h *Hub, mux http.Handler, todoID string) *httptest.ResponseRecorder {
 	r := todoRequest("POST", "/api/v1/todos/"+todoID+"/retry", nil)
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	return w
@@ -296,7 +297,7 @@ func waitForTaskLauncherRecovery(t *testing.T, h *Hub) {
 	mux := h.routes()
 	waitFor(t, "the launcher's passing health check", func() bool {
 		r := todoRequest("GET", "/api/v1/launchers/health?machine=box", nil)
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {
@@ -406,7 +407,7 @@ func TestTaskRetryFailsAgain(t *testing.T) {
 	// Exercise the supported explicit health check instead of waiting for a
 	// second automatic probe that the policy deliberately does not schedule.
 	r := todoRequest("POST", "/api/v1/launchers/health/check?machine=box&launcher=claude", nil)
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
@@ -565,7 +566,7 @@ func TestTaskPlanWaitsForTheUser(t *testing.T) {
 	mux := h.routes()
 	start := func(body string) *httptest.ResponseRecorder {
 		r := todoRequest("POST", "/api/v1/task-plans/"+id+"/start", strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		return w
@@ -599,7 +600,7 @@ func TestTaskPlanWaitsForTheUser(t *testing.T) {
 		t.Fatalf("todos after second start = %+v, want 1", ts)
 	}
 	r := todoRequest("POST", "/api/v1/task-plans/"+id+"/dismiss", nil)
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
@@ -642,7 +643,7 @@ func TestTaskAnsweredAndRouted(t *testing.T) {
 	mux := h.routes()
 	body, _ := json.Marshal(map[string]string{"todo_id": todo.ID, "text": "第 5 条也改了"})
 	r := todoRequest("POST", "/api/v1/assistant/conversations/conv1/route", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
@@ -657,7 +658,7 @@ func TestTaskAnsweredAndRouted(t *testing.T) {
 	}
 	// Another conversation cannot reach this task.
 	r = todoRequest("POST", "/api/v1/assistant/conversations/other/route", bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusConflict {
@@ -665,7 +666,7 @@ func TestTaskAnsweredAndRouted(t *testing.T) {
 	}
 
 	r = todoRequest("GET", "/api/v1/assistant/conversations/conv1/feed", nil)
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	var got struct {

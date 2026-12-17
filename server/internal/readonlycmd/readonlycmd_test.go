@@ -2,6 +2,8 @@ package readonlycmd
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -216,7 +218,7 @@ func TestSafeClassifier(t *testing.T) {
 		{"gh api write", `gh api -X POST repos/nwverse/persona`},
 		{"rm", `rm -rf build`},
 		{"sed inplace", `sed -i 's/a/b/' file.go`},
-		{"awk", `awk '{print}' file.go`},
+		{"awk", `awk '{system("id")}' file.go`},
 		{"rg pre hook", `rg --pre sh foo .`},
 		{"rg hostname-bin", `rg --hostname-bin=env --hyperlink-format=default . .`},
 		{"rg -z", `rg -z foo .`},
@@ -913,6 +915,17 @@ func TestReadonlyCmdEchoPrintfBoolChecksumsTabsDateHostnameID(t *testing.T) {
 		{"date iso-8601 inline", `date --iso-8601=minutes`},
 		{"date rfc-3339 inline", `date --rfc-3339=seconds`},
 		{"date rfc-3339 space", `date --rfc-3339 date`},
+		{"date bsd -j -f parse", `date -j -f "%Y-%m-%d" "2026-12-17" +%s`},
+		{"date bsd -jf combined parse", `date -jf "%Y-%m-%d" "2026-12-17" +%s`},
+		{"date bsd -ujf iso parse", `date -ujf "%Y-%m-%dT%H:%M:%SZ" "2026-12-17T00:00:00Z" +%s`},
+		{"date bsd -j -v -f parse", `date -j -v-1d -f "%Y-%m-%d" "2026-12-17" +%Y-%m-%d`},
+		{"date bsd -j canonical parse", `date -j 202612170000 +%s`},
+		{"date bsd -z output zone", `date -z UTC +%Y-%m-%d`},
+		{"date bsd -z attached zone", `date -zUTC +%Y-%m-%d`},
+		{"date utc clustered -uI", `date -uI`},
+		{"date utc clustered -uIseconds", `date -uIseconds`},
+		{"date bsd clustered -jIseconds", `date -jIseconds`},
+		{"date bsd clustered -juIdate with timestamp", `date -juIdate 202612170000`},
 		{"hostname bare", `hostname`},
 		{"hostname short", `hostname -s`},
 		{"hostname fqdn long", `hostname --fqdn`},
@@ -982,10 +995,17 @@ func TestReadonlyCmdEchoPrintfBoolChecksumsTabsDateHostnameID(t *testing.T) {
 		{"date set clock -s", `date -s 2020-01-01`},
 		{"date set clock positional", `date 0101000020`},
 		{"date file read -f", `date -f /etc/passwd`},
+		{"date -f without -j", `date -f "%Y-%m-%d" "2026-12-17" +%s`},
+		{"date -j -f missing input", `date -j -f "%Y-%m-%d" +%s`},
+		{"date -j -f extra positional", `date -j -f "%Y-%m-%d" "2026-12-17" extra +%s`},
+		{"date -j --file refused", `date -j --file /etc/passwd`},
+		{"date -z missing value", `date -z`},
 		{"date file stat -r", `date -r /etc/passwd`},
 		{"date -d BSD/GNU mismatch", `date -d yesterday`},
 		{"date space-separated -I", `date -I date`},
 		{"date invalid -I spec", `date -Ibogus`},
+		{"date clustered invalid -I spec", `date -uIbogus`},
+		{"date clustered -uIseconds positional timestamp", `date -uIseconds 202612170000`},
 		{"date invalid --rfc-3339 spec", `date --rfc-3339=bogus`},
 		{"date --rfc-3339 missing arg", `date --rfc-3339`},
 		{"date duplicate format", `date +%s +%Y`},
@@ -1232,6 +1252,10 @@ func TestReadonlyCmdDockerAndGitFlagsFalsePositives(t *testing.T) {
 func TestReadonlyCmdGitSubmoduleRemoteCountObjectsBranchTagFalsePositives(t *testing.T) {
 	cwd := "/code/app"
 	for _, cmd := range []string{
+		`git --glob-pathspecs status`,
+		`git --noglob-pathspecs diff -- '*.go'`,
+		`git --icase-pathspecs log -n 5`,
+		`git --bare log -n 5`,
 		`git branch -q`,
 		`git branch --quiet -a`,
 		`git branch --quiet --list 'feat/*'`,
@@ -1261,6 +1285,7 @@ func TestReadonlyCmdGitSubmoduleRemoteCountObjectsBranchTagFalsePositives(t *tes
 	}
 
 	for _, cmd := range []string{
+		`git --bare=1 log -n 5`,
 		`git branch -q new-branch`,
 		`git tag -q`,
 		`git remote show origin`,
@@ -1282,6 +1307,675 @@ func TestReadonlyCmdGitSubmoduleRemoteCountObjectsBranchTagFalsePositives(t *tes
 		raw, _ := json.Marshal(map[string]string{"command": cmd})
 		if Safe(raw, cwd) {
 			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyCmdCLIQueriesFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`docker logs --tail all app`,
+		`docker logs --details -n all app`,
+		`docker images --digests`,
+		`docker network ls -q -f driver=bridge`,
+		`docker volume ls --quiet --format '{{.Name}}'`,
+		`docker compose ps --services`,
+		`docker compose ps --status running -q`,
+		`docker inspect -f '{{.State.Running}}' app`,
+		`kubectl logs pod-1 --limit-bytes=4096 --ignore-errors`,
+		`kubectl get pods --show-kind`,
+		`kubectl explain pods.spec --recursive`,
+		`kubectl version --short --client`,
+		`kubectl api-resources --namespaced=false --verbs=list,get --api-group=apps`,
+		`kubectl api-resources --api-group ""`,
+		`lsof -wnPl -i TCP@127.0.0.1:8080,8443 -s TCP:LISTEN,ESTABLISHED`,
+		`lsof -nP -i '6TCP@[::1]:8080'`,
+		`ps -u root -o pid,comm`,
+		`ps -efH --forest`,
+		`ps -eo pid,%cpu,comm --sort=-%cpu`,
+		`ps auxf`,
+		`yq -o=json '.name' config.yaml`,
+		`yq -r -M '.items[0]' config.yaml`,
+		`cat config.yaml | yq -o json -P '.name'`,
+		`tree --inodes --device --nolinks -L 2 src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`docker network ls --format '{{.Config.Env}}'`,
+		`docker inspect -f '{{.Config.Env}}' app`,
+		`kubectl get secrets --show-kind`,
+		`kubectl api-resources --api-group=secrets.example.io`,
+		`lsof -nP -i @example.com:8080`,
+		`ps -u -E`,
+		`ps -auxe`,
+		`ps -ue`,
+		`ps -ux -e`,
+		`ps --sort -E`,
+		`ps auxef`,
+		`yq -i '.name' config.yaml`,
+		`yq -o=shell '.name' config.yaml`,
+		`yq -o=json '.name' .env`,
+		`yq -o=json '.name' ../.env`,
+		`yq -p=props -o=json .env`,
+		`yq -o=json .claude.json`,
+		`cat config.yaml | yq -p=props -o=json .env`,
+		`yq -p=props .env config.yaml`,
+		`tree --inodes ../.env`,
+		`tree -Ifoo src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyCmdDateDuDfFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`date --rfc-2822`,
+		`date -u --rfc-2822`,
+		`date --date=yesterday +%Y-%m-%d`,
+		`date --date "2026-12-11" -u +%s`,
+		`date --date "-1 hour" +%s`,
+		`du --apparent-size --si --inodes -s .`,
+		`du --separate-dirs --null -h src`,
+		`du -PS0 src`,
+		`du --exclude='*.log' --block-size=1M --threshold=+10K --time-style=iso .`,
+		`du --exclude '*.tmp' --block-size 1K --threshold -5M --time-style long-iso src`,
+		`df -H -a`,
+		`df --si --all --total`,
+		`df --output`,
+		`df --output .`,
+		`df --output=source,pcent,avail .`,
+		`df --type=apfs --exclude-type=tmpfs --block-size=1M .`,
+		`df --type ext4 --exclude-type devtmpfs --block-size 1G .`,
+		`df -t ext4 -x tmpfs -B 1M .`,
+		`df -text4 -xtmpfs -B1M .`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`date --date= +%s`,
+		`date --date`,
+		`date -d yesterday +%s`,
+		`date -s 2026-01-01`,
+		`du -L .`,
+		`du -H .`,
+		`du --exclude-from=list.txt .`,
+		`du --files0-from=list.txt`,
+		`du --apparent-size=true .`,
+		`du --exclude= .`,
+		`du --exclude`,
+		`du --block-size -1 .`,
+		`df --output= .`,
+		`df --output ../.env`,
+		`df --si=true`,
+		`df --type`,
+		`df --type=`,
+		`df --type -a`,
+		`df -t`,
+		`df -x`,
+		`df -B`,
+		`df -t ext4 ../.env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyCmdGitRangeDiffFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git range-diff origin/main..old origin/main..new`,
+		`git range-diff --dual-color --creation-factor=60 A...B`,
+		`git range-diff --creation-factor 60 --left-only A..B C..D`,
+		`git range-diff --diff-merges remerge --no-dual-color A...B`,
+		`git range-diff --word-diff-regex '[a-z]+' A...B -- src/`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git range-diff --output=/tmp/out A...B`,
+		`git range-diff --ext-diff A...B`,
+		`git range-diff --textconv A...B`,
+		`git range-diff -o /tmp/out A...B`,
+		`git range-diff --creation-factor`,
+		`git range-diff --diff-merges`,
+		`git range-diff A..B C..D -- .env`,
+		`git range-diff A..B C..D -- ~/.ssh/id_rsa`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyCmdSortDuDateFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`sort --debug -n src/main.go`,
+		`du -l -sh .`,
+		`du --count-links --time src`,
+		`du --time=atime --time-style=iso src`,
+		`du --time=mtime .`,
+		`du --time=birth src`,
+		`date -v-1d +%Y-%m-%d`,
+		`date -v -1s +%Y-%m-%d`,
+		`date -v-1s +%Y-%m-%d`,
+		`date -v 1d +%Y-%m-%d`,
+		`date -j -u +%s`,
+		`date -ju +%s`,
+		`date -jv-1d +%s`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`sort --debug=1 src/main.go`,
+		`sort --debug -o out.txt src/main.go`,
+		`sort --debug .env`,
+		`du --count-links=1 src`,
+		`du --time=bogus src`,
+		`du --time= src`,
+		`du -l ../.env`,
+		`date -v`,
+		`date -v '' +%s`,
+		`date -s 2026-01-01`,
+		`date -js 2026-01-01`,
+		`date -v-1d 202612170000`,
+		`date -d yesterday +%s`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyCmdGitValueFlagFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git diff -Ifoo HEAD~1 HEAD`,
+		`git diff -I '^foo$' HEAD~1 HEAD`,
+		`git diff --ignore-matching-lines '^foo$' HEAD~1 HEAD`,
+		`git diff --color-moved-ws ignore-all-space HEAD~1 HEAD`,
+		`git log -I '\s+' -n 5 HEAD`,
+		`git log --ignore-matching-lines '^TODO$' --exclude 'refs/stash/..' --all`,
+		`git log --diff-merges first-parent -n 5 HEAD`,
+		`git show --ignore-matching-lines '^foo$' --diff-merges combined HEAD`,
+		`git diff-tree --diff-merges first-parent --ignore-matching-lines '^foo$' HEAD`,
+		`git range-diff --ignore-matching-lines '^foo$' --color-moved-ws no A..B C..D`,
+		`git rev-list --date 'format:%Y/%m/%d' --exclude 'refs/stash/..' -n 5 HEAD`,
+		`git describe --all --match 'v*..*' --exclude 'tmp/$bad'`,
+		`git blame -L '/^func main$/,+10' src/main.go`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git diff -I`,
+		`git diff --ignore-matching-lines`,
+		`git diff -I '^foo$' HEAD -- .env`,
+		`git log --exclude`,
+		`git rev-list --date`,
+		`git rev-list --exclude`,
+		`git describe --match`,
+		`git describe --exclude`,
+		`git blame -L`,
+		`git blame -L '/^func main$/,+10' .env`,
+		`git blame -L '/^func main$/,+10' -- ../.env`,
+		`git log --remerge-diff HEAD`,
+		`git show --remerge-diff HEAD`,
+		`git diff-tree --remerge-diff HEAD`,
+		`git log --diff-merges=remerge HEAD`,
+		`git log --diff-merges remerge HEAD`,
+		`git show --diff-merges=r HEAD`,
+		`git diff-tree --diff-merges r HEAD`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyCmdDfBSDTypeFlag(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`df -Y .`,
+		`df -hY src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+	}
+	raw, _ := json.Marshal(map[string]string{"command": `df -Y ../.env`})
+	if Safe(raw, cwd) {
+		t.Error("expected df -Y ../.env to be blocked")
+	}
+}
+
+func TestReadonlyCmdJqPsDockerKubeFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`cat data.json | jq --seq '.name'`,
+		`cat data.json | jq --stream '.'`,
+		`jq --stream-errors '.name' data.json`,
+		`ps --ppid 1234 -o pid,comm`,
+		`ps --user=alice --no-headers`,
+		`ps --group staff -o pid,comm`,
+		`ps -C nginx,node -o pid,comm`,
+		`docker container ls -a -f status=running`,
+		`docker container ps -n 5`,
+		`docker image ls -a --digests`,
+		`docker compose -p myapp ps -a`,
+		`docker compose --project-name=myapp logs --tail 20 api`,
+		`docker compose version --short`,
+		`docker compose ls --format json`,
+		`docker port web 80/tcp`,
+		`kubectl config current-context`,
+		`kubectl config get-contexts --no-headers -o name`,
+		`kubectl cluster-info`,
+		`kubectl rollout history deployment/web -n prod --revision=3`,
+		`kubectl get pods -n demo -o custom-columns=NAME:.metadata.name,STATUS:.status.phase`,
+		`kubectl describe pod web-0 --show-events=false`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`cat data.json | jq --indent=2 '.'`,
+		`ps -Ce nginx`,
+		`docker container rm web`,
+		`docker compose -f compose.yml ps`,
+		`docker port ../bad`,
+		`kubectl config view`,
+		`kubectl cluster-info dump`,
+		`kubectl rollout restart deployment/web`,
+		`kubectl get secrets -o custom-columns=NAME:.metadata.name`,
+		`kubectl get pods -o custom-columns-file=cols.txt`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyCmdFdStringsGoTreeColumnFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`fd foo`,
+		`fd -e go src`,
+		`fd -t f pattern src internal`,
+		`fd --hidden --exclude .git -e ts web`,
+		`fd --search-path src --extension go pattern`,
+		`fd --base-directory src --regex '^foo'`,
+		`fdfind -t f main src`,
+		`fd --help`,
+		`fd --version`,
+		`strings bin/app`,
+		`strings -n 8 build/out.o`,
+		`strings -8 -a build/out.o`,
+		`strings --bytes=12 --radix=x bin/app`,
+		`cat bin/app | strings -n 8`,
+		`strings --version`,
+		`go doc fmt.Printf`,
+		`go doc -src strings.Cut`,
+		`go doc --all encoding/json`,
+		`go version`,
+		`go version --help`,
+		`go version -m bin/server`,
+		`go version -m -v bin/server`,
+		`go doc --help`,
+		`go help test`,
+		`tree -F src`,
+		`tree -aF -L 2 src`,
+		`tree -J -L 2 src`,
+		`tree -t src`,
+		`tree -U -i src`,
+		`tree -A -S src`,
+		`tree -FL 2 src`,
+		`column -t data.tsv`,
+		`column -t -s ',' data.csv`,
+		`column -tx -c 100 data.tsv`,
+		`column --table --separator=: data.txt`,
+		`cat data.tsv | column -t`,
+		`ps -e -o pid,comm | column -t`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected safe command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+
+	for _, cmd := range []string{
+		`fd -x rm pattern`,
+		`fd -X cat pattern`,
+		`fd --exec cat pattern`,
+		`fd --exec-batch cat pattern`,
+		`fd -L pattern src`,
+		`fd --follow pattern src`,
+		`fd pattern ../.env`,
+		`fd --search-path ../.env pattern`,
+		`fd --ignore-file .env pattern`,
+		`fd --base-directory ../.env pattern`,
+		`fd --base-directory src --search-path ../outside pattern`,
+		`strings .env`,
+		`strings ../.env`,
+		`strings @/etc/passwd`,
+		`strings -n 8 @list.txt`,
+		`cat bin/app | strings .env`,
+		`go doc -http=:6060`,
+		`go doc ../secret`,
+		`go doc /etc/passwd`,
+		`go version -m .env`,
+		`go version -m ../.env`,
+		`go run main.go`,
+		`go test ./...`,
+		`tree -F ../.env`,
+		`tree -Fo out.txt src`,
+		`tree -Fl src`,
+		`column -t .env`,
+		`column -t ../.env`,
+		`column -n data.tsv`,
+		`column -t -s`,
+		`column --table=1 data.tsv`,
+		`cat data.tsv | column -t .env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+
+	rawEmptyCwd, _ := json.Marshal(map[string]string{"command": `fd --base-directory . --search-path /etc pattern`})
+	if Safe(rawEmptyCwd, "") {
+		t.Error("expected fd --base-directory . --search-path /etc with empty cwd to be blocked")
+	}
+}
+
+func TestReadonlyGitBlameLsFilesDuLsFlags(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git blame --ignore-rev HEAD README.md`,
+		`git blame --ignore-rev=abc1234 README.md`,
+		`git blame --no-ignore-rev README.md`,
+		`git ls-files -o --exclude-standard`,
+		`git ls-files -co --exclude-standard`,
+		`git ls-files -x '*.md'`,
+		`git ls-files -ox '*.md'`,
+		`git ls-files '-x*.X'`,
+		`git ls-files --exclude '/dist' --others`,
+		`git ls-files --format '%(objectmode)\t%(path)'`,
+		`du -B 1M .`,
+		`du -BM .`,
+		`du -sB1M src`,
+		`du -t 10M .`,
+		`du -t -10M .`,
+		`du -t-10M .`,
+		`du -I '.git' -d 1 .`,
+		`du -I.git .`,
+		`ls --hide '*.o' src`,
+		`ls --time birth src`,
+		`ls --indicator-style classify src`,
+		`ls --quoting-style escape src`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only command to be allowed: %q", cmd)
+		}
+	}
+
+	for _, cmd := range []string{
+		`git blame --ignore-revs-file=/etc/passwd README.md`,
+		`git blame --ignore-revs-file /etc/passwd README.md`,
+		`git blame --ignore-r /etc/passwd README.md`,
+		`git blame --ignore-revs /etc/passwd README.md`,
+		`git ls-files -X /etc/passwd`,
+		`git ls-files -oX /etc/passwd`,
+		`git ls-files -x`,
+		`git ls-files --exclude`,
+		`git ls-files --format`,
+		`git ls-files --exclude-from=/etc/passwd`,
+		`git ls-files --exclude-per-directory=.env`,
+		`git diff -o /tmp/out`,
+		`git diff -x /etc/passwd`,
+		`du -B`,
+		`du -B -L .`,
+		`du -I`,
+		`du -I -L .`,
+		`du -t`,
+		`du -L .`,
+		`du -X /etc/passwd .`,
+		`ls --hide`,
+		`ls -L src`,
+		`ls --hide '*.o' ../.env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyPipedGrepRGFlags(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`git diff | grep -I foo`,
+		`git log --oneline | grep -5 fix`,
+		`git ls-files --cached -z | grep -z foo`,
+		`git log --oneline | rg -o '#([0-9]+)' -r '$1'`,
+		`cat app.log | rg -M 200 --max-columns-preview error`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only pipeline to be allowed: %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`git diff | grep -r foo`,
+		`git diff | rg -z foo`,
+		`git diff | rg -r '$1' foo .env`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe pipeline to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyChecksumFreeAndGitAnnotateFalsePositives(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`sha224sum README.md`,
+		`sha384sum --tag README.md`,
+		`b2sum README.md`,
+		`b2sum -l 256 README.md`,
+		`b2sum --length=256 README.md`,
+		`md5 README.md`,
+		`md5 -qr README.md`,
+		`md5 -s hello`,
+		`md5 -p`,
+		`free`,
+		`free -h`,
+		`free -mw`,
+		`free --mebi --wide --total`,
+		`git annotate README.md`,
+		`git annotate -L 1,10 --ignore-rev abc1234 README.md`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only command to be allowed: %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`sha224sum -c sums.txt`,
+		`sha384sum --check sums.txt`,
+		`b2sum -c sums.txt`,
+		`b2sum -l`,
+		`b2sum -l 256 .env`,
+		`md5 -q .env`,
+		`md5 -s hello .env`,
+		`md5 -s`,
+		`md5 -c sums.txt`,
+		`md5 --tag README.md`,
+		`free -s 5`,
+		`free -c 3`,
+		`free --seconds 5`,
+		`free extra`,
+		`git annotate --contents /etc/passwd README.md`,
+		`git annotate --ignore-revs-file=/etc/passwd README.md`,
+		`git annotate -S /etc/passwd README.md`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyPipedExtraChecksumsAndClusteredHeadTail(t *testing.T) {
+	cwd := "/code/app"
+	for _, cmd := range []string{
+		`cat README.md | sha224sum`,
+		`cat README.md | sha384sum --tag`,
+		`cat README.md | b2sum -l 256`,
+		`echo hi | md5 -q`,
+		`echo hi | md5 -p`,
+		`git log --oneline | tail -rn 10`,
+		`cat README.md | head -qn 20`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only pipeline to be allowed: %q", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`cat README.md | sha224sum -c sums.txt`,
+		`cat README.md | b2sum README.md`,
+		`echo hi | md5 .env`,
+		`cat README.md | tail -rf`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe pipeline to be blocked: %q", cmd)
+		}
+	}
+}
+
+func TestReadonlyAwkPsAndGitLineLogDiffFilterFalsePositives(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "README.md"), []byte("hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cwd, "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "server", "main.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		`awk '{print}' README.md`,
+		`awk 'NF {print $1, $(NF-1)}' README.md`,
+		`awk 'NR>=10 && NR<=20 {print}' README.md`,
+		`awk 'NR==10,NR==20' README.md`,
+		`cat README.md | awk 'NR>1 && NR<=5 {print}'`,
+		`ps -l -p 1234`,
+		`ps -eo pid,comm --no-header`,
+		`ps -o pid,comm 1234`,
+		`git diff --diff-filter M HEAD~1 HEAD`,
+		`git diff --src-prefix "" --dst-prefix "" HEAD~1 HEAD`,
+		`git diff --src-prefix /a/ --dst-prefix /b/ HEAD~1 HEAD`,
+		`git diff-tree --diff-filter AM --no-commit-id -r HEAD`,
+		`git log --diff-filter M -n 5 --oneline`,
+		`git show --diff-filter M --stat HEAD`,
+		`git log -n 3 -L 1,10:README.md`,
+		`git log -L '/^func main/,/^}/:server/main.go'`,
+		`git log -L'/^func main/,/^}/:server/main.go'`,
+		`git log -n 2 -L :Run:server/main.go`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if !Safe(raw, cwd) {
+			t.Errorf("expected read-only command to be allowed: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); !res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to allow %q, got %+v", cmd, res)
+		}
+	}
+	for _, cmd := range []string{
+		`awk '{print > "out"}' README.md`,
+		`awk 'NR>=10 && NR<=20 {print}' .env`,
+		`awk 'NR>=10 && NR<=20 {print}' /etc/passwd`,
+		`ps -lE`,
+		`ps 1234e`,
+		`git diff --diff-filter`,
+		`git diff --src-prefix`,
+		`git diff --dst-prefix`,
+		`git diff --diff-filter M --ext-diff HEAD`,
+		`git log -L 1,10:/etc/passwd`,
+		`git log -L 1,10:../secret.txt`,
+		`git log -L 1,10:.env`,
+		`git log -L 1,10:~/.ssh/id_rsa`,
+		`git log -L 1,10:`,
+		`git log -L 1,10`,
+		`git log -L`,
+		`git log -L1,10:/etc/passwd`,
+	} {
+		raw, _ := json.Marshal(map[string]string{"command": cmd})
+		if Safe(raw, cwd) {
+			t.Errorf("expected unsafe command to be blocked: %q", cmd)
+		}
+		if res := EvaluateForDispatch(raw, cwd, nil); res.Allowed {
+			t.Errorf("expected EvaluateForDispatch to block %q", cmd)
 		}
 	}
 }

@@ -25,10 +25,44 @@ def loom_screen(path):
             and not TEST.search(path))
 
 
+def android_xml(path):
+    return (path.startswith("android/") and not TEST.search(path)
+            and re.fullmatch(r".+/src/main/res/xml(?:-[^/]+)?/[^/]+[.]xml", path) is not None)
+
+
+def system_manifest(path):
+    if TEST.search(path):
+        return False
+    if path.startswith("apple/"):
+        return path.endswith((".yml", ".yaml", "/Info.plist", "-Info.plist", ".entitlements"))
+    if path.startswith("android/"):
+        return path.endswith("/src/main/AndroidManifest.xml")
+    if path.startswith("harmony/"):
+        return (path.endswith("/module.json5") or
+                "/resources/base/profile/" in path and path.endswith((".json", ".json5")))
+    return False
+
+
 def production(path):
+    if go_ui_host(path):
+        return True
     return (path.startswith(ROOTS) and not TEST.search(path) and
             (path.endswith(SCRIPTS + (".swift", ".kt", ".ets", ".html", ".xml")) or
-             loom_screen(path) or path == "browser-extension/manifest.json"))
+             loom_screen(path) or path == "browser-extension/manifest.json" or system_manifest(path)))
+
+
+# Go-hosted companion UI surfaces do not live under a client root, but they are still managed UI hosts. The Windows
+# Link tray (server/internal/linktray) projects one Go action catalog into both its native Win32 menu and its embedded
+# WebView2 panel. Recognition stays narrow to that package's production UI sources so ordinary server Go stays out of
+# the client guards.
+GO_UI_HOST_PREFIX = "server/internal/linktray/"
+GO_UI_SUFFIXES = (".go", ".js", ".html", ".css")
+
+
+def go_ui_host(path):
+    """A production source of the Go-hosted Windows Link UI surface."""
+    return (path.startswith(GO_UI_HOST_PREFIX) and path.endswith(GO_UI_SUFFIXES)
+            and not TEST.search(path))
 
 
 class Ownership:
@@ -67,15 +101,33 @@ def atomic(target):
     return bool(REQUIRED.fullmatch(re.split(r"[.:]", target)[-1]))
 
 
+# Managed core shell hosts do not get the broad callback-name exemption. A verb-shaped name is
+# trivially renamed to launder a real business action inside a shell (`val expand = onOpen`, a
+# renamed `onConfirm`/`onStop` prop), so matching the broad REQUIRED family cannot prove a
+# harmless operation there. Only the two operations whose sole effect is dismissing the immediate
+# surface stay name-atomic. Everything else in a registered shell must come from a managed slot,
+# placement or protected essential control instead of relying on its callback name.
+SHELL_REQUIRED = re.compile(r"(?:on|handle)?(?:close|dismiss)(?:Button)?", re.I)
+
+
+def shell_atomic(target):
+    if not re.fullmatch(r"[\w.:]+", target):
+        return False
+    return bool(SHELL_REQUIRED.fullmatch(re.split(r"[.:]", target)[-1]))
+
+
 class Markup(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.ids = set()
         self.entries = Counter()
+        self.shortcut_resource = android_xml(path)
         self.preferences = ({"toggle-selection-btn", "toggle-annotate-btn", "toggle-inpage-hotkeys",
                              "toggle-context-menus"} if path == "browser-extension/popup.html" else set())
 
     def handle_starttag(self, tag, attrs):
+        if tag == "shortcut" and self.shortcut_resource:
+            return  # Only enabled shortcuts linked to a public component ship.
         fields = dict(attrs)
         if fields.get("id"):
             self.ids.add(fields["id"])

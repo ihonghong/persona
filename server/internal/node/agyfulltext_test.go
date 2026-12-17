@@ -74,7 +74,7 @@ func TestAgyPaneRejectsStaleFullText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			steps, rev := parseAgySteps([]byte(fmt.Sprintf(`{"step_index":0,"type":"PLANNER_RESPONSE","created_at":"2026-01-01T00:00:00Z","content":%q,"truncated_fields":["content"]}`, preview)), agyTestID)
 			full, _ := parseAgySteps([]byte(fmt.Sprintf(`{"step_index":0,"type":"PLANNER_RESPONSE","created_at":%q,"content":%q}`, tc.created, tc.text)), agyTestID)
-			if restoreAgyFullText(steps, full, rev.steps) || steps[0].Content != preview {
+			if restoreAgyFullText(steps, full, rev.Steps()) || steps[0].Content() != preview {
 				t.Fatal("the full record replaced the compact preview without a match")
 			}
 		})
@@ -118,9 +118,9 @@ func TestAgyPaneRestoresMatchingFullToolCalls(t *testing.T) {
 				wantContent = head + transcript.ApproximateClipNote(len(head)+omitted)
 			}
 			want := fmt.Sprintf(`{"content":%q,"file_path":%q}`, wantContent, path)
-			if len(history.items) != 1 || history.items[0].Kind != proto.KindToolUse ||
-				history.items[0].ToolName != "Write" || string(history.items[0].ToolInput) != want {
-				t.Fatalf("history items = %+v, want one Write with input %s", history.items, want)
+			if len(history.Items()) != 1 || history.Items()[0].Kind != proto.KindToolUse ||
+				history.Items()[0].ToolName != "Write" || string(history.Items()[0].ToolInput) != want {
+				t.Fatalf("history items = %+v, want one Write with input %s", history.Items(), want)
 			}
 		})
 	}

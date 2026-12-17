@@ -61,7 +61,7 @@ func TestAConnectionHeaderCannotDropTheCredential(t *testing.T) {
 	valid, _ := center.deviceToken(t, roleFull)
 	handler := member.srv.Config.Handler
 	hopByHop := func(tok string) http.Header {
-		return http.Header{"Authorization": {"Bearer " + tok}, "Connection": {"Keep-Alive, Authorization"}}
+		return http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Connection": {"Keep-Alive, Authorization"}}
 	}
 	requireCode(t, publicRequestWith(handler, "/api/v1/machines", "198.51.100.60:1", hopByHop(valid)), http.StatusOK, "")
 	const blocked = "198.51.100.61:1"

@@ -64,8 +64,18 @@ func TestAgentDirectoryMissingSuffix(t *testing.T) {
 
 func TestAgentDirectorySpaceBoundaries(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "custom-state")
-	for _, rel := range []string{"health", "health-m-ab12", "tracks/space-a", "tracks/space-ab", "tracks-m-ab12/space-a"} {
+	for _, rel := range []string{"tracks/space-a", "tracks/space-ab", "tracks-m-ab12/space-a"} {
 		for child, wantBlocked := range map[string]bool{"": true, "notes/new": true, "work": false, "WoRk/sub": false, "work-old": true, "runners": true} {
+			path := filepath.Join(state, rel, child)
+			if _, _, blocked := CheckAgentDirectory(path, state, state); blocked != wantBlocked {
+				t.Errorf("%s blocked=%v, want %v", path, blocked, wantBlocked)
+			}
+		}
+	}
+	// The health space's runs live below its own directory (charts, reports, wherever a shell went since), so only
+	// the health directory itself is refused (#33582); a track space keeps the work-only rule above.
+	for _, rel := range []string{"health", "health-m-ab12"} {
+		for child, wantBlocked := range map[string]bool{"": true, "notes/new": false, "work": false, "work-old": false, "runners": false} {
 			path := filepath.Join(state, rel, child)
 			if _, _, blocked := CheckAgentDirectory(path, state, state); blocked != wantBlocked {
 				t.Errorf("%s blocked=%v, want %v", path, blocked, wantBlocked)

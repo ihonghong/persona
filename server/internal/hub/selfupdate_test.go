@@ -605,7 +605,7 @@ func TestUpdateNeverOnDevOrDocker(t *testing.T) {
 		h, _, _, _ := updatingHub(t, p, ch)
 		srv := httptest.NewServer(h.routes())
 		req, _ := http.NewRequest("POST", srv.URL+"/api/v1/hub/update", strings.NewReader(`{"now":true}`))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -734,7 +734,7 @@ func TestUpdateSettings(t *testing.T) {
 	defer srv.Close()
 	call := func(method, path, body string) updateView {
 		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

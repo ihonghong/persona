@@ -109,3 +109,28 @@ func TestMatterEscalationsAggregateBeforeQueueing(t *testing.T) {
 		t.Fatal(calls, err)
 	}
 }
+
+func TestParkDueActive(t *testing.T) {
+	now := time.Now().UTC()
+	until := now.Add(-48 * time.Hour)
+	const maxResends = 3
+	const resendAfter = 24 * time.Hour
+	if !ParkDueActive(true, time.Time{}, until, time.Time{}, 0, maxResends, resendAfter, now) {
+		t.Fatal("pending parked_due signal must stay active")
+	}
+	if ParkDueActive(false, time.Time{}, until, time.Time{}, 0, maxResends, resendAfter, now) {
+		t.Fatal("park with no parked_due signal and zero DueAt (handoff/todo-wait) must not stay active past Until")
+	}
+	if ParkDueActive(false, until, until, time.Time{}, maxResends, maxResends, resendAfter, now) {
+		t.Fatal("exhausted resends past resend window must not stay active")
+	}
+	if !ParkDueActive(false, now.Add(-time.Hour), until, time.Time{}, maxResends, maxResends, resendAfter, now) {
+		t.Fatal("final resend still inside its resend window must stay active")
+	}
+	if !ParkDueActive(false, now.Add(-time.Hour), until, time.Time{}, 1, maxResends, resendAfter, now) {
+		t.Fatal("in-window undelivered resend must stay active")
+	}
+	if ParkDueActive(false, until, until, time.Time{}, 1, maxResends, resendAfter, now) {
+		t.Fatal("expired resend window must not stay active")
+	}
+}

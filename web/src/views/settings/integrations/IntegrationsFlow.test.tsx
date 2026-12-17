@@ -24,7 +24,7 @@ vi.mock("../../../lib/store", async (original) => {
         ...real.getState(),
         features: state.features,
         todos: [],
-        assistant: { manager: "assistant", machine_id: "", conversations: [], integrations_v2: true },
+        assistant: { manager: "assistant", machine_id: "", conversations: [] },
       });
     },
     useLarkOn: () => {
@@ -381,7 +381,8 @@ describe("IntegrationsFlow secondary tabs, graph filters, explicit assistant sco
 
     // 1. Default tab is Flow overview, with underline tablist and zero inner Segmented
     await wait(() => expect(host.querySelector('[data-flow-panel="overview"]')).not.toBeNull());
-    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(3);
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(4);
+    expect(host.querySelector('[data-tab="inbox-automation"]')?.textContent).toContain("Inbox script automation");
     expect(host.querySelector('[data-flow-tabs] [data-tab="overview"]')?.getAttribute("aria-selected")).toBe("true");
     expect(host.querySelector('[data-tab="rules"] [data-count-badge]')?.textContent).toBe("6");
     // No stacked Segmented inside IntegrationsFlow

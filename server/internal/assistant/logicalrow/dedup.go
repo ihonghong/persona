@@ -234,34 +234,3 @@ func ExplicitOwner(sid, mainID, mainMachine, bgID, bgMachine, primaryHost, dirMa
 		return dirMachine
 	}
 }
-
-// ConversationSpaceIDs collects distinct non-empty session IDs from initial IDs and
-// a logical conversation's root and segments, preserving first-seen order.
-func ConversationSpaceIDs(c *db.LogicalConversation, initial ...string) []string {
-	capHint := len(initial)
-	if c != nil {
-		capHint += 1 + len(c.Segments)
-	}
-	ids := make([]string, 0, capHint)
-	seen := make(map[string]struct{}, capHint)
-	add := func(id string) {
-		if id == "" {
-			return
-		}
-		if _, dup := seen[id]; dup {
-			return
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	for _, id := range initial {
-		add(id)
-	}
-	if c != nil {
-		add(c.SessionID)
-		for _, seg := range c.Segments {
-			add(seg.SessionID)
-		}
-	}
-	return ids
-}

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "protocol": 1,
-  "min_client_protocol": 0,
+  "min_client_protocol": 2,
   "min_app_build": 0,
   "hub": {
     "read": [
@@ -25,5 +25,5 @@
     ],
     "from": 0
   },
-  "recommended_bridge": ""
+  "recommended_bridge": "v0.20.0"
 }

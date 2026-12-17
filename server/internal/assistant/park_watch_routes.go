@@ -75,7 +75,7 @@ func (a watchControlAdapter) ControlWatch(ctx context.Context, id string, parkAt
 
 func (s *Service) parkWatchRoutes() {
 	for _, action := range []string{"check", "stop"} {
-		s.handle("POST /api/v1/todos/{id}/watch/"+action, func(w http.ResponseWriter, r *http.Request) {
+		taskRoutesOf(s).HandleWave0S1("POST /api/v1/todos/{id}/watch/"+action, func(w http.ResponseWriter, r *http.Request) {
 			st, _ := s.store().(parkWatchStore)
 			routinecheck.ServeWatchControl(w, r, action, watchControlAdapter{s: s, st: st})
 		})

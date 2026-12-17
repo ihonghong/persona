@@ -64,6 +64,8 @@ func TestDeploymentMachineResponsesAndReplay(t *testing.T) {
 		r.RemoteAddr = "127.0.0.1:12345"
 		r.Header.Set("Accept-Language", string(l))
 		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		r.Header.Set("X-Persona-Client-Protocol", "2")
+		r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, r)
 		var response struct {
@@ -90,8 +92,7 @@ func TestUnknownMachineErrorsInRequestLanguage(t *testing.T) {
 			}
 			r := httptest.NewRequest(method, path, nil)
 			r.RemoteAddr = "127.0.0.1:12345"
-			r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			r.Header.Set("Accept-Language", string(l))
+			r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {string(l)}}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 			var body struct {
@@ -165,6 +166,8 @@ func TestComputerBrowserSnapshotsUseConnectionLanguage(t *testing.T) {
 		request.RemoteAddr = "127.0.0.1:12345"
 		request.Header.Set("Accept-Language", string(l))
 		request.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		request.Header.Set("X-Persona-Client-Protocol", "2")
+		request.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		rec := httptest.NewRecorder()
 		h.routes().ServeHTTP(rec, request)
 		if err := json.Unmarshal(rec.Body.Bytes(), &event); err != nil {

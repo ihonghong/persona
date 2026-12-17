@@ -115,6 +115,7 @@
   "service_restarted": "后台服务已重启",
   "paired_ok": "配对好了：这台是 Persona 服务器上的「{name}」",
   "no_webview": "没有 WebView2 运行时，只能用右键菜单。安装 Microsoft Edge WebView2 Runtime 后再打开。",
+  "webview_open_failed": "Persona Link 无法打开嵌入式窗口。右键菜单仍可使用；请重试或重启 Persona Link。",
   "error_no_service": "后台服务还没安装：先点「安装后台服务」",
   "error_install_in_terminal": "这里装不了：在终端里运行 persona-link install",
   "error_pair_unreachable": "连不上 Persona 服务器（{hosts}）：检查它在不在运行、地址对不对、这台电脑的网络通不通，再试一次\n（原始错误：{detail}）",

@@ -1092,7 +1092,7 @@ test('manager-drawn Inbox Sources keeps its reserved route, owner and presentati
   const model = createExtensionUI();
   model.bind(fixture.client, '-subscriptions', 'pages', { assistant: 'Ada', graph: true }, undefined, true, url => links.push(url), true, '', true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(reads[0], ['/api/v1/subscriptions/-/ui?manager=a%2Fb', 'POST', { context: { assistant: 'Ada', graph: true, ui_version: 15, unsupported: ['scene', 'map'] }, state: '' }]);
+  assert.deepEqual(reads[0], ['/api/v1/subscriptions/-/ui?manager=a%2Fb', 'POST', { context: { assistant: 'Ada', graph: true, ui_version: 17, unsupported: ['scene', 'map'] }, state: '' }]);
   await model.performAction('graph', 'open-graph');
   assert.deepEqual(links, ['persona://sources-graph']);
   assert.equal(fixture.state.calls[0].path, reads[0][0]);
@@ -1143,7 +1143,7 @@ test('the Health rings open only their reserved HTTP form, even when the Hub adv
     }});
     const pending=()=>new Promise(resolve=>setImmediate(resolve)),model=createExtensionUI();
     model.bind(f.client,'-health-intake','pages',{locale:'en-US'},undefined,false,()=>{},true,JSON.stringify({kind}),false,true);
-    await pending();assert.deepEqual(captured[0],['/api/v1/assistant/health/intake/ui?space=health','POST',{state:JSON.stringify({kind}),context:{locale:'en-US',ui_version:15,unsupported:['scene','map']}}]);assert.equal(model.phase,'ready');
+    await pending();assert.deepEqual(captured[0],['/api/v1/assistant/health/intake/ui?space=health','POST',{state:JSON.stringify({kind}),context:{locale:'en-US',ui_version:17,unsupported:['scene','map']}}]);assert.equal(model.phase,'ready');
     assert.equal(model.isStream(),false);assert.equal(f.state.sent.length,0);model.dispose();
     const plugin=createExtensionUI();plugin.bind(f.client,'-health-intake','pages',{},undefined,true,()=>{},true,'',false,false);
     await pending();assert.equal(captured.at(-1)[0],'/api/v1/extensions/-health-intake/-/ui/pages');plugin.dispose();

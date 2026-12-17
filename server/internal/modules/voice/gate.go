@@ -265,10 +265,11 @@ const (
 
 // pacing is what the insertion gate goes by (under conversation.mu).
 type pacing struct {
-	voice     time.Time // the app's audio last had the user's voice in it
-	playEnd   time.Time // when what the model said so far has played out
-	delegated time.Time // the model last handed something over (a delegation, a function call)
-	floor     noiseFloor
+	voice      time.Time // the app's audio last had the user's voice in it
+	voiceStart time.Time // when the current/most recent stretch of the user's voice began
+	playEnd    time.Time // when what the model said so far has played out
+	delegated  time.Time // the model last handed something over (a delegation, a function call)
+	floor      noiseFloor
 }
 
 // played adds a piece of the model's audio, n bytes of PCM16 at rate, arrived at now.
@@ -288,6 +289,9 @@ func (p *pacing) heard(now time.Time, ms float64) bool {
 	floor := p.floor.add(now, ms)
 	if ms <= voiceRMS*voiceRMS || ms <= floorMargin*floorMargin*floor {
 		return false
+	}
+	if p.voice.IsZero() || now.Sub(p.voice) > userQuiet {
+		p.voiceStart = now
 	}
 	p.voice = now
 	return true

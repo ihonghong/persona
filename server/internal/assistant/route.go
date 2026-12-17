@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -472,6 +471,9 @@ func (s *Service) routeRoutes() {
 	})
 	convpins.Register(s.handle, s.managerIdentity(), validSessionID, s.editPin)
 	convpins.DirectionHandoffRoute(s.handle, validSessionID, func(ctx context.Context, id string, req assistantwire.DirectionHandoffRequest) (assistantwire.DirectionHandoffResponse, error) {
+		if err := s.repairDirectionLeaders(ctx); err != nil {
+			return assistantwire.DirectionHandoffResponse{}, err
+		}
 		return s.directions.handoffs.Run(ctx, directionHandoffHost{s}, id, req)
 	})
 }
@@ -546,9 +548,6 @@ func (h directionHandoffHost) ConversationAvailable(ctx context.Context, machine
 
 func (h directionHandoffHost) ValidateSource(ctx context.Context, oldID string) (string, string, string, bool, error) {
 	s := h.s
-	if err := s.repairDirectionLeaders(ctx); err != nil {
-		return "", "", "", false, err
-	}
 	seat, ok := s.activeSupervisor(ctx, oldID)
 	d, _, loaded := s.directionSnapshot(ctx, oldID)
 	if !ok || !seat.IsDirection() {
@@ -606,17 +605,20 @@ func (h directionHandoffHost) StartReplacement(ctx context.Context, machine, tex
 	if err != nil {
 		return "", "", "", err
 	}
-	if h.s.runtimeWithoutSupervisionPolicy(ctx, sess.MachineID, sess.SessionID) {
+	if !validSessionID(sess.SessionID) || h.s.runtimeWithoutSupervisionPolicy(ctx, sess.MachineID, sess.SessionID) {
 		return "", "", "", convpins.ErrHandoffConflict
 	}
 	return sess.SessionID, sess.MachineID, sess.Agent, nil
 }
 
-func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine, newID, newMachine string, now time.Time, archiveOld bool) (string, string, bool, error) {
+func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine, newID, newMachine string, now time.Time, archiveOld bool, swap convpins.Swap) (string, string, bool, error) {
 	s := h.s
 	var dirName, project string
 	var nextArchives map[string]*convArchived
 	_, err := s.updateProfile(context.WithoutCancel(ctx), func(v *Settings, write settings.ProfileEdit) error {
+		if err := swap.Guard(write); err != nil {
+			return err
+		}
 		if oldID == v.Main || oldID == v.BackgroundSupervisor || newID == v.Main || newID == v.BackgroundSupervisor {
 			return convpins.ErrRole
 		}
@@ -630,9 +632,7 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 		if err != nil && !errors.Is(err, convpins.ErrArchived) {
 			return err
 		}
-		if nextArchives = maps.Clone(rows); nextArchives == nil {
-			nextArchives = map[string]*convArchived{}
-		}
+		nextArchives = rows
 		convpins.DropPin(&v.PinnedConversations, oldID)
 		nextArchives[oldID] = &convArchived{MachineID: oldMachine, At: now, By: titleByUser}
 		return nil
@@ -646,16 +646,27 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 			if !s.directionsLocked(ctx) {
 				return convpins.ErrUnavailable
 			}
-			oldRec := b.m[oldID]
-			if oldRec != nil && oldRec.Outside != nil {
+			var nextDirs map[string]*direction
+			if err := w.ReadGuarded(ctx, directionsKey, &nextDirs); err != nil {
+				return err
+			}
+			if nextDirs == nil {
+				nextDirs = map[string]*direction{}
+			}
+			for id, d := range nextDirs {
+				if d != nil && b.m[id] != nil {
+					d.Outside = b.m[id].Outside
+				}
+			}
+			oldRec := nextDirs[oldID]
+			if oldRec != nil && (oldRec.Outside != nil || oldRec.EndedAt != nil) {
 				return convpins.ErrHandoffNotFound
 			}
 			oldCopy := direction{MachineID: oldMachine, By: directionByUser, At: now}
 			if oldRec != nil {
 				oldCopy = *oldRec
 			}
-			endedAt := now
-			oldCopy.EndedAt = &endedAt
+			oldCopy.EndedAt = &now
 			newDir := &direction{
 				MachineID: newMachine, Project: oldCopy.Project, By: cmp.Or(oldCopy.By, directionByUser), At: now,
 				Name: oldCopy.Name, NameBy: oldCopy.NameBy, Notes: oldCopy.Notes, NotesAt: oldCopy.NotesAt,
@@ -670,19 +681,18 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 					newDir.Name, newDir.NameBy = clip(oneLine(shown), directionNameMost), directionByAssistant
 				}
 			}
-			nextDirs := maps.Clone(b.m)
-			if nextDirs == nil {
-				nextDirs = map[string]*direction{}
-			}
 			nextDirs[oldID], nextDirs[newID] = &oldCopy, newDir
 			updates := map[string]any{settings.ProfileKey: profile, directionsKey: nextDirs}
 			if archiveOld {
 				updates[convpins.ArchiveKey] = nextArchives
 			}
-			if w.Store() != nil {
-				if err := convpins.PutUpdates(ctx, w, updates); err != nil {
-					return err
+			if err := swap.Save(ctx, w, newID, func(pending convpins.Pending) error {
+				if pending != nil {
+					updates[convpins.DirectionHandoffsKey] = pending
 				}
+				return w.Put(ctx, updates)
+			}); err != nil {
+				return err
 			}
 			b.m = nextDirs
 			b.seats.Invalidate()

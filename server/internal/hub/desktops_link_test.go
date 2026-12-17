@@ -400,7 +400,7 @@ func TestLinkDesktopsFollowTheMachinesOrder(t *testing.T) {
 		since: time.Now(), until: time.Now().Add(time.Minute)})
 	h.mu.Unlock()
 	sendDesktops(h, devicesOwner) // the manager connected again: none of its computers is a desktop now
-	if h.linkDesktopOnline(devicesOwner) || !h.linkDesktopOnline("m-other") {
-		t.Fatal("a manager's new list did not replace its own, or took another's")
+	if h.linkDesktopOnline(devicesOwner) || !h.linkDesktopOnline("m-other") || h.linkDesktopOnline("") || !h.anyLinkDesktopOnline() {
+		t.Fatal("a manager's new list did not replace its own, took another's, or misreported empty/any owner")
 	}
 }

@@ -8,10 +8,12 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // runtimePushBudget is what a push of 300 sessions may allocate (TestRuntimeSessionsPushAllocatesOneList).
@@ -88,6 +90,20 @@ func TestRuntimeSessionsPushKeepsTheLastList(t *testing.T) {
 	}
 	if len(h.sessions) != 1 || h.sessions[0].SessionID != "other-1" || cap(h.sessions) > 2*len(h.sessions)+8 {
 		t.Errorf("kept %d sessions (capacity %d), want other-1 alone", len(h.sessions), cap(h.sessions))
+	}
+	// Concurrent noteRuntimeWorking and markClosed must copy-on-write so callers reading list after takeSessionList never race.
+	n := &Node{runtimes: rh.reg}
+	for _, mutate := range []func(){func() { n.noteRuntimeWorking(h, "s-1", nil) }, func() { rh.reg.markClosed(h, "s-1") }} {
+		list := []proto.Session{{SessionID: "s-1", Status: proto.StatusDone}, {SessionID: "s-2", Status: proto.StatusIdle}}
+		rh.reg.takeSessionList(h, list, agyRowExtras{}, nil)
+		var wg sync.WaitGroup
+		wg.Go(mutate)
+		wg.Go(func() {
+			for i := range list {
+				_, _, _ = list[i].SessionID, list[i].Status, list[i].UpdatedAt
+			}
+		})
+		wg.Wait()
 	}
 }
 

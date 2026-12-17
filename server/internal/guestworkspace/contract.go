@@ -8,13 +8,13 @@ import (
 	"errors"
 	"io/fs"
 	"net/netip"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -75,7 +75,7 @@ func Tools() []proto.Tool {
 	return out
 }
 
-var aliasPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+var aliasPattern = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 func Alias(value string) bool { return aliasPattern.MatchString(value) }
 
@@ -149,8 +149,8 @@ func boundedLiteral(value string, max int) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= max && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
 }
 
-var restricted = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}\b|\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}\b|\b(?:authorization|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|cookie)\b[[:space:]]*[:=][[:space:]]*\S+|\bbearer[[:space:]]+[A-Za-z0-9_-]{12,}|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|\b(?:[a-z0-9-]+\.)+(?:internal|intranet|local|localhost)\b`)
-var ipTokens = regexp.MustCompile(`[0-9a-fA-F.:]{3,}`)
+var restricted = lazyre.New(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}\b|\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}\b|\b(?:authorization|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|cookie)\b[[:space:]]*[:=][[:space:]]*\S+|\bbearer[[:space:]]+[A-Za-z0-9_-]{12,}|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|\b(?:[a-z0-9-]+\.)+(?:internal|intranet|local|localhost)\b`)
+var ipTokens = lazyre.New(`[0-9a-fA-F.:]{3,}`)
 
 func Restricted(text string) bool {
 	if restricted.MatchString(text) {

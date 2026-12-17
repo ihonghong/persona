@@ -52,6 +52,9 @@ func NewEndpointMux(persona, coding, ensemble TurnTransport) *EndpointMux {
 // filing its answer, stopping its run.
 const cancelTimeout = 10 * time.Second
 
+// ErrDispatchDenied marks an owner refusal, distinct from a delivery failure.
+var ErrDispatchDenied = errors.New("collab: owner declined this dispatch")
+
 // ErrUnreachableMember is a turn for a member no transport reaches.
 var ErrUnreachableMember = errors.New("collab: no transport reaches this member")
 
@@ -187,7 +190,7 @@ func (x *Executor) runTurn(groupID collabwire.GroupID, runID collabwire.GroupRun
 	permit := *run.ActiveTurn
 	member, ok, err := x.engine.store.GetMember(ctx, groupID, permit.SpeakerID)
 	if err != nil || !ok {
-		x.abandon(permit, collabwire.RunStopReasonCompleted, "member left the group")
+		x.abandon(permit, collabwire.RunStopReasonDispatchFailed, "member left the group")
 		return
 	}
 	if member.Kind == collabwire.ParticipantKindHuman || requiresOwnerDraftRelay(member) {
@@ -195,7 +198,7 @@ func (x *Executor) runTurn(groupID collabwire.GroupID, runID collabwire.GroupRun
 	}
 	budget, err := x.engine.TurnBudgetFor(ctx, permit)
 	if err != nil {
-		x.logf("collab: budget for turn %s: %v", permit.TurnID, err)
+		x.abandon(permit, collabwire.RunStopReasonDispatchFailed, "could not read budget")
 		return
 	}
 	if !budget.Allowed {
@@ -204,71 +207,55 @@ func (x *Executor) runTurn(groupID collabwire.GroupID, runID collabwire.GroupRun
 	}
 	pack, err := x.engine.BuildTurnContext(ctx, permit)
 	if err != nil {
-		return // revoked between the event and now
+		x.abandon(permit, collabwire.RunStopReasonDispatchFailed, "could not build context")
+		return // AbandonTurn ignores revoked permits
 	}
-	members, _ := x.engine.ListMembers(ctx, groupID)
-	g, _ := x.engine.GetGroup(ctx, groupID)
+	members, err := x.engine.ListMembers(ctx, groupID)
+	if err != nil {
+		x.abandon(permit, collabwire.RunStopReasonDispatchFailed, "could not read seats")
+		return
+	}
+	g, err := x.engine.GetGroup(ctx, groupID)
+	if err != nil || g.ActiveRunID != runID || g.Epoch != permit.Epoch {
+		x.abandon(permit, collabwire.RunStopReasonDispatchInterrupted, "group changed")
+		return
+	}
 	prompt := RenderTurnPrompt(g, member, members, pack)
 
 	turnCtx, cancel := context.WithDeadline(ctx, budget.Deadline)
 	defer cancel()
 	t := &inflightTurn{permit: permit, member: member, cancel: cancel}
-	x.mu.Lock()
-	if x.closed {
-		x.mu.Unlock()
+	if !x.track(t) {
 		return
 	}
-	if x.inflight[runID] == nil {
-		x.inflight[runID] = map[collabwire.GroupTurnID]*inflightTurn{}
-	}
-	x.inflight[runID][permit.TurnID] = t
-	x.mu.Unlock()
-	removeInflight := func() bool {
-		x.mu.Lock()
-		defer x.mu.Unlock()
-		if turns := x.inflight[runID]; turns != nil && turns[permit.TurnID] == t {
-			delete(turns, permit.TurnID)
-			if len(turns) == 0 {
-				delete(x.inflight, runID)
-			}
-		}
-		return t.revoked
-	}
-
-	// Re-verify the permit after registering in x.inflight: any takeover or stop that ran before registration
-	// already updated the run in the engine, and any that runs after registration marks t.revoked under x.mu.
-	curRun, err := x.engine.GetRun(ctx, runID)
-	if err != nil || curRun.GroupID != groupID || curRun.ActiveTurn == nil || !collabwire.PermitMatches(*curRun.ActiveTurn, permit) {
-		removeInflight()
-		return
-	}
-	x.mu.Lock()
-	if x.closed || t.revoked {
-		x.mu.Unlock()
-		removeInflight()
-		return
-	}
-	t.dispatched = true
-	x.mu.Unlock()
+	defer x.untrack(t)
 
 	out, err := x.transport.DispatchTurn(turnCtx, collabwire.TurnDispatchRequest{Permit: permit, Member: member, Context: pack, Prompt: prompt})
-	revoked := removeInflight()
+	x.mu.Lock()
+	t.dispatched = false
+	revoked := t.revoked
+	x.mu.Unlock()
 
 	text := strings.TrimSpace(out.Text)
-	if err != nil && text == "" {
+	if !revoked && errors.Is(turnCtx.Err(), context.DeadlineExceeded) {
+		err = context.DeadlineExceeded
+	}
+	if err != nil {
 		if revoked || x.ctx.Err() != nil {
 			return // the owner stopped it: nothing to file
 		}
-		reason := collabwire.RunStopReasonCompleted
+		reason := collabwire.RunStopReasonDispatchFailed
 		if errors.Is(err, context.DeadlineExceeded) {
 			reason = collabwire.RunStopReasonTimeoutGuardrail
+		} else if errors.Is(err, ErrDispatchDenied) {
+			reason = collabwire.RunStopReasonDispatchDenied
 		}
 		x.logf("collab: turn %s of %s: %v", permit.TurnID, member.ParticipantID, err)
 		x.abandon(permit, reason, err.Error())
 		return
 	}
 	if text == "" {
-		x.abandon(permit, collabwire.RunStopReasonCompleted, "empty answer")
+		x.abandon(permit, collabwire.RunStopReasonDispatchFailed, "empty answer")
 		return
 	}
 	tokens := out.Tokens
@@ -286,10 +273,60 @@ func (x *Executor) runTurn(groupID collabwire.GroupID, runID collabwire.GroupRun
 	})
 	if err != nil {
 		x.logf("collab: submitting turn %s of %s: %v", permit.TurnID, member.ParticipantID, err)
+		x.abandon(permit, collabwire.RunStopReasonDispatchFailed, "could not save answer")
 		return
 	}
 	if res.Quarantined {
 		x.logf("collab: turn %s of %s answered after the owner took over; filed as a late reply", permit.TurnID, member.ParticipantID)
+	}
+}
+
+func (x *Executor) track(t *inflightTurn) bool {
+	permit, runID := t.permit, t.permit.RunID
+	x.mu.Lock()
+	if x.closed {
+		x.mu.Unlock()
+		return false
+	}
+	// Reserve through the outcome commit. An event replay while approval is pending or while the
+	// receipt is being saved must never issue a second outbound request.
+	if x.inflight[runID][permit.TurnID] != nil {
+		x.mu.Unlock()
+		return false
+	}
+	if x.inflight[runID] == nil {
+		x.inflight[runID] = map[collabwire.GroupTurnID]*inflightTurn{}
+	}
+	x.inflight[runID][permit.TurnID] = t
+	x.mu.Unlock()
+	// Re-verify the permit after registering in x.inflight: any takeover or stop that ran before registration
+	// already updated the run in the engine, and any that runs after registration marks t.revoked under x.mu.
+	curRun, err := x.engine.GetRun(x.ctx, runID)
+	if err != nil || curRun.GroupID != permit.GroupID || curRun.ActiveTurn == nil || !collabwire.PermitMatches(*curRun.ActiveTurn, permit) {
+		x.untrack(t)
+		return false
+	}
+	x.mu.Lock()
+	if x.closed || t.revoked {
+		x.mu.Unlock()
+		x.untrack(t)
+		return false
+	}
+	t.dispatched = true
+	x.mu.Unlock()
+
+	return true
+}
+
+func (x *Executor) untrack(t *inflightTurn) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	p := t.permit
+	if turns := x.inflight[p.RunID]; turns != nil && turns[p.TurnID] == t {
+		delete(turns, p.TurnID)
+		if len(turns) == 0 {
+			delete(x.inflight, p.RunID)
+		}
 	}
 }
 

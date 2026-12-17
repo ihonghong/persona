@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hooks"
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The hold counts from the last connection that held, not from each standby start: a flapping manager does not keep
@@ -164,7 +164,7 @@ func TestReplayHoldsUntilTheStateComes(t *testing.T) {
 	sp := hooks.OpenSpool(filepath.Join(t.TempDir(), hooks.SpoolFile))
 	const moved, quiet, fresh = "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002", "aaaaaaaa-0000-4000-8000-000000000003"
 	kept := func(id, session, event, pane string) {
-		b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: hookwire.SessionID(session), Cwd: "/work/project"})
+		b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: wireids.SessionID(session), Cwd: "/work/project"})
 		_, _ = sp.Add(hooks.NewEntry(id, time.Now(), "hook", sockRequest{Kind: "hook", Input: b, Pane: pane}))
 	}
 	kept("h1", moved, "Stop", "w1:p1")
@@ -185,7 +185,7 @@ func TestReplayHoldsUntilTheStateComes(t *testing.T) {
 	// New hooks go ahead: one of the session that has kept events, on its pane, and one of another session that
 	// took the second kept event's pane.
 	live := func(session, pane string) sockRequest {
-		b, _ := json.Marshal(hookInput{HookEventName: "UserPromptSubmit", SessionID: hookwire.SessionID(session)})
+		b, _ := json.Marshal(hookInput{HookEventName: "UserPromptSubmit", SessionID: wireids.SessionID(session)})
 		return sockRequest{Kind: "hook", Input: b, Pane: pane}
 	}
 	n.ahead.Note(live(moved, "w1:p1"))
@@ -312,7 +312,7 @@ func TestStateRetriedOnTheConnectionReleasesTheReplay(t *testing.T) {
 
 	const moved, asked = "a0000000-0000-4000-8000-000000000001", "b0000000-0000-4000-8000-000000000002"
 	hook := func(session, event, tool string, mod func(*sockRequest)) sockRequest {
-		b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: hookwire.SessionID(session), ToolName: tool, ToolInput: hookFixturePayload(map[string]string{"command": "make deploy"}), Cwd: "/work/project"})
+		b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: wireids.SessionID(session), ToolName: tool, ToolInput: hookFixturePayload(map[string]string{"command": "make deploy"}), Cwd: "/work/project"})
 		r := sockRequest{Kind: "hook", Input: b, Pane: "w1:p" + session[:1]}
 		if mod != nil {
 			mod(&r)

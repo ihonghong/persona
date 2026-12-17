@@ -11,6 +11,7 @@ import type {
 } from './VoiceLintWire';
 import { VOICE_LINT_EDIT_REASONS } from './VoiceLintWire';
 import type {
+  ActionBatchCardView,
   OutboundSenderState,
   PermissionAnsweredEcho,
   SenderOption
@@ -18,14 +19,18 @@ import type {
 import {
   canUsePermissionOwnerPhrase,
   draftSha256,
+  isActionBatchExpired,
+  isActionBatchProposalInteraction,
   isPermissionEditedTextBlank,
   isPermissionTextEdited,
   MAX_DENY_REASON_LENGTH,
   outboundSenderErrorKey,
+  parseActionBatchSummary,
   parseSenderOptions,
   permissionAnsweredEcho,
   permissionOccurrenceKey,
   permissionOffersAlways,
+  PROPOSE_EXTERNAL_ACTIONS_TOOL,
   resolveOutboundSenderState
 } from '../core/OutboundSenders';
 import type {
@@ -70,7 +75,7 @@ export function extractOwnerApprovalPhrase(raw: Record<string, Object>): string 
   const nested = Wire.object(raw, 'interaction');
   const ix = Object.keys(nested).length > 0 ? nested : raw;
   if (Wire.text(ix, 'kind') !== 'permission' || !Wire.bool(ix, 'owner_proposal')) return '';
-  if (Wire.text(ix, 'approval_batch_id').trim()) return '';
+  if (Wire.text(ix, 'approval_batch_id').trim() || Wire.text(ix, 'tool_name').trim() === PROPOSE_EXTERNAL_ACTIONS_TOOL) return '';
   const phrases = ix['owner_approval_phrases'];
   if (!Array.isArray(phrases)) return '';
   for (const entry of phrases as Object[]) {
@@ -228,6 +233,23 @@ export function interactionIsSecretRun(request: Decision): boolean {
 
 export function interactionIsSessionReview(request: Decision): boolean {
   return request.kind === 'question' && interactionToolName(request) === SESSION_REVIEW_TOOL;
+}
+
+export function interactionIsActionBatchProposal(request: Decision): boolean {
+  return request.kind === 'permission' && isActionBatchProposalInteraction(rawInteraction(request));
+}
+
+export function interactionExpiresAt(request: Decision): string {
+  return Wire.text(rawInteraction(request), 'expires_at').trim();
+}
+
+export function interactionActionBatchView(request: Decision, nowMs: number = Date.now()): ActionBatchCardView | undefined {
+  if (!interactionIsActionBatchProposal(request)) return undefined;
+  return parseActionBatchSummary(interactionSummary(request), interactionExpiresAt(request), nowMs);
+}
+
+export function interactionIsActionBatchExpired(request: Decision, nowMs: number = Date.now()): boolean {
+  return interactionIsActionBatchProposal(request) && isActionBatchExpired(interactionExpiresAt(request), nowMs);
 }
 
 export function interactionSummary(request: Decision): string {
@@ -740,7 +762,7 @@ export function interactionPermissionSubject(request:Decision):string {
 
 export function interactionSessionAllowance(request:Decision):boolean {
   const data=rawInteraction(request), agent=Wire.text(data,'agent');
-  if (request.kind!=='permission' || ['secret_run','secret_handoff'].includes(Wire.text(data,'tool_name'))) return false;
+  if (request.kind!=='permission' || ['secret_run','secret_handoff', PROPOSE_EXTERNAL_ACTIONS_TOOL].includes(Wire.text(data,'tool_name'))) return false;
   if (interactionHasSenderOptions(request) || interactionHasEditableText(request) || interactionHasVoiceLintHardBlocks(request)) return false;
   if (Wire.has(data,'always_honored')) return Wire.bool(data,'always_honored');
   if (agent && agent!=='claude') return !!Wire.text(data,'always_label').trim();

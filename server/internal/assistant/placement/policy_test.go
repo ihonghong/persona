@@ -43,8 +43,9 @@ func TestNormalizeMachinePolicyAndCanReroute(t *testing.T) {
 		want       string
 		wantErr    bool
 	}{
-		{"empty_defaults_fixed", "", false, placement.MachinePolicyFixed, false},
-		{"whitespace_defaults_fixed", "  ", false, placement.MachinePolicyFixed, false},
+		{"empty_stays_unset", "", false, "", false},
+		{"whitespace_stays_unset", "  ", false, "", false},
+		{"empty_local_pins_fixed", "", true, placement.MachinePolicyFixed, false},
 		{"fixed_stays_fixed", "fixed", false, placement.MachinePolicyFixed, false},
 		{"flexible_portable", "flexible", false, placement.MachinePolicyFlexible, false},
 		{"flexible_trimmed", " flexible ", false, placement.MachinePolicyFlexible, false},
@@ -72,8 +73,16 @@ func TestNormalizeMachinePolicyAndCanReroute(t *testing.T) {
 	if placement.CanReroute(placement.MachinePolicyFlexible, true) {
 		t.Fatal("local-bound flexible task must not reroute")
 	}
-	if placement.CanReroute(placement.MachinePolicyFixed, false) {
-		t.Fatal("fixed task must not reroute")
+	if placement.CanReroute(placement.MachinePolicyFixed, false) || placement.CanReroute("", false) {
+		t.Fatal("explicit or implicit fixed task must not take the ordinary reroute path")
+	}
+	for _, policy := range []string{"", "  ", placement.MachinePolicyFixed, " fixed "} {
+		if !placement.IsFixed(policy) {
+			t.Fatalf("IsFixed(%q) = false, want the conservative fixed default", policy)
+		}
+	}
+	if placement.IsFixed(placement.MachinePolicyFlexible) {
+		t.Fatal("flexible policy must not be fixed")
 	}
 }
 

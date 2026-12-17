@@ -161,3 +161,44 @@ func TestTurnAnswerFallsBackToLastText(t *testing.T) {
 		t.Fatalf("disagreeing parts: %q", got)
 	}
 }
+
+func TestTurnAnswerPreservesEarlierReportAcrossToolResultImages(t *testing.T) {
+	want := strings.TrimSpace(longReport) + "\n\n已经发给它了。"
+
+	t.Run("claude tool_result image", func(t *testing.T) {
+		meta := &Meta{}
+		for i, line := range []string{
+			`{"type":"user","uuid":"u1","message":{"role":"user","content":"汇报一下"}}`,
+			`{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"role":"assistant","content":[{"type":"text","text":` + quote(longReport) + `},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"screen.png"}}]}}`,
+			`{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}}`,
+			`{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"role":"assistant","content":[{"type":"text","text":"已经发给它了。"}]}}`,
+		} {
+			ParseLine(i+1, []byte(line), meta)
+		}
+		if got := meta.TurnAnswer(); got != want {
+			t.Fatalf("TurnAnswer = %q, want %q", got, want)
+		}
+		// A real user photo with no caption still starts a new turn and clears earlier turnParts.
+		ParseLine(5, []byte(`{"type":"user","uuid":"u3","parentUuid":"a2","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}`), meta)
+		ParseLine(6, []byte(`{"type":"assistant","uuid":"a3","parentUuid":"u3","message":{"role":"assistant","content":[{"type":"text","text":"是一只猫。"}]}}`), meta)
+		if got := meta.TurnAnswer(); got != "是一只猫。" {
+			t.Fatalf("answer after user photo = %q, want %q", got, "是一只猫。")
+		}
+	})
+
+	t.Run("codex mcp tool_result image", func(t *testing.T) {
+		meta := &Meta{}
+		for i, line := range []string{
+			`{"timestamp":"2026-10-26T05:05:58.393Z","type":"session_meta","payload":{"id":"01a1","cwd":"/r/dots","cli_version":"0.159.3"}}`,
+			`{"timestamp":"2026-10-26T05:05:59.515Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"汇报一下"}]}}}`,
+			`{"timestamp":"2026-10-26T05:06:01.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"m1","phase":"commentary","content":[{"type":"Text","text":` + quote(longReport) + `}]}}}`,
+			`{"timestamp":"2026-10-26T05:06:05.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","id":"c1","server":"browser","tool":"screenshot","arguments":{},"status":"completed","result":{"content":[{"type":"image","mimeType":"image/png","data":"iVBORw0KGgo="}],"isError":false}}}}`,
+			`{"timestamp":"2026-10-26T05:06:07.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"m2","phase":"final_answer","content":[{"type":"Text","text":"已经发给它了。"}]}}}`,
+		} {
+			ParseLine(i+1, []byte(line), meta)
+		}
+		if got := meta.TurnAnswer(); got != want {
+			t.Fatalf("TurnAnswer = %q, want %q", got, want)
+		}
+	})
+}

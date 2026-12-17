@@ -30,10 +30,10 @@ test('legacy and malformed visibility default to shown, while false is honored',
   assert.equal(resolveViewVisibility({ $expr: ['invalid'] }, {}), true);
 });
 
-test('the v15 client still consumes the v14 begin frame defined by Surface Patch protocol 2', () => {
+test('the v17 client still consumes the v14 begin frame defined by Surface Patch protocol 2', () => {
   const reducer = new SurfaceStreamReducer();
   const begin = { protocol: 2, surface_id: 'surface', seq: 1, op: 'surface_begin', fallback: 'Summary' };
-  assert.equal(HARMONY_VIEW_UI_VERSION, 15);
+  assert.equal(HARMONY_VIEW_UI_VERSION, 17);
   assert.equal(reducer.applyFrame({ ...begin, ui_version: 14 }).ok, true);
   assert.equal(reducer.isReadOnly(), true);
   assert.equal(reducer.fallbackText(), 'Summary');

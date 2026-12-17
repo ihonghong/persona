@@ -8,6 +8,7 @@
   "icons/icon-128.png",
   "icons/icon-16.png",
   "icons/icon-48.png",
+  "lib/actions.js",
   "lib/annotation-logic.js",
   "lib/compatibility.js",
   "lib/context-xml.js",

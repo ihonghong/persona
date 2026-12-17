@@ -68,7 +68,7 @@ func displayChange(ix proto.Interaction) bool {
 		return false
 	}
 	var item settingsCardPayload
-	return json.Unmarshal(ix.ToolInput, &item) == nil && item.Action == "set" && !item.Redacted && len(item.Changes) == 0 && settings.ReversibleSettingAutoApproved(item.Key)
+	return json.Unmarshal(ix.ToolInput, &item) == nil && (item.Action == "set" || item.Action == "reset" && item.Key == settings.UIPlacementsKey) && !item.Redacted && len(item.Changes) == 0 && settings.ReversibleSettingAutoApproved(item.Key)
 }
 
 func MarkTaintedFallback(ix *proto.Interaction) {

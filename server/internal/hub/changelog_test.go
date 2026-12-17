@@ -276,7 +276,7 @@ func changelogRequest(api http.Handler, method, path, token, body string) *httpt
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:1234"
 	if token != "" {
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	}
 	w := httptest.NewRecorder()
 	api.ServeHTTP(w, r)

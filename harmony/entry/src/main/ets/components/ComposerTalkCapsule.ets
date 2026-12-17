@@ -27,7 +27,7 @@ export struct ComposerHoldHint {
   @Param minHeight: number = Tokens.touch;
 
   build() {
-    Row({ space: Tokens.spaceXs }) {
+    Row({ space: 4 }) {
       SymbolGlyph($r('sys.symbol.mic'))
         .fontSize('14vp')
         .fontColor([Colors.secondary])
@@ -38,12 +38,13 @@ export struct ComposerHoldHint {
         .fontColor(Colors.secondary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .flexShrink(1)
     }
     .width('100%')
     .constraintSize({ minHeight: this.minHeight })
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
-    .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
+    .padding({ left: Tokens.spaceS, right: Tokens.spaceS })
     .borderRadius(Tokens.radiusCapsule)
     .backgroundColor(this.pressed ? Colors.pressOverlay : Colors.control)
     .hitTestBehavior(HitTestMode.None)

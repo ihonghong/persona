@@ -18,8 +18,8 @@ import (
 func (s *Service) admitExternalPlan(ctx context.Context, store externalInboxStore, now time.Time, ev externalInboxReady) error {
 	ev.plan.Admitted = true
 	if ev.plan.Owner != nil && ev.work.ManualTask == "" {
-		if err := s.coalesceExternalOwner(ctx, store, &ev); err != nil {
-			return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, now.Add(externalInboxRetry), nil, false))
+		if retry, err := s.inbox.pace.Route(ev.work.Key, "owner", s.coalesceExternalOwner(ctx, store, &ev), now); err != nil {
+			return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, nil, false))
 		}
 	}
 	if err := store.SaveExternalInboxProgress(ctx, ev.work.Key, now, &ev.plan, false); err != nil {
@@ -109,8 +109,8 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 		}
 	}
 	save := func() error { return store.SaveExternalInboxProgress(ctx, ev.work.Key, now, plan, false) }
-	retry := func(err error) error {
-		return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, now.Add(externalInboxRetry), plan, false))
+	retry := func(at time.Time, err error) error { // each delivery done ends the deliveries' run of failures (Route)
+		return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, at, plan, false))
 	}
 	if owner := plan.Owner; owner != nil && !owner.Delivered {
 		at, allowed := ev.selection.DeliveryTime(*owner, true)
@@ -120,8 +120,8 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 		case at.After(now):
 			waitFor(at)
 		default:
-			if err := s.deliverExternalOwner(ctx, ev.work, owner, ev.selection.DeliveryRoute(*owner), save); err != nil {
-				return retry(err)
+			if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", s.deliverExternalOwner(ctx, ev.work, owner, ev.selection.DeliveryRoute(*owner), save), now); err != nil {
+				return retry(at, err)
 			}
 			owner.Delivered = true
 			if err := save(); err != nil {
@@ -142,8 +142,8 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 			waitFor(at)
 			continue
 		}
-		if err := s.recordExternalDelivery(ctx, ev.work, *fyi, false, false); err != nil {
-			return retry(err)
+		if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", s.recordExternalDelivery(ctx, ev.work, *fyi, false, false), now); err != nil {
+			return retry(at, err)
 		}
 		fyi.Delivered = true
 	}
@@ -151,8 +151,8 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 		at := ev.selection.ReadyAt()
 		if at.After(now) {
 			waitFor(at)
-		} else if err := s.offerExternalTodo(ctx, ev.work); err != nil {
-			return retry(err)
+		} else if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", s.offerExternalTodo(ctx, ev.work), now); err != nil {
+			return retry(at, err)
 		} else {
 			plan.Ask = false
 		}

@@ -843,7 +843,7 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 	}
 	if st, ok := s.store().(chatSentStore); ok {
 		cfg := s.settings(ctx)
-		if chatReplyRelayOn(cfg) {
+		if cfg.ChatReplyRelay != nil && *cfg.ChatReplyRelay {
 			now := time.Now()
 			rows, err := st.SentAsUsersForArchive(ctx, connector.Lark, now.Add(-chatReplyWindow), now)
 			if err == nil {

@@ -1,7 +1,8 @@
 {
   "no_text": "（这一轮没有文字回答）",
   "no_text_stopped": "这一轮没有文字回答就停了：{reason}",
-  "not_delivered": "没能确认消息送达，请重发一次。",
+  "checking": "已收到请求，但还无法确认是否执行。原请求仍可能执行，请勿重发。我会继续核对原请求的结果。",
+  "not_delivered": "已收到请求。核对已结束，仍无法确认是否执行。请先在 Persona 中核对原对话和任务进展，避免重复执行。",
   "feishu": "飞书",
   "no_answer": "这一轮没产出回答，原因：{reason}",
   "reason_placeholder": "助手只回了占位的话「{text}」",

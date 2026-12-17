@@ -40,7 +40,7 @@ type agyShareStep struct {
 
 func isAgyStepType(typ string) bool {
 	switch typ {
-	case "USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE", "CHECKPOINT", "ERROR_MESSAGE":
+	case "USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "SYSTEM_MESSAGE", "CORTEX_STEP_TYPE_SYSTEM_MESSAGE", "CHECKPOINT", "ERROR_MESSAGE":
 		return true
 	default:
 		return false
@@ -130,8 +130,12 @@ type agyShareRecord struct {
 	timestamp   time.Time
 }
 
+func normalizeAgyShareStatus(status string) string {
+	return strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(status)), "CORTEX_STEP_STATUS_")
+}
+
 func isAgyShareStepRunning(status string) bool {
-	switch strings.ToUpper(strings.TrimSpace(status)) {
+	switch normalizeAgyShareStatus(status) {
 	case "RUNNING", "PENDING", "IN_PROGRESS", "QUEUED":
 		return true
 	default:
@@ -464,7 +468,10 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 				}
 			}
 		case "PLANNER_RESPONSE":
-			status := strings.ToUpper(strings.TrimSpace(step.Status))
+			status := normalizeAgyShareStatus(step.Status)
+			if (status == "DONE" || status == "FINISHED") && strings.TrimSpace(step.Error) != "" {
+				status = "ERROR"
+			}
 			switch status {
 			case "DONE", "FINISHED":
 				if current == nil {
@@ -485,12 +492,16 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 					current.toolSlots = make([]int, len(step.ToolCalls))
 					current.seenSlots = make(map[int]bool, len(step.ToolCalls))
 					for k, tc := range step.ToolCalls {
-						if tc == nil || strings.TrimSpace(tc.Name) == "" {
+						rawName := ""
+						if tc != nil {
+							rawName = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(tc.Name), "default_api:"))
+						}
+						if rawName == "" {
 							omit("component_incomplete")
 							current.toolSlots[k] = -1
 							continue
 						}
-						name, err := SanitizeShareText(tc.Name)
+						name, err := SanitizeShareText(rawName)
 						if err != nil {
 							omit("component_limit")
 							current.toolSlots[k] = -1
@@ -528,8 +539,8 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 						return deny("source_limit")
 					}
 				}
-			case "CANCELED", "CANCELLED", "INTERRUPTED", "ERROR", "FAILED", "CORTEX_STEP_STATUS_CANCELED", "CORTEX_STEP_STATUS_CANCELLED":
-				if strings.TrimSpace(step.Content) != "" {
+			case "CANCELED", "CANCELLED", "INTERRUPTED":
+				if strings.TrimSpace(step.Error) == "" && strings.TrimSpace(step.Content) != "" {
 					if current == nil {
 						if !openTurn(rec) {
 							return deny("source_limit")
@@ -539,6 +550,14 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 					}
 					current.texts = append(current.texts, step.Content)
 				}
+				if current != nil {
+					if !finish(true) {
+						return deny("source_limit")
+					}
+				} else {
+					omit("unfinished_turn")
+				}
+			case "ERROR", "FAILED":
 				if current != nil {
 					if !finish(true) {
 						return deny("source_limit")
@@ -596,7 +615,7 @@ func ProjectAgyShareBytes(ctx context.Context, data []byte, source, incarnation 
 			current.execution[execIdx].Results = append(current.execution[execIdx].Results, devicewire.ShareResult{
 				Text: ShareDisplayText(clean),
 			})
-		case "SYSTEM_MESSAGE", "CHECKPOINT":
+		case "SYSTEM_MESSAGE", "CORTEX_STEP_TYPE_SYSTEM_MESSAGE", "CHECKPOINT":
 			// Internal notifications, background wakes and compaction checkpoints are
 			// structurally excluded. When no turn is open, a subsequent PLANNER_RESPONSE
 			// opens a separate assistant turn rather than merging into the prior turn.

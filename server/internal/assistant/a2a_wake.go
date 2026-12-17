@@ -47,6 +47,7 @@ type a2aWakeFailure struct {
 // a2aWakeBook coordinates coalescing, failure cooldowns, and rate limits for A2A wakes of
 // idle-released assistant conversations. Zero value is ready to use.
 type a2aWakeBook struct {
+	groups     a2ahop.GroupTurns
 	mu         sync.Mutex
 	nowFn      func() time.Time
 	book       relaypriority.WakeBook
@@ -211,7 +212,7 @@ func (s *Service) a2aPlanDelivery(ctx context.Context, t *a2aTask, sess proto.Se
 	if s.a2aTargetMachineOffline(ctx, to) {
 		return a2aComputerOfflineWaitingReason, true, nil
 	}
-	if sess.Assistant && s.a2aOwnerTurnActive(to.Session, now) && !(t.UrgentInterrupt && t.Interrupt && relaypriority.CanPreemptOwnerTurn(t.OwnerAuthorized)) {
+	if sess.Assistant && s.a2aOwnerTurnActive(to.Session, now) && !(t.UrgentInterrupt && t.Interrupt && relaypriority.OwnerTurnPreemptAllowed(relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), true, t.OwnerAuthorized)) {
 		return a2aOwnerTurnWaitingReason, false, nil
 	}
 	if sess.Status != proto.StatusOffline {

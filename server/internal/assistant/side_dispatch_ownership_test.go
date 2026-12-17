@@ -337,6 +337,7 @@ func TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice(t *testing.
 				t.Fatal(err)
 			}
 
+			now := time.Now()
 			switch mode {
 			case "archived":
 				if _, err := s.setArchived(ctx, "server", "side1", true, titleByUser); err != nil {
@@ -347,11 +348,10 @@ func TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice(t *testing.
 				f.setSessions("server",
 					proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
 				)
+				s.superviseWatch(ctx, now) // first independent confirming pass (#34221)
 			}
 
-			now := time.Now()
-			s.superviseWatch(ctx, now)
-
+			s.superviseWatch(ctx, now) // archived: immediate; gone: second consecutive pass
 			cur := todoNow(s, todo.ID)
 			if cur.Origin != "side1" {
 				t.Fatalf("handover lost Origin: got %q, want side1", cur.Origin)

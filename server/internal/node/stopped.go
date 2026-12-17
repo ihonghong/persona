@@ -33,8 +33,8 @@ func (n *Node) desktopSession(id string) bool {
 		return false
 	}
 	x := readClaudeDesktopIndex(n.home)
-	_, named := x.visible[id]
-	return named || len(x.earlier[id]) > 0
+	_, named := x.Visible[id]
+	return named || len(x.Earlier[id]) > 0
 }
 
 // stoppedRefusal refuses a send to session id's stopped agent: nothing was typed.

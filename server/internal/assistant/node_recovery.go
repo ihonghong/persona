@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/noderecovery"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -106,15 +107,15 @@ func (s *Service) nodeOfflineSince(machine string) (time.Time, bool) {
 	return s.nodeRecovery.ledger.OfflineSince(s.canonical(machine))
 }
 
-// NodeConnected is called after the node's configuration and initial session list attempt
-// (devices.Options.OnConnected). If the node was offline longer than
-// nodeRecoveryOfflineAfter or rebooted since it was last online, it runs a
-// recovery sweep for affected tasks.
+// NodeConnected follows configuration and the initial session list attempt.
+// After a reboot or a long outage it also sweeps affected tasks.
 func (s *Service) NodeConnected(ctx context.Context, machine string) {
 	if machine != "" {
 		s.models().InvalidateLauncherListCache(machine)
 		s.startNodeReachable(ctx, machine)
+		s.checkSpaceDocs(ctx, machine)
 		go s.reconcileCodexGoalsForMachine(ctx, machine)
+		go s.schedule().ReconcileMachineRuns(ctx, machine)
 		if at := s.models().DeviceConnectedAt(machine); !at.IsZero() && s.todosLoaded() {
 			// Use the initial session event if it arrived; reconnect also wakes the sender when it did not.
 			s.inOrder(func() { s.syncTodoTokens(machine, at, nil) })
@@ -487,123 +488,47 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 }
 
 func sessionNeedsFreeze(c proto.Session) bool {
-	if c.Assistant || sessionClosed(c) {
-		return false
-	}
-	if c.Status == proto.StatusOffline || c.Status == proto.StatusInterrupted {
-		return false
-	}
-	return c.Status == proto.StatusWorking || c.State == proto.StateWorking ||
-		c.BackgroundWorking || c.BackgroundWaiting || c.BlockingBackgroundCount() > 0
+	return taskapp.SessionNeedsFreeze(c, sessionClosed(c))
 }
 
-// classifyRecoveryCoverage determines whether work on the returning node was
-// already covered elsewhere during the outage, or whether both sides made
-// diverging progress that requires supervisor judgment.
 func classifyRecoveryCoverage(plan recoveryTaskPlan, ev nodeRecoveryEvent) recoveryCoverage {
 	t := plan.todo
-	if t.DoneAt != nil {
-		if t.Cancelled() {
-			return recoveryCoverage{kind: recoveryCovered, by: "task cancelled"}
-		}
-		return recoveryCoverage{kind: recoveryCovered, by: cmp.Or(t.DoneReason, "task completed")}
+	prState, prURL := "", t.PRURL
+	if t.PRStatus != nil {
+		prState, prURL = t.PRStatus.State, cmp.Or(t.PRStatus.URL, t.PRURL)
 	}
-	if t.PRStatus != nil && t.PRStatus.State == "merged" {
-		return recoveryCoverage{kind: recoveryCovered, by: "merged PR " + cmp.Or(t.PRStatus.URL, t.PRURL)}
-	}
-
-	// Check whether another active Agent on a different node took over during the outage.
-	var newestOther *TodoAgent
-	for i := range plan.otherActive {
-		other := &plan.otherActive[i]
-		// Exclude pure waiters that are waiting on the returning node itself.
-		if slices.ContainsFunc(plan.waiters, func(w recoveryTarget) bool {
-			return w.agent.MachineID == other.MachineID && w.agent.SessionID == other.SessionID
-		}) {
-			continue
-		}
-		if newestOther == nil || other.LinkedAt.After(newestOther.LinkedAt) {
-			newestOther = other
-		}
-	}
-	if newestOther == nil {
-		return recoveryCoverage{kind: recoveryNotCovered}
-	}
-
-	otherSess, otherListed := plan.byKey[[2]string{newestOther.MachineID, newestOther.SessionID}]
-	if !otherListed {
-		for k, sess := range plan.byKey {
-			if k[1] == newestOther.SessionID {
-				otherSess, otherListed = sess, true
-				break
+	kind, by, detail := taskapp.ClassifyRecoveryCoverage(
+		t.DoneAt != nil, t.Cancelled(), t.DoneReason, prState, prURL, ev.outageStart,
+		len(plan.otherActive), func(i int) (string, string, string, time.Time, bool, bool, proto.Session) {
+			o := plan.otherActive[i]
+			isWaiter := slices.ContainsFunc(plan.waiters, func(w recoveryTarget) bool {
+				return w.agent.MachineID == o.MachineID && w.agent.SessionID == o.SessionID
+			})
+			sess, listed := plan.byKey[[2]string{o.MachineID, o.SessionID}]
+			if !listed {
+				for k, s := range plan.byKey {
+					if k[1] == o.SessionID {
+						sess, listed = s, true
+						break
+					}
+				}
 			}
-		}
-	}
-	tookOver := false
-	for _, item := range plan.onNode {
-		if newestOther.LinkedAt.After(item.agent.LinkedAt) ||
-			(!ev.outageStart.IsZero() && newestOther.LinkedAt.After(ev.outageStart)) ||
-			(otherListed && !ev.outageStart.IsZero() && otherSess.UpdatedAt.After(ev.outageStart)) {
-			tookOver = true
-			break
-		}
-	}
-	if !tookOver {
-		return recoveryCoverage{kind: recoveryNotCovered}
-	}
-
-	// Check for diverging progress / conflicting commits on both sides.
-	for _, item := range plan.onNode {
-		if detail, conflict := detectDivergingProgress(item, *newestOther, otherSess, otherListed, ev.outageStart); conflict {
-			return recoveryCoverage{kind: recoveryConflict, detail: detail}
-		}
-	}
-
-	return recoveryCoverage{
-		kind: recoveryCovered,
-		by:   leaderRef(newestOther.MachineID, newestOther.SessionID),
-	}
+			return o.MachineID, o.SessionID, o.Title, o.LinkedAt, isWaiter, listed, sess
+		},
+		len(plan.onNode), func(i int) (string, string, string, time.Time, bool, proto.Session) {
+			it := plan.onNode[i]
+			return it.agent.MachineID, it.agent.SessionID, it.step, it.agent.LinkedAt, it.listed, it.session
+		},
+	)
+	return recoveryCoverage{kind: recoveryCoverageKind(kind), by: by, detail: detail}
 }
 
-// detectDivergingProgress reports whether both the returning node's old Agent
-// and the replacement Agent on another node made conflicting progress (for
-// example both pushing commits, especially on the same branch) during the outage.
 func detectDivergingProgress(old recoveryTarget, other TodoAgent, otherSess proto.Session, otherListed bool, outageStart time.Time) (string, bool) {
-	if !old.listed || !otherListed {
-		return "", false
-	}
-	oldProgressed := !outageStart.IsZero() && old.session.UpdatedAt.After(outageStart)
-	otherProgressed := !outageStart.IsZero() && (otherSess.UpdatedAt.After(outageStart) || other.LinkedAt.After(outageStart))
-	if !oldProgressed || !otherProgressed {
-		return "", false
-	}
-	oldHasCommit := sessionHasCommitProgress(old.session)
-	otherHasCommit := sessionHasCommitProgress(otherSess)
-	sameBranch := old.session.Branch != "" && otherSess.Branch != "" && old.session.Branch == otherSess.Branch
-	if !sameBranch && !(oldHasCommit && otherHasCommit) {
-		return "", false
-	}
-	oldRef := leaderRef(old.agent.MachineID, old.agent.SessionID)
-	otherRef := leaderRef(other.MachineID, other.SessionID)
-	branchNote := ""
-	if sameBranch {
-		branchNote = fmt.Sprintf("on branch %s ", old.session.Branch)
-	}
-	oldNote := clip(oneLine(cmp.Or(old.session.LastText, old.session.Activity, old.step)), 120)
-	otherNote := clip(oneLine(cmp.Or(otherSess.LastText, otherSess.Activity, other.Title)), 120)
-	return fmt.Sprintf("%sboth %s (%s) and %s (%s) made progress/commits; supervisor must choose which side to keep",
-		branchNote, oldRef, oldNote, otherRef, otherNote), true
+	return taskapp.DetectDivergingProgress(old.agent.MachineID, old.agent.SessionID, old.step, old.listed, old.session,
+		other.MachineID, other.SessionID, other.Title, other.LinkedAt, otherListed, otherSess, outageStart)
 }
 
-func sessionHasCommitProgress(c proto.Session) bool {
-	combined := strings.ToLower(c.LastText + " " + c.Activity)
-	for _, kw := range []string{"pushed", "push ", "commit", "committed", "git push"} {
-		if strings.Contains(combined, kw) {
-			return true
-		}
-	}
-	return strings.Contains(combined, "提交") || strings.Contains(combined, "推送") // i18n-ignore: matches agent transcript output
-}
+func sessionHasCommitProgress(c proto.Session) bool { return taskapp.SessionHasCommitProgress(c) }
 
 // releaseCoveredNodeAgents releases old Agents on the returning node whose work
 // has already been covered elsewhere, stops live ones, and withdraws their
@@ -639,141 +564,36 @@ func activeTodoAgents(t Todo) []TodoAgent {
 	return out
 }
 
-// sessionResumableAfterOutage reports whether a listed session still has a live
-// terminal/host process and can safely accept an automatic recovery wake.
 func sessionResumableAfterOutage(c proto.Session) bool {
-	if c.Assistant || c.Starting {
-		return true
-	}
-	if sessionClosed(c) {
-		return false
-	}
-	if c.Status == proto.StatusOffline || c.Status == proto.StatusInterrupted {
-		return false
-	}
-	if c.State == proto.StateNeedsYou || c.PendingInteractions > 0 {
-		return false
-	}
-	if c.TurnError != "" && (c.TurnErrorKind != proto.TurnErrorTransient || upstreamInvalidArgument(c)) &&
-		!proto.SilentTurnKind(c.TurnErrorKind) {
-		return false // a bare 400 is transient, but no automatic wake continues it (turn_error_desync.go)
-	}
-	return true
+	return taskapp.SessionResumableAfterOutage(c, sessionClosed(c), upstreamInvalidArgument(c))
 }
 
 func unresumableReason(listed bool, c proto.Session, rebooted bool) string {
-	switch {
-	case !listed:
-		if rebooted {
-			return "session missing after node reboot"
-		}
-		return "session not listed after reconnect"
-	case c.Status == proto.StatusInterrupted:
-		return "terminal process interrupted by node reboot"
-	case sessionClosed(c) || c.Status == proto.StatusOffline:
-		return "agent tab or process closed"
-	case c.State == proto.StateNeedsYou || c.PendingInteractions > 0:
-		return "agent waits on an approval/question card"
-	case c.TurnError != "":
-		return "agent stopped on error: " + clip(oneLine(c.TurnError), 120)
-	default:
-		return "agent cannot resume automatically"
-	}
+	return taskapp.UnresumableReason(listed, sessionClosed(c), rebooted, c)
 }
 
 func nodeMatchTokens(machineID, machineName, hostname string) []string {
-	var out []string
-	for _, raw := range []string{machineID, machineName, hostname} {
-		v := strings.ToLower(strings.TrimSpace(raw))
-		if len(v) < 2 || slices.Contains(out, v) {
-			continue
-		}
-		out = append(out, v)
-	}
-	return out
+	return taskapp.NodeMatchTokens(machineID, machineName, hostname)
 }
 
 func matchesNodeTokens(text string, tokens []string) bool {
-	if text == "" || len(tokens) == 0 {
-		return false
-	}
-	lower := strings.ToLower(text)
-	for _, tok := range tokens {
-		if strings.Contains(lower, tok) {
-			return true
-		}
-	}
-	return false
+	return taskapp.MatchesNodeTokens(text, tokens)
 }
 
-// waitingOnNodeStep checks whether an Agent running on another machine is
-// waiting on a background command, CI job or Monitor tied to the reconnected node.
 func waitingOnNodeStep(c proto.Session, tokens []string) (string, bool) {
-	if len(tokens) == 0 {
-		return "", false
-	}
-	for bg := range c.BlockingBackground() {
-		if matchesNodeTokens(bg.Command, tokens) || matchesNodeTokens(bg.Description, tokens) {
-			label := cmp.Or(strings.TrimSpace(bg.Description), strings.TrimSpace(bg.Command), string(bg.Kind))
-			return fmt.Sprintf("background %s %q", cmp.Or(string(bg.Kind), "task"), clip(oneLine(label), 120)), true
-		}
-	}
-	if c.Work != nil && (c.Work.Phase == proto.WorkBlocked || c.Work.Wait != "" || c.Work.Line != "") {
-		if matchesNodeTokens(c.Work.Wait, tokens) || matchesNodeTokens(c.Work.Line, tokens) {
-			label := cmp.Or(strings.TrimSpace(c.Work.Wait), strings.TrimSpace(c.Work.Line))
-			return fmt.Sprintf("waiting on %q", clip(oneLine(label), 120)), true
-		}
-	}
-	if matchesNodeTokens(c.Activity, tokens) && (c.BackgroundWorking || c.BackgroundWaiting || c.State == proto.StateWorking) {
-		return fmt.Sprintf("step %q", clip(oneLine(c.Activity), 120)), true
-	}
-	return "", false
+	return taskapp.WaitingOnNodeStep(c, tokens)
 }
 
 func affectedStepSummary(t Todo, c proto.Session, machineName string, isWaiter bool) string {
-	for bg := range c.BlockingBackground() {
-		label := cmp.Or(strings.TrimSpace(bg.Description), strings.TrimSpace(bg.Command), string(bg.Kind))
-		return fmt.Sprintf("background %s %q", cmp.Or(string(bg.Kind), "task"), clip(oneLine(label), 120))
-	}
-	if c.Work != nil && (c.Work.Wait != "" || c.Work.Line != "") {
-		return clip(oneLine(cmp.Or(c.Work.Wait, c.Work.Line)), 120)
-	}
-	if c.Plan != nil && strings.TrimSpace(c.Plan.Current) != "" {
-		return clip(oneLine(c.Plan.Current), 120)
-	}
-	if strings.TrimSpace(c.Activity) != "" {
-		return clip(oneLine(c.Activity), 120)
-	}
-	if strings.TrimSpace(t.Stage) != "" {
-		return "stage " + t.Stage
-	}
-	if strings.TrimSpace(c.LastText) != "" {
-		return clip(oneLine(c.LastText), 120)
-	}
-	if isWaiter {
-		return fmt.Sprintf("background job waiting on node %s", machineName)
-	}
-	return fmt.Sprintf("in-flight step on node %s", machineName)
+	return taskapp.AffectedStepSummary(t.Stage, c, machineName, isWaiter)
 }
 
 func recoveryEventHeader(ev nodeRecoveryEvent, outageMin int) string {
-	if ev.rebooted {
-		if outageMin > 0 {
-			return fmt.Sprintf("node %s rebooted and reconnected after %dm offline", ev.machineName, outageMin)
-		}
-		return fmt.Sprintf("node %s rebooted and reconnected", ev.machineName)
-	}
-	return fmt.Sprintf("node %s reconnected after %dm offline", ev.machineName, outageMin)
+	return taskapp.RecoveryEventHeader(ev.machineName, ev.rebooted, outageMin)
 }
 
 func formatRecoveryWakeMessage(ev nodeRecoveryEvent, outageMin int, step string, isWaiter bool) string {
-	header := recoveryEventHeader(ev, outageMin)
-	if isWaiter {
-		return fmt.Sprintf("[Node recovery] Target %s. Your %s may have been interrupted and its results lost during the outage. Check the remote state, re-submit any dropped job, and continue the task.",
-			header, step)
-	}
-	return fmt.Sprintf("[Node recovery] Host %s. Your %s and any background commands, Monitors, or tunnels may have been interrupted or lost. Verify local state, re-submit dropped work, and continue.",
-		header, step)
+	return taskapp.FormatRecoveryWakeMessage(ev.machineName, ev.rebooted, outageMin, step, isWaiter)
 }
 
 func formatRecoverySignalDetail(ev nodeRecoveryEvent, outageMin int, items []string) string {

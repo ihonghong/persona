@@ -110,7 +110,7 @@ func TestDirectionSessionRoutesRelayToTheManager(t *testing.T) {
 			cancel()
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := http.DefaultClient.Do(req)
 		cancel()
 		if err != nil {
@@ -170,8 +170,7 @@ func TestDirectionFilingIgnoresSessionComputerOwnershipWhenSelectingManager(t *t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, _ := http.NewRequest(http.MethodPut, srv.URL+tc.path, strings.NewReader(`{"direction":"conv_lead_a"}`))
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-			req.Header.Set("Content-Type", "application/json")
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 			for key, value := range tc.header {
 				req.Header.Set(key, value)
 			}

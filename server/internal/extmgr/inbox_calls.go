@@ -114,7 +114,8 @@ func (h *Manager) inboxAppCall(ctx context.Context, p assistantwire.AppCall) (js
 		h.kickInbox()
 		out = map[string]any{}
 	case assistantwire.AppInbox + " " + assistantwire.InboxConfigMethod:
-		out, err = h.inboxConfigView(ctx)
+		var options struct{ Cached bool }
+		out, err = h.readInboxConfig(ctx, json.Unmarshal(p.Params, &options) == nil && options.Cached)
 	case assistantwire.AppInbox + " " + assistantwire.InboxMailBody:
 		var ref assistantwire.InboxMailRef
 		if err = json.Unmarshal(p.Params, &ref); err == nil {
@@ -380,11 +381,32 @@ func (h *Manager) inboxThreadPage(ctx context.Context, a assistantwire.InboxThre
 // manager.json), the default Feishu account (the Feishu extension's, inboxLarkAccount), the
 // plugins' connectors, and the languages the devices want mail translated into.
 func (h *Manager) inboxConfigView(ctx context.Context) (assistantwire.InboxConfig, error) {
-	twin, err := h.inboxTwin(ctx)
+	return h.readInboxConfig(ctx, false)
+}
+
+func (h *Manager) readInboxConfig(ctx context.Context, cached bool) (assistantwire.InboxConfig, error) {
+	values, err := h.inbox.settings.Read(ctx, h.store, twinKeys, cached)
 	if err != nil {
 		return assistantwire.InboxConfig{}, err
 	}
-	out := assistantwire.InboxConfig{Rules: h.inboxRules(ctx), AgentRules: h.inboxAgentRules(ctx)}
+	twin, err := h.decodeTwin(values)
+	if err != nil {
+		return assistantwire.InboxConfig{}, err
+	}
+	var out assistantwire.InboxConfig
+	if h.cfg != nil {
+		out.Agent = h.cfg.Inbox.Agent
+		out.ReplyPolicy = cloneReplyPolicyConfig(h.cfg.Inbox.ReplyPolicy)
+		out.Visibility = h.cfg.Inbox.Visibility
+		out.Rules, out.AgentRules = h.cfg.Inbox.Rules, h.cfg.Inbox.Agent.Rules
+	}
+	for key, dst := range map[string]*string{"inbox.rules": &out.Rules, "inbox.agent_rules": &out.AgentRules} {
+		var text string
+		if json.Unmarshal(values[key], &text) == nil && strings.TrimSpace(text) != "" {
+			*dst = text
+		}
+		*dst = strings.TrimSpace(*dst)
+	}
 	extensionConnectors.Range(func(id, _ any) bool { // the plugins' connectors, before a round lists them
 		out.Extensions = append(out.Extensions, id.(string))
 		return true
@@ -395,11 +417,7 @@ func (h *Manager) inboxConfigView(ctx context.Context) (assistantwire.InboxConfi
 			out.SourceOptions = append(out.SourceOptions, assistantwire.InboxSourceChoice{Source: c.ID(), Name: c.Name()})
 		}
 	}
-	if h.cfg != nil {
-		out.Agent = h.cfg.Inbox.Agent
-		out.ReplyPolicy = cloneReplyPolicyConfig(h.cfg.Inbox.ReplyPolicy)
-		out.Visibility = h.cfg.Inbox.Visibility
-	}
+
 	out.Agent.Enabled = twin.Enabled
 	out.Agent.AutoStartAgent = twin.AutoStartAgent
 	delay := twin.AutoStartDelayMinutes

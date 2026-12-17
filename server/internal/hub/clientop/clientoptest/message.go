@@ -95,6 +95,8 @@ func CheckSessionSendSteer(t *testing.T, open func(*testing.T, proto.Session, ch
 	post := func(h http.Handler, token, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Persona-Client-Protocol", "2")
+		req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "127.0.0.1:12345"
 		w := httptest.NewRecorder()

@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { createPaseoBridge } from '../lib/bridge.js'
@@ -27,7 +28,7 @@ const DAY = 86_400_000
 
 /** A temp directory for the test, removed after it. */
 function tempDir(t, prefix) {
-  const d = mkdtempSync(join('/tmp', prefix))
+  const d = mkdtempSync(join(tmpdir(), prefix))
   t.after(() => rmSync(d, { recursive: true, force: true }))
   return d
 }

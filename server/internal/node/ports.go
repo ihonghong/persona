@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -19,7 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/localport"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/machineops/local/portscan"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/streams"
@@ -393,19 +390,11 @@ var portDialer = localport.Dial
 // listProcs reads the process table: in-process on Linux (/proc), macOS (the kern.proc sysctl; ps if that fails) and
 // Windows (a Toolhelp snapshot), with ps elsewhere.
 func listProcs(ctx context.Context) (map[int]proc, error) {
-	switch runtime.GOOS {
-	case "linux":
-		return procfsProcs("/proc")
-	case "windows":
-		return winProcs()
-	case "darwin":
-		if procs, err := sysctlProcs(); err == nil {
-			return procs, nil
-		}
-		return psProcs(ctx)
-	default:
-		return psProcs(ctx)
+	procs, err := portscan.ListProcs(ctx, updateProcessArgv)
+	if err != nil {
+		return nil, err
 	}
+	return fromPortscanProcs(procs), nil
 }
 
 // scanListeners finds, for each pane, the listeners of the processes it owns (owned) in procs. On Windows, where Git
@@ -479,10 +468,11 @@ func scanListeners(ctx context.Context, procs map[int]proc, roots map[string][]i
 }
 
 func defaultOSListeners(ctx context.Context, pids []int) ([]listener, error) {
-	if runtime.GOOS == "linux" {
-		return procfsListeners("/proc", pids), nil
+	ls, err := portscan.DefaultOSListeners(ctx, pids)
+	if err != nil {
+		return nil, err
 	}
-	return lsofListeners(ctx, pids)
+	return fromPortscanListeners(ls), nil
 }
 
 // owned are the processes under roots, and those on the same terminal as a root (a server started with `&` whose
@@ -492,178 +482,52 @@ func owned(roots []int, procs map[int]proc) map[int]bool {
 }
 
 func ownedWithIndex(roots []int, procs map[int]proc, children map[int][]int, byTTY map[string][]int) map[int]bool {
-	ttys := map[string]bool{}
-	out := map[int]bool{}
-	var walk func(int)
-	walk = func(pid int) {
-		if out[pid] {
-			return
-		}
-		out[pid] = true
-		for _, c := range children[pid] {
-			walk(c)
-		}
-	}
-	for _, r := range roots {
-		if _, ok := procs[r]; !ok {
-			continue
-		}
-		if t := procs[r].tty; t != "" {
-			ttys[t] = true
-		}
-		walk(r)
-	}
-	if byTTY != nil {
-		for t := range ttys {
-			for _, pid := range byTTY[t] {
-				walk(pid)
-			}
-		}
-	} else if len(ttys) > 0 {
-		for pid, p := range procs {
-			if p.tty != "" && ttys[p.tty] {
-				walk(pid)
-			}
-		}
-	}
-	return out
+	return portscan.OwnedWithIndex(roots, toPortscanProcs(procs), children, byTTY)
 }
 
 // psProcs lists processes with ps: "pid ppid tty comm" (macOS when its sysctl fails, other Unix systems).
 func psProcs(ctx context.Context) (map[int]proc, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-Ao", "pid=,ppid=,tty=,comm=").Output()
+	procs, err := portscan.PsProcs(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
+		return nil, err
 	}
-	return parsePs(string(out)), nil
+	return fromPortscanProcs(procs), nil
 }
 
 func parsePs(out string) map[int]proc {
-	procs := map[int]proc{}
-	for line := range strings.SplitSeq(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 3 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(f[0])
-		ppid, err2 := strconv.Atoi(f[1])
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		tty := f[2]
-		if tty == "??" || tty == "?" || tty == "-" {
-			tty = ""
-		}
-		cmd := ""
-		if len(f) > 3 {
-			cmd = filepath.Base(strings.Join(f[3:], " "))
-		}
-		procs[pid] = proc{ppid: ppid, tty: tty, cmd: cmd}
-	}
-	return procs
+	return fromPortscanProcs(portscan.ParsePs(out))
 }
 
 // lsofListeners: the TCP listeners of pids (macOS), from `lsof -Fpcn`: "p<pid>", "c<command>", "n<addr>:<port>".
 func lsofListeners(ctx context.Context, pids []int) ([]listener, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	list := make([]string, len(pids))
-	for i, p := range pids {
-		list[i] = strconv.Itoa(p)
+	ls, err := portscan.LsofListeners(ctx, pids)
+	if err != nil {
+		return nil, err
 	}
-	out, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strings.Join(list, ","), "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn").Output()
-	// lsof exits 1 when one of the pids has nothing to list: none listens, or one is gone or a zombie (ps saw it, a
-	// short-lived command has exited since) while it still prints what the others have. Its complaints go to
-	// stderr, so stdout is the listing either way.
-	var ee *exec.ExitError
-	if err != nil && (ctx.Err() != nil || !errors.As(err, &ee) || ee.ExitCode() != 1) {
-		return nil, fmt.Errorf("lsof: %w", err)
-	}
-	return parseLsof(string(out)), nil
+	return fromPortscanListeners(ls), nil
 }
 
 func parseLsof(out string) []listener {
-	var ls []listener
-	pid, cmd := 0, ""
-	for line := range strings.SplitSeq(out, "\n") {
-		if line == "" {
-			continue
-		}
-		v := line[1:]
-		switch line[0] {
-		case 'p':
-			pid, _ = strconv.Atoi(v)
-			cmd = ""
-		case 'c':
-			cmd = v
-		case 'n':
-			i := strings.LastIndexByte(v, ':')
-			if i < 0 {
-				continue
-			}
-			port, err := strconv.Atoi(v[i+1:])
-			if err != nil || port <= 0 {
-				continue
-			}
-			ls = append(ls, listener{pid: pid, port: port, addr: strings.Trim(v[:i], "[]"), cmd: cmd})
-		}
-	}
-	return ls
+	return fromPortscanListeners(portscan.ParseLsof(out))
 }
 
 func parseStat(b []byte) (proc, bool) {
-	ppid, tty, cmd, ok := nodekit.ParseProcStat(b)
+	ppid, tty, cmd, ok := portscan.ParseProcStat(b)
 	return proc{ppid: ppid, tty: tty, cmd: cmd}, ok
 }
 
 // procfsListeners: the TCP listeners of pids (Linux): the sockets in /proc/net/tcp{,6} in state LISTEN, matched by
 // inode to the pids' file descriptors.
 func procfsListeners(root string, pids []int) []listener {
-	socks := map[uint64]listener{}
-	for _, f := range []string{"net/tcp", "net/tcp6"} {
-		b, err := os.ReadFile(filepath.Join(root, f))
-		if err == nil {
-			for ino, l := range parseProcNet(string(b)) {
-				socks[ino] = l
-			}
-		}
-	}
-	if len(socks) == 0 {
-		return nil
-	}
-	var ls []listener
-	for _, pid := range pids {
-		dir := filepath.Join(root, strconv.Itoa(pid), "fd")
-		fds, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, fd := range fds {
-			target, err := os.Readlink(filepath.Join(dir, fd.Name()))
-			if err != nil || !strings.HasPrefix(target, "socket:[") {
-				continue
-			}
-			ino, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]"), 10, 64)
-			if err != nil {
-				continue
-			}
-			if l, ok := socks[ino]; ok {
-				l.pid = pid
-				ls = append(ls, l)
-			}
-		}
-	}
-	slices.SortFunc(ls, func(a, b listener) int { return a.port - b.port })
-	return ls
+	return fromPortscanListeners(portscan.ProcfsListeners(root, pids))
 }
 
 func parseProcNet(data string) map[uint64]listener {
-	out := map[uint64]listener{}
-	nodekit.ParseProcNetListen(data, func(ino uint64, port int, addr string) {
-		out[ino] = listener{port: port, addr: addr}
-	})
+	in := portscan.ParseProcNet(data)
+	out := make(map[uint64]listener, len(in))
+	for ino, l := range in {
+		out[ino] = listener{port: l.Port(), addr: l.Addr()}
+	}
 	return out
 }
 

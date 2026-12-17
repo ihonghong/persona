@@ -361,7 +361,7 @@ func resumeHerdrAgent(kind string) string {
 // itself went through.
 func (n *Node) holdResume(ctx context.Context, launch host.Launcher, pane, id string, spec claudeLaunch) {
 	h, ok := launch.(*herdrHost)
-	if !ok || h.c == nil {
+	if !ok || h.Client() == nil {
 		return
 	}
 	spec.ID = id
@@ -436,7 +436,7 @@ func (n *Node) reportResume(ctx context.Context, h *herdrHost, pane string, spec
 	if agentName == "" {
 		agentName = "claude"
 	}
-	server := h.serverID(ctx, host.ParsePane(pane)) // before the report: a server that replaces this one meanwhile is newer
+	server := h.ServerID(ctx, host.ParsePane(pane)) // before the report: a server that replaces this one meanwhile is newer
 	settled := func() {
 		n.mu.Lock()
 		if cur, ok := n.launches[pane]; ok && cur.ID == spec.ID && cur.AgyConversation == spec.AgyConversation {
@@ -445,7 +445,7 @@ func (n *Node) reportResume(ctx context.Context, h *herdrHost, pane string, spec
 		}
 		n.mu.Unlock()
 	}
-	if v := h.serverVersion(ctx, host.ParsePane(pane)); herdrDropsResume(v) {
+	if v := h.ServerVersion(ctx, host.ParsePane(pane)); herdrDropsResume(v) {
 		// It would answer ok and keep nothing. Settled against this server all the same, so the server an upgrade
 		// brings (a new one) is given the command (backfillResume).
 		n.warnDroppedResume(server, v)
@@ -482,7 +482,7 @@ func (n *Node) resumeOnSessionStart(pane, id string) {
 		return
 	}
 	h, isHerdr := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !isHerdr || h.c == nil || host.ParsePane(pane).Kind != host.Herdr {
+	if !isHerdr || h.Client() == nil || host.ParsePane(pane).Kind != host.Herdr {
 		return
 	}
 	n.resumeWait.Add(1)
@@ -500,7 +500,7 @@ func (n *Node) reportCursorResumeMove(pane, prevID, id string, spec agentLaunch)
 		return
 	}
 	h, isHerdr := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !isHerdr || h.c == nil || host.ParsePane(pane).Kind != host.Herdr {
+	if !isHerdr || h.Client() == nil || host.ParsePane(pane).Kind != host.Herdr {
 		return
 	}
 	n.resumeWait.Add(1)
@@ -519,7 +519,7 @@ func (n *Node) reportCursorResumeMove(pane, prevID, id string, spec agentLaunch)
 // runs in the background, off the refresh.
 func (n *Node) backfillResume(agents []host.Agent) {
 	h, ok := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !ok || h.c == nil {
+	if !ok || h.Client() == nil {
 		return
 	}
 	type todo struct {
@@ -624,7 +624,7 @@ func (n *Node) backfillResume(agents []host.Agent) {
 	if len(recheck) > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		for _, r := range recheck {
-			if s := h.serverID(ctx, host.ParsePane(r.pane)); s != "" && s != r.server {
+			if s := h.ServerID(ctx, host.ParsePane(r.pane)); s != "" && s != r.server {
 				moved = append(moved, r.pane)
 			}
 		}
@@ -777,7 +777,7 @@ func (n *Node) followClaudeResumeMode(id, mode string, pick bool) {
 		}
 	}
 	h, isHerdr := n.hosts.Get(host.Herdr).(*herdrHost)
-	if !isHerdr || h.c == nil || host.ParsePane(pane).Kind != host.Herdr {
+	if !isHerdr || h.Client() == nil || host.ParsePane(pane).Kind != host.Herdr {
 		return
 	}
 	n.resumeWait.Add(1)

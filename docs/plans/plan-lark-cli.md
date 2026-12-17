@@ -183,7 +183,7 @@ Codex app-server approvals use the same `larkCheck`.
 ## Step-by-step plan
 
 - [ ] **L0 Proposal**: this document (this PR).
-- [x] **L1 Assistant**: the gate recognizes lark-cli (`node/larkcligate.go`); config `lark.cli`, `lark.prefer`; direct CLI lookup on the assistant's PATH; prompts (one more section in CLAUDE.md,
+- [x] **L1 Assistant**: the gate recognizes lark-cli (`larkgate/larkcligate.go`); config `lark.cli`, `lark.prefer`; direct CLI lookup on the assistant's PATH; prompts (one more section in CLAUDE.md,
   no separate built-in skill: for domain guides the Agent reads the ones built into the CLI with `lark-cli skills read`) say which source to use based on what is configured; `docs/extensions/feishu.md`, `docs/operations/config.md`,
   `docs/assistant/assistant.md` ("Lark: lark-cli"), documenting `auth login --domain all`.
   Acceptance: the assistant can look up recent messages, documents and calendar; sending a message shows a confirmation card and nothing is sent after denial; hubs with the Lark gateway behave the same (existing goldens unchanged).

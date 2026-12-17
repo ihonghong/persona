@@ -255,6 +255,8 @@ func inheritanceMetadata(p ModelPurpose) *assistantwire.ModelPurposeInheritance 
 		view.Kind = assistantwire.ModelInheritanceKindIndependent
 	}
 	switch {
+	case p.Disabled:
+		view.ModelState = assistantwire.ModelInheritanceStateDisabled
 	case len(view.OverriddenFields) > 0:
 		view.ModelState = assistantwire.ModelInheritanceStateOverridden
 	case view.ParentID != "":

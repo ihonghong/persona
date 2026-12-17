@@ -97,3 +97,19 @@ func TestCompactProfileWire(t *testing.T) {
 		t.Fatal("unknown profile selected a real policy")
 	}
 }
+
+func TestAssistantCodexCapacity(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"-c", "model_context_window=128000"}, 128000},
+		{[]string{"--config=model_context_window=200_000"}, 200000},
+		{[]string{"model_context_window=1000000\n[profiles.small]\nmodel_context_window=128000 # cap\n"}, 128000},
+		{[]string{"-c", "model_auto_compact_token_limit=200000"}, 0},
+	} {
+		if got := CodexCapacity(tt.args); got != tt.want {
+			t.Fatalf("%q: %d, want %d", tt.args, got, tt.want)
+		}
+	}
+}

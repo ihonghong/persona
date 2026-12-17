@@ -20,6 +20,9 @@ import (
 
 // report is one soak's result (report.json; report.md is the same for people).
 type report struct {
+	Ramp             bool                      `json:"ramp,omitempty"`
+	Bursts           int                       `json:"tool_bursts,omitempty"`
+	Mixed            bool                      `json:"mixed,omitempty"`
 	Label            string                    `json:"label"`
 	Tree             string                    `json:"tree"`
 	Commit           string                    `json:"commit"`
@@ -251,8 +254,16 @@ func printReport(w io.Writer, rep *report) {
 		dirty = " with uncommitted changes"
 	}
 	fmt.Fprintf(w, "\nFleet soak %q: commit %s%s, %s %s/%s, %d CPUs\n", rep.Label, rep.Commit, dirty, rep.GoVersion, rep.OS, rep.Arch, rep.CPUs)
-	fmt.Fprintf(w, "%d computers x %d sessions, one change per computer every %s, %d app connections (%d connected at the end); %d s warm-up, %d minutes measured\n",
-		rep.Machines, rep.Sessions, rep.Interval, rep.Clients, rep.ClientsConnected, rep.WarmupSeconds, rep.Minutes)
+	fleet := fmt.Sprintf("%d computers x %d sessions", rep.Machines, rep.Sessions)
+	if rep.Mixed {
+		tools := "24 revision watches"
+		if rep.Bursts > 0 {
+			tools = fmt.Sprintf("%d cold bursts/min at 1x", rep.Bursts)
+		}
+		fleet = fmt.Sprintf("mixed workload (ramp=%t, %s), sessions per computer %v", rep.Ramp, tools, mixedSizes)
+	}
+	fmt.Fprintf(w, "%s, one change per computer every %s at baseline, %d app connections (%d connected at the end); %d s warm-up, %d minutes measured\n",
+		fleet, rep.Interval, rep.Clients, rep.ClientsConnected, rep.WarmupSeconds, rep.Minutes)
 	fmt.Fprintf(w, "load average before %s, after %s; market catalog %d entries (%d with a channel, %d market channels listed); the apps read %d session lists\n\n",
 		rep.LoadBefore, rep.LoadAfter, rep.Catalog.Entries, rep.Catalog.WithChannels, rep.Catalog.MarketChannels, rep.ClientLists)
 	fmt.Fprintln(w, "| Process, per minute | median | mean | min | max |")
@@ -298,6 +309,10 @@ func printComparison(w io.Writer, before, after string) error {
 	b, err := read(after)
 	if err != nil {
 		return err
+	}
+	if a.Mixed != b.Mixed || a.Ramp != b.Ramp || a.Bursts != b.Bursts || a.Mixed && (a.Clients != b.Clients || a.Interval != b.Interval ||
+		a.Minutes != b.Minutes || a.WarmupSeconds != b.WarmupSeconds || a.MemProfileRate != b.MemProfileRate) {
+		return errors.New("mixed workload settings differ")
 	}
 	fmt.Fprintf(w, "%s (%s, %d min, load %s .. %s, catalog %d) -> %s (%s, %d min, load %s .. %s, catalog %d)\n\n",
 		a.Label, a.Commit, a.Minutes, a.LoadBefore, a.LoadAfter, a.Catalog.Entries,

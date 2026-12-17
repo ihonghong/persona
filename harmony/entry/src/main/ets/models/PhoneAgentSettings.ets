@@ -1,5 +1,11 @@
 import type { ClientModel } from './ClientModel';
 import { ResourceRow, Wire } from './Wire';
+import {
+  governanceGuardUnconfirmedKey,
+  isAssistantProfileOwnerEditable,
+  isGovernanceGuardField,
+  verifyGovernanceGuardEcho
+} from '../core/AutomationGovernanceGuards';
 import { conversationPermissionModes } from '../core/PhoneSettingsPermissions';
 
 const MACHINE_PAGES: Record<string,string> = {
@@ -9,7 +15,18 @@ const MACHINE_PAGES: Record<string,string> = {
 
 export const FOLLOW_FIELDS: Record<string,string> = {
   'start_requested_tasks':'phone_follow_start_requested', 'main_supervises_own_tasks':'phone_follow_supervise',
-  'agent_tasks':'phone_follow_agent_tasks', 'close_ended_terminals':'phone_follow_close_ended', 'agent_auto_naming':'phone_follow_naming'
+  'agent_tasks':'phone_follow_agent_tasks', 'close_ended_terminals':'phone_follow_close_ended', 'agent_auto_naming':'phone_follow_naming',
+  'park_watch_auto_approve':'park_watch_auto_approve',
+  'accept_goal_landing_check':'accept_goal_landing_check',
+  'accept_unlanded_followup_required':'accept_unlanded_followup_required',
+  'handoff_requires_structure':'handoff_requires_structure'
+};
+
+export const FOLLOW_FIELD_HINTS: Record<string,string> = {
+  'park_watch_auto_approve':'park_watch_auto_approve_hint',
+  'accept_goal_landing_check':'accept_goal_landing_check_hint',
+  'accept_unlanded_followup_required':'accept_unlanded_followup_required_hint',
+  'handoff_requires_structure':'handoff_requires_structure_hint'
 };
 
 export function agentPreferencePath(page:string, machine:string):string {
@@ -106,11 +123,44 @@ export class PhoneAgentSettings {
     if (!this.model?.connected || !this.current(this.serial) || this.loading || this.saving || this.error) return false;
     if (this.page === 'phone_agent_followup') {
       if (!FOLLOW_FIELDS[key] || typeof this.data[key] !== 'boolean' || typeof value !== 'boolean') return false;
+      if (isGovernanceGuardField(key)) return this.setGovernanceGuard(key, value);
       return this.data[key] === value || await this.write(Wire.payload([key],[value]));
     }
     const option = Wire.rows(this.data,'settings').find((row:Record<string,Object>) => Wire.text(row,'key') === key);
     if (!option || !validAgentSetting(option,value)) return false;
     return agentSettingValue(option) === value || await this.write(Wire.payload(['key','value'],[key,value]));
+  }
+
+  private async setGovernanceGuard(key:string,value:boolean):Promise<boolean> {
+    const model = this.model;
+    if (!model?.connected || Wire.bool(model as Object as Record<string,Object>,'demo') ||
+      !this.current(this.serial) || this.page !== 'phone_agent_followup' ||
+      this.loading || this.saving || !!this.error || typeof this.data[key] !== 'boolean' ||
+      !isAssistantProfileOwnerEditable(this.data, model.profile.manager)) return false;
+    if (this.data[key] === value) return true;
+    const before = this.data, serial = ++this.serial;
+    this.saving = true; this.notice = '';
+    const optimistic = Wire.parse(JSON.stringify(before));
+    optimistic[key] = value;
+    this.data = optimistic;
+    try {
+      const confirmed = (row:Record<string,Object>):boolean =>
+        verifyGovernanceGuardEcho(row, key, model.profile.manager || '', value);
+      const reply = await model.repo().call('/api/v1/assistant','PUT',Wire.payload([key],[value]),'',
+        () => this.current(serial),false,confirmed);
+      if (!this.current(serial)) return false;
+      if (!confirmed(reply)) throw new Error('unconfirmed');
+      this.data = reply;
+      return true;
+    } catch (_) {
+      if (this.current(serial)) {
+        this.data = before;
+        this.notice = governanceGuardUnconfirmedKey(key);
+      }
+      return false;
+    } finally {
+      if (this.current(serial)) this.saving = false;
+    }
   }
 
   async setConversationPermission(value:string):Promise<boolean> {

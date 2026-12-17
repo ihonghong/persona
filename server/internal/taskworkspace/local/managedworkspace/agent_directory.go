@@ -61,6 +61,9 @@ func resolveAgentDirectory(path string) (string, error) {
 // protectedSpaceDirectory checks the default layout on the destination,
 // including custom state roots. The RPC carries no trusted workdir_root,
 // so the node enforces the default work directory even for custom profiles.
+// The health space is the exception below its own directory: its runs live in
+// subdirectories of it (charts, reports, wherever a shell went since), so only
+// the health directory itself is refused (#33582).
 func protectedSpaceDirectory(path string, states ...string) bool {
 	if path == "" {
 		return false
@@ -75,7 +78,8 @@ func protectedSpaceDirectory(path string, states ...string) bool {
 		if identity.IsMainAssistantDir(dir) {
 			return true
 		}
-		space := identity.SpaceOf(dir) != ""
+		slug := identity.SpaceOf(dir)
+		space, health := slug != "", slug == identity.SpaceHealth
 		for _, state := range states {
 			if state == "" {
 				continue
@@ -83,12 +87,18 @@ func protectedSpaceDirectory(path string, states ...string) bool {
 			if (base == "assistant" || strings.HasPrefix(base, "assistant-m-")) && (strings.EqualFold(parent, state) || SamePath(parent, state)) {
 				return true
 			}
-			if identity.IsManagerDirName(base, identity.SpaceHealth) && SamePath(parent, state) ||
-				identity.ValidTrackSlug(base) && identity.IsManagerDirName(filepath.Base(parent), "tracks") && SamePath(filepath.Dir(parent), state) {
+			if identity.IsManagerDirName(base, identity.SpaceHealth) && SamePath(parent, state) {
+				space, health = true, true
+			}
+			if identity.ValidTrackSlug(base) && identity.IsManagerDirName(filepath.Base(parent), "tracks") && SamePath(filepath.Dir(parent), state) {
 				space = true
 			}
 		}
-		if space && !strings.EqualFold(child, "work") {
+		blocked := space && !strings.EqualFold(child, "work")
+		if health {
+			blocked = space && child == ""
+		}
+		if blocked {
 			return true
 		}
 		child = filepath.Base(dir)

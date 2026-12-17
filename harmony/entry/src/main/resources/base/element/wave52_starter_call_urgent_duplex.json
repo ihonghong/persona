@@ -1,0 +1,88 @@
+{
+  "string": [
+    {
+      "name": "starter_call_opening",
+      "value": "Opening conversation…"
+    },
+    {
+      "name": "starter_call_still_opening",
+      "value": "Still opening conversation…"
+    },
+    {
+      "name": "starter_call_hanging_up",
+      "value": "Hanging up…"
+    },
+    {
+      "name": "starter_call_calling_label",
+      "value": "Calling {label}…"
+    },
+    {
+      "name": "urgent_call_screen_only_approval",
+      "value": "This approval can only be confirmed on screen for safety."
+    },
+    {
+      "name": "urgent_call_fallback_badge",
+      "value": "Walkie-talkie fallback"
+    },
+    {
+      "name": "urgent_call_rule_paused_badge",
+      "value": "Paused automatically"
+    },
+    {
+      "name": "urgent_call_oncall_header",
+      "value": "Oncall trigger"
+    },
+    {
+      "name": "urgent_call_oncall_status_label",
+      "value": "Feishu P0/P1 alerts"
+    },
+    {
+      "name": "urgent_call_status_on",
+      "value": "On"
+    },
+    {
+      "name": "urgent_call_status_off",
+      "value": "Off"
+    },
+    {
+      "name": "urgent_call_oncall_summary",
+      "value": "Min severity {severity} · Push window {minutes} min · {count} trusted bots"
+    },
+    {
+      "name": "urgent_call_oncall_inactive_disabled",
+      "value": "Oncall calling is turned off."
+    },
+    {
+      "name": "urgent_call_oncall_inactive_no_senders",
+      "value": "Add a trusted oncall bot before calls can escalate."
+    },
+    {
+      "name": "urgent_call_oncall_candidates",
+      "value": "{count} recently observed oncall bots awaiting review"
+    },
+    {
+      "name": "urgent_call_auto_tighten_header",
+      "value": "Automatic tightenings"
+    },
+    {
+      "name": "urgent_call_auto_tighten_summary",
+      "value": "{count} rule tightenings active. Ask Persona in chat anytime to undo them."
+    },
+    {
+      "name": "urgent_call_error_oncall_window",
+      "value": "Push window must be between 2 and 5 minutes."
+    },
+    {
+      "name": "urgent_call_error_oncall_severity",
+      "value": "Minimum oncall severity must be P0 or P1."
+    },
+    {
+      "name": "urgent_call_error_oncall_list",
+      "value": "Trusted list entries must be non-empty, up to 32 entries and 80 characters."
+    },
+    {
+      "name": "urgent_call_error_oncall_sender",
+      "value": "Trusted oncall bots cannot use a human user open_id (ou_...)."
+    }
+  ]
+}

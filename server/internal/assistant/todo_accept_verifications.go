@@ -85,7 +85,7 @@ func skipVerification(code string) error { return &errVerificationSkipped{code: 
 // 403 for a read-only role or a conversation other than the main one; 400 for a malformed body. Each item goes through
 // the same acceptance as its own Accept button, so pressing again takes nothing twice (handled).
 func (s *Service) todoAcceptVerificationsRoute() {
-	s.handle("POST /api/v1/todos/accept-verifications", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWave0S1("POST /api/v1/todos/accept-verifications", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change todos"))
 			return

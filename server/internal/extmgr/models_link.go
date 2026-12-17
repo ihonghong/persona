@@ -89,11 +89,12 @@ func (h *Manager) modelsAppCall(ctx context.Context, p assistantwire.AppCall) (j
 	return b, true, err
 }
 
-// triageUsable says whether inbox.triage ("message triage") can be called now, as the assistant resolves it; an error
-// while it can't be asked (not connected: assistant_offline).
+// triageUsable says whether single-item sorting (inbox.triage.item, which sorts each new Inbox item and runs on Sorting's
+// model unless the owner gave it one of its own) can be called now, as the assistant resolves it; an error while it
+// can't be asked (not connected: assistant_offline).
 func (h *Manager) triageUsable(ctx context.Context) (bool, error) {
 	res, err := buswire.Call(ctx, assistantCaller(h.callAssistant), assistantwire.ModelsUsableMethod,
-		assistantwire.ModelsUsableParams{Purpose: "inbox.triage"})
+		assistantwire.ModelsUsableParams{Purpose: assistantwire.PurposeInboxTriageItem})
 	return res.Usable, err
 }
 

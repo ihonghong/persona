@@ -36,6 +36,8 @@ func meshJSONCall(t *testing.T, mh *testHub, method, path, token string, body an
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

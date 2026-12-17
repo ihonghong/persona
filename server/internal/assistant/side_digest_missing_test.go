@@ -47,8 +47,8 @@ func TestSupervisionDigestDoesNotWaitForMissingSideConversation(t *testing.T) {
 					}
 				}
 			}
-
 			s.superviseWatch(ctx, time.Now())
+			s.superviseWatch(ctx, time.Now().Add(superviseTick)) // two passes (#33509)
 			if v := todoNow(s, "todo_side").Supervision; v == nil || v.Supervisor != "conv1" || v.SupervisorSource != "explicit" {
 				t.Fatalf("the missing conversation's task was not handed over to main: %+v", v)
 			}

@@ -577,10 +577,12 @@ test('5. ArkUI V2 wiring, >= 44vp touch targets, a11y labels, EntryAbility hooks
   assert.match(entryAbility, /topPendingManager:\s*topManager/);
 
   const indexEts = readMain('ets/pages/Index.ets');
+  const indexSheetHosts = readMain('ets/pages/IndexSheetHosts.ets');
   assert.match(indexEts, /@Monitor\('desktopStatusBar\.quickCommandSignal'\)/);
   assert.match(indexEts, /@Monitor\('desktopStatusBar\.detachCodeSignal'\)/);
   assert.match(indexEts, /@Monitor\('floatWindow\.codeSubWindowOpen'\)/);
-  assert.match(indexEts, /in_chat_screen\.popout/);
+  assert.match(indexSheetHosts, /in_chat_screen\.popout/);
+  assert.match(indexEts, /IndexInChatScreenPanel\(/);
   assert.match(indexEts, /workstation_float_permission_denied/);
   assert.match(indexEts, /workstation_float_failed/);
   assert.match(indexEts, /canPopOutWindow:\s*this\.canPopOutWindowNow\(\)/);

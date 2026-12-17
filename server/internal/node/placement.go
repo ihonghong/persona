@@ -129,7 +129,7 @@ func withoutPane(agents []host.Agent, pane string) []host.Agent {
 func (n *Node) evictHerdrPane(h *herdrHost, pane string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	h.named.evictPane(pane)
+	h.NamedSessions().EvictPane(pane)
 	if agents, ok := n.hostAgents[host.Herdr]; ok {
 		n.hostAgents[host.Herdr] = withoutPane(agents, pane)
 	}
@@ -332,11 +332,11 @@ func (n *Node) refreshHostInventoryWithFailures(ctx context.Context, strict bool
 }
 
 type paneStrictSnapshotter interface {
-	snapshotForPaneStrict(context.Context, string) (*host.Layout, error)
+	SnapshotForPaneStrict(context.Context, string) (*host.Layout, error)
 }
 
 type allStrictSnapshotter interface {
-	snapshotStrictAll(context.Context) (*host.Layout, error)
+	SnapshotStrictAll(context.Context) (*host.Layout, error)
 }
 
 // refreshHostForPaneStrict refreshes host h with a guaranteed fresh (non-cached) snapshot for the server or
@@ -438,12 +438,12 @@ func (n *Node) lookAtSnapshotWithRaw(ctx context.Context, h host.Host, epoch, se
 	if strict {
 		if targetPane != "" {
 			if ps, ok := h.(paneStrictSnapshotter); ok {
-				snap, serr = ps.snapshotForPaneStrict(ctx, targetPane)
+				snap, serr = ps.SnapshotForPaneStrict(ctx, targetPane)
 			} else {
 				snap, serr = h.Snapshot(ctx)
 			}
 		} else if as, ok := h.(allStrictSnapshotter); ok {
-			snap, serr = as.snapshotStrictAll(ctx)
+			snap, serr = as.SnapshotStrictAll(ctx)
 		} else {
 			snap, serr = h.Snapshot(ctx)
 		}

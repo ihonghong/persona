@@ -245,12 +245,6 @@ func TestQuietPatrolInputWrittenAfterUsersTurn(t *testing.T) {
 	}
 }
 
-// turnDurationItem is the item the transcript reader makes of Claude Code's system/turn_duration line: the turn it closes ended.
-func turnDurationItem() proto.Item {
-	return proto.Item{Role: "system", Kind: "turn_duration",
-		TurnDuration: &proto.TurnDuration{DurationMS: 4100, Source: "claude_turn_duration", ParentUUID: "p1"}}
-}
-
 // End to end: a patrol that checks with a tool and ends without text gets no completion push and is not mirrored;
 // one that only calls notify_user delivers that notification once and nothing else.
 func TestQuietPatrolEndingWithToolCalls(t *testing.T) {

@@ -78,7 +78,7 @@ func sendLivePeer(t *testing.T, c livePeerCase) (string, error) {
 		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		n.hosts.Set(append(n.hosts.All(), &tmuxHost{c: tmux.Client{Bin: bin}})...)
+		n.hosts.Set(append(n.hosts.All(), newTmuxHostWithClient(tmux.Client{Bin: bin}))...)
 		entrypoint = "cli"
 		extra = map[string]any{"tmux": "orc:@11.%11"}
 	}

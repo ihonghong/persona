@@ -180,7 +180,7 @@ func doReadOnlyReq(t *testing.T, handler http.Handler, method, path, tok, body, 
 		req.RemoteAddr = "127.0.0.1:43210"
 	}
 	if tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -803,7 +803,7 @@ func TestReadOnlySuppressesFiveSideEffectsAndFiltersData(t *testing.T) {
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer wsCancel()
 	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?token=" + ro.Token
-	conn, _, err := websocket.Dial(wsCtx, wsURL, nil)
+	conn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatalf("readonly ws dial: %v", err)
 	}
@@ -827,7 +827,7 @@ func TestReadOnlySuppressesFiveSideEffectsAndFiltersData(t *testing.T) {
 	}
 
 	// Contrast: full WS hello omits read_only and expires_at.
-	fullConn, _, err := websocket.Dial(wsCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token=jd_full_compare", nil)
+	fullConn, _, err := websocket.Dial(wsCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token=jd_full_compare", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatalf("full ws dial: %v", err)
 	}
@@ -1068,7 +1068,7 @@ func TestReadOnlyShortTTLCacheDoubleCheckAndWSExpiry(t *testing.T) {
 	// Connect a live WebSocket before expiry.
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer wsCancel()
-	conn, _, err := websocket.Dial(wsCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token="+ro.Token, nil)
+	conn, _, err := websocket.Dial(wsCtx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token="+ro.Token, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatalf("short-ttl ws dial: %v", err)
 	}
@@ -1154,7 +1154,7 @@ func TestReadOnlyRevokeSingleAllAndSwitchCircuitBreaker(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token="+tok, nil)
+		conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token="+tok, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		if err != nil {
 			t.Fatalf("dial %s: %v", tok, err)
 		}
@@ -1286,7 +1286,7 @@ func TestReadOnlyWebSocketDefaultDenyCustomExtensionEventsLiveAndReplay(t *testi
 		if query != "" {
 			url += "&" + query
 		}
-		conn, _, err := websocket.Dial(ctx, url, nil)
+		conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		if err != nil {
 			t.Fatalf("dial %s: %v", url, err)
 		}

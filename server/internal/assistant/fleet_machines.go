@@ -142,12 +142,9 @@ func (s *Service) nodeSessions(machine string, buf []proto.Session, useLastGood 
 		return buf[:0], true
 	}
 	if d, ok := s.devs.(*logicalDevices); ok {
-		list, found, err := d.readSessions(machine, useLastGood)
+		list, found, err := d.readSessions(buf[:0], machine, useLastGood)
 		if err != nil {
 			return buf[:0], false
-		}
-		if buf != nil {
-			list = append(buf[:0], list...)
 		}
 		return list, found || !d.Devices.Has(machine)
 	}
@@ -189,14 +186,12 @@ func (s *Service) assistantSessions(ctx context.Context, m fleetMachine) []proto
 	list, _ := s.devs.SessionsWhere(m.ID, func(sess *proto.Session) bool {
 		return (sess.LogicalPlaceholder && sess.Assistant) || isAssistantSession(sess, dir, m.manager) || bgMatch.matches(sess) || startedMatch.Matches(sess)
 	})
+	known := make([]bool, len(list))
+	s.resolvePlaceholderSpaces(ctx, m.ID, list, nil, known)
 	out := list[:0]
 	for i := range list {
-		if list[i].LogicalPlaceholder {
-			sp, known := s.logicalRowSpace(ctx, list[i])
-			if !known {
-				continue
-			}
-			list[i].Space = sp
+		if list[i].LogicalPlaceholder && !known[i] {
+			continue
 		}
 		out = append(out, list[i])
 	}

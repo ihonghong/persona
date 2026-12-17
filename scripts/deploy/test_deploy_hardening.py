@@ -241,17 +241,26 @@ class LocalHubDeployTests(unittest.TestCase):
         fixture_binary = (
             "#!/bin/sh\n"
             f"printf 'bin:%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> {shlex.quote(str(self.calls))}\n"
-            "if [ \"$1 $2\" = \"hub publish-packages\" ]; then mkdir -p \"$PERSONA_HOME/bin/nodes\" && cp \"$3\"/* \"$PERSONA_HOME/bin/nodes/\"; exit 0; fi\n"
+            'if [ "$1 $2" = "hub publish-packages" ]; then\n'
+            '  set -e\n'
+            '  nodes="$PERSONA_HOME/bin/nodes"\n'
+            '  mkdir -p "$nodes"\n'
+            '  cp "$3"/* "$nodes/"\n'
+            """  python3 -c 'import json,os,sys; print(json.dumps(os.listdir(sys.argv[1])))' "$3" > "$nodes/package-manifest.json"\n"""
+            '  exit 0\n'
+            'fi\n'
             "printf 'fixture-binary\\n'\n"
         )
         executable(
             self.commands / "go",
             f"#!{sys.executable}\n"
             f"BINARY = {fixture_binary!r}\n"
-            "import pathlib, sys\n"
+            "import os, pathlib, sys\n"
+            "if sys.argv[1] == 'env': print({'GOHOSTOS': 'linux', 'GOHOSTARCH': 'amd64'}[sys.argv[2]]); sys.exit(0)\n"
             "if sys.argv[1] == 'generate': sys.exit(0)\n"
             "if sys.argv[1] == 'build':\n"
             "    p = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+            f"    with open({str(self.calls)!r}, 'a') as log: print('build:', os.environ['GOOS'], os.environ['GOARCH'], p.name, file=log)\n"
             "    p.parent.mkdir(parents=True, exist_ok=True)\n"
             "    p.write_text(BINARY)\n"
             "    p.chmod(0o755)\n"
@@ -325,6 +334,89 @@ class LocalHubDeployTests(unittest.TestCase):
             "PERSONA_OPERATION_DEPLOY_LOCKED": "1",
         }
 
+    def deploy_platforms(self, *args, status=0, extra=()):
+        config = Path(self.env["PERSONA_CONFIG"])
+        data = json.loads(config.read_text())
+        data["machines"][0].update(os="linux", arch="amd64")
+        data["machines"] = data["machines"][:1] + [
+            {"id": "asleep", "os": "darwin", "arch": "arm64", "ssh": "offline.invalid"},
+            *extra,
+        ]
+        config.write_text(json.dumps(data))
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", *args],
+            env=self.env, capture_output=True, text=True, timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stderr
+
+    def builds(self):
+        return [line.split()[1:3] for line in self.calls.read_text().splitlines() if line.startswith("build:")]
+
+    def test_platform_subset_prunes_old_packages_and_overrides_environment(self):
+        nodes = self.state / "bin/nodes"
+        nodes.mkdir(parents=True)
+        for name in ("personad-windows-amd64.exe", "persona-node-windows-arm64",
+                     "persona-link-darwin-arm64", "persona-manager-linux-arm64"):
+            (nodes / name).write_text("old")
+            (nodes / (name + ".version")).write_text("old")
+        (nodes / "package-manifest.json").write_text("old")
+        (nodes / "unrelated").touch()
+        self.env["PERSONA_DEPLOY_PLATFORMS"] = "darwin-arm64"
+        err = self.deploy_platforms("--platforms", "linux-amd64", "local-hub")
+        self.assertIn("Redeploy cache contains only", err)
+        self.assertEqual(self.builds(), [["linux", "amd64"]] * 5)
+        packages = {p + "-linux-amd64" for p in ("personad", "persona-node", "persona-link", "persona-manager")}
+        self.assertEqual(set(json.loads((nodes / "package-manifest.json").read_text())), packages)
+        self.assertEqual({f.name for f in nodes.iterdir()}, packages | {"package-manifest.json", "unrelated"})
+
+    def test_platform_environment_deduplicates_and_includes_windows(self):
+        self.env["PERSONA_DEPLOY_PLATFORMS"] = "linux-amd64,windows-arm64,linux-amd64"
+        self.deploy_platforms("local-hub")
+        self.assertEqual(self.builds().count(["windows", "arm64"]), 2)
+        self.assertEqual(len(self.builds()), 7)
+        self.assertTrue((self.state / "bin/nodes/personad-windows-arm64.exe").is_file())
+
+    def test_host_platform(self):
+        self.deploy_platforms("--platforms=host", "local-hub")
+        self.assertEqual(self.builds(), [["linux", "amd64"]] * 5)
+
+    def test_auto_skips_unreachable_and_requires_a_reachable_target(self):
+        self.assertIn("no reachable targets", self.deploy_platforms("--platforms=auto", "asleep", status=2))
+        self.assertFalse(self.builds())
+        self.assertIn("asleep: unreachable, skipped", self.deploy_platforms("--platforms=auto"))
+        self.assertEqual(self.builds(), [["linux", "amd64"]] * 5)
+
+    def test_auto_uses_each_probed_platform_once(self):
+        executable(self.commands / "ssh", f"""#!{BASH}
+case "$*" in
+  *PERSONA_LIVE_PROBE_OK*) echo PERSONA_LIVE_STATUS=absent; echo PERSONA_LIVE_PROBE_OK=1 ;;
+  *"uname -s; uname -m"*) echo Linux; echo aarch64 ;;
+  *) cat >/dev/null ;;
+esac
+""")
+        machines = [{"id": name, "ssh": name} for name in ("first", "second")]
+        self.deploy_platforms("--platforms", "auto", "first", "second", "local-hub", extra=machines)
+        self.assertEqual(self.builds().count(["linux", "arm64"]), 4)
+        self.assertEqual(self.builds().count(["linux", "amd64"]), 5)
+        self.assertEqual(len(self.builds()), 9)
+
+    def test_invalid_or_excluded_platform_stops_before_build_or_install(self):
+        for value in ("linux-amd64,bogus", "linux-amd64,", "", "linux-amd64 darwin-arm64"):
+            with self.subTest(value=value):
+                err = self.deploy_platforms("--platforms=" + value, "local-hub", status=2)
+                self.assertIn("allowed: linux-amd64", err)
+        err = self.deploy_platforms("--platforms=darwin-arm64", "local-hub", status=2)
+        self.assertIn("requires linux-amd64", err)
+        self.assertFalse(self.builds())
+        self.assertFalse((self.state / "bin/personad").exists())
+
+    def test_subset_refuses_release_owned_package_directory(self):
+        (self.state / "bin").mkdir()
+        (self.state / "bin/nodes").symlink_to(self.base)
+        self.assertIn("release-managed", self.deploy_platforms("--platforms=host", "local-hub", status=2))
+        self.assertFalse(self.builds())
+
     def test_local_hub_web_deploy_runs_without_ssh(self):
         result = subprocess.run(
             [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "web"],
@@ -348,6 +440,10 @@ class LocalHubDeployTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
         self.assertNotIn("unexpected ssh call", result.stderr)
+
+        self.assertEqual(len(self.builds()), 21)  # 20 packages plus the hub program
+        self.assertEqual({tuple(pair) for pair in self.builds()},
+                         {(system, arch) for system in ("linux", "darwin", "windows") for arch in ("amd64", "arm64")})
 
         for name in (
             "personad",

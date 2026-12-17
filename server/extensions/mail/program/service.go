@@ -39,7 +39,9 @@ type Service struct {
 	accountMu accountCommitMutex
 	mu        sync.Mutex
 	accts     portable.Accounts // by ID, as loaded from disk
-	conns     map[string]*conn  // by account ID
+	intake    map[string]*intakeEntry
+	rotation  archiveRotation
+	conns     map[string]*conn // by account ID
 	// loginErr is why an account's last login was refused, by ID (account_health.go); in memory only.
 	loginErr map[string]string
 	opMu     map[string]accountLock // per-account IMAP serialization (imap.go)

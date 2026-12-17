@@ -24,6 +24,8 @@ import type {
   ResourcesTodaySummary,
   UsageHoursResponse
 } from './TokenUsage';
+import { resolveTaskLastOutcome } from './ScheduledRunOutcomes';
+import type { ScheduledRunPhase } from './ScheduledRunOutcomes';
 
 export type OverviewGreetingPeriod = 'morning' | 'afternoon' | 'evening';
 
@@ -320,6 +322,8 @@ export interface OverviewRawRoutine {
   readonly title: string;
   readonly enabled: boolean;
   readonly nextRunAtMs: number | null;
+  readonly lastPhase?: ScheduledRunPhase;
+  readonly lastPhaseAt?: string;
 }
 
 export function buildOverviewNeedsYouItems(
@@ -391,6 +395,7 @@ export interface OverviewScheduleItem {
   readonly allDay: boolean;
   readonly ongoing: boolean;
   readonly targetId: string;
+  readonly routineOutcomePhase?: ScheduledRunPhase;
 }
 
 export interface OverviewCalendarSummary {
@@ -490,7 +495,8 @@ export function buildOverviewScheduleAndCalendar(
       endMs: null,
       allDay: false,
       ongoing: false,
-      targetId: r.id
+      targetId: r.id,
+      routineOutcomePhase: r.lastPhase
     });
   }
 
@@ -953,11 +959,14 @@ export function parseOverviewRoutinesList(raw: Object | null | undefined): Overv
     const title = asText(obj['title'] ?? obj['name']).trim();
     if (!id || !title) continue;
     const enabled = obj['enabled'] === false || obj['paused'] === true ? false : true;
+    const outcome = resolveTaskLastOutcome(obj);
     out.push({
       id,
       title,
       enabled,
-      nextRunAtMs: parseTimeMsOrNull(obj['next_run_at'] ?? obj['next_run'] ?? obj['run_at'])
+      nextRunAtMs: parseTimeMsOrNull(obj['next_run_at'] ?? obj['next_run'] ?? obj['run_at']),
+      lastPhase: outcome?.phase,
+      lastPhaseAt: outcome?.at || undefined
     });
   }
   return out;

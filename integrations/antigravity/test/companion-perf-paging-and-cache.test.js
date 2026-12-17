@@ -257,7 +257,7 @@ test('protected small-file quota prevents eviction under large-file pressure and
     const pad = 'a'.repeat(1000)
     const count = Math.max(10, Math.ceil(targetBytes / 1120))
     writeBulkSteps(file, count, (i) => line(makeStep(i, `${name}-${i}-${pad}`)))
-    return { dir, file, size: statSync(file).size }
+    return { dir, file, count, size: statSync(file).size }
   }
 
   // 1. 397 KB small session must survive four 20 MiB (>64 MiB combined) large cold reads with 0 re-reads.
@@ -300,7 +300,7 @@ test('protected small-file quota prevents eviction under large-file pressure and
   for (const lg of larges) releaseColdTranscriptCaches(lg.dir, 0)
   let inFlightHuge = 0
   let peakHuge = 0
-  let hugeReadsObserved = 0
+  let hugeReadsObserved = 0, preempted = 0
   const origPromisesOpen = fs.promises.open
   const origPromisesReadFile = fs.promises.readFile
   fs.promises.readFile = async function (p, ...args) {
@@ -312,6 +312,11 @@ test('protected small-file quota prevents eviction under large-file pressure and
     try {
       await delay(25)
       return await origPromisesReadFile.call(this, p, ...args)
+    } catch (error) {
+      // A high-priority foreground read can cancel a lower-priority
+      // attempt. Its transparent retry must still return the full export.
+      if (args[0]?.signal?.reason?.code === 'preempted') preempted++
+      throw error
     } finally {
       inFlightHuge--
     }
@@ -342,9 +347,12 @@ test('protected small-file quota prevents eviction under large-file pressure and
     readTranscriptAsync(larges[2].dir, true, { priority: 'high' }),
     readTranscriptAsync(larges[3].dir, true, { priority: 'normal' }),
   ])
-  assert.ok(r0.steps.length > 0 && r1.steps.length > 0 && r2.steps.length > 0)
-  t.diagnostic(`concurrent >16MiB async parses: reads=${hugeReadsObserved}, peakConcurrency=${peakHuge}`)
-  assert.equal(hugeReadsObserved, 3, 'all three >16 MiB transcripts must be read asynchronously')
+  for (const [result, index] of [[r0, 0], [r1, 2], [r2, 3]]) {
+    assert.equal(result.steps.length, larges[index].count)
+    assert.ok(result.steps.at(-1).content.startsWith(`large-${index}-${larges[index].count - 1}-`))
+  }
+  t.diagnostic(`concurrent >16MiB async parses: attempts=${hugeReadsObserved}, preempted=${preempted}, peakConcurrency=${peakHuge}`)
+  assert.equal(hugeReadsObserved - preempted, 3, 'all three >16 MiB transcripts must be read asynchronously')
   assert.equal(peakHuge, 1, 'concurrent >16 MiB async full parses must be capped to concurrency 1')
 })
 

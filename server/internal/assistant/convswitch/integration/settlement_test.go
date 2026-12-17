@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
-	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -29,21 +28,20 @@ func TestMain(m *testing.M) { os.Exit(testhome.Main(func() int { return dbtest.M
 // Pause after observation, immediately before the real store takes the row lock.
 // A competing writer commits while the HTTP request is still in flight.
 type settlementStore struct {
-	assistant.Store
-	ports.LogicalSwitchStore
+	*db.DB
 	entered, resume chan struct{}
 }
 
 func (s *settlementStore) AcceptIdleConversationSwitch(ctx context.Context, m, id, op string, epoch int64) (bool, error) {
 	close(s.entered)
 	<-s.resume
-	return s.LogicalSwitchStore.AcceptIdleConversationSwitch(ctx, m, id, op, epoch)
+	return s.DB.AcceptIdleConversationSwitch(ctx, m, id, op, epoch)
 }
 
 func (s *settlementStore) CancelConversationSwitch(ctx context.Context, m, id, op string, epoch int64, reason string) (bool, error) {
 	close(s.entered)
 	<-s.resume
-	return s.LogicalSwitchStore.CancelConversationSwitch(ctx, m, id, op, epoch, reason)
+	return s.DB.CancelConversationSwitch(ctx, m, id, op, epoch, reason)
 }
 
 func TestBatchSettlementRace(t *testing.T) {
@@ -71,7 +69,7 @@ func TestBatchSettlementRace(t *testing.T) {
 			// The book still shows queued, as after a crash before the first progress write.
 			batch := convswitch.ConversationSwitchBatch{ID: "batch", Items: []convswitch.ConversationSwitchItem{item}}
 			must(d.PutSetting(ctx, convswitch.SwitchesKey, convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{batch}}))
-			st := &settlementStore{Store: d, LogicalSwitchStore: d, entered: make(chan struct{}), resume: make(chan struct{})}
+			st := &settlementStore{DB: d, entered: make(chan struct{}), resume: make(chan struct{})}
 			svc := assistant.New(assistant.Options{Hub: newHandoffTestHub(), Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
 			status := func() *httptest.ResponseRecorder {
 				w := httptest.NewRecorder()

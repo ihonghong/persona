@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -154,6 +155,17 @@ func TestAdmissionFixedRefused(t *testing.T) {
 	}
 	if task.Machine != "busy" {
 		t.Fatalf("a fixed task must stay on its machine: %+v", task)
+	}
+}
+
+func TestShadowDefaultEmptyPolicyUsesFixedLauncherHealth(t *testing.T) {
+	s, f := launcherHealthHubOn(t, newStorelessService)
+	ctx := context.Background()
+	s.models().HealthRound(ctx, true)
+	useAdmissionSettings(s, AdmissionSettings{Enabled: ptrBool(true), DynamicSlots: "shadow"})
+	_, _, err := s.startTaskAgent(ctx, &PlanTask{Machine: "l4", Cwd: "/work", Launcher: "work"}, false)
+	if msg, ok := err.(*i18n.Message); !ok || msg.Key != "assistant-tasks.fixed_launcher_unhealthy" || len(taskStartMachines(f)) != 0 {
+		t.Fatalf("empty policy lost fixed launcher health: %v starts=%v", err, taskStartMachines(f))
 	}
 }
 
@@ -439,8 +451,6 @@ func TestAdmissionAgentStartToolRefuses(t *testing.T) {
 	}
 }
 
-func ptrBool(b bool) *bool { return &b }
-
 // The running count only counts agents actually working a turn: linked agents whose sessions are idle, and tasks
 // parked, waiting for the owner or finished and held short of live, occupy no direction slot.
 func TestAdmissionDirectionCountExcludesIdleAgents(t *testing.T) {
@@ -503,8 +513,8 @@ func TestAdmissionDirectionCountExcludesIdleAgents(t *testing.T) {
 	}
 }
 
-// The direction cap is taken from direction_cap_by_direction by supervisor conversation id, then by the direction's
-// displayed name; the project map stays as the fallback, and an explicit global line comes last. Zero means no line.
+// The direction cap resolves a direction-name entry through the displayed name of a current leader; pure precedence
+// and global fallback cases live with admissionline.DirectionCap.
 func TestAdmissionDirectionCapResolution(t *testing.T) {
 	s, _, d := admissionHub(t)
 	healthyIdle(d)
@@ -515,35 +525,14 @@ func TestAdmissionDirectionCapResolution(t *testing.T) {
 		DirectionCapByDirection: map[string]int{"dir-1": 2, "Infra": 3},
 		DirectionCapByProject:   map[string]int{"persona": 8},
 	}
-	// Exact supervisor id match wins over everything.
-	if got := s.directionCap(ctx, "dir-1", "persona", cfg); got != 2 {
-		t.Fatalf("supervisor id override must win, got %d", got)
-	}
-	// No id entry: the project fallback applies.
-	if got := s.directionCap(ctx, "dir-2", "persona", cfg); got != 8 {
-		t.Fatalf("project fallback must apply, got %d", got)
-	}
-	// Neither map names it: the core default leaves the direction unlimited.
-	if got := s.directionCap(ctx, "dir-3", "other", cfg); got != 0 {
-		t.Fatalf("the unset direction line must be unlimited, got %d", got)
-	}
 	// A direction name entry resolves through the displayed name of a current leader.
 	s.prefs.profile.Replace(new(storedSettings{}.With(Settings{Main: "main-conv", Leaders: []string{"dir-4"}})), time.Now())
+	s.currentLeaders(ctx, s.settings(ctx))
 	s.directions.mu.Lock()
 	s.directions.m["dir-4"] = &direction{By: directionByUser, Name: "Infra", At: time.Now()}
 	s.directions.mu.Unlock()
 	if got := s.directionCap(ctx, "dir-4", "", cfg); got != 3 {
 		t.Fatalf("direction name override must resolve, got %d", got)
-	}
-	// The global line stays compatible with stored positive values, including 8 and a wider cap of 99.
-	for _, cap := range []int{8, 99} {
-		if got := s.directionCap(ctx, "dir-5", "", AdmissionSettings{DirectionCap: &cap}); got != cap {
-			t.Fatalf("global direction_cap %d must apply, got %d", cap, got)
-		}
-	}
-	zero := 0
-	if got := s.directionCap(ctx, "dir-6", "", AdmissionSettings{DirectionCap: &zero}); got != 0 {
-		t.Fatalf("explicit direction_cap 0 must mean unlimited, got %d", got)
 	}
 }
 
@@ -628,5 +617,132 @@ func TestAdmissionDirectionCapDeniesThird(t *testing.T) {
 			}
 			release()
 		})
+	}
+}
+
+func TestDynamicAdmissionShadowOrderEquivalence(t *testing.T) {
+	for _, mode := range []string{"off", "shadow"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _, d := admissionHub(t)
+			d.machines["busy"] = admissionMachine(8)
+			d.samples["busy"] = admissionSample(6.0, 32*gib, 12*gib, 1)
+			d.samples["idle"] = admissionSample(0.5, 32*gib, 17*gib, 6)
+			useAdmissionSettings(s, AdmissionSettings{Enabled: ptrBool(true), DynamicSlots: mode})
+			ctx := context.Background()
+			if got, ok := s.recommendMachine(ctx, "", nil); !ok || got.ID != "busy" {
+				t.Fatalf("recommendMachine = %q,%v, want busy by legacy ratio", got.ID, ok)
+			}
+			snaps, _, _, _ := s.collectMachineSnapshots(ctx, false)
+			recs := s.machinePlacementRecommendations(ctx, snaps, false)
+			if len(recs) == 0 || recs[0].MachineID != "busy" {
+				t.Fatalf("recommendation order changed in %s: %+v", mode, recs)
+			}
+			task := admissionPlanTask("idle", machineFixed)
+			release, err := s.admitTaskStart(ctx, task)
+			if err != nil || task.Machine != "idle" {
+				t.Fatalf("%s fixed admission = %v, machine %q", mode, err, task.Machine)
+			}
+			release()
+		})
+	}
+}
+
+func TestDynamicSlotsRefuseAndKeepStartupReservation(t *testing.T) {
+	s, _, d := admissionHub(t)
+	healthyIdle(d)
+	useAdmissionSettings(s, AdmissionSettings{Enabled: ptrBool(true), DynamicSlots: "on"})
+	ctx := context.Background()
+	var releases []func()
+	for i := 0; i < 3; i++ {
+		task := admissionPlanTask("idle", machineFixed)
+		release, err := s.admitTaskStart(ctx, task)
+		if err != nil {
+			t.Fatalf("start %d should fit: %v", i+1, err)
+		}
+		releases = append(releases, release)
+	}
+	task := admissionPlanTask("idle", machineFixed)
+	if _, err := s.admitTaskStart(ctx, task); err == nil || !isAdmissionDenied(err) {
+		t.Fatalf("fourth start should hit dynamic slots, got %v", err)
+	}
+	for _, release := range releases {
+		release()
+	}
+	task = admissionPlanTask("idle", machineFixed)
+	if _, err := s.admitTaskStart(ctx, task); err == nil {
+		t.Fatal("releasing claims must not erase the 120-second startup reservation")
+	}
+}
+
+func TestOnRefusalSpillEligibilityAndIsolation(t *testing.T) {
+	newSpillService := func(t *testing.T, cfg AdmissionSettings) (*Service, *fakeHub, *resourceDevs) {
+		s, f, d := admissionHub(t)
+		healthyIdle(d)
+		d.machines["busy"] = admissionMachine(8) // managed but with no sample: the named target refuses
+		cfg.Enabled = ptrBool(true)
+		cfg.DynamicSlots, cfg.Spill = "on", "on_refusal"
+		useAdmissionSettings(s, cfg)
+		return s, f, d
+	}
+	t.Run("unset policy moves", func(t *testing.T) {
+		s, _, _ := newSpillService(t, AdmissionSettings{})
+		task := admissionPlanTask("busy", "")
+		release, err := s.admitTaskStart(context.Background(), task)
+		if err != nil || task.Machine != "idle" {
+			t.Fatalf("spill = %v, machine %q", err, task.Machine)
+		}
+		release()
+	})
+	for _, kind := range []string{"fixed", "in_pane", "resolved", "backend", "container", "space", "existing", "dedicated", "source_dedicated", "hub", "os", "launcher"} {
+		t.Run(kind+" stays", func(t *testing.T) {
+			cfg := AdmissionSettings{}
+			if kind == "dedicated" {
+				cfg.Machines = map[string]MachineAdmission{"idle": {DedicatedCapabilities: []string{"gpu"}}}
+			}
+			s, f, _ := newSpillService(t, cfg)
+			task := admissionPlanTask("busy", "")
+			switch kind {
+			case "fixed":
+				task.MachinePolicy = machineFixed
+			case "in_pane":
+				task.inPane = "pane-1"
+			case "resolved":
+				task.WorkspaceResolved = &TaskWorkspaceResolved{Created: true}
+			case "backend":
+				task.Workspace = &TaskWorkspace{Mode: workspaceBackend}
+			case "container":
+				task.Workspace = &TaskWorkspace{Mode: workspaceContainer}
+			case "space":
+				task.Workspace = &TaskWorkspace{Mode: workspaceSpace}
+			case "existing":
+				task.Workspace = &TaskWorkspace{Mode: workspaceExisting}
+			case "source_dedicated":
+				s.admission.cached.Machines = map[string]MachineAdmission{"busy": {DedicatedCapabilities: []string{"gpu"}}}
+			case "hub":
+				f.hello.Assistant.MachineID = "idle"
+			case "os":
+				task.PlacementConstraints = &assistantwire.PlacementConstraints{OS: "darwin"}
+			case "launcher":
+				task.Launcher = "missing-launcher"
+			}
+			if _, err := s.admitTaskStart(context.Background(), task); err == nil || task.Machine != "busy" {
+				t.Fatalf("%s task moved or was admitted: machine=%q err=%v", kind, task.Machine, err)
+			}
+		})
+	}
+}
+
+func TestDynamicDispatchLimitCap(t *testing.T) {
+	s, _, d := admissionHub(t)
+	healthyIdle(d)
+	ctx := context.Background()
+	if limit, basis := s.dispatchLimit(ctx); limit != 3 || basis != "configured" {
+		t.Fatalf("shadow dispatch limit = %d,%s", limit, basis)
+	}
+	d.machines["idle"] = admissionMachine(64)
+	d.samples["idle"] = admissionSample(0.5, 128*gib, 8*gib, 0)
+	useAdmissionSettings(s, AdmissionSettings{Enabled: ptrBool(true), DynamicSlots: "on"})
+	if limit, basis := s.dispatchLimit(ctx); limit != 12 || basis != "fleet_headroom" {
+		t.Fatalf("fleet dispatch limit = %d,%s, want 12,fleet_headroom", limit, basis)
 	}
 }

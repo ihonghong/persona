@@ -1586,3 +1586,84 @@ func TestExplicitWorkspaceLauncherMode(t *testing.T) {
 		}
 	}
 }
+
+func TestUnhealthyPolicyPreferSwapsUnpinnedAndAllowsPinnedOrSolePair(t *testing.T) {
+	empty := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().Build())
+	rtAgy, chNative, chGW := mustRuntime(t, "agy"), mustChannel(t, "native:agy"), mustChannel(t, "gw-alpha")
+	defaults := domaintest.Ok(t, launch.NewDefaultsLayerBuilder().WithExecution(opt.Some(rtAgy), opt.Some(chNative), opt.None[launch.ModelQuery](), opt.None[launch.Effort]()).Build())
+	badNative := domaintest.Ok(t, launch.NewUnhealthyPair(opt.Some(rtAgy), chNative))
+	badGW := domaintest.Ok(t, launch.NewUnhealthyPair(opt.Some(rtAgy), chGW))
+
+	buildPrefer := func(unhealthy []launch.UnhealthyPair, notLoggedIn ...launch.ChannelName) launch.LaunchFacts {
+		pGemini := mustProtocol(t, "gemini_native")
+		rt := domaintest.Ok(t, launch.NewRuntimeDeclBuilder(rtAgy).
+			WithProtocols(launch.NewProtocolList([]launch.Protocol{pGemini}), launch.ManagedYes()).
+			WithEfforts(launch.EffortWireCLIFlag(), launch.NewEffortList([]launch.Effort{launch.EffortHigh()})).
+			WithCapabilities(launch.NewModelFamilyList([]launch.ModelFamily{launch.ModelFamilyGemini()}), launch.FastSpeedUnsupported(), launch.ReadonlyEnforced()).Build())
+		ch1 := domaintest.Ok(t, launch.NewChannelDeclBuilder(chNative, launch.ChannelKindNative(), launch.ModelPolicyFixed()).WithRuntime(rtAgy).WithEndpoints(launch.NewProtocolList([]launch.Protocol{pGemini})).Build())
+		ch2 := domaintest.Ok(t, launch.NewChannelDeclBuilder(chGW, launch.ChannelKindManaged(), launch.ModelPolicyFixed()).WithRuntime(rtAgy).WithEndpoints(launch.NewProtocolList([]launch.Protocol{pGemini})).Build())
+		mb := launch.NewMachineFactBuilder(mustMachine(t, "alpha"), launch.MachineStatusOnline(), launch.ReadinessKnown()).
+			WithInventory(launch.NewRuntimeNameList([]launch.RuntimeName{rtAgy}), launch.NewChannelNameList([]launch.ChannelName{chNative, chGW}), launch.NewChannelNameList(notLoggedIn))
+		if len(unhealthy) > 0 {
+			mb = mb.WithUnhealthyPairs(launch.NewUnhealthyPairList(unhealthy))
+		}
+		caller := domaintest.Ok(t, launch.NewCallerAuthority(launch.CapabilityWorkspace(), opt.None[agentref.Ref](), launch.OutboundAllowed(), launch.PromptReadonlyDenied()))
+		return domaintest.Ok(t, launch.NewLaunchFactsBuilder().
+			WithDeclarations(launch.NewRuntimeDeclList([]launch.RuntimeDecl{rt}), launch.NewChannelDeclList([]launch.ChannelDecl{ch1, ch2}), launch.NewLauncherBindingList(nil)).
+			WithMachines(launch.NewMachineFactList([]launch.MachineFact{domaintest.Ok(t, mb.Build())})).
+			WithDefaults(empty, defaults).
+			WithCaller(caller).
+			WithUnhealthyPolicy(launch.UnhealthyPolicyPrefer()).
+			Build())
+	}
+
+	t.Run("unpinned default swaps to healthy pair with notice", func(t *testing.T) {
+		facts := buildPrefer([]launch.UnhealthyPair{badNative})
+		draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).Build())
+		got := launchtest.ReadResolved(domaintest.Ok(t, launch.Resolve(draft, facts)))
+		if got.Runtime != "agy" || got.Channel != "gw-alpha" || len(got.Notices) == 0 || got.Notices[0].Kind != "pair_switched_unhealthy" || got.Notices[0].SkippedChannel != "native:agy" {
+			t.Fatalf("expected healthy swap with pair_switched_unhealthy, got %+v", got)
+		}
+	})
+
+	t.Run("unpinned default falls back when no healthy pair exists", func(t *testing.T) {
+		facts := buildPrefer([]launch.UnhealthyPair{badNative.Deferrable(), badGW.Deferrable()})
+		draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).Build())
+		got := launchtest.ReadResolved(domaintest.Ok(t, launch.Resolve(draft, facts)))
+		if got.Runtime != "agy" || got.Channel != "native:agy" || len(got.Notices) == 0 || got.Notices[0].Kind != "pair_used_unhealthy" {
+			t.Fatalf("expected sole/default deferrable unhealthy fallback with pair_used_unhealthy notice, got %+v", got)
+		}
+	})
+
+	t.Run("pinned deferrable unhealthy pair is allowed through with notice", func(t *testing.T) {
+		facts := buildPrefer([]launch.UnhealthyPair{badNative.Deferrable()})
+		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().WithRuntime(rtAgy).WithChannel(chNative).Build())
+		draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).WithExecution(exec).Build())
+		got := launchtest.ReadResolved(domaintest.Ok(t, launch.Resolve(draft, facts)))
+		if got.Runtime != "agy" || got.Channel != "native:agy" || len(got.Notices) == 0 || got.Notices[0].Kind != "pair_used_unhealthy" {
+			t.Fatalf("expected pinned deferrable unhealthy pair allowed with pair_used_unhealthy notice, got %+v", got)
+		}
+	})
+
+	t.Run("non-deferrable unhealthy pair still refuses under UnhealthyPolicyPrefer", func(t *testing.T) {
+		facts := buildPrefer([]launch.UnhealthyPair{badNative, badGW})
+		unpinned := domaintest.Ok(t, launch.NewLaunchDraftBuilder().WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).Build())
+		if code := domaintest.Fails(t, launch.Resolve(unpinned, facts)); code != "refused launch.channel.unhealthy" {
+			t.Fatalf("unpinned non-deferrable unhealthy pair = %q, want refused launch.channel.unhealthy", code)
+		}
+		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().WithRuntime(rtAgy).WithChannel(chNative).Build())
+		pinned := domaintest.Ok(t, launch.NewLaunchDraftBuilder().WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).WithExecution(exec).Build())
+		if code := domaintest.Fails(t, launch.Resolve(pinned, facts)); code != "refused launch.channel.unhealthy" {
+			t.Fatalf("pinned non-deferrable unhealthy pair = %q, want refused launch.channel.unhealthy", code)
+		}
+	})
+
+	t.Run("native sign-out still refuses even under UnhealthyPolicyPrefer", func(t *testing.T) {
+		facts := buildPrefer(nil, chNative)
+		exec := domaintest.Ok(t, launch.NewExecutionDraftBuilder().WithRuntime(rtAgy).WithChannel(chNative).Build())
+		draft := domaintest.Ok(t, launch.NewLaunchDraftBuilder().WithPlacement(launch.NewPlacementMachine(mustMachine(t, "alpha"))).WithExecution(exec).Build())
+		if code := domaintest.Fails(t, launch.Resolve(draft, facts)); code != "refused launch.channel.not_logged_in" {
+			t.Fatalf("expected not_logged_in refusal, got %q", code)
+		}
+	})
+}

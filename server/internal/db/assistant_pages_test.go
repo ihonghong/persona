@@ -198,7 +198,7 @@ func TestAssistantPageDraftLimitConcurrent(t *testing.T) {
 func TestAssistantPageUpdateVersions(t *testing.T) {
 	d, ctx := pagesDB(t)
 	p := mustCreate(t, d, draft(1, "c1", "Running", pagesBase))
-	by := AssistantPageWriter{Kind: AssistantPageByAgent, Machine: "m1", Session: "c1", Note: "more"}
+	by := AssistantPageWriter{Kind: AssistantPageByAgent, Machine: "m1", Session: "c1", RunID: "run-1", Note: "more"}
 	update := func(expected int64, view json.RawMessage, at time.Time) (*AssistantPageRow, error) {
 		return d.UpdateAssistantPage(ctx, AssistantPageUpdate{ID: p.ID, Expected: expected, View: view, By: by, At: at})
 	}
@@ -244,7 +244,7 @@ func TestAssistantPageUpdateVersions(t *testing.T) {
 		}
 	}
 	versions, err := d.AssistantPageVersions(ctx, p.ID)
-	if err != nil || len(versions) != AssistantPageVersionsKept || versions[0].Version != 30 || versions[len(versions)-1].Version != 11 {
+	if err != nil || len(versions) != AssistantPageVersionsKept || versions[0].Version != 30 || versions[len(versions)-1].Version != 11 || versions[0].By.RunID != "run-1" {
 		t.Fatalf("versions kept: %d %v", len(versions), err)
 	}
 	if string(versions[0].View) != string(row.View) || versions[0].By != by || versions[0].Title != "Runs" {

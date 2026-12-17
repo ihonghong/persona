@@ -311,6 +311,13 @@ type Meta struct {
 	// CodexModelSwitchAt dates a native settings change to the current model. The
 	// initial choice and a turn reporting a different model are not switches.
 	CodexModelSwitchAt time.Time
+	// ClaudeModelSet / ClaudeModelSetAt: the model the latest main-thread `/model <id>` set once Claude Code confirmed
+	// it ("Set model to …"), as typed ("default" included), and when (ObserveClaudeModelSet). Zero At: none seen.
+	ClaudeModelSet   string
+	ClaudeModelSetAt time.Time
+	// claudeModelAsked / claudeModelArgs: a main-thread /model with an argument, waiting for its output line.
+	claudeModelAsked bool
+	claudeModelArgs  string
 	// LastTurnWake: the latest turn was started by a background task reporting back, not by a message (no
 	// "finished" push for it).
 	LastTurnWake bool
@@ -619,7 +626,7 @@ func ParseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		}
 		meta.trackActivity(*it)
 		it.PlanSnapshot = meta.trackPlan(*it)
-		if it.Wake || it.Role == "user" && !it.Queued && (it.Kind == proto.KindText || it.Kind == proto.KindImage) {
+		if it.Wake || it.Role == "user" && !it.Queued && it.ToolUseID == "" && (it.Kind == proto.KindText || it.Kind == proto.KindImage) {
 			// A new turn's words start afresh (TurnAnswer): a photo with no caption and a command that runs the model
 			// start one too, though they do not reach ClaudeTurnStarted.
 			meta.turnParts = nil

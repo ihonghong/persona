@@ -34,6 +34,7 @@
   "match_from": "送信元：{value}",
   "match_keywords": "キーワード：{value}",
   "match_mentions": "メンション：{value}",
+  "match_kinds": "イベント種別: {value}",
   "match_any": "新しい更新があったとき",
   "source_mail": "メール",
   "source_lark": "Lark",

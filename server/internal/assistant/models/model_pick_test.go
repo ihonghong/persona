@@ -152,7 +152,8 @@ func TestModelPickErrorsAreTranslated(t *testing.T) {
 	st := s.host.Store().(*platformtest.MemStore)
 	st.FailKey(ModelPicksKey, errors.New("database down"))
 	s.modelPicks = ModelPickBook{}
-	if r := appRequestM8(t, s, "PUT", "/api/v1/assistant/conversations/main/model", `{"launcher":"claude"}`, "zh-Hans"); r.Code != http.StatusInternalServerError || !strings.Contains(r.Body.String(), "模型") {
+	// A pick on main's own connection reaches the book (native claude would leave gw's private profile).
+	if r := appRequestM8(t, s, "PUT", "/api/v1/assistant/conversations/main/model", `{"launcher":"gw","model":"m1"}`, "zh-Hans"); r.Code != http.StatusInternalServerError || !strings.Contains(r.Body.String(), "模型") {
 		t.Fatalf("unreadable book: %d %s", r.Code, r.Body.String())
 	}
 }
@@ -246,5 +247,18 @@ func TestModelPickPublishesOutsideTheWriteLock(t *testing.T) {
 		if held {
 			t.Fatal("published while still holding the book's write lock")
 		}
+	}
+}
+
+// A conversation that never switched segments keeps its pick in the book. A pick out of the managed private profile its
+// session runs in is refused as a pick of another engine is, for a switch with a handoff, and the book stays as it was.
+func TestModelPickOutOfManagedProfileNeedsHandoff(t *testing.T) {
+	s, _ := pickFixtureM8(t) // main runs on gw, a managed connection signed in by its profile
+	r := appRequestM8(t, s, "PUT", "/api/v1/assistant/conversations/main/model", `{"launcher":"claude"}`, "en")
+	if _, kept := s.ModelPickOf(t.Context(), "server", "main"); r.Code != http.StatusConflict || kept || !strings.Contains(r.Body.String(), `"reason":"explicit_switch_required"`) {
+		t.Fatalf("pick out of the managed profile: %d %s, kept %v", r.Code, r.Body.String(), kept)
+	}
+	if r := appRequestM8(t, s, "PUT", "/api/v1/assistant/conversations/main/model", `{"launcher":"gw","model":"m1"}`, "en"); r.Code != http.StatusOK {
+		t.Fatalf("a pick on its own connection: %d %s", r.Code, r.Body.String())
 	}
 }

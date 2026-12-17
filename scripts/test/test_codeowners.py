@@ -36,10 +36,11 @@ class CodeownersTests(unittest.TestCase):
     def test_super_rules_line_is_kept(self):
         self.assertIn("/docs/SUPER_RULES.md @chyroc", (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8").splitlines())
 
-    def test_owners_are_the_two_named(self):
+    def test_owners_are_the_three_named(self):
+        expected = ["@chyroc", "@szupzj18", "@zhangqian-silk"]
         for line in co.extract((ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")).splitlines():
             if line and not line.startswith("#") and len(line.split()) > 1:
-                self.assertEqual(line.split()[1:], ["@chyroc", "@szupzj18"], line)
+                self.assertEqual(line.split()[1:], expected, line)
 
     def test_block_owns_core_and_not_modules(self):
         text = (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")

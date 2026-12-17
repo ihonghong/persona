@@ -122,6 +122,10 @@ type ModelPurpose struct {
 	Circuit *assistantwire.PurposeModelHealth `json:"circuit,omitempty"`
 	// Pool is the node execution pool reference saved on this purpose, omitted when unset or when execution-pools is off.
 	Pool proto.ExecutionPoolID `json:"pool,omitempty"`
+	// CanDisable: the owner may switch this purpose off on its own (assistantwire.PurposeCanDisable); Disabled: it is.
+	// A switched-off purpose makes no calls; its callers go on as they do without a model (triage_operations.go).
+	CanDisable bool `json:"can_disable,omitempty"`
+	Disabled   bool `json:"disabled,omitempty"`
 
 	// Parent and CategoryID describe the legacy catalog. These are the two edges used to evaluate the model.
 	modelParent string
@@ -230,6 +234,8 @@ const (
 	PurposeReviewCode = "review.code"
 	// PurposeReviewPlan is the opt-in direct-API model purpose for second opinions on plans and decisions.
 	PurposeReviewPlan = "review.plan"
+	// PurposeOutboundCompose is the stateless, tool-free API model purpose for outbound message composition.
+	PurposeOutboundCompose = assistantwire.PurposeOutboundCompose
 )
 
 // inheritedModelPurpose gives a purpose its own record and the legacy grouping used for this model parent.
@@ -279,6 +285,15 @@ var ModelPurposes = []ModelPurpose{
 	sharedModelPurpose(ModelPurpose{ID: PurposeOrganize, Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	// The owner-words triage (ownerwords/triage): Sorting's model until it is given its own (OwnModelRecord, #28773).
 	inheritedModelPurpose(ModelPurpose{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api"}, "inbox.triage"),
+	// Sorting's operations (triage_operations.go): each with its own record and its own count, on Sorting's model
+	// until it is given its own.
+	triageOperation(assistantwire.PurposeInboxTriageItem),
+	triageOperation(assistantwire.PurposeInboxTriageGroup),
+	triageOperation(assistantwire.PurposeInboxTriageRecheck),
+	triageOperation(assistantwire.PurposeInboxTriagePromise),
+	triageOperation(assistantwire.PurposeInboxTriageTitle),
+	triageOperation(assistantwire.PurposeInboxTriageRoute),
+	triageOperation(assistantwire.PurposeAgentNaming),
 	sharedModelPurpose(ModelPurpose{ID: assistantwire.PurposeOwnerWordsProgressRead, Group: "group_processing", Kind: "api"}, "kb"), // ownerwords/progress
 	sharedModelPurpose(ModelPurpose{ID: "inbox.draft", Group: "group_processing", Kind: "api"}, "kb"),
 	sharedModelPurpose(ModelPurpose{ID: "kb.compress", Group: "group_processing", Kind: "api"}, "kb"),
@@ -303,6 +318,8 @@ var ModelPurposes = []ModelPurpose{
 	inheritedModelPurpose(ModelPurpose{ID: kb.PurposeMeetingMinutes, Group: "group_processing", Kind: "api"}, "kb"),
 	// The next-message suggestion over an empty composer (suggest_next.go, #4644): one short call with no tools after a turn.
 	sharedModelPurpose(ModelPurpose{ID: PurposeSuggestNext, Group: "group_processing", Kind: "api"}, "kb"),
+	// Stateless outbound message composer: Processing's model until it is given its own provider, model, or effort.
+	inheritedModelPurpose(ModelPurpose{ID: PurposeOutboundCompose, Group: "group_processing", Kind: "api"}, "kb"),
 	// Scheduled tasks (the morning briefing…) run in the assistant's directory with its instructions, memory and tools: they are the
 	// assistant's conversations, on the main chat's model, not new Agents (#1544; #697 had them under Agents, plain Claude Code
 	// by default, which is not logged in on every hub machine).
@@ -476,6 +493,16 @@ func (c *Component) SaveModelRecord(ctx context.Context, id string, revision int
 // WriteModelRecord is saveModelRecord that also sets an extension purpose's candidate setting when setCandidates
 // (nil: the extension's own list); otherwise the stored setting is kept.
 func (c *Component) WriteModelRecord(ctx context.Context, id string, revision int64, b assistantwire.ModelBinding, candidates *CandidateSetting, setCandidates bool, pool ...*proto.ExecutionPoolID) error {
+	var poolPatch *proto.ExecutionPoolID
+	if len(pool) > 0 {
+		poolPatch = pool[0]
+	}
+	return c.writeModelRecordSwitch(ctx, id, revision, b, candidates, setCandidates, poolPatch, nil)
+}
+
+// writeModelRecordSwitch is WriteModelRecord that, with disable set, also switches purpose id off or back on in the
+// same write (writeRecordAndSwitch).
+func (c *Component) writeModelRecordSwitch(ctx context.Context, id string, revision int64, b assistantwire.ModelBinding, candidates *CandidateSetting, setCandidates bool, poolPatch *proto.ExecutionPoolID, disable *bool) error {
 	if err := checkExternalPurpose(b); err != nil {
 		return err
 	}
@@ -484,10 +511,6 @@ func (c *Component) WriteModelRecord(ctx context.Context, id string, revision in
 		return i18n.Err("assistant-models.err_no_database")
 	}
 	r := ModelRecord{Revision: revision + 1, Binding: b, Candidates: candidates}
-	var poolPatch *proto.ExecutionPoolID
-	if len(pool) > 0 {
-		poolPatch = pool[0]
-	}
 	if poolPatch != nil {
 		r.Pool = *poolPatch
 	}
@@ -515,6 +538,9 @@ func (c *Component) WriteModelRecord(ctx context.Context, id string, revision in
 		} else {
 			r.Candidates = old.Candidates // keep what the user decided about candidates
 		}
+	}
+	if disable != nil {
+		return c.writeRecordAndSwitch(ctx, st, id, revision, r, *disable)
 	}
 	if cas, ok := st.(interface {
 		CompareSetting(context.Context, string, int64, any) (bool, error)

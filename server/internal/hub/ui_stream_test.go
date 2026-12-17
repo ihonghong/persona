@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,7 +90,7 @@ func TestUIStreamRealSDKManagerMainAppSocket(t *testing.T) {
 	openSocket := func() *websocket.Conn {
 		t.Helper()
 		url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?token=" + h.cfg.Token + "&features=" + extwire.FeatureUIStream
-		ws, _, err := websocket.Dial(t.Context(), url, nil)
+		ws, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		requireNoError(t, err)
 		t.Cleanup(func() { _ = ws.CloseNow() })
 		helloCtx, helloCancel := context.WithTimeout(t.Context(), 4*time.Second)
@@ -204,7 +205,7 @@ func TestUIStreamUnavailableManagerKeepsCorrelation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?token=" + h.cfg.Token + "&features=" + extwire.FeatureUIStream
-	ws, _, err := websocket.Dial(ctx, url, nil)
+	ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	requireNoError(t, err)
 	defer ws.CloseNow()
 	envelope := wire.UIStreamClientEnvelope{Type: "extension_ui_stream", Manager: "unavailable-manager", Request: &wire.UIStreamRequest{Request: "open", Protocol: 1, RequestID: "pending-page", Extension: "example-page", Contribution: "home", Context: &wire.UIContext{UIVersion: 6, Stream: &wire.UIStreamCapability{Protocol: 1, Components: []string{"text"}}}}}

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// A finished exchange off screen takes its guessed height (`--seg-est`, docs/web/web.md "Long chats") until it is
-// drawn: the model change divider in it (#5034) is part of that guess, so the chat does not jump when it comes in.
+// A finished exchange's first-draw estimate (`--seg-est`, docs/web/web.md "Long chats"; the chat's measured-height
+// cache takes over once it is mounted): the model change divider in it (#5034) is part of that estimate, so an
+// unmounted exchange's reserved slot does not jump when it comes in.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -33,9 +34,8 @@ const divided: Segment = { ...plain, modelChange: { from: "claude-opus-5-5", to:
 
 const estimate = () => parseFloat(host.querySelector<HTMLElement>("[data-segment]")!.style.getPropertyValue("--seg-est"));
 // the same callbacks every time, as the chat passes them: only the exchange changes between draws
-const watch = () => () => {};
 const expandFold = async () => {};
-const draw = (seg: Segment) => act(() => root.render(<SegmentView seg={seg} live={false} mid="m" sid="s" expandFold={expandFold} offscreen={watch} />));
+const draw = (seg: Segment) => act(() => root.render(<SegmentView seg={seg} live={false} mid="m" sid="s" expandFold={expandFold} />));
 
 describe("an exchange's guessed height", () => {
   it("adds the divider as drawn, and the gap before the next block", () => {

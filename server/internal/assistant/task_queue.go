@@ -142,14 +142,7 @@ func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *
 	return q
 }
 
-func admissionResourceRefusal(key string) bool {
-	switch key {
-	case "assistant-tasks.admission_memory", "assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory", "assistant-tasks.admission_load",
-		admissionline.FreeDiskKey, admissionline.FreeDiskUnknownKey:
-		return true
-	}
-	return false
-}
+var admissionResourceRefusal = admissionline.ResourceRefusal
 
 func admissionWaitKey(planID string, q *TaskQueue) string {
 	return planID + "@" + q.QueuedAt.UTC().Format(time.RFC3339Nano)
@@ -488,6 +481,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 	case "assistant-tasks.admission_procs",
 		"assistant-tasks.admission_load",
 		"assistant-tasks.admission_memory",
+		"assistant-tasks.admission_slots",
 		"assistant-tasks.admission_swap",
 		"assistant-tasks.admission_swap_memory",
 		admissionline.FreeDiskKey, admissionline.FreeDiskUnknownKey,
@@ -499,6 +493,9 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 			return true
 		}
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
+		if pt.PlacementConstraints != nil {
+			lim.workload = pt.PlacementConstraints.Workload
+		}
 		return s.machineViolation(ctx, pt.Machine, lim) == nil
 	}
 	return false
@@ -507,9 +504,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 // directionLineClear reports whether the direction line passes for inFlight against limit, matching
 // placementViolationLocked (which refuses whenever running >= lim.directionCap). A non-positive limit therefore
 // returns false rather than pulling a queued start forward into an immediate refusal.
-func directionLineClear(inFlight, limit int) bool {
-	return limit > 0 && inFlight < limit
-}
+var directionLineClear = admissionline.DirectionLineClear
 
 // queueBounded says the generic attempt and time bounds apply. Group, prerequisite, quota, workspace, placement,
 // blocker and busy-runtime waits manage their own.

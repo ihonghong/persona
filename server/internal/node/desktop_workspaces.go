@@ -136,11 +136,11 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 		index := readClaudeDesktopIndex(n.home)
 		projects := map[string]string{}
 		roots := map[string]string{}
-		for _, about := range index.about {
-			if _, saved := index.environments[about.environment]; saved {
+		for _, about := range index.About {
+			if _, saved := index.Environments[about.Environment]; saved {
 				continue
 			}
-			root := claudeDesktopProjectRoot(firstNonEmpty(about.originCwd, about.cwd), projects)
+			root := claudeDesktopProjectRoot(firstNonEmpty(about.OriginCwd, about.Cwd), projects)
 			if root == "" || inICloud(root) || n.cwdBlocked(root) {
 				continue
 			}
@@ -195,7 +195,7 @@ func (n *Node) decorateClaudeDesktop(s *proto.Session, index claudeDesktopIndex,
 		(s.SourceKind != "" && s.SourceKind != proto.SourceClaudeDesktop) {
 		return
 	}
-	about, indexed := index.about[s.SessionID]
+	about, indexed := index.About[s.SessionID]
 	pendingImport := n.pendingClaudeDesktopImport(s.SessionID, index)
 	if !indexed && !pendingImport && s.SourceKind == "" && s.AgentSurface == transcript.SurfaceDesktop && n.state != nil {
 		if st, ok := n.state.get(s.SessionID); ok && st.ConfigDir != "" && st.Launcher != claudeDesktopLauncher {
@@ -214,16 +214,16 @@ func (n *Node) decorateClaudeDesktop(s *proto.Session, index claudeDesktopIndex,
 		// whose Capabilities already came from outsideCapabilities.
 		s.Capabilities = n.offlineClaudeDesktopCapabilities(s.SessionID, index, pendingImport)
 	}
-	if index.scheduled[s.SessionID] {
+	if index.Scheduled[s.SessionID] {
 		s.SetAgentIntroduced(true)
 	}
-	root := claudeDesktopProjectRoot(firstNonEmpty(about.originCwd, about.cwd, s.Cwd), projects)
-	if environment, saved := index.environments[about.environment]; saved {
+	root := claudeDesktopProjectRoot(firstNonEmpty(about.OriginCwd, about.Cwd, s.Cwd), projects)
+	if environment, saved := index.Environments[about.Environment]; saved {
 		if root == "" {
 			root = claudeDesktopProjectRoot(environment.Cwd, projects)
 		}
 		s.RepoRoot = root
-		s.SpaceKind, s.SpaceID, s.SpaceName = proto.SourceClaudeDesktop, about.environment, environment.Name
+		s.SpaceKind, s.SpaceID, s.SpaceName = proto.SourceClaudeDesktop, about.Environment, environment.Name
 		return
 	}
 	if root == "" {
@@ -231,7 +231,7 @@ func (n *Node) decorateClaudeDesktop(s *proto.Session, index claudeDesktopIndex,
 	}
 	// Older Desktop entries can lack their original folder. A transcript in an actual
 	// worktree then identifies the repository even if the index only kept a plain directory.
-	if about.originCwd == "" && about.cwd != s.Cwd && filepath.IsAbs(s.Cwd) && !inICloud(s.Cwd) &&
+	if about.OriginCwd == "" && about.Cwd != s.Cwd && filepath.IsAbs(s.Cwd) && !inICloud(s.Cwd) &&
 		!codexRepositoryMarker(root) && codexRepositoryMarker(s.Cwd) {
 		root = claudeDesktopProjectRoot(s.Cwd, projects)
 	}
@@ -256,20 +256,20 @@ func claudeDesktopCapabilities(canSend bool) *proto.SessionCapabilities {
 // pendingClaudeDesktopImport reports whether session id is a persisted claude-desktop launch awaiting import
 // that ensureDesktopImport will still accept (not deleted, archived, or already replaced).
 func (n *Node) pendingClaudeDesktopImport(id string, index claudeDesktopIndex) bool {
-	if !claudeDesktopOpens || n.sessionScope != nil || n.state == nil || index.about[id].local != "" {
+	if !claudeDesktopOpens || n.sessionScope != nil || n.state == nil || index.About[id].Local != "" {
 		return false
 	}
 	st, ok := n.state.get(id)
 	if !ok || st.Launcher != claudeDesktopLauncher {
 		return false
 	}
-	if !index.named[id] && (index.deleted[id] || index.deletedFromEntry[id]) {
+	if !index.Named[id] && (index.Deleted[id] || index.DeletedFromEntry[id]) {
 		return false
 	}
-	if visible, known := index.visible[id]; known && !visible {
+	if visible, known := index.Visible[id]; known && !visible {
 		return false
 	}
-	return len(index.earlier[id]) == 0
+	return len(index.Earlier[id]) == 0
 }
 
 // offlineClaudeDesktopCapabilities advertises Send only when this node can wake and deliver to the resting
@@ -279,12 +279,12 @@ func (n *Node) offlineClaudeDesktopCapabilities(id string, index claudeDesktopIn
 	if !claudeDesktopOpens || n.sessionScope != nil {
 		return caps
 	}
-	if index.about[id].local != "" || pendingImport {
+	if index.About[id].Local != "" || pendingImport {
 		caps.Send = true
 		return caps
 	}
-	for _, next := range index.earlier[id] {
-		if !next.archived {
+	for _, next := range index.Earlier[id] {
+		if !next.Archived {
 			caps.Send = true
 			return caps
 		}

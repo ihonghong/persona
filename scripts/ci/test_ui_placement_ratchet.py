@@ -32,8 +32,14 @@ class GuardTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="ui-placement-ratchet-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for path in (slots.PATH, pages.PATH, registry.PROJECTIONS):
+        for path in (slots.PATH, registry.PROJECTIONS):
             self.write(path, (ROOT / path).read_text(encoding="utf-8"))
+        # The production page policy lists real per-file pages and directory roots whose source
+        # files do not exist in this synthetic repository (e.g. the HarmonyOS pages seeded by
+        # #34465). This suite exercises the slot/parity/legacy gates, so own an empty neutral
+        # contract here, matching test_changed_ratchets.RepositoryCase, rather than copying the
+        # growing production manifest and tripping its missing-source audit.
+        self.write(pages.PATH, json.dumps({"pages": []}))
         for path in ratchet.parity_paths(ROOT):
             self.write(path, (ROOT / path).read_text(encoding="utf-8"))
         self.write(HOST, "export const view = <PlacementActions ids={ids} />;\n")

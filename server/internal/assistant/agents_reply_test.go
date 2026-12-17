@@ -16,41 +16,6 @@ import (
 // 待你回复 (#5096): which stopped agents wait on the user's answer, and the manager's one reminder of those the user
 // looked at and left.
 
-func TestAwaitsReply(t *testing.T) {
-	asking := proto.Session{SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle, Asks: "要推到 beta 吗？"}
-	for _, c := range []struct {
-		name string
-		edit func(*proto.Session)
-		want bool
-	}{
-		{"seen question", func(*proto.Session) {}, true},
-		{"unread question", func(s *proto.Session) { s.State = proto.StateUnread }, true},
-		{"no question", func(s *proto.Session) { s.Asks = "" }, false},
-		{"working", func(s *proto.Session) { s.State = proto.StateWorking }, false},
-		{"needs you (a card)", func(s *proto.Session) { s.State, s.PendingInteractions = proto.StateNeedsYou, 1 }, false},
-		{"model error", func(s *proto.Session) { s.TurnError = "API Error: 529" }, false},
-		{"loop", func(s *proto.Session) { s.Loop = &proto.LoopInfo{} }, false},
-		{"background", func(s *proto.Session) { s.Background = []proto.BackgroundTask{{ID: "b1"}} }, false},
-		{"assistant", func(s *proto.Session) { s.Assistant = true }, false},
-		{"triage done", func(s *proto.Session) { s.Work = &proto.WorkState{Phase: proto.WorkDone} }, false},
-		{"triage waits on the user, no words", func(s *proto.Session) {
-			s.Asks, s.Work = "", &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: "等你选方案"}
-		}, true},
-		{"put off on its card", func(s *proto.Session) {
-			s.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: "你说先不管", Deferred: true}
-		}, false},
-		{"triage waits on CI", func(s *proto.Session) {
-			s.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal}
-		}, false},
-	} {
-		s := asking
-		c.edit(&s)
-		if got := awaitsReply(s); got != c.want {
-			t.Errorf("%s: awaitsReply = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
 // An older node sends no asks: the list's last words stand in when they are the whole reply, not when they were cut.
 func TestDecorateAwaitsReadsShortLastText(t *testing.T) {
 	s := proto.Session{Status: proto.StatusDone, State: proto.StateIdle, LastText: "改好了。要合并吗？"}

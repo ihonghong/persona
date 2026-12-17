@@ -672,3 +672,55 @@ func TestUsageGatewaySourceForURL(t *testing.T) {
 		t.Fatalf("disabled usage config must not match: (%q, %v)", gotID, gotOK)
 	}
 }
+
+// A quota document an extension sends with its accounts is kept and replaced with them, per source, and read without
+// asking the source again. A later answer without one drops it; a failed read keeps the last one and says so.
+func TestUsageGatewaysKeepQuotaDocumentWithItsSamples(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	var g usageGateways
+	answer := `{"accounts": [{"provider": "alpha", "name": "Pool", "windows": [{"label": "7d", "used_percent": 10}]}],
+		"quota": {"schema": "quota/1", "pools": [{"id": "main", "provider": "alpha", "pool_kind": "metered"}]}}`
+	var failing error
+	g.fetchExtension = func(context.Context, string, string) (json.RawMessage, error) {
+		return json.RawMessage(answer), failing
+	}
+	g.init(UsageConfig{Sources: []UsageSourceConfig{
+		{ID: "s1", Name: "Pool", Type: "extension", Extension: "example-usage", Launcher: "pool"},
+		{ID: "s2", Name: "Plain", Type: "generic", URL: "https://gateway.example"},
+	}}, func() {}, func(string, ...any) {})
+	g.fetch = func(context.Context, usagesource.Config, time.Time) (usagesource.Result, error) {
+		return usagesource.Result{}, nil
+	}
+	if docs := g.quotaDocuments(); len(docs) != 0 {
+		t.Fatalf("before any read: %+v", docs)
+	}
+	g.pollDue(context.Background(), now)
+	docs := g.quotaDocuments()
+	if len(docs) != 1 || docs[0].Source() != "s1" || docs[0].Launcher() != "pool" || !docs[0].ReadAt().Equal(now) || docs[0].Failing() ||
+		!strings.Contains(string(docs[0].Document()), `"quota/1"`) {
+		t.Fatalf("after the first read: %+v", docs)
+	}
+	if len(g.accounts(now)) != 1 {
+		t.Fatalf("the accounts are still read as before: %+v", g.accounts(now))
+	}
+	// The copy handed out is the caller's own.
+	docs[0].Document()[0] = 'x'
+	if again := g.quotaDocuments(); again[0].Document()[0] != '{' {
+		t.Fatal("a caller changed the kept document")
+	}
+	failing = errors.New("extension is not running")
+	g.pollDue(context.Background(), now.Add(6*time.Minute))
+	if docs := g.quotaDocuments(); len(docs) != 1 || !docs[0].Failing() || !docs[0].ReadAt().Equal(now) {
+		t.Fatalf("after a failed read: %+v", docs)
+	}
+	failing, answer = nil, `{"accounts": [{"provider": "alpha", "name": "Pool", "windows": [{"label": "7d", "used_percent": 12}]}]}`
+	g.pollDue(context.Background(), now.Add(12*time.Minute))
+	if docs := g.quotaDocuments(); len(docs) != 0 {
+		t.Fatalf("an answer without a quota document replaces the kept one: %+v", docs)
+	}
+	off := false
+	g.setConfig(UsageConfig{Enabled: &off})
+	if docs := g.quotaDocuments(); docs != nil {
+		t.Fatalf("usage sources off: %+v", docs)
+	}
+}

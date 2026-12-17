@@ -551,7 +551,15 @@ func (d *ExecDecl) foldDispatchHealth(rec LauncherHealth, now time.Time) {
 	if d.unhealthyPairs == nil {
 		d.unhealthyPairs = map[string][][2]string{}
 	}
+	if d.unhealthyPairKinds == nil {
+		d.unhealthyPairKinds = map[string][]string{}
+	}
+	kind := rec.Kind
+	if rec.State == HealthNotLoggedIn && kind == "" {
+		kind = ErrKindAuth
+	}
 	d.unhealthyPairs[rec.Machine] = append(d.unhealthyPairs[rec.Machine], [2]string{rt, channel})
+	d.unhealthyPairKinds[rec.Machine] = append(d.unhealthyPairKinds[rec.Machine], kind)
 }
 
 // unhealthyPairOf maps one failing LauncherHealth record to the (runtime, channel) pair it affects,

@@ -240,7 +240,7 @@ func dialLink(t *testing.T, srv *httptest.Server, token string) (*websocket.Conn
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return websocket.Dial(ctx, "wss"+strings.TrimPrefix(srv.URL, "https")+link.Path,
-		&websocket.DialOptions{HTTPClient: srv.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+		&websocket.DialOptions{HTTPClient: srv.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 }
 
 func hello(t *testing.T, c *websocket.Conn, machine string) {
@@ -338,7 +338,7 @@ func TestLinkRefusesWhatItShouldNot(t *testing.T) {
 	}
 	// A link credential opens nothing else.
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/machines", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if resp, err := srv.Client().Do(req); err != nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("machines with a link credential: %v %v", err, resp)
 	}

@@ -429,10 +429,6 @@ func TestCCPluginClassicPassedOverDisablesPermissionBridge(t *testing.T) {
 	if n.ccPluginPermissionsCapable(sidA, os.Getpid()) {
 		t.Fatal("passed-over plugin still permissionsCapable")
 	}
-	s := byID(listSessions(t, n))[sidA]
-	if s.Capabilities == nil || s.Capabilities.Approve || s.AttentionReason != proto.AttentionClaudePluginPassedOver {
-		t.Fatalf("passed-over desktop row: %+v caps=%+v", s, s.Capabilities)
-	}
 	select {
 	case got := <-permDone:
 		if got.status != http.StatusOK || got.out["action"] != "passthrough" {
@@ -442,6 +438,10 @@ func TestCCPluginClassicPassedOverDisablesPermissionBridge(t *testing.T) {
 		t.Fatal("active plugin permission card did not end on pass-over")
 	}
 	waitFor(t, "active card cancelled on pass-over", func() bool { _, cancelled, _ := h.counts(); return cancelled == 1 })
+	s := byID(listSessions(t, n))[sidA]
+	if s.Capabilities == nil || s.Capabilities.Approve || s.AttentionReason != proto.AttentionClaudePluginPassedOver {
+		t.Fatalf("passed-over desktop row: %+v caps=%+v", s, s.Capabilities)
+	}
 
 	// Even a direct permission call cannot create a card after the plugin reported the pass-over.
 	status, out = pluginPost(t, c, "permission", map[string]any{

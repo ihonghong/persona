@@ -1,0 +1,388 @@
+# Feature registry: one entry per feature switch and how far along the feature is.
+#
+# Stages: dev (still being built), beta (built, being tried), stable (shipped; the switch stays for at least one
+# stable release so people can turn it off), deprecated (going away), removed (the switch is gone; its id is never
+# reused). Nothing reads this file yet: registering a switch here changes no behavior.
+#
+# Fields (scripts/ci/feature_registry.py checks them):
+#   id            stable id; existing switches keep their stored field name
+#   summary       one English line
+#   stage         dev | beta | stable | deprecated | removed
+#   audience      assistant (everyday wording) | agents (for people working with coding Agents)
+#   scope         manager (one choice per manager, shared by its devices) | device (one choice per browser or phone)
+#   clients       where the feature shows: server (no app screen), web, ios
+#   stored        where an explicit choice is saved today: {field: <manager setting>} or {local: <browser or device key>}
+#   lock          a value that wins over every choice: {manager_json: <key>} or {env: <PERSONA_ variable>}
+#   file_default  a manager.json value used only while nobody has chosen: {manager_json: <key>}
+#   requires      {features: [ids], modules: [module ids]} that must be on
+#   kind          additive | replaces (changes a familiar screen or action)
+#   cost          none | model (turning it on makes model calls)
+#   data_when_off keep_readonly | no_data
+#   beta_since    date the feature reached beta (trials still in beta when this file began: the day they were added)
+#   stable_since  {date, release}: when it reached stable and the first stable release that carried it
+#   refs          issues and pull requests about it
+#   removed       {graduated: whether it stayed on, ledger: [server/internal/upgrade retirement ids]}
+schema_version: 1
+features:
+  # Labs the manager stores (server/internal/assistantwire/ui_labs.go).
+  - id: sidebar_keep_place
+    summary: Opening an Agent from a to-do group keeps the sidebar where it is.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: sidebar_keep_place}
+    beta_since: 2026-12-17
+    refs: [21604, 24346]
+  - id: verify_drawer
+    summary: A redesigned To verify drawer with a summary and deliverables.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: verify_drawer}
+    beta_since: 2026-12-17
+    refs: [24095, 24346]
+  - id: todo_detail_layout
+    summary: A to-do's details with properties on top and an expandable Agent list.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: todo_detail_layout}
+    beta_since: 2026-12-17
+    refs: [24096, 24346]
+  - id: review_report
+    summary: Clearer task reviews with worker reports collapsed by default.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: review_report}
+    beta_since: 2026-12-17
+    refs: [24097, 24346]
+  - id: code_projects
+    summary: Group the sidebar by code project across Assistant and Agents.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: code_projects}
+    beta_since: 2026-12-17
+    refs: [22416, 24346]
+  - id: focused_directions
+    summary: Focus the task workspace on active directions.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: focused_directions}
+    beta_since: 2026-12-17
+    refs: [31173]
+  - id: task_detail_tabs
+    summary: Task details in two tabs, Overview and Progress.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: task_detail_tabs}
+    beta_since: 2026-12-17
+    refs: [31161, 31172]
+  - id: rpg_role_icons
+    summary: Pixel-art icons for collaboration roles.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: rpg_role_icons}
+    beta_since: 2026-12-17
+    refs: [31286]
+  - id: main_context_menu
+    summary: A Context menu in the main chat.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [web]
+    stored: {field: main_context_menu}
+    beta_since: 2026-12-17
+    refs: [30067]
+  - id: hide_leader_view_bar
+    summary: Hide the Focused and Full log switch bar in direction conversations.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: hide_leader_view_bar}
+    beta_since: 2026-12-17
+    refs: [33228, 33314]
+  - id: health_main_chat
+    summary: An ongoing Health conversation.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [web]
+    stored: {field: health_main_chat}
+    requires: {modules: [health]}
+    beta_since: 2026-12-17
+    refs: [33377]
+
+  # Labs the manager stores (server/internal/assistant/profile.go).
+  - id: timeline_highlights
+    summary: Markers for important turns on the chat timeline.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [web]
+    stored: {field: timeline_highlights}
+    beta_since: 2026-12-17
+    refs: [18813, 18858]
+  - id: agents_highlights
+    summary: A Highlights tab in the Agents list ranked by what needs you.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web, ios]
+    stored: {field: agents_highlights}
+    beta_since: 2026-12-17
+    refs: [18803, 18854]
+  - id: collaboration_roles
+    summary: Collaboration roles and compact handoffs between them.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web, ios]
+    stored: {field: collaboration_roles}
+    beta_since: 2026-12-17
+    refs: [26447, 26799]
+  - id: workspace_checkpoint_rewind
+    summary: Rewind a task's workspace and conversation to a checkpoint together.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: workspace_checkpoint_rewind}
+    beta_since: 2026-12-17
+    refs: [32131]
+  - id: worktree_build_cache
+    summary: Share warm build caches across new Git worktrees.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web, ios]
+    stored: {field: worktree_build_cache}
+    beta_since: 2026-12-17
+    refs: [26264, 26329]
+  - id: readable_work_rows
+    summary: Clearer type for chat activity and command rows.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: readable_work_rows}
+    beta_since: 2026-12-17
+    refs: [30031, 30034]
+  - id: covered_by_task
+    summary: Mark a task as covered by another running task.
+    stage: beta
+    audience: agents
+    scope: manager
+    clients: [web]
+    stored: {field: covered_by_task}
+    beta_since: 2026-12-17
+    refs: [31238, 31265]
+  - id: health_strength_atlas
+    summary: Reference pictures for strength exercises in Health.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [web]
+    stored: {field: health_strength_atlas}
+    beta_since: 2026-12-17
+    refs: [31013]
+  - id: sidebar_derived_nav
+    summary: A three-tab Assistant sidebar and derived work navigation.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [web]
+    stored: {field: sidebar_derived_nav}
+    beta_since: 2026-12-17
+    refs: [25221, 29552]
+  - id: intelligent_ui_v1
+    summary: Visual answers in a borderless container that takes the chat's theme colors.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [web, ios]
+    stored: {field: intelligent_ui_v1}
+    beta_since: 2026-12-17
+    refs: [23477]
+  - id: visual_answers_lane2b
+    summary: Visual answers that are not sensitive, drawn in a sandboxed web frame.
+    stage: dev
+    audience: assistant
+    scope: manager
+    clients: [web]
+    stored: {field: visual_answers_lane2b}
+    refs: [23477]
+
+  # Labs kept in one browser (web/src/lib).
+  - id: terminal_webgl
+    summary: Draw web terminals with WebGL.
+    stage: stable
+    audience: agents
+    scope: device
+    clients: [web]
+    stored: {local: persona.terminal.webgl}
+    beta_since: 2026-11-19
+    stable_since: {date: 2026-12-09, release: v0.14.0}
+    refs: [26751, 26759]
+  - id: terminal_local_output
+    summary: Merge local and server terminal output in a single pane.
+    stage: beta
+    audience: agents
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.terminal_local_output}
+    beta_since: 2026-12-17
+    refs: [27036]
+  - id: graph_narrow
+    summary: Graph cards that stay readable at phone width.
+    stage: beta
+    audience: assistant
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.graph_narrow}
+    beta_since: 2026-12-17
+    refs: [30400, 30407]
+  - id: kb_topic_tree
+    summary: Topics inside topics on the knowledge map.
+    stage: beta
+    audience: assistant
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.kb_topic_tree}
+    beta_since: 2026-12-17
+    refs: [30267]
+  - id: side_workspace
+    summary: A tabbed right-hand workspace for the terminal and screen beside chats.
+    stage: beta
+    audience: agents
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.side_workspace}
+    beta_since: 2026-12-17
+    refs: [30419, 31556]
+  - id: selection_menu
+    summary: A Persona menu on right-clicking selected words in a chat.
+    stage: beta
+    audience: assistant
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.selection_menu}
+    beta_since: 2026-12-17
+    refs: [31799, 31814]
+  - id: session_insights
+    summary: A refined chat status line and a fuller session insights popover.
+    stage: beta
+    audience: agents
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.session_insights}
+    beta_since: 2026-12-17
+    refs: [30165]
+  - id: health_workspace
+    summary: Keep Health conversations beside the dashboard.
+    stage: beta
+    audience: assistant
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.health_workspace}
+    beta_since: 2026-12-17
+    refs: [30935, 30936]
+  - id: health_dashboard
+    summary: A new Health dashboard layout.
+    stage: beta
+    audience: assistant
+    scope: device
+    clients: [web]
+    stored: {local: persona.labs.health_dashboard}
+    requires: {features: [health_workspace], modules: [health]}
+    beta_since: 2026-12-17
+    refs: [32279]
+
+  # On-device experiments on the iPhone.
+  - id: terminal_native_vt
+    summary: Native terminal rendering that redraws only changed rows.
+    stage: beta
+    audience: agents
+    scope: device
+    clients: [ios]
+    stored: {local: terminalNativeVT}
+    beta_since: 2026-12-17
+    refs: [28346]
+  - id: meeting_echo_with_speaker
+    summary: Turning the speaker on during a meeting recording also turns echo cancellation on.
+    stage: beta
+    audience: assistant
+    scope: device
+    clients: [ios]
+    stored: {local: meeting.echoCancellationWithSpeaker}
+    beta_since: 2026-12-17
+    refs: [8731, 9407]
+
+  # Manager switches set in Settings, manager.json or the environment.
+  - id: memory_dreaming
+    summary: Consolidate lasting preferences and corrections from the idle main chat into memory.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [web]
+    stored: {field: memory_dreaming}
+    file_default: {manager_json: assistant.memory_dreaming}
+    beta_since: 2026-12-17
+    refs: [18472, 18531]
+  - id: sota_tool_surface
+    summary: A compact tool list for the main chat.
+    stage: beta
+    audience: assistant
+    scope: manager
+    clients: [server]
+    stored: {field: sota_tool_surface}
+    lock: {manager_json: assistant.sota_tool_surface}
+    beta_since: 2026-12-17
+    refs: [28998]
+  - id: attention_decay
+    summary: Record how the Assistant's notifications end.
+    stage: dev
+    audience: assistant
+    scope: manager
+    clients: [server]
+    lock: {manager_json: assistant.attention_decay}
+    refs: [32405]
+  - id: memrecall_snr
+    summary: Tiered memory recall scoring.
+    stage: dev
+    audience: assistant
+    scope: manager
+    clients: [server]
+    lock: {env: PERSONA_MEMRECALL_SNR}
+    refs: [31258]
+
+  # Graduated Labs: the switches are gone and the features stay on.
+  - id: tasks_kernel
+    summary: The tasks kernel behind the new To-dos and Tasks.
+    stage: removed
+    removed: {graduated: true, ledger: [assistant.tasks-kernel]}
+  - id: todos_v2
+    summary: The new To-dos and Tasks.
+    stage: removed
+    removed: {graduated: true, ledger: [assistant.todos-v2-boolean, assistant.expected-todos-v2]}
+  - id: settings_v2
+    summary: Settings v2.
+    stage: removed
+    removed: {graduated: true, ledger: [assistant.settings-v2-boolean]}
+  - id: integrations_v2
+    summary: Unified Integrations and Channels.
+    stage: removed
+    removed: {graduated: true, ledger: [assistant.integrations-v2-boolean, assistant.expected-integrations-v2]}

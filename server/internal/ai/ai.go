@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -276,6 +277,10 @@ type Request struct {
 	// as text can leak cut-off monologue fragments into the answer. It wins over Config.ReasoningEffort for this
 	// request only; protocols and models that cannot express "off" keep ApplyReasoningEffort's compatibility rules.
 	DisableThinking bool
+	// Temperature optionally overrides sampling temperature when non-nil and finite. Nil omits the field
+	// for full backwards compatibility; Anthropic Messages and OpenAI Responses also omit it whenever
+	// extended thinking or non-off reasoning is active.
+	Temperature *float64
 	// OnEffort observes the logical level sent on each HTTP attempt, including
 	// compatibility retries. An empty level means no effort was encoded.
 	OnEffort func(string)
@@ -336,6 +341,31 @@ func effortForRequest(configured string, r Request) string {
 		return "off"
 	}
 	return configured
+}
+
+func validTemperatureInRange(t *float64, minVal, maxVal float64) (float64, bool) {
+	if t == nil || math.IsNaN(*t) || math.IsInf(*t, 0) || *t < minVal || *t > maxVal {
+		return 0, false
+	}
+	return *t, true
+}
+
+// messagesAllowsTemperature reports whether sending a custom sampling temperature is compatible with
+// the Messages API request's thinking/effort state (Anthropic requires temperature=1 when extended
+// thinking is enabled or mandatory on the target model).
+func messagesAllowsTemperature(bodyMap map[string]any, effective, model string) bool {
+	if messagesThinkingDisabledUnsupported(model) {
+		return false
+	}
+	if effective != "" && !ChatNoThinking(effective) {
+		return false
+	}
+	if thinking, ok := bodyMap["thinking"].(map[string]any); ok {
+		if typ, _ := thinking["type"].(string); typ != "disabled" {
+			return false
+		}
+	}
+	return true
 }
 
 type Usage = aiwire.Usage
@@ -580,6 +610,9 @@ func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key
 	if !droppedEffort {
 		effective = encodeReasoningEffort(bodyMap, "messages", c.cfg.Model, effort)
 	}
+	if temp, ok := validTemperatureInRange(r.Temperature, 0.0, 1.0); ok && !(droppedEffort && effort != "") && messagesAllowsTemperature(bodyMap, effective, c.cfg.Model) {
+		bodyMap["temperature"] = temp
+	}
 	for {
 		body, _ := json.Marshal(bodyMap)
 		req, err := http.NewRequestWithContext(ctx, "POST", apiEndpoint(c.cfg.BaseURL, "messages"), bytes.NewReader(body))
@@ -620,6 +653,7 @@ func (c *Client) messagesWithBreakdown(ctx context.Context, hc *http.Client, key
 					effective = ""
 					delete(bodyMap, "thinking")
 					delete(bodyMap, "output_config")
+					delete(bodyMap, "temperature")
 					logf("ai: messages: gateway rejected thinking/output_config; retrying once without it")
 					continue
 				}
@@ -1098,6 +1132,9 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 		effort = ConnectionReasoningEffort(c.cfg.BaseURL, "responses", c.cfg.Model, effortForRequest(c.cfg.ReasoningEffort, r))
 		effort = encodeReasoningEffort(req, "responses", c.cfg.Model, effort)
 	}
+	if temp, ok := validTemperatureInRange(r.Temperature, 0.0, 2.0); ok && (effort == "" || ChatNoThinking(effort)) {
+		req["temperature"] = temp
+	}
 	unstructured := false // the upstream refused r.Schema: the answer is asked for without it
 	if r.Schema.set() {
 		req["text"] = r.Schema.responsesFormat()
@@ -1127,6 +1164,7 @@ func (c *Client) respond(ctx context.Context, hc *http.Client, key string, r Req
 		resp.Body.Close()
 		if readErr == nil && ctx.Err() == nil && resp.StatusCode == http.StatusBadRequest && ResponsesRejectsOff(raw, effort) {
 			delete(req, "reasoning")
+			delete(req, "temperature")
 			effort = "" // a second rejection is final
 			continue
 		}

@@ -160,7 +160,7 @@ func (s *Service) getChatReplyMutedChats(ctx context.Context) (string, error) {
 		b.WriteString("- (none)\n")
 		return strings.TrimRight(b.String(), "\n"), nil
 	}
-	relayOn := chatReplyRelayOn(cfg)
+	relayOn := cfg.ChatReplyRelay != nil && *cfg.ChatReplyRelay
 	for _, c := range recent {
 		status := "active"
 		switch {

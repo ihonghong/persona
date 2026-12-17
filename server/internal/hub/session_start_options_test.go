@@ -1,7 +1,6 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/clientop/clientoptest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -76,25 +76,14 @@ func TestWorkSessionHTTPUsesExactTarget(t *testing.T) {
 	}
 }
 
-func TestWorkSessionHealthIgnoresValidationRefusals(t *testing.T) {
-	h := newTestHub(t)
-	registerMachine(h, newMachine(h, MachineConfig{ID: "box"}))
-	var notices bytes.Buffer
-	h.bus.current = map[string]*busConn{assistantwire.AssistantID: {peer: rpc.New("manager", &notices)}}
-	params := map[string]any{"launcher": "work"}
-	h.startEnded("box", "", params, nil, fmt.Errorf("node: %w", &rpc.Error{Code: "work_model_unavailable", Message: "model unavailable"}))
-	if notices.Len() != 0 {
-		t.Fatalf("validation went to launcher health: %s", &notices)
-	}
-	h.startEnded("box", "", params, nil, &rpc.Error{Code: "terminal_not_ready", Message: "terminal could not start"})
-	var event struct {
-		Event  string                   `json:"event"`
-		Params assistantwire.StartEnded `json:"params"`
-	}
-	if err := json.Unmarshal(notices.Bytes(), &event); err != nil || event.Event != assistantwire.EventStartEnded ||
-		event.Params.OK || event.Params.MachineID != "box" || event.Params.Launcher != "work" || event.Params.Code != "terminal_not_ready" {
-		t.Fatalf("real failure was not reported: %s (%v)", &notices, err)
-	}
+func TestAgentStartResultVersionMatrix(t *testing.T) {
+	clientoptest.CheckStartResults(t, func(t *testing.T, caps []string, plan rpc.Handler, event rpc.EventHandler, start func(context.Context, json.RawMessage) (any, error)) (http.Handler, string, *rpc.Peer) {
+		h, _ := newGroupReceiptHub(t)
+		startReceiptNode(t, h, start)
+		peer, _ := testRPCPair(t, nil, plan, event)
+		h.bus.current = map[string]*busConn{assistantwire.AssistantID: {peer: peer, presence: busPresence{ID: assistantwire.AssistantID, Capabilities: caps}}}
+		return h.routes(), h.cfg.Token, peer
+	})
 }
 
 func TestWorkSessionOptionsRespectsMachineAndLauncherScope(t *testing.T) {

@@ -437,8 +437,7 @@ func (mh *testHub) do(t *testing.T, method, path, token, body string) (int, []by
 	t.Helper()
 	req, err := http.NewRequest(method, mh.srv.URL+path, strings.NewReader(body))
 	meshNoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	resp, err := insecureClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -520,7 +519,7 @@ func dialApp(t *testing.T, mh *testHub, token string) *app {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(mh.srv.URL, "https")+"/api/v1/ws",
-		&websocket.DialOptions{HTTPClient: insecureClient, HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+		&websocket.DialOptions{HTTPClient: insecureClient, HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatalf("app dial: %v", err)
 	}

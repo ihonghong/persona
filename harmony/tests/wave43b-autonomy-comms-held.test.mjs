@@ -653,5 +653,5 @@ test('Wave 43B UI components obey Colors/Tokens, a11y, FlexWrap, zero dead expor
   assert.match(detailsSrc, /hideOriginal:\s*boolean\s*=\s*false/);
 
   const trackingYaml = readFileSync(path.join(REPO_ROOT, 'spec/cross-client-tracking.yaml'), 'utf8');
-  assert.match(trackingYaml, /id:\s*agent-communication-grants[\s\S]*harmony:\s*\n\s*status:\s*gap/);
+  assert.match(trackingYaml, /id:\s*agent-communication-grants[\s\S]*harmony:\s*\n\s*status:\s*(experiment|shipped)/);
 });

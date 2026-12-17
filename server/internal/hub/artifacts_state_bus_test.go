@@ -84,7 +84,7 @@ func TestArtifactsStateBusScopeLimitsTruncationAndPublicConfirmGate(t *testing.T
 		req := httptest.NewRequest(method, "https://app.example.com"+path, bytes.NewReader(body))
 		req.Host = "app.example.com"
 		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
+			req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)

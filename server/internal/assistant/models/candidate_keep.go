@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -139,6 +140,17 @@ func (s *Component) keepTierCandidate(ctx context.Context, p *ModelProfile, avai
 			}
 			c.Model = resolved
 			list[i] = c
+		}
+	}
+	if len(pick.excludeFamilies) > 0 {
+		// A candidate of a model family this start must not run on is not kept, whatever it ran before: the usual
+		// choice passes it over.
+		agent := status.agent
+		if agent == "" {
+			agent = avail.CheckQuota(ctx, c.Launcher, c.Model).agent
+		}
+		if family := CandidateFamily(agent, c.Model); family != "" && slices.Contains(pick.excludeFamilies, family) {
+			return false
 		}
 	}
 	headroom := avail.headroom(ctx, c, status, pick.Policy)

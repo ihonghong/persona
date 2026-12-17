@@ -192,7 +192,7 @@ func todoViewCapabilities(t *testing.T, m *guardManager, capabilities ...string)
 func todoViewGet(t *testing.T, h *Hub, srv *httptest.Server, path string, header map[string]string) (*http.Response, []byte) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -645,7 +645,7 @@ func TestTodoTimelineOnAnOlderHub(t *testing.T) {
 	before := len(archiveHTTPCalls(t, a))
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		req, _ := http.NewRequest(method, srv.URL+"/api/v1/todos/todo_a1/timeline", nil)
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

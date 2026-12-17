@@ -42,6 +42,9 @@ func NoticeKindPairSwitchedUnhealthy() NoticeKind { return NoticeKind{noticeKind
 // NoticeKindPairSwitchedSignedOut records a missing native sign-in.
 func NoticeKindPairSwitchedSignedOut() NoticeKind { return NoticeKind{noticeKind: 9} }
 
+// NoticeKindPairUsedUnhealthy means resolution proceeded on a deferrable unhealthy pair with no healthy substitute.
+func NoticeKindPairUsedUnhealthy() NoticeKind { return NoticeKind{noticeKind: 10} }
+
 func healthSwitchKind(machine MachineFact, channel ChannelName) NoticeKind {
 	if machine.isNotLoggedIn(channel) {
 		return NoticeKindPairSwitchedSignedOut()
@@ -60,6 +63,7 @@ type NoticeKindVisitor interface {
 	VisitNoticePairSwitchedReadonly()
 	VisitNoticePairSwitchedUnhealthy()
 	VisitNoticePairSwitchedSignedOut()
+	VisitNoticePairUsedUnhealthy()
 }
 
 // Accept tells v which notice kind k holds; the zero NoticeKind is a defect.
@@ -83,6 +87,8 @@ func (k NoticeKind) Accept(v NoticeKindVisitor) {
 		v.VisitNoticePairSwitchedUnhealthy()
 	case 9:
 		v.VisitNoticePairSwitchedSignedOut()
+	case 10:
+		v.VisitNoticePairUsedUnhealthy()
 	default:
 		defect.Raise("launch.NoticeKind.Accept", "the zero NoticeKind")
 	}
@@ -1039,6 +1045,16 @@ func resolveRuntimeChannel(
 				return fbRT, fbCH, SourceLauncherDefault(), merged.channel.src, switchNotice(fbNotice), nil
 			}
 		}
+		if facts.unhealthyPolicy == UnhealthyPolicyPrefer() && isNonLoginUnhealthyBlock(blockFail) && machine.isPairDeferrable(rtName, chName) {
+			if rtDecl, chDecl, ok := validatePairAllowingUnhealthy(machine, rtName, chName, finalCap, merged.launcher, facts); ok {
+				notice := opt.Some(ResolutionNotice{
+					kind:           NoticeKindPairUsedUnhealthy(),
+					skippedRuntime: opt.Some(rtName),
+					skippedChannel: opt.Some(chName),
+				})
+				return rtDecl, chDecl, merged.runtime.src, merged.channel.src, notice, nil
+			}
+		}
 		return RuntimeDecl{}, ChannelDecl{}, Source{}, Source{}, noNotice, blockFail
 	}
 
@@ -1095,6 +1111,29 @@ func resolveRuntimeChannel(
 				})
 			}
 			return altRT, altCH, SourceLauncherDefault(), SourceLauncherDefault(), notice, nil
+		}
+	}
+	if facts.unhealthyPolicy == UnhealthyPolicyPrefer() {
+		if fbRT, fbCH, ok := selectBestUnhealthyFallbackPair(machine, pairRequest{
+			runtime:    merged.runtime.val,
+			channel:    merged.channel.val,
+			model:      merged.model.val,
+			capability: finalCap,
+		}, facts); ok {
+			rtSrc := merged.runtime.src
+			if rtSrc == (Source{}) {
+				rtSrc = SourceLauncherDefault()
+			}
+			chSrc := merged.channel.src
+			if chSrc == (Source{}) {
+				chSrc = SourceLauncherDefault()
+			}
+			notice := opt.Some(ResolutionNotice{
+				kind:           NoticeKindPairUsedUnhealthy(),
+				skippedRuntime: opt.Some(fbRT.name),
+				skippedChannel: opt.Some(fbCH.name),
+			})
+			return fbRT, fbCH, rtSrc, chSrc, notice, nil
 		}
 	}
 
@@ -1212,6 +1251,94 @@ func validatePairOnMachine(
 		}
 	}
 	return rtDecl, chDecl, nil
+}
+
+func isNonLoginUnhealthyBlock(f Fail) bool {
+	cu, ok := f.(channelUnavailableFailure)
+	return ok && cu.reason == ChannelBlockUnhealthy()
+}
+
+func validatePairAllowingUnhealthy(
+	machine MachineFact,
+	rtName RuntimeName,
+	chName ChannelName,
+	finalCap Capability,
+	launcher sourcedLauncher,
+	facts LaunchFacts,
+) (RuntimeDecl, ChannelDecl, bool) {
+	rtDecl, okRT := facts.findRuntime(rtName)
+	chDecl, okCH := facts.findChannel(chName)
+	if !okRT || !okCH || !pairCompatible(rtDecl, chDecl) {
+		return RuntimeDecl{}, ChannelDecl{}, false
+	}
+	if machine.readiness == ReadinessKnown() && !machine.hasRuntime(rtName) {
+		return RuntimeDecl{}, ChannelDecl{}, false
+	}
+	if !channelReadyOnMachine(machine, chDecl) {
+		return RuntimeDecl{}, ChannelDecl{}, false
+	}
+	if launcherForPair(machine, rtDecl, chDecl, launcher, finalCap, facts).blocksReadonly() {
+		return RuntimeDecl{}, ChannelDecl{}, false
+	}
+	return rtDecl, chDecl, true
+}
+
+func selectBestUnhealthyFallbackPair(
+	machine MachineFact,
+	req pairRequest,
+	facts LaunchFacts,
+) (RuntimeDecl, ChannelDecl, bool) {
+	var candidates []pairCandidate
+	for _, ch := range facts.channels.channelDeclList {
+		if !req.channel.IsNone() && unwrapChannelName(req.channel) != ch.name {
+			continue
+		}
+		if !channelReadyOnMachine(machine, ch) {
+			continue
+		}
+		for _, rt := range facts.runtimes.runtimeDeclList {
+			if !req.runtime.IsNone() && unwrapRuntimeName(req.runtime) != rt.name {
+				continue
+			}
+			if machine.readiness == ReadinessKnown() && !machine.hasRuntime(rt.name) {
+				continue
+			}
+			if !pairCompatible(rt, ch) || !machine.isPairDeferrable(rt.name, ch.name) {
+				continue
+			}
+			if !runtimeSupportsCapability(rt, req.capability, facts.caller.promptReadonly) {
+				continue
+			}
+			if launcherForPair(machine, rt, ch, sourcedLauncher{}, req.capability, facts).blocksReadonly() {
+				continue
+			}
+			score := pairTierRank(machine, rt, ch)
+			tier := EdgeTierNative()
+			if !req.model.IsNone() {
+				q := unwrapModelQuery(req.model)
+				mc := buildPairCandidatesNoAlts(machine, rt, ch)
+				matched, mErr := outcome.Unpack(MatchModel(q, opt.None[Effort](), mc))
+				if mErr == nil {
+					tier = matched.tier
+					score = matched.tier.rank()
+					if matched.verification != VerificationVerified() {
+						score += 5
+					}
+				} else {
+					score += 20
+				}
+			}
+			candidates = append(candidates, pairCandidate{runtime: rt.name, channel: ch.name, tier: tier, rank: Count{count: score}})
+		}
+	}
+	if len(candidates) == 0 {
+		return RuntimeDecl{}, ChannelDecl{}, false
+	}
+	slices.SortStableFunc(candidates, comparePairCandidate)
+	best := candidates[0]
+	rtDecl, okRT := facts.findRuntime(best.runtime)
+	chDecl, okCH := facts.findChannel(best.channel)
+	return rtDecl, chDecl, okRT && okCH
 }
 
 func pairCompatible(rt RuntimeDecl, ch ChannelDecl) bool {

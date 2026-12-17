@@ -23,7 +23,9 @@ type fakeHost struct {
 
 var errNoFake = errors.New("urgentcall test: not faked")
 
-func (fakeHost) CallCard(ctx context.Context) context.Context { return ctx }
+func (fakeHost) Presence(context.Context, time.Time, string) assistantwire.UrgentCallPresence {
+	return assistantwire.UrgentCallPresence{}
+}
 
 func (fakeHost) ChannelsCopied(string, string, string, string) {}
 
@@ -140,8 +142,9 @@ func TestNewTakesNoService(t *testing.T) {
 	}
 	c.Routes()
 	want := []string{"GET /api/v1/assistant/urgent-call", "PUT /api/v1/assistant/urgent-call",
-		"POST /api/v1/assistant/urgent-call/test", "GET /api/v1/assistant/calls", "GET /api/v1/assistant/calls/{id}",
-		"POST /api/v1/assistant/calls/{id}/state"}
+		"POST /api/v1/assistant/urgent-call/test", "POST /api/v1/assistant/urgent-call/undo-tighten",
+		"GET /api/v1/assistant/calls", "GET /api/v1/assistant/calls/{id}",
+		"POST /api/v1/assistant/calls/{id}/state", "POST /api/v1/assistant/calls/{id}/feedback"}
 	if got := base.Patterns(); !slices.Equal(got, want) {
 		t.Fatalf("routes %v, want %v", got, want)
 	}

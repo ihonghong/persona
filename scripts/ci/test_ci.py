@@ -611,7 +611,9 @@ class ManualWorkflowTests(unittest.TestCase):
             self.assertEqual(checkout['fetch-depth'], '2')
             self.assertEqual(checkout['persist-credentials'], 'false')
         self.assertEqual(jobs['static']['if'], "github.event.pull_request.state == 'open'")
-        self.assertNotIn('setup-go', str(jobs['static']))
+        # static's formatting step runs the bare `gofmt`, so it pins to the module's Go.
+        go_setup = next(step for step in jobs['static']['steps'] if step.get('uses') == 'actions/setup-go@v5')
+        self.assertEqual(go_setup['with'], {'go-version-file': 'server/go.mod'})
         self.assertEqual(jobs['archguard']['needs'], 'static')
         self.assertIn("needs.static.outputs.archguard == 'true'", jobs['archguard']['if'])
 

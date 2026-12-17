@@ -832,3 +832,34 @@ box and building the stage taught:
 - **Building for `generic/platform=iOS Simulator` links x86_64 too**, and the Rust core's simulator slice
   (`build-apple.sh --simulator`) is arm64 only: the app compiles, then fails to link with "Undefined symbols for
   architecture x86_64". Build for a simulator's id (`-destination id=<udid>`), as `scripts/app/sim.sh` does.
+
+## A listen-only second session (#33626, 2026-12-16)
+
+Measured on the live-dialect service of the earlier rows before hybrid listening was built (`docs/assistant/voice.md`
+5.13 "Listening"); these are that day's model's behaviour, so a new model is measured again before it goes on the
+`avatar_listen_models` list.
+
+- **It can stay silent.** A session that hears only the user, with `output_modalities: ["text"]`, one function tool
+  (`avatar_motion`), strict instructions and no answer to its calls: 19 sessions, 27 minutes of the user's audio, 265
+  calls, no audio and no text. Asked a direct question in the audio, it did not answer.
+- **Never answer its calls.** An answer does not make it speak, but makes it call again and again: with a commentary
+  after each call, one session called 55 times in a minute, half of them while nobody spoke; with a thinking, about twice
+  as often as unanswered. Left unanswered, 109 open delegations in one session caused no error, no drop and no extra
+  call (about 47 ms more latency by the end).
+- **`tool_choice` is refused** (`required`, `auto` or a named function: `unknown_parameter`), and with it the whole
+  `session.start`.
+- **When it reacts**: once per utterance, 0.6–1.0 s after the user stops (P50 0.83 s), never inside an utterance (long
+  sentences with 160–280 ms pauses got none), and ahead of a talking session's first audio in 24 of 24 turns (P50 323 ms
+  earlier). Nods while the user speaks need the local voice activity, not this session.
+- **A quiet character still reacts to every utterance**, only with smaller motions: the avatar service gates it. The
+  quiet one also put `look_down` on the gaze channel 4 times in 24: the service corrects the channel.
+- **Billing** is its wall-clock time (1.00×): on the measured material a call went from 86.5 to 146.5 billed seconds a
+  minute (+69%).
+- **End to end through `personad voice`** (`TestListenRealServiceE2E`, a Chinese and a Japanese call, each once with
+  the setting on and once off, three times over): on, one listener per call, started in 0.4–2.7 s, one motion per
+  sentence 0.57–1.0 s after its end, ahead of the call's own speech every time, no audio or text from it, and it was
+  sent nothing but `session.start`, the app's audio (zeros while the model spoke) and `session.close`; off, no listener
+  was dialed, and the call's own replies came as soon as with it on.
+- **The call's own dial teaches the listener's.** `dialTLS` tries the address the last handshake reached first, so on a
+  host whose first address only takes TCP the listener's connect does not spend the 4 s that one costs the call's first
+  session.

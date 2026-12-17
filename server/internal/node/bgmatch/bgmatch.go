@@ -3,7 +3,10 @@
 //persona:layer library
 package bgmatch
 
-import "slices"
+import (
+	"bytes"
+	"slices"
+)
 
 // Matcher tests whether a byte slice contains any marker in one pass using byte-class compression.
 type Matcher struct {
@@ -155,6 +158,33 @@ func (m *Matcher) Mask(line []byte) uint8 {
 		}
 	}
 	return got
+}
+
+// NotificationMarker is the terminal background-task notification marker. A completion record may embed a large
+// result and exceed the fast parse line cap; it must still be parsed so the task is removed.
+var NotificationMarker = []byte("task-notification")
+
+// MaxParseLine is the fast gate for ordinary marker lines.
+const MaxParseLine = 64 << 10
+
+// ParseEligible reports whether a marker-bearing line should be handed to the full transcript parser. Ordinary lines
+// stay under MaxParseLine. An oversized line is eligible only when it is a genuine terminal task-notification: dropping
+// that record loses the authoritative completion transition for the scan (the offset still advances, so it is never
+// revisited). Oversized pending-id or other marker lines keep the old fast gate.
+func ParseEligible(line []byte, markerHit, pending bool) bool {
+	if !markerHit && !pending {
+		return false
+	}
+	if len(line) <= MaxParseLine {
+		return true
+	}
+	if markerHit && bytes.Contains(line, NotificationMarker) {
+		switch recordType(line) {
+		case "user", "attachment", "queue-operation":
+			return true
+		}
+	}
+	return false
 }
 
 // TableBytes returns the transition table footprint in bytes.

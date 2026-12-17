@@ -46,6 +46,26 @@ const ClientHeader = "X-Persona-Client"
 // for an Agent while its computer is away (#10661), whose delivery carries that person's provenance.
 const PersonHeader = "X-Persona-Person"
 
+// SessionHandoff identifies a source admitted by the Hub. Only the trusted
+// HTTP envelope can request preparation. Client headers and bodies cannot.
+type SessionHandoff struct {
+	ManagerID ManagerID         `json:"manager_id"`
+	MachineID wireids.MachineID `json:"machine_id"`
+	SessionID wireids.SessionID `json:"session_id"`
+	Space     string            `json:"space,omitempty"`
+}
+
+type sessionHandoffKey struct{}
+
+func WithSessionHandoff(ctx context.Context, source *SessionHandoff) context.Context {
+	return context.WithValue(ctx, sessionHandoffKey{}, source)
+}
+
+func SessionHandoffOf(ctx context.Context) *SessionHandoff {
+	source, _ := ctx.Value(sessionHandoffKey{}).(*SessionHandoff)
+	return source
+}
+
 // HandoffApprover is the device the hub found may approve a hand-off card (proto.SecretHandoffTool): a full device
 // whose app shows the card (docs/extensions/secret-providers.md "Who may approve a hand-off"). It travels in
 // HTTPRequest, never in a header, so no client can set it, and an older hub never sends it: a manager approves a
@@ -397,20 +417,37 @@ func startsWithAny(s string, prefixes []string) bool {
 	return false
 }
 
-// StartEnded is session.start_ended's params: how an app's start that the node ran before answering went (a resume, a
-// Codex, an older app; one answered at once is followed in the session lists), for launcher health
-// (docs/server/launcher-health.md). Launcher is the one the start ran ("" : claude); Error and Code, Data are the
-// node's answer when it failed (its rpc.Error's code and data, when it had them). Started is the new session a start
-// made in Claude's desktop app, for the manager to name (an older hub sends none).
+// StartEnded carries the node's reply to an app start. SessionID identifies a
+// resume target. Launcher is the planned launcher with Result, or the one that
+// ran for legacy senders. Started hands a new desktop session to the namer.
 type StartEnded struct {
-	MachineID string          `json:"machine_id"`
-	SessionID string          `json:"session_id,omitempty"`
-	Launcher  string          `json:"launcher,omitempty"`
-	OK        bool            `json:"ok"`
-	Error     string          `json:"error,omitempty"`
-	Code      string          `json:"code,omitempty"`
-	Data      json.RawMessage `json:"data,omitempty"`
-	Started   *StartedSession `json:"started,omitempty"`
+	// Result is present only on a negotiated app start. An accepted background
+	// start still needs a terminal session row before its model can count.
+	Result    *AgentStartResult `json:"result,omitempty"`
+	MachineID string            `json:"machine_id"`
+	SessionID string            `json:"session_id,omitempty"`
+	Launcher  string            `json:"launcher,omitempty"`
+	OK        bool              `json:"ok"`
+	Error     string            `json:"error,omitempty"`
+	Code      string            `json:"code,omitempty"`
+	Data      json.RawMessage   `json:"data,omitempty"`
+	Started   *StartedSession   `json:"started,omitempty"`
+}
+
+// AgentStartResultID identifies one node dispatch, including a refusal with no session.
+type AgentStartResultID string
+
+// AgentStartResult carries facts from the request, accepted plan and node reply.
+// Instead names rejected choices. Launcher and Model are the returned session's.
+type AgentStartResult struct {
+	ID           AgentStartResultID  `json:"id"`
+	SessionID    wireids.SessionID   `json:"session_id,omitempty"`
+	Starting     bool                `json:"starting,omitempty"`
+	PickedModel  string              `json:"picked_model,omitempty"`
+	PlannedModel string              `json:"planned_model,omitempty"`
+	Launcher     string              `json:"launcher,omitempty"`
+	Model        string              `json:"model,omitempty"`
+	Instead      *proto.StartInstead `json:"instead,omitempty"`
 }
 
 // StartedSession is a new session an app's start made in Claude's desktop app (#13728): the node seeds it under a

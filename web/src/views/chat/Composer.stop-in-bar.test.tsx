@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composerModes, mockComposerPlacements } from "../../test/composer-placements";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,6 +51,25 @@ const type = (text: string) => act(() => {
 });
 
 describe("Composer Stop and Send", () => {
+  it.each(composerModes)("keeps foreground Stop and delivery independent of optional tools (%s)", async (mode) => {
+    mockComposerPlacements(mode);
+    const onStop = vi.fn();
+    const onSend = vi.fn(async () => true);
+    await draw({ onSend, onStop, trailing: <span data-model-pill />, leading: <span data-permission /> });
+    await act(async () => vi.dynamicImportSettled());
+    for (const selector of ["[data-composer-plus]", "[data-model-pill]", "[data-permission]"]) {
+      expect(Boolean(host.querySelector(selector))).toBe(mode !== "hidden");
+    }
+    expect(Boolean(host.querySelector('[data-ui-placement="core/composer.attach-local"]'))).toBe(mode === "pinned");
+    type("Continue here");
+    expect(stop()).toHaveLength(1);
+    act(() => stop()[0].click());
+    expect(onStop).toHaveBeenCalledOnce();
+    await draw({ working: false, onSend });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!.click());
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "Continue here" }));
+  });
+
   it.each([true, false])("swaps Send for Stop only during a turn and keeps Stop beside Queue (wide: %s)", (wide) => {
     view.wide = wide;
     const send = () => host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]');

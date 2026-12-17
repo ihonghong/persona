@@ -58,7 +58,7 @@ func TestOmpTranscriptMappingAndTimestamps(t *testing.T) {
 	if !ok || s.Path == "" {
 		t.Fatalf("ompDiskAny did not resolve the fixture: %+v ok=%v", s, ok)
 	}
-	items, lines, mtime, err := n.ompTranscriptCache().read(s.Path)
+	items, lines, mtime, err := n.ompTranscriptCache().Read(s.Path)
 	if err != nil {
 		t.Fatal(err)
 	}

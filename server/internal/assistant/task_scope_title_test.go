@@ -275,7 +275,7 @@ func TestTaskScopeTitleValidationAndGuardsRefuse(t *testing.T) {
 		if got, isErr := tool(t, s, "task_plan", briefTask(nil)); isErr {
 			t.Fatalf("task_plan: %s", got)
 		}
-		waitFor(t, "the agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
+		waitFor(t, "the agent", func() bool { return len(onlyTodo(s).Agents) == 1 && s.taskStarting.Load() == 0 })
 		todo := onlyTodo(s)
 		origTitle := todo.Title
 		supervision := supervisionTurnItem(todo, asked.Add(time.Hour))

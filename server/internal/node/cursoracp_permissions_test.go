@@ -224,9 +224,7 @@ func TestCursorACPPermissionModePersistenceResumeAndLoad(t *testing.T) {
 	useFakeCursorACP(t, cursorHome, "normal", uuid, traceFile)
 
 	// Short idle timeout so worker is reclaimed and reloaded via session/load.
-	origIdle := cursorACPIdleTimeout
-	cursorACPIdleTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { cursorACPIdleTimeout = origIdle })
+	t.Cleanup(setCursorACPIdleTimeoutForTest(200 * time.Millisecond))
 
 	n, _, asked, cleanup1 := setupCursorACPTestNode(t, home, func(ix proto.Interaction) proto.Resolution {
 		yes := true
@@ -284,7 +282,7 @@ func TestCursorACPPermissionModePersistenceResumeAndLoad(t *testing.T) {
 		return err == nil && strings.Contains(string(raw), wantSID) && strings.Contains(string(raw), `"permission_mode":"bypassPermissions"`)
 	})
 
-	// Resume with explicit acceptEdits -> s.mode updates to acceptEdits and persists; mutating Bash now prompts (1 card).
+	// Resume with explicit acceptEdits -> s.ModeForTest() updates to acceptEdits and persists; mutating Bash now prompts (1 card).
 	resumeRaw, err := nodeCall(t, n2, "session.start", map[string]any{
 		"cwd":               workDir,
 		"launcher":          "cursor",
@@ -643,27 +641,21 @@ func TestCursorACPStreamingToolCallUpdatesTranscriptAndPermissionCard(t *testing
 		t.Fatal(err)
 	}
 
-	b := &cursorACPBridge{
-		home: home,
-		peer: bridgePeer,
-	}
-	s := &cursorACPSession{
-		id:        "cursor-cli-stream-test",
-		uuid:      "stream-test",
-		cwd:       workDir,
-		mode:      proto.ModeDefault,
-		toolCalls: make(map[string]*cursorACPToolCall),
-	}
+	b := newCursorBridgeForTest(home, bridgePeer)
+	s := newCursorSessionForTest("cursor-cli-stream-test", "stream-test", "", false, nil)
+	s.SetCwdForTest(workDir)
+	s.SetModeForTest(proto.ModeDefault)
+	s.SetToolCallsForTest(make(map[string]*cursorACPToolCall))
 
 	notify := func(update map[string]any) {
 		raw, err := json.Marshal(map[string]any{
-			"sessionId": s.uuid,
+			"sessionId": s.UUIDForTest(),
 			"update":    update,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		b.handleACPNotify(s, "session/update", raw)
+		b.HandleACPNotifyForTest(s, "session/update", raw)
 	}
 
 	// Simulate real cursor-agent acp partialToolCall -> refreshToolCall -> in_progress -> request_permission -> completed,
@@ -681,12 +673,12 @@ func TestCursorACPStreamingToolCallUpdatesTranscriptAndPermissionCard(t *testing
 		"status":        "pending",
 		"rawInput":      map[string]any{},
 	})
-	s.mu.Lock()
-	if len(s.items) != 0 {
-		s.mu.Unlock()
-		t.Fatalf("pending empty tool_call should be deferred, got %d items: %+v", len(s.items), s.items)
+	s.MuLockForTest()
+	if len(s.ItemsForTest()) != 0 {
+		s.MuUnlockForTest()
+		t.Fatalf("pending empty tool_call should be deferred, got %d items: %+v", len(s.ItemsForTest()), s.ItemsForTest())
 	}
-	s.mu.Unlock()
+	s.MuUnlockForTest()
 
 	// 2. Intermediate partialToolCall update supplies partial command.
 	notify(map[string]any{
@@ -713,7 +705,7 @@ func TestCursorACPStreamingToolCallUpdatesTranscriptAndPermissionCard(t *testing
 
 	// 5. session/request_permission omits rawInput and carries backticked title.
 	permParams, _ := json.Marshal(map[string]any{
-		"sessionId": s.uuid,
+		"sessionId": s.UUIDForTest(),
 		"toolCall": map[string]any{
 			"toolCallId": callID,
 			"title":      "`" + fullCmd + "`",
@@ -727,7 +719,7 @@ func TestCursorACPStreamingToolCallUpdatesTranscriptAndPermissionCard(t *testing
 			map[string]any{"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
 		},
 	})
-	resp, rpcErr := b.handleACPPermission(context.Background(), s, permParams)
+	resp, rpcErr := b.HandleACPPermissionForTest(context.Background(), s, permParams)
 	if rpcErr != nil {
 		t.Fatalf("handleACPPermission: %+v", rpcErr)
 	}
@@ -765,11 +757,11 @@ func TestCursorACPStreamingToolCallUpdatesTranscriptAndPermissionCard(t *testing
 	}
 
 	// Verify session transcript has [tool_use(fullCmd), tool_result("ok")] and ZERO empty Bash {}.
-	s.mu.Lock()
-	items := slices.Clone(s.items)
-	s.mu.Unlock()
+	s.MuLockForTest()
+	items := slices.Clone(s.ItemsForTest())
+	s.MuUnlockForTest()
 	if len(items) != 2 {
-		t.Fatalf("s.items len = %d, want 2: %+v", len(items), items)
+		t.Fatalf("s.ItemsForTest() len = %d, want 2: %+v", len(items), items)
 	}
 	if items[0].Kind != "tool_use" || items[0].ToolName != "Bash" {
 		t.Fatalf("items[0] = %+v, want tool_use Bash", items[0])
@@ -831,9 +823,9 @@ func TestCursorACPStreamingToolCallUpdatesTranscriptAndPermissionCard(t *testing
 		"title":         "Read README.md",
 		"rawInput":      map[string]any{"path": filepath.Join(workDir, "README.md")},
 	})
-	s.mu.Lock()
-	last := s.items[len(s.items)-1]
-	s.mu.Unlock()
+	s.MuLockForTest()
+	last := s.ItemsForTest()[len(s.ItemsForTest())-1]
+	s.MuUnlockForTest()
 	if last.Kind != "tool_use" || last.ToolName != "Read" || !strings.Contains(string(last.ToolInput), "README.md") {
 		t.Fatalf("streamed Read tool_use = %+v (%s), want Read with file_path", last, string(last.ToolInput))
 	}
@@ -885,16 +877,13 @@ func TestCursorACPPermissionBeforeUpdateBackfillsTranscriptAndPrefersFullTitle(t
 		return nil, nil
 	}, nil)
 
-	b := &cursorACPBridge{home: home, peer: bridgePeer}
-	s := &cursorACPSession{
-		id:        "cursor-cli-race-test",
-		uuid:      "race-test",
-		cwd:       workDir,
-		mode:      proto.ModeDefault,
-		toolCalls: make(map[string]*cursorACPToolCall),
-	}
+	b := newCursorBridgeForTest(home, bridgePeer)
+	s := newCursorSessionForTest("cursor-cli-race-test", "race-test", "", false, nil)
+	s.SetCwdForTest(workDir)
+	s.SetModeForTest(proto.ModeDefault)
+	s.SetToolCallsForTest(make(map[string]*cursorACPToolCall))
 	rawTC, _ := json.Marshal(map[string]any{
-		"sessionId": s.uuid,
+		"sessionId": s.UUIDForTest(),
 		"update": map[string]any{
 			"sessionUpdate": "tool_call",
 			"toolCallId":    "call-race-2",
@@ -904,10 +893,10 @@ func TestCursorACPPermissionBeforeUpdateBackfillsTranscriptAndPrefersFullTitle(t
 			"rawInput":      map[string]any{},
 		},
 	})
-	b.handleACPNotify(s, "session/update", rawTC)
+	b.HandleACPNotifyForTest(s, "session/update", rawTC)
 
 	permParams, _ := json.Marshal(map[string]any{
-		"sessionId": s.uuid,
+		"sessionId": s.UUIDForTest(),
 		"toolCall": map[string]any{
 			"toolCallId": "call-race-2",
 			"title":      escapedTitle,
@@ -918,12 +907,12 @@ func TestCursorACPPermissionBeforeUpdateBackfillsTranscriptAndPrefersFullTitle(t
 			map[string]any{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
 		},
 	})
-	if _, rpcErr := b.handleACPPermission(context.Background(), s, permParams); rpcErr != nil {
+	if _, rpcErr := b.HandleACPPermissionForTest(context.Background(), s, permParams); rpcErr != nil {
 		t.Fatalf("handleACPPermission: %+v", rpcErr)
 	}
-	s.mu.Lock()
-	gotItems := slices.Clone(s.items)
-	s.mu.Unlock()
+	s.MuLockForTest()
+	gotItems := slices.Clone(s.ItemsForTest())
+	s.MuUnlockForTest()
 	if len(gotItems) != 1 || gotItems[0].ToolName != "Bash" {
 		t.Fatalf("expected 1 materialized Bash item, got %+v", gotItems)
 	}

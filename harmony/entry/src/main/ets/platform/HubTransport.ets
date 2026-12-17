@@ -619,6 +619,7 @@ export class HubTransport {
     const storageLongRequest = verb === 'POST' && /^\/api\/v1\/machines\/[^/]+\/(storage\/trash\/purge|cleanup)$/.test(pathOnly);
     const doctorFixRequest = verb === 'POST' && /^\/api\/v1\/machines\/[^/]+\/doctor\/fix$/.test(pathOnly);
     const storageTrashRequest = verb === 'POST' && /^\/api\/v1\/machines\/[^/]+\/storage\/trash$/.test(pathOnly);
+    const extensionUploadChunkRequest = verb === 'PUT' && /^\/api\/v1\/extensions\/[^/]+\/-\/uploads\/[^/]+$/.test(pathOnly);
     const offloadRunRequest = verb === 'POST' && /^\/api\/v1\/extensions\/[^/]+\/-\/offload\/[^/]+\/run$/.test(pathOnly);
     const doctorOrPhoneScreenRequest = (verb === 'POST' && /^\/api\/v1\/machines\/[^/]+\/computer\/phone-screen$/.test(pathOnly)) ||
       (verb === 'GET' && /^\/api\/v1\/machines\/[^/]+\/doctor$/.test(pathOnly));
@@ -630,7 +631,7 @@ export class HubTransport {
       (verb === 'GET' && /^\/api\/v1\/extensions\/[^/]+\/-\/offload\/[^/]+\/inventory$/.test(pathOnly));
     const responseTimeout = fileLongRequest ? 600000
       : worktreeRequest ? 165000
-      : (fileEditRequest || storageLongRequest) ? 120000
+      : (fileEditRequest || storageLongRequest || extensionUploadChunkRequest) ? 120000
       : pullRequest ? 100000
       : doctorFixRequest ? 65000
       : (closeFinishedRequest || storageTrashRequest) ? 60000
@@ -791,13 +792,13 @@ export class HubTransport {
   }
   async requestBytes(path: string, method: string = 'GET', body?: ArrayBuffer, contentType: string = 'application/octet-stream',
     opId: string = '', requestLimit: number = MAX_BINARY_BYTES, responseLimit: number = MAX_BINARY_BYTES,
-    binaryOptions?: BinaryReadOptions): Promise<BytesResponse> {
+    binaryOptions?: BinaryReadOptions, extraHeaders?: Record<string, string>): Promise<BytesResponse> {
     if (body && body.byteLength > requestLimit) throw new HttpFailure(0, 'request_too_large');
     if (!Number.isSafeInteger(responseLimit) || responseLimit < 0) throw new HttpFailure(0, 'invalid_response_limit');
     if (binaryOptions && (method.toUpperCase() !== 'GET' || !Number.isSafeInteger(binaryOptions.transferMs) ||
       binaryOptions.transferMs <= 0 || binaryOptions.transferMs > 600000)) throw new HttpFailure(0, 'invalid_read_options');
     return this.requestData(path, method, body, contentType, Math.min(responseLimit, MAX_BINARY_BYTES), opId, false,
-      binaryOptions?.transferMs ?? REQUEST_TIMEOUT_MS, undefined, false, binaryOptions);
+      binaryOptions?.transferMs ?? REQUEST_TIMEOUT_MS, extraHeaders, false, binaryOptions);
   }
   async putMeetingGap(path:string,data:ArrayBuffer):Promise<string>{
     if(!this.streamNetwork || !/^\/api\/v1\/recordings\/[0-9a-f-]{36}\/audio\?at=\d+(?:\.\d+)?$/.test(path) || !data.byteLength || data.byteLength%2 || data.byteLength>64000)

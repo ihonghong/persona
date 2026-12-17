@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -255,5 +257,69 @@ func TestStateLoadReadsTheNewestStateOfASessionWrittenTwice(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("state.load did not answer once both writes were in the Store")
+	}
+}
+
+// A long-running session still needs a verifiable stop even when its original start
+// is outside the bulk load window. The next node must also see the user stop.
+func TestStateLoadStopSession(t *testing.T) {
+	dsn := os.Getenv(dbtest.Env)
+	if dsn == "" {
+		t.Skip("test database is required")
+	}
+	ctx := t.Context()
+	store, err := db.Open(ctx, dsn, db.AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m := &Machine{d: New(Options{Store: store}), cfg: MachineConfig{ID: "stop-check"}}
+	m.ctx, m.stop = context.WithCancel(ctx)
+	defer m.d.workers.Wait()
+	defer m.stop()
+	if err := store.PutNodeSession(ctx, m.cfg.ID, "other", db.NodeSession{Launcher: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-61 * 24 * time.Hour)
+	load := func(params string) map[string]db.NodeSession {
+		t.Helper()
+		reply, err := m.onRequest(ctx, "state.load", json.RawMessage(params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply.(map[string]any)["sessions"].(map[string]db.NodeSession)
+	}
+	const at int64 = 1795000000000000123
+	var maxStamp int64
+	for _, stamp := range []int64{at, at + 1, at} {
+		maxStamp = max(maxStamp, stamp)
+		row := db.NodeSession{StartedAt: old, Launcher: "claude", StopCause: proto.StopUser, StopCauseAt: stamp}
+		raw, err := json.Marshal(map[string]any{"session_id": "live", "state": row})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.dispatchPeerEvent(nil, "state.put", raw)
+		got := load(`{"stop_session_id":"live"}`)
+		if len(got) != 1 || got["live"].StopCause != proto.StopUser || got["live"].StopCauseAt != maxStamp {
+			t.Errorf("stop readback after %d: rows=%d cause=%s at=%d", stamp, len(got), got["live"].StopCause, got["live"].StopCauseAt)
+		}
+	}
+	if got := load(`{"stop_session_id":"absent"}`); len(got) != 0 {
+		t.Errorf("missing session returned %d rows", len(got))
+	}
+	if got := load(`{}`); got["live"].StopCause != proto.StopUser || got["live"].StopCauseAt != at+1 || got["other"].Launcher == "" {
+		t.Error("restart lost the user stop or an unrelated session")
+	}
+	// Consuming a stop writes an empty cause at a newer revision. Verify it exactly,
+	// without pulling this old session back into the ordinary startup window.
+	clear := db.NodeSession{StartedAt: old, Launcher: "claude", StopCauseAt: at + 2}
+	if err := store.PutNodeSession(ctx, m.cfg.ID, "live", clear); err != nil {
+		t.Fatal(err)
+	}
+	if row := load(`{"stop_session_id":"live"}`)["live"]; row.StopCause != proto.StopUnknown || row.StopCauseAt != at+2 {
+		t.Fatalf("cleared stop = %s@%d", row.StopCause, row.StopCauseAt)
+	}
+	if _, ok := load(`{}`)["live"]; ok {
+		t.Error("ordinary old session returned on startup")
 	}
 }

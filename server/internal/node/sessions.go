@@ -465,29 +465,32 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				if readable {
 					// A turn that ended with nothing after its input: the error agy showed only on its screen
 					// (agyscreenerror.go), read once for that input.
-					n.agyReadScreenError(id, a.PaneID, conversation, s.Status, u.turn, u.completeRead, now)
+					turn := u.Turn()
+					n.agyReadScreenError(id, a.PaneID, conversation, s.Status, turn, u.completeRead, now)
 					var screenErrs int64
-					u.turn, screenErrs = n.agyTurnScreenError(conversation, u.turn)
+					turn, screenErrs = n.agyTurnScreenError(conversation, turn)
+					u.SetTurn(turn)
 					// Rev changes whenever the transcript does (its size): the apps pull new items from the light revs event, which
 					// carries only changed rows (proto.Session.Rev, revsChanged). A pane whose transcript is not on this computer
 					// yet keeps Rev 0 until the file appears; an error read off the screen adds one.
-					if s.Rev == 0 && u.size > 0 {
-						s.Rev = u.size + screenErrs
+					if s.Rev == 0 && u.Size() > 0 {
+						s.Rev = u.Size() + screenErrs
 					}
-					transcriptAt := u.turn.lastTextAt
+					transcriptAt := turn.LastTextAt()
 					if transcriptAt.IsZero() {
-						transcriptAt = u.modTime
+						transcriptAt = u.ModTime()
 					}
-					if u.turn.lastText != "" && companionPreview.text != "" && companionPreview.at.After(transcriptAt) {
-						u.turn.lastText = companionPreview.text
+					if turn.LastText() != "" && companionPreview.Text() != "" && companionPreview.At().After(transcriptAt) {
+						turn.SetLastText(companionPreview.Text())
+						u.SetTurn(turn)
 					}
-					n.applyAgyTurnEvidence(&s, conversation, u.turn)
+					n.applyAgyTurnEvidence(&s, conversation, turn)
 					if len(u.subagents) > 0 {
 						s.Subagents = agysubagent.Apply(s.SessionID, agyStopped(s.Status), u.subagents, now)
 					}
-					s.Plan = agyplan.Fresher(s.Plan, u.plan)
-				} else if s.LastText == "" && companionPreview.text != "" && n.agyConversation(id, a.PaneID) == conversation {
-					s.LastText = companionPreview.text
+					s.Plan = agyplan.Fresher(s.Plan, u.Plan())
+				} else if s.LastText == "" && companionPreview.Text() != "" && n.agyConversation(id, a.PaneID) == conversation {
+					s.LastText = companionPreview.Text()
 				}
 				if hasRuntimeRow {
 					n.resolveAgyContextIn(&s, conversation, pass)
@@ -535,6 +538,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				model := rollout.model
 				s.RequestedModel = &model
 			}
+		}
+		if a.Agent == "claude" {
+			n.adoptClaudeTerminalModel(&s, rollout, pass) // a /model confirmed in it (#34074)
 		}
 		if a.Agent == "codex" && !isCodexWaitID(id) && pass != nil && !pass.unavailable[id] {
 			if pass.liveRows == nil {
@@ -634,8 +640,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 					// The switch suppresses only this transcript-derived step overlay, never activity supplied by the
 					// companion itself. With no step to show, that companion activity stays as it was.
 					if u, readable := n.agyTranscriptMetaForList(conversation, pass); readable {
-						if u.turn.activity != "" && !n.live.agyOff.Load() {
-							n.applyAgyActivity(s, u.turn)
+						if u.Turn().Activity() != "" && !n.live.agyOff.Load() {
+							n.applyAgyActivity(s, u.Turn())
 						}
 						if len(s.Subagents) == 0 && len(u.subagents) > 0 {
 							s.Subagents = agysubagent.Apply(s.SessionID, agyStopped(s.Status), u.subagents, now)
@@ -1358,6 +1364,9 @@ func (n *Node) codexPaneControls(s *proto.Session, rollout quickMeta) {
 		if q := n.codexQueuedTexts(ownerThread.id); len(q) > 0 {
 			s.Queued = q
 		}
+	}
+	if withdrawn := n.withdrawnQueuedIDs(id); len(withdrawn) > 0 {
+		s.SetWithdrawnQueuedIDs(withdrawn)
 	}
 	if c, thread, driven := n.codexEffortThread(id); driven {
 		s.Model = n.codexModelNow(id, c, thread, s.Model)

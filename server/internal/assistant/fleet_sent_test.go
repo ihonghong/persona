@@ -124,8 +124,8 @@ func TestFleetSessionsPatchTold(t *testing.T) {
 	// onHello runs before the new bus peer becomes writable. Simulate a publish that beats FleetUp to the peer.
 	b := NewBusHub(BusOptions{})
 	b.svc, b.ctx = s, t.Context()
-	b.client.OnConnecting()
-	if err := b.onHello(json.RawMessage(`{"sessions_patch":true}`)); err != nil {
+	_, hello := b.client.OnConnecting()
+	if err := hello(json.RawMessage(`{"sessions_patch":true}`)); err != nil {
 		t.Fatal(err)
 	}
 	s.publishSessions(machine)

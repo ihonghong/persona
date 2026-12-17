@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/quotaroute"
 	"maps"
 	"slices"
 	"strings"
@@ -43,6 +44,18 @@ type modelCandidateStatus struct {
 	Model     string                 `json:"model,omitempty"`
 	Headroom  modelCandidateHeadroom `json:"headroom"`
 	Stats     modelCandidateStats    `json:"stats"`
+	// Routing is quota routing's reading of the candidate; absent while quota routing is off.
+	Routing *modelCandidateRouting `json:"routing,omitempty"`
+}
+
+// modelCandidateRouting is a candidate's quota routing as the candidates view shows it: the pool it draws on with
+// its state, routing score and reasons, each account bucket's state, score and remaining allowance, and whether quota
+// routing would pick it. Mode says whether that pick decides (on) or is only recorded (shadow).
+type modelCandidateRouting struct {
+	candidateRouting
+	Mode      string `json:"mode"`
+	Class     string `json:"class"`
+	WouldPick bool   `json:"would_pick,omitempty"`
 }
 
 // modelCandidateStats is a candidate's last 14 days: minutes_p50 and first_pass are present exactly when n > 0, so a
@@ -208,13 +221,23 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string, machi
 		Days:  candidateStatsDays,
 		Tiers: make(map[string][]modelCandidateStatus, len(tiersCopy)),
 	}
+	cfg := s.quotaRoutingConfig(ctx)
 	for _, tierName := range slices.Sorted(maps.Keys(tiersCopy)) {
 		t := tiersCopy[tierName]
-		list := t.List()
+		list := slices.Clone(t.List())
+		// With quota routing on, an execution tier's list is followed by the unlimited pools' launchers a dispatch
+		// would add (routing.auto says which rows they are).
+		auto := map[int]string{}
+		if cfg.Mode() == quotaroute.ModeOn {
+			for _, a := range s.autoQuotaCandidates(ctx, cfg, t.QuotaClassFor(tierName), t.Policy(), machine, list, avail.now) {
+				auto[len(list)] = a.pool
+				list = append(list, TierCandidate{Launcher: a.launcher})
+			}
+		}
 		// Use cached inventory and health only. A preview must never probe a node or record a quota event.
 		checks := make([]TierCandidateCheck, len(list))
 		for i, c := range list {
-			target, _ := launcherInSnapshot(seen, machine, c.Launcher)
+			target, here := launcherInSnapshot(seen, machine, c.Launcher)
 			agent := cmp.Or(target.Agent, s.LauncherProvider(ctx, machine, c.Launcher))
 			health, known := s.LauncherHealth(ctx, machine, c.Launcher)
 			bad := known && health.Unusable() && !health.AgyQuota()
@@ -224,14 +247,16 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string, machi
 			}
 			_, cooling := s.ModelCapacityCooldown(ctx, machine, c.Launcher, target.QuotaScope, c.Model, avail.now)
 			checks[i] = TierCandidateCheck{
-				Available: !bad && !limited && !cooling && s.LauncherScopeErr(ctx, machine, c.Launcher) == nil,
+				Available: !bad && !limited && !cooling && s.LauncherScopeErr(ctx, machine, c.Launcher) == nil && (here || auto[i] == ""),
 				agent:     agent,
+				target:    target,
 				headroom:  avail.headroom(ctx, c, launcherAvailabilityResult{agent: agent, target: target}, t.Policy()),
 			}
 		}
 		choice := s.scoreTier(ctx, TierRankInput{
 			Tier: tierName, Description: t.Description, Policy: t.Policy(),
 			Balanced: t.Balanced && t.Policy() == CandidatePolicyPace, List: list, Checks: checks,
+			Machine: machine, QuotaClass: t.QuotaClassFor(tierName), auto: auto, preview: true,
 		})
 		items := make([]modelCandidateStatus, len(list))
 		for i, line := range choice.Scores {
@@ -239,6 +264,9 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string, machi
 				Index: i, Launcher: line.Launcher, Model: line.Model,
 				Headroom: headroomView(line.Headroom), Stats: candidateStatsView(line.Stats),
 				Score: line.Score, Skip: line.Skip, WouldPick: i == choice.Index,
+			}
+			if r := choice.routing; r != nil && i < len(r.Candidates) {
+				items[i].Routing = &modelCandidateRouting{candidateRouting: r.Candidates[i], Mode: r.Mode, Class: r.Class, WouldPick: i == r.Index}
 			}
 		}
 		view.Tiers[tierName] = items

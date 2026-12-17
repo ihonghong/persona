@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -445,10 +446,13 @@ func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) (str
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := loginShell(ctx, localEnvironmentRead("CLAUDE_CONFIG_DIR", "__PERSONA_LEGACY_PROFILE__"))
+	killGroupOnCancel(cmd)
 	if out, err := cmd.Output(); err == nil {
 		if value, ok := markedLine(string(out), "__PERSONA_LEGACY_PROFILE__"); ok {
 			dir = value
 		}
+	} else if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	if dir == "" {
 		return "default", nil
@@ -456,17 +460,7 @@ func (n *Node) legacyAssistantProfile(ctx context.Context, launcher string) (str
 	return proto.ExpandHome(dir, n.home), nil
 }
 
-// markedLine is the value after marker on the last line of out that starts with it. PowerShell's WriteLine ends lines
-// with CRLF, so the CR is not part of the value: kept, an unset variable would read as "\r", a relative path.
-func markedLine(out, marker string) (string, bool) {
-	value, found := "", false
-	for _, line := range strings.Split(out, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), marker); ok {
-			value, found = v, true
-		}
-	}
-	return value, found
-}
+func markedLine(out, marker string) (string, bool) { return nodekit.MarkedLine(out, marker) }
 
 func (n *Node) assistantConfigDir(launcher, selected string) string {
 	if n.sessionScope != nil {

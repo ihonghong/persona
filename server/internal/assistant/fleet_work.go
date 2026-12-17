@@ -2,9 +2,9 @@ package assistant
 
 import (
 	"context"
-	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -169,57 +169,8 @@ func transientReported(w proto.WorkState) bool {
 // tick, and tries again a minute later when the machine was away.
 var wakeGrace = 5 * time.Minute
 
-// workState is the unified state once the work state is known: a turn that is done, or blocked on something the
-// manager waits out for it, no longer counts as "Unread" (docs/assistant/agent-work.md "Model"). A wait nobody will end (the wakes
-// off, or dropped because the user went near it) stays "Unread".
-func workState(state string, w *proto.WorkState) string {
-	if state != proto.StateUnread || w == nil {
-		return state
-	}
-	if w.Phase == proto.WorkDone || managerWaits(w) {
-		return proto.StateIdle
-	}
-	return state
-}
-
-// managerWaits: w is a wait that ends without the user — the manager wakes it (wake_at), or it wakes itself (a
-// background task, a /loop: on external with nothing named to wait for).
-func managerWaits(w *proto.WorkState) bool {
-	if w.Phase != proto.WorkBlocked || w.On == proto.WaitUser {
-		return false
-	}
-	return !w.WakeAt.IsZero() || w.On == proto.WaitExternal && w.Wait == "" && w.Agent == nil
-}
-
-// decorateAwaits says whether sess (decorated, its work on it) stopped on a question to the user nobody answered yet
-// (Session.AwaitsReply, docs/protocol/agent-states.md "Awaiting your reply", #5096), and puts on it what it asks when the node could not
-// say (an older node, a host whose words come another way: no AsksRead): the list's last words, when they are the whole
-// reply. A node that read the reply and found no question (or found it answered) is taken at its word. asks reads them
-// (fleetstate.Asks, through fleet_asks.go: again only when they changed since the machine's last list).
+// decorateAwaits is the root reader adapter for the fleetstate projection of the
+// same name (#5096); the ask-text memo stays root-owned.
 func decorateAwaits(sess *proto.Session, asks askReader) {
-	if !sess.AsksRead && sess.Asks == "" && sess.LastText != "" && !strings.HasSuffix(sess.LastText, "…") {
-		sess.Asks = asks.of(sess.SessionID, sess.LastText)
-	}
-	sess.AwaitsReply = awaitsReply(*sess)
-}
-
-// awaitsReply: sess is stopped (Unread or Seen) on a question to the user — the triage says it waits on the user, or,
-// when the triage has no word on the turn (off, not yet, unsure), its closing words ask — with nothing else to answer
-// it: no card (that is Needs You), no model error (the triage or Retry handles it), no background work or /loop (it wakes
-// itself). A turn the triage found done asks nothing: its"shall I also…"is an offer, not a wait; nor one whose card the
-// user answered "Skip for now".
-func awaitsReply(sess proto.Session) bool {
-	if sess.Assistant || sess.State != proto.StateUnread && sess.State != proto.StateIdle || sess.PendingInteractions > 0 ||
-		sess.TurnError != "" || sess.Loop != nil || backgroundRunning(sess) {
-		return false
-	}
-	if w := sess.Work; w != nil {
-		switch w.Phase {
-		case proto.WorkDone:
-			return false
-		case proto.WorkBlocked:
-			return w.On == proto.WaitUser && !w.Deferred // put off on its card: the user chose to leave it
-		}
-	}
-	return sess.Asks != ""
+	fleetstate.DecorateAwaits(sess, fleetstate.AskTextFunc(asks.of))
 }

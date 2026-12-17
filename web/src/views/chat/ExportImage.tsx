@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../i18n";
+import { useCanPickMessages } from "./message-action-model";
 import { errorText, imageURL } from "../../lib/api";
 import { hasPendingSigns } from "../../lib/url-sign";
 import { SignedImg } from "../../ui/SignedImg";
@@ -213,6 +214,7 @@ export interface ExportImageProps {
 }
 
 export function ExportImage({ open = true, source, onClose }: ExportImageProps) {
+  const canPick = useCanPickMessages();
   // Persisted browser-local preferences (auto-restored across opens; reset clears cache).
   const [prefs, setPrefs] = useState<ShareStudioPrefs>(() => loadSharePrefs());
   const [customTerms, setCustomTerms] = useState<string[]>(() => loadSavedRedactTerms());
@@ -1657,7 +1659,7 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
                   <div className="share-section-head">
                     <span className="share-section-label">{t("chat-exportimage.section_content")}</span>
                     {source.onPickInChat && (
-                      <button
+                      canPick && <button
                         type="button"
                         className="share-mini-btn"
                         data-testid="export-pick-in-chat"

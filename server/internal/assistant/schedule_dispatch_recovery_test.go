@@ -155,7 +155,9 @@ func testOneOffDispatchAfterRestart(t *testing.T, st Store, rearmDue bool) {
 	waitFor(t, "watchScheduledRun to observe the running one-off session", func() bool {
 		return n.watcherReadAfter(0, "s1") != ""
 	})
-	n.setItems(proto.Item{ID: "reply-1", Role: "assistant", Kind: proto.KindText, Text: "Checked"})
+	retryPrompt, _ := n.lastSend(t)["text"].(string)
+	n.setItems(proto.Item{ID: "prompt-1", Role: "user", Kind: proto.KindText, Text: retryPrompt},
+		proto.Item{ID: "reply-1", Role: "assistant", Kind: proto.KindText, Text: "Checked"}, turnDurationItem())
 	n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusDone,
 		State: proto.StateIdle, Assistant: true, LastText: "Checked"})
 	waitFor(t, "completed watcher to clear delayed_waits", func() bool {
@@ -702,6 +704,7 @@ func TestRunDueSurvivesRestartAndPreservesStateDraft(t *testing.T) {
 		pendingTool,
 		proto.Item{ID: "tr-1", Role: "user", Kind: proto.KindToolResult, ToolUseID: "t1", Text: "ok"},
 		proto.Item{ID: "a-1", Role: "assistant", Kind: proto.KindText, Text: "Summary finished."},
+		turnDurationItem(),
 	)
 	waitFor(t, "rebuilt watcher to commit staged state note", func() bool {
 		got, ok := taskByID(second, task.ID)
@@ -777,7 +780,7 @@ func TestRunDueRestartSkipsStateDraftWhenRevisionAdvanced(t *testing.T) {
 		t.Fatalf("stale run key accepted after state revision changed: %v", err)
 	}
 	// Finish turn so goroutine exits cleanly.
-	n.setItems(pItem, proto.Item{ID: "a-done", Role: "assistant", Kind: proto.KindText, Text: "Done."})
+	n.setItems(pItem, proto.Item{ID: "a-done", Role: "assistant", Kind: proto.KindText, Text: "Done."}, turnDurationItem())
 	n.setSessions("server", proto.Session{
 		MachineID: "server", SessionID: "s1", Status: proto.StatusDone, State: proto.StateIdle,
 		Assistant: true, Cwd: "/home/me/.persona/assistant",

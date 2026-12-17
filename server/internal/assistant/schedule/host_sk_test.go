@@ -104,6 +104,9 @@ func (hostSK) PrepareWorkoutRun(_ context.Context, t Task) (Task, WorkoutRouting
 // TaskViews: tagsModelHost's none would leave each task's model purpose unreadable.
 type modelsHostSK struct{ *modelsHostST }
 
+// PhysicalDeviceLayer is absent in this lightweight fixture, as DeviceLayer is on modelsHostST.
+func (h *modelsHostSK) PhysicalDeviceLayer() models.DeviceLayer { return nil }
+
 // TaskViews is the schedule's own.
 func (h *modelsHostSK) TaskViews(ctx context.Context) []assistantwire.TaskView {
 	return h.schedule.TaskViews(ctx)

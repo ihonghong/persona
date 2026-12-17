@@ -212,55 +212,145 @@ internal object SpatialParityCodecs {
         return HubDictationSettings(mode = mode, ready = ready)
     }
 
-    fun parseInboxItems(root: JsonObject): List<InboxItemSummary> {
+    private const val MANAGER_KEY_SEP = '\u001F'
+
+    fun inboxAppId(hubId: String, manager: String?): String {
+        val cleanManager = manager?.trim()?.takeIf { it.isNotEmpty() && it != persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER }
+        return if (cleanManager == null) hubId else "$hubId$MANAGER_KEY_SEP$cleanManager"
+    }
+
+    fun parseMailReplyTarget(root: JsonObject): persona.core.contracts.api.MailReplyTarget? {
+        val itemObj = (root["item"] as? JsonObject) ?: root
+        val mailObj = (itemObj["mail"] as? JsonObject) ?: (root["mail"] as? JsonObject)
+        val rt = (mailObj?.get("reply_target") as? JsonObject)
+            ?: (itemObj["reply_target"] as? JsonObject)
+            ?: (root["reply_target"] as? JsonObject)
+            ?: return null
+        val uid = (rt["uid"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return null
+        val version = (rt["version"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (uid <= 0L || version.isEmpty()) return null
+        return persona.core.contracts.api.MailReplyTarget(uid = uid, version = version)
+    }
+
+    fun parseSingleInboxItem(root: JsonObject, fallbackManager: String? = null): InboxItemSummary? {
+        val obj = (root["item"] as? JsonObject) ?: root
+        return parseInboxItemObject(obj, fallbackManager)
+    }
+
+    fun parseInboxItems(root: JsonObject, fallbackManager: String? = null): List<InboxItemSummary> {
         val array = (root["items"] as? JsonArray) ?: return emptyList()
         return array.mapNotNull { elem ->
             val obj = elem as? JsonObject ?: return@mapNotNull null
-            val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
-                ?: return@mapNotNull null
-            val title = (obj["title"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["subject"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["chat_name"] as? JsonPrimitive)?.contentOrNull
-                ?: id
-            val preview = (obj["summary"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["preview"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["snippet"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["text"] as? JsonPrimitive)?.contentOrNull
-                ?: ""
-            val source = (obj["source"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["channel"] as? JsonPrimitive)?.contentOrNull
-                ?: "inbox"
-            val sender = (obj["sender"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["from"] as? JsonPrimitive)?.contentOrNull
-            val updatedAt = (obj["updated_at"] as? JsonPrimitive)?.contentOrNull
-                ?: (obj["ts"] as? JsonPrimitive)?.contentOrNull
-            val event = persona.core.contracts.inboxEventFields(obj)
-            val doneAt = (obj["done_at"] as? JsonPrimitive)?.contentOrNull
-            val done = (obj["done"] as? JsonPrimitive)?.booleanOrNull == true ||
-                persona.core.domain.inbox.isInboxItemDone(doneAt, event.now)
-            val unread = (obj["unread"] as? JsonPrimitive)?.booleanOrNull ?: !done
-            val manager = (obj["manager"] as? JsonPrimitive)?.contentOrNull
-            val rawThreadState = ((obj["connector"] as? JsonObject)?.get("thread_state") as? JsonPrimitive)?.contentOrNull
-            val threadState = persona.core.domain.inbox.terminalThreadState(rawThreadState)?.wire
-            val primaryTask = persona.core.domain.inbox.primaryConfirmedTaskProgress(event.linkedTasks)
-            InboxItemSummary(
-                id = id,
-                title = title.trim(),
-                preview = preview.trim().take(200),
-                source = source,
-                sender = sender,
-                updatedAt = updatedAt,
-                unread = unread,
-                done = done,
-                manager = manager,
-                now = event.now,
-                doneBy = event.doneBy,
-                threadState = threadState,
-                linkedStatusLine = primaryTask?.statusLine?.trim()?.takeIf(String::isNotEmpty),
-                linkedLeaderName = primaryTask?.leaderName?.trim()?.takeIf(String::isNotEmpty),
-                linkedProgressState = primaryTask?.progressState?.trim()?.takeIf(String::isNotEmpty),
-            )
+            parseInboxItemObject(obj, fallbackManager)
         }
+    }
+
+    private fun parseInboxItemObject(obj: JsonObject, fallbackManager: String?): InboxItemSummary? {
+        val rawId = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: return null
+        val title = (obj["title"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["subject"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["chat_name"] as? JsonPrimitive)?.contentOrNull
+            ?: rawId
+        val preview = (obj["summary"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["preview"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["snippet"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["text"] as? JsonPrimitive)?.contentOrNull
+            ?: ""
+        val source = (obj["source"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["channel"] as? JsonPrimitive)?.contentOrNull
+            ?: "inbox"
+        val sender = (obj["sender"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["from"] as? JsonPrimitive)?.contentOrNull
+        val updatedAt = (obj["updated_at"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["ts"] as? JsonPrimitive)?.contentOrNull
+        val event = persona.core.contracts.inboxEventFields(obj)
+        val doneAt = (obj["done_at"] as? JsonPrimitive)?.contentOrNull
+        val done = (obj["done"] as? JsonPrimitive)?.booleanOrNull == true ||
+            persona.core.domain.inbox.isInboxItemDone(doneAt, event.now)
+        val unread = (obj["unread"] as? JsonPrimitive)?.booleanOrNull ?: !done
+        val rawManager = (obj["manager"] as? JsonPrimitive)?.contentOrNull?.trim()
+            ?.takeIf { it.isNotEmpty() && it != persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER }
+            ?: fallbackManager?.trim()
+                ?.takeIf { it.isNotEmpty() && it != persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER }
+        val appId = inboxAppId(rawId, rawManager)
+        val rawThreadState = ((obj["connector"] as? JsonObject)?.get("thread_state") as? JsonPrimitive)?.contentOrNull
+        val threadState = persona.core.domain.inbox.terminalThreadState(rawThreadState)?.wire
+        val primaryTask = persona.core.domain.inbox.primaryConfirmedTaskProgress(event.linkedTasks)
+        val larkFeedId = ((obj["lark"] as? JsonObject)?.get("feed_id") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+        val convFeedId = ((obj["conversation"] as? JsonObject)?.get("conversation_id") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+        val feedId = larkFeedId
+            ?: convFeedId
+            ?: (obj["feed_id"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: (obj["feed"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+        val mailReplyTarget = parseMailReplyTarget(obj)
+        return InboxItemSummary(
+            id = appId,
+            hubId = rawId,
+            title = title.trim(),
+            preview = preview.trim().take(200),
+            source = source,
+            sender = sender,
+            updatedAt = updatedAt,
+            unread = unread,
+            done = done,
+            manager = rawManager,
+            now = event.now,
+            doneBy = event.doneBy,
+            threadState = threadState,
+            linkedStatusLine = primaryTask?.statusLine?.trim()?.takeIf(String::isNotEmpty),
+            linkedLeaderName = primaryTask?.leaderName?.trim()?.takeIf(String::isNotEmpty),
+            linkedProgressState = primaryTask?.progressState?.trim()?.takeIf(String::isNotEmpty),
+            feedId = feedId,
+            mailReplyTarget = mailReplyTarget,
+        )
+    }
+
+    /** Parses recent thread messages from `HttpInboxAssistantTransport.messages(feedId)` or `.item(itemId)` (including `context`). */
+    fun parseInboxThreadMessages(root: JsonObject): List<InboxThreadMessage> {
+        val itemObj = (root["item"] as? JsonObject) ?: root
+        val rawList = (root["messages"] as? JsonArray)
+            ?: (root["items"] as? JsonArray)
+            ?: (itemObj["messages"] as? JsonArray)
+            ?: (itemObj["context"] as? JsonArray)
+            ?: (root["context"] as? JsonArray)
+        if (rawList != null) {
+            val parsed = rawList.mapIndexedNotNull { idx, elem ->
+                val obj = elem as? JsonObject ?: return@mapIndexedNotNull null
+                val text = (obj["text"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["body"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["content"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["summary"] as? JsonPrimitive)?.contentOrNull
+                    ?: ""
+                val clean = text.trim()
+                if (clean.isEmpty()) return@mapIndexedNotNull null
+                val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: "msg-$idx"
+                val sender = (obj["sender"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["from"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["author"] as? JsonPrimitive)?.contentOrNull
+                    ?: ""
+                val ts = (obj["ts"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["created_at"] as? JsonPrimitive)?.contentOrNull
+                    ?: (obj["updated_at"] as? JsonPrimitive)?.contentOrNull
+                InboxThreadMessage(id = id, sender = sender.trim(), text = clean, ts = ts)
+            }
+            if (parsed.isNotEmpty()) return parsed
+        }
+        val fallbackBody = (itemObj["context"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: (root["context"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: (itemObj["body"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: (itemObj["text"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: (itemObj["summary"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: return emptyList()
+        val clean = fallbackBody.trim()
+        if (clean.isEmpty()) return emptyList()
+        val id = (itemObj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: "item-body"
+        val sender = (itemObj["sender"] as? JsonPrimitive)?.contentOrNull
+            ?: (itemObj["from"] as? JsonPrimitive)?.contentOrNull
+            ?: ""
+        val ts = (itemObj["updated_at"] as? JsonPrimitive)?.contentOrNull
+            ?: (itemObj["ts"] as? JsonPrimitive)?.contentOrNull
+        return listOf(InboxThreadMessage(id = id, sender = sender.trim(), text = clean, ts = ts))
     }
 
     fun parseDirectionSummaries(root: JsonObject): List<DirectionSummary> {
@@ -287,7 +377,12 @@ internal object SpatialParityCodecs {
         }
     }
 
-    fun summarizeTokenUsage(days: List<UsageDay>, activeWindowsCount: Int = 0): TokenUsageSummary {
+    fun summarizeTokenUsage(
+        days: List<UsageDay>,
+        activeWindowsCount: Int = 0,
+        hourlyUsage: persona.core.contracts.api.UsageHours? = null,
+        projectUsage: persona.core.contracts.api.UsageProjects? = null,
+    ): TokenUsageSummary {
         val today = days.lastOrNull()
         val last7 = days.takeLast(7)
         val last30 = days.takeLast(30)
@@ -298,8 +393,214 @@ internal object SpatialParityCodecs {
             todayRequests = today?.requests ?: 0,
             recentDays = last30,
             activeWindowsCount = activeWindowsCount,
+            hourlyUsage = hourlyUsage,
+            projectUsage = projectUsage,
         )
     }
+
+    /** Representative Demo-mode Token Usage fixture matching Persona's usage contract. */
+    fun demoTokenUsage(today: java.time.LocalDate): TokenUsageSummary {
+        val days = (13 downTo 0).map { offset ->
+            val d = today.minusDays(offset.toLong())
+            val wave = ((14 - offset) * 37_500L) + if (offset % 3 == 0) 95_000L else 0L
+            val input = 82_000L + wave
+            val cacheRead = input * 2L
+            val cacheWrite = input / 4L
+            val output = 28_000L + (14 - offset) * 9_000L
+            UsageDay(
+                date = d.toString(),
+                input = input,
+                cacheWrite = cacheWrite,
+                cacheRead = cacheRead,
+                output = output,
+                requests = 18 + (14 - offset) * 3,
+            )
+        }
+        val last7 = days.takeLast(7)
+        val total7 = persona.core.contracts.api.UsageTokens(
+            input = last7.sumOf { it.input },
+            cacheWrite = last7.sumOf { it.cacheWrite },
+            cacheRead = last7.sumOf { it.cacheRead },
+            output = last7.sumOf { it.output },
+            requests = last7.sumOf { it.requests },
+        )
+        val hourly = persona.core.contracts.api.UsageHours(
+            zone = "UTC",
+            machines = listOf(
+                persona.core.contracts.api.UsageMachineShare(
+                    id = "studio-1",
+                    name = "Mac Studio",
+                    input = (total7.input * 68L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 68L) / 100L,
+                    cacheRead = (total7.cacheRead * 68L) / 100L,
+                    output = (total7.output * 68L) / 100L,
+                    requests = (total7.requests * 68) / 100,
+                ),
+                persona.core.contracts.api.UsageMachineShare(
+                    id = "laptop-1",
+                    name = "MacBook Pro",
+                    input = (total7.input * 32L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 32L) / 100L,
+                    cacheRead = (total7.cacheRead * 32L) / 100L,
+                    output = (total7.output * 32L) / 100L,
+                    requests = (total7.requests * 32) / 100,
+                ),
+            ),
+            agents = listOf(
+                persona.core.contracts.api.UsageAgentShare(
+                    agent = "codex",
+                    input = (total7.input * 58L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 58L) / 100L,
+                    cacheRead = (total7.cacheRead * 58L) / 100L,
+                    output = (total7.output * 58L) / 100L,
+                    requests = (total7.requests * 58) / 100,
+                ),
+                persona.core.contracts.api.UsageAgentShare(
+                    agent = "claude",
+                    input = (total7.input * 42L) / 100L,
+                    cacheWrite = (total7.cacheWrite * 42L) / 100L,
+                    cacheRead = (total7.cacheRead * 42L) / 100L,
+                    output = (total7.output * 42L) / 100L,
+                    requests = (total7.requests * 42) / 100,
+                ),
+            ),
+            total = total7,
+            stored = true,
+        )
+        val projects = persona.core.contracts.api.UsageProjects(
+            zone = "UTC",
+            ranges = listOf(
+                persona.core.contracts.api.UsageProjectRange(
+                    days = 7,
+                    total = total7,
+                    projects = listOf(
+                        persona.core.contracts.api.UsageProject(
+                            key = "persona-spacepro",
+                            kind = "repo",
+                            group = "nwverse",
+                            name = "nwverse/persona",
+                            machines = 2,
+                            share = 0.64,
+                            tokens = persona.core.contracts.api.UsageTokens(
+                                input = (total7.input * 64L) / 100L,
+                                cacheWrite = (total7.cacheWrite * 64L) / 100L,
+                                cacheRead = (total7.cacheRead * 64L) / 100L,
+                                output = (total7.output * 64L) / 100L,
+                                requests = (total7.requests * 64) / 100,
+                            ),
+                        ),
+                        persona.core.contracts.api.UsageProject(
+                            key = "spatial-design",
+                            kind = "repo",
+                            group = "nwverse",
+                            name = "spatial-design-kit",
+                            machines = 1,
+                            share = 0.36,
+                            tokens = persona.core.contracts.api.UsageTokens(
+                                input = (total7.input * 36L) / 100L,
+                                cacheWrite = (total7.cacheWrite * 36L) / 100L,
+                                cacheRead = (total7.cacheRead * 36L) / 100L,
+                                output = (total7.output * 36L) / 100L,
+                                requests = (total7.requests * 36) / 100,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            stored = true,
+        )
+        return summarizeTokenUsage(
+            days = days,
+            activeWindowsCount = 2,
+            hourlyUsage = hourly,
+            projectUsage = projects,
+        )
+    }
+
+    /** Representative Demo-mode Extensions fixture covering running, setup-needed, and disabled states. */
+    fun demoExtensions(context: android.content.Context? = null): List<persona.core.contracts.api.HubExtension> {
+        fun str(resId: Int, fallback: String): String = context?.getString(resId) ?: fallback
+        return listOf(
+            persona.core.contracts.api.HubExtension(
+                id = "voice-realtime",
+                name = str(persona.spacepro.R.string.spacepro_demo_ext_voice_name, "Voice Transcription"),
+                kind = "voice",
+                status = "running",
+                version = "1.4.2",
+                source = "builtin",
+                enabled = true,
+                description = str(
+                    persona.spacepro.R.string.spacepro_demo_ext_voice_desc,
+                    "Streams headset microphone audio to the Persona server for low-latency dictation.",
+                ),
+                contributes = mapOf("voice" to listOf("stt", "dictation")),
+                nodeStatus = persona.core.contracts.api.NodeStatusSummary(total = 2, running = 2),
+            ),
+            persona.core.contracts.api.HubExtension(
+                id = "feishu-connector",
+                name = str(persona.spacepro.R.string.spacepro_demo_ext_feishu_name, "Feishu Connector"),
+                kind = "connectors",
+                status = "running",
+                version = "2.1.0",
+                source = "installed",
+                enabled = true,
+                description = str(
+                    persona.spacepro.R.string.spacepro_demo_ext_feishu_desc,
+                    "Bridges team inbox messages, calendar summaries, and review threads.",
+                ),
+                contributes = mapOf("connectors" to listOf("inbox", "calendar")),
+            ),
+            persona.core.contracts.api.HubExtension(
+                id = "github-connector",
+                name = str(persona.spacepro.R.string.spacepro_demo_ext_github_name, "GitHub Review Sync"),
+                kind = "connectors",
+                status = "needs_setup",
+                version = "1.2.0",
+                source = "installed",
+                enabled = null,
+                description = str(
+                    persona.spacepro.R.string.spacepro_demo_ext_github_desc,
+                    "Monitors pull requests, CI checks, and review threads across your repositories.",
+                ),
+                needsSetup = listOf(
+                    str(
+                        persona.spacepro.R.string.spacepro_demo_ext_github_setup,
+                        "Sign in with GitHub account in web settings",
+                    ),
+                ),
+            ),
+            persona.core.contracts.api.HubExtension(
+                id = "local-notes",
+                name = str(persona.spacepro.R.string.spacepro_demo_ext_notes_name, "Markdown Notes Bridge"),
+                kind = "knowledge",
+                status = "disabled",
+                version = "0.9.4",
+                source = "installed",
+                enabled = false,
+                description = str(
+                    persona.spacepro.R.string.spacepro_demo_ext_notes_desc,
+                    "Indexes local markdown vaults into the Persona knowledge base.",
+                ),
+            ),
+        )
+    }
+
+    fun demoSubscriptions(): List<persona.core.contracts.api.SubscriptionSummaryLine> = listOf(
+        persona.core.contracts.api.SubscriptionSummaryLine(
+            connector = "feishu-inbox",
+            extension = "feishu-connector",
+            subscribable = true,
+            on = 3,
+            failing = 0,
+        ),
+        persona.core.contracts.api.SubscriptionSummaryLine(
+            connector = "github-pr",
+            extension = "github-connector",
+            subscribable = true,
+            on = 1,
+            failing = 0,
+        ),
+    )
 
     fun normalizeQuickAgentId(rawAgent: String): String = when (rawAgent.trim().lowercase()) {
         "antigravity", "agy", "antigravity-cli" -> "agy"

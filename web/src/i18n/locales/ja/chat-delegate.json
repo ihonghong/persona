@@ -7,6 +7,8 @@
   "looking_reviewer_supervisor": "監督チャット",
   "review_turn_live": "バックグラウンドのカードを確認中（{source}）…",
   "review_turn_done": "バックグラウンドのカードを確認しました（{source}）",
+  "review_group_same": "バックグラウンドのカードを {count} 枚確認しました（{source}）",
+  "review_group_mixed": "バックグラウンドのカードを {count} 枚確認しました",
   "context_title": "アシスタントの補足",
   "field_what": "内容",
   "field_why_now": "今聞く理由",

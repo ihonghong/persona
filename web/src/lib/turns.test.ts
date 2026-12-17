@@ -248,6 +248,46 @@ describe("chatLines", () => {
     expect(unanswered[0].kind === "segment" && unanswered[0].seg.emptyResponse).toBe(true);
   });
 
+  it("does not mark a successful silent review tool as emptyResponse (no No-response/Retry)", () => {
+    for (const toolName of ["interaction_answer", "task_review", "supervision_finish"]) {
+      const use: Item = { id: "tu2#0", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "c1", tool_name: `mcp__persona__${toolName}`, tool_input: {} };
+      const result: Item = { id: "tr3#0", seq: 3, role: "user", kind: "tool_result", tool_use_id: "c1", text: "{}" };
+      const lines = chatLines([u(1, "请审核这张内部卡片（agent_permission）。"), use, result]);
+      const seg = lines[0];
+      expect(seg.kind === "segment" && !seg.seg.emptyResponse, toolName).toBe(true);
+    }
+  });
+
+  it("keeps No-response/Retry for an explicit no-op supervision_finish receipt on a card review", () => {
+    const use: Item = { id: "tu2#0", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "c1", tool_name: "mcp__persona__supervision_finish", tool_input: {} };
+    const result: Item = { id: "tr3#0", seq: 3, role: "user", kind: "tool_result", tool_use_id: "c1", text: '{"ok":true,"noop":true}' };
+    const lines = chatLines([u(1, "请审核这张内部卡片（agent_permission）。"), use, result]);
+    const seg = lines[0];
+    expect(seg.kind === "segment" && seg.seg.emptyResponse === true).toBe(true);
+  });
+
+  it("keeps No-response/Retry for a failed interaction_answer followed by a no-op finish", () => {
+    const failedUse: Item = { id: "tu2#0", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "c1", tool_name: "mcp__persona__interaction_answer", tool_input: {} };
+    const failedResult: Item = { id: "tr3#0", seq: 3, role: "user", kind: "tool_result", tool_use_id: "c1", text: "answer failed", is_error: true };
+    const finishUse: Item = { id: "tu4#0", seq: 4, role: "assistant", kind: "tool_use", tool_use_id: "c2", tool_name: "mcp__persona__supervision_finish", tool_input: {} };
+    const noopResult: Item = { id: "tr5#0", seq: 5, role: "user", kind: "tool_result", tool_use_id: "c2", text: '{"ok":true,"noop":true}' };
+    const lines = chatLines([u(1, "请审核这张内部卡片（agent_permission）。"), failedUse, failedResult, finishUse, noopResult]);
+    const seg = lines[0];
+    expect(seg.kind === "segment" && seg.seg.emptyResponse === true).toBe(true);
+  });
+
+  it("keeps No-response/Retry for an ordinary user turn that only calls a review tool", () => {
+    // The new silent-review exemption is scoped to routed internal card-review prompts; a normal question that happens
+    // to call task_review/interaction_answer with no text must retain origin/main's emptyResponse outcome.
+    for (const toolName of ["interaction_answer", "task_review"]) {
+      const use: Item = { id: "tu2#0", seq: 2, role: "assistant", kind: "tool_use", tool_use_id: "c1", tool_name: `mcp__persona__${toolName}`, tool_input: {} };
+      const result: Item = { id: "tr3#0", seq: 3, role: "user", kind: "tool_result", tool_use_id: "c1", text: "{}" };
+      const lines = chatLines([u(1, "Help me review this proposal"), use, result]);
+      const seg = lines[0];
+      expect(seg.kind === "segment" && seg.seg.emptyResponse === true, toolName).toBe(true);
+    }
+  });
+
   it("keeps a steered mid-turn follow-up (queued: true) from splitting a live or settled turn with false emptyResponse", () => {
     const liveItems = [u(1, "Explain the diagram"), tool(2, "read"), res(3, "read"), u(4, "Add concrete examples", { queued: true })];
     const liveLines = chatLines(liveItems, { live: true });
@@ -851,6 +891,8 @@ describe("withSessionTurnError", () => {
     });
     expect(out.map((l) => l.kind)).toEqual(["segment", "apiError"]);
     expect(out[0].kind === "segment" && out[0].seg.emptyResponse).toBeUndefined();
+    // The failure marker survives the emptyResponse clear so aggregation keeps the failed turn standalone.
+    expect(out[0].kind === "segment" && out[0].seg.cut).toBe(true);
     expect(out[1].kind === "apiError" && out[1].info.transient).toBe(true);
     expect(out[1].kind === "apiError" && out[1].info.raw).toBe("Assistant process exited unexpectedly: out of memory");
   });
@@ -877,6 +919,18 @@ describe("withSessionTurnError", () => {
     const noOut = withSessionTurnError(base, { turn_error: "This turn had no output", turn_error_kind: "no_output" });
     expect(noOut[1].kind === "apiError" && noOut[1].info.transient).toBe(true);
     expect(noOut[1].kind === "apiError" && noOut[1].info.reason).toBe("This turn had no output");
+
+    expect(withSessionTurnError(base, { turn_error: "Stopped in the agent", turn_error_kind: "user_stopped" })).toBe(base);
+  });
+
+  it("does not mark a normally completed answer cut when a no_output error follows", () => {
+    // A real answer already exists; the trailing session error is appended but must not add the incomplete-turn cut.
+    const completed = chatLines([u(1, "请审核这张内部卡片（agent_permission）。"), a(2, "Reviewed and decided.")]);
+    expect(completed[0].kind === "segment" && completed[0].seg.answer).toBeTruthy();
+    const out = withSessionTurnError(completed, { turn_error: "This turn had no output", turn_error_kind: "no_output" });
+    expect(out.map((l) => l.kind)).toEqual(["segment", "apiError"]);
+    expect(out[0].kind === "segment").toBe(true);
+    if (out[0].kind === "segment") expect(out[0].seg.cut).toBeUndefined();
   });
 });
 

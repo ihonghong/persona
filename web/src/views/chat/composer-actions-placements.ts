@@ -1,32 +1,13 @@
-import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
+import type { ShellContribution } from "../../core/ui-contracts";
 import { uIPlacementRegionID, type UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
-export const COMPOSER_ACTIONS_REGION = uIPlacementRegionID("core/composer.actions" satisfies WebUIPlacementRegionID);
+type Action = Extract<ShellContribution, { role: "composer"; region: "core/composer.actions" }>;
 
-export const COMPOSER_ACTIONS_ENTRY_IDS = [
-  "core/composer.open-attachments",
-  "core/composer.model",
-  "module/voice/dictation",
-  "core/composer.context-meter",
-  "core/composer.attach-local",
-  "core/composer.attach-plan",
-  "core/composer.reference-file",
-  "core/composer.reference-session",
-  "core/composer.reference-skill",
-  "core/composer.permission-mode",
-  "core/composer.follow-up-mode",
-] as const satisfies readonly WebUIPlacementEntryID[];
+export const COMPOSER_ACTIONS_REGION = uIPlacementRegionID("core/composer.actions" satisfies Action["region"]);
 
-export type ComposerActionEntryID = (typeof COMPOSER_ACTIONS_ENTRY_IDS)[number];
+export type ComposerActionEntryID = Action["id"];
 
-export type ComposerPlusMenuEntryID =
-  | "core/composer.attach-local"
-  | "core/composer.attach-plan"
-  | "core/composer.reference-file"
-  | "core/composer.reference-session"
-  | "core/composer.reference-skill";
-
-export const COMPOSER_ACTIONS_DEFAULTS: Readonly<Record<ComposerActionEntryID, UIPlacementVisibility>> = {
+export const COMPOSER_ACTIONS_DEFAULTS = {
   "core/composer.open-attachments": "pinned",
   "core/composer.model": "pinned",
   "module/voice/dictation": "pinned",
@@ -38,9 +19,15 @@ export const COMPOSER_ACTIONS_DEFAULTS: Readonly<Record<ComposerActionEntryID, U
   "core/composer.reference-skill": "more",
   "core/composer.permission-mode": "pinned",
   "core/composer.follow-up-mode": "hidden",
-};
+} as const satisfies Record<ComposerActionEntryID, UIPlacementVisibility>;
+
+// The shipped order and menu membership come from the same binding as the defaults.
+export const COMPOSER_ACTIONS_ENTRY_IDS = Object.keys(COMPOSER_ACTIONS_DEFAULTS) as readonly ComposerActionEntryID[];
+export type ComposerPlusMenuEntryID = {
+  [ID in ComposerActionEntryID]: typeof COMPOSER_ACTIONS_DEFAULTS[ID] extends "more" ? ID : never
+}[ComposerActionEntryID];
 
 export const composerActionsPlacementBinding = {
-  region: "core/composer.actions" satisfies WebUIPlacementRegionID,
+  region: "core/composer.actions" satisfies Action["region"],
   entries: COMPOSER_ACTIONS_DEFAULTS,
 } as const;

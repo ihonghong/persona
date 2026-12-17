@@ -57,7 +57,7 @@ func TestOrganizationSnapshotRelaysFullRoleAndRejectsWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	request.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	// A client cannot elevate itself by forging the manager's role header.
 	request.Header.Set(assistantwire.RoleHeader, "extension")
 	response, err := http.DefaultClient.Do(request)
@@ -82,7 +82,7 @@ func TestOrganizationSnapshotRelaysFullRoleAndRejectsWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	request.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	response, err = http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)

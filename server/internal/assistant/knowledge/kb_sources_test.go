@@ -360,8 +360,9 @@ func TestKBCollectsItemsThroughTheHub(t *testing.T) {
 	}
 }
 
-// Items that exist without any connector handing them over (documents linked in chats, an import of the owner's
-// minutes) are tagged too: a round with no connector items does not stop before tagging.
+// Items with bodies that exist without any connector handing them over (documents linked in chats, an import of the
+// owner's minutes) are tagged too: a round with no connector items does not stop before tagging, while metadata-only
+// items stay excluded from model tagging.
 func TestKBCollectItemsTagsWithoutConnectorItems(t *testing.T) {
 	f := newFakeHub()
 	f.answerApp(assistantwire.AppConnectors, assistantwire.ConnectorsArchives, func(json.RawMessage) (any, error) {
@@ -369,19 +370,29 @@ func TestKBCollectItemsTagsWithoutConnectorItems(t *testing.T) {
 	})
 	s := newKBService(t, f)
 	e := kbEng(t, s)
-	if err := e.Store.PutItem(&kb.Item{Kind: kb.KindMeeting, ID: "m1", Title: "周会", At: time.Now()}); err != nil {
+	if err := e.Store.PutItem(&kb.Item{Kind: kb.KindMeeting, ID: "m1", Title: "周会", Content: "Weekly sync minutes", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Store.PutItem(&kb.Item{Kind: kb.KindMeeting, ID: "m2", Title: "Pending weekly", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
+	var prompted string
 	e.ModelFor = nil
-	e.Model = ai.NewRun(ai.Config{Model: "fake"}, func(context.Context, ai.Request) (ai.Reply, error) {
+	e.Model = ai.NewRun(ai.Config{Model: "fake"}, func(_ context.Context, req ai.Request) (ai.Reply, error) {
 		calls++
+		for _, m := range req.Messages {
+			prompted += m.Content
+		}
 		return ai.Reply{Text: `{"items":[{"id":"meetings/m1","importance":"P1","relevance":80,"tags":["会议"],"note":"周会"}]}`}, nil
 	})
 	s.CollectItems(context.Background(), e, false)
 	it, ok := e.Store.Item(kb.KindMeeting, "m1")
-	if !ok || it.TaggedAt.IsZero() || it.Importance != "P1" || it.Relevance != 80 || len(it.Tags) != 1 {
+	if !ok || it.TaggedAt.IsZero() || it.Importance != "P1" || it.Relevance != 80 || len(it.Tags) != 1 || calls != 1 {
 		t.Fatalf("item %+v after %d call(s)", it, calls)
+	}
+	if meta, ok := e.Store.Item(kb.KindMeeting, "m2"); !ok || !meta.TaggedAt.IsZero() || strings.Contains(prompted, "meetings/m2") {
+		t.Fatalf("metadata-only item should remain untagged and excluded from model prompt: %+v (prompted=%q)", meta, prompted)
 	}
 }
 

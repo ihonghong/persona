@@ -157,6 +157,7 @@ type sendAttempt struct {
 	Text      string
 	At        time.Time
 	Err       error
+	Interject any
 }
 
 type setupTestHub struct {
@@ -208,6 +209,18 @@ func (h *setupTestHub) attemptCount(conv string) int {
 		}
 	}
 	return n
+}
+
+func (h *setupTestHub) attemptsFor(conv string) []sendAttempt {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []sendAttempt
+	for _, a := range h.attempts {
+		if a.SessionID == conv {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (h *setupTestHub) deliveredTo(conv string) []recordedSend {
@@ -281,12 +294,13 @@ func (h *setupTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) 
 		items := slices.Clone(h.transcript[in.SessionID])
 		h.mu.Unlock()
 		return json.Marshal(map[string]any{"items": items})
-	case assistant.DeviceSessionSend, assistantwire.DeviceAssistantSend:
+	case assistant.DeviceSessionSend, assistant.DeviceSessionSendOnce, assistantwire.DeviceAssistantSend:
 		var in struct {
-			SessionID     string               `json:"session_id"`
-			Text          string               `json:"text"`
-			OnceID        string               `json:"once_id"`
-			MessageSource *proto.MessageSource `json:"message_source"`
+			SessionID           string               `json:"session_id"`
+			Text                string               `json:"text"`
+			OnceID              string               `json:"once_id"`
+			MessageSource       *proto.MessageSource `json:"message_source"`
+			InterjectBackground *bool                `json:"interject_background"`
 		}
 		_ = json.Unmarshal(call.Params, &in)
 		srcKind := ""
@@ -296,12 +310,17 @@ func (h *setupTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) 
 		h.mu.Lock()
 		failErr := h.failByConv[in.SessionID]
 		now := h.clock.Now()
+		var interject any
+		if in.InterjectBackground != nil {
+			interject = *in.InterjectBackground
+		}
 		h.attempts = append(h.attempts, sendAttempt{
 			SessionID: in.SessionID,
 			OnceID:    in.OnceID,
 			Text:      in.Text,
 			At:        now,
 			Err:       failErr,
+			Interject: interject,
 		})
 		if failErr != nil {
 			h.mu.Unlock()

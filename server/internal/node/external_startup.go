@@ -79,13 +79,6 @@ func externalStartupOf(ctx context.Context) *externalStartup {
 	return s
 }
 
-func externalStartContext(execution modelExecution) context.Context {
-	if execution.StartupContext != nil {
-		return execution.StartupContext
-	}
-	return context.Background()
-}
-
 // startExternalHosted launches an external adapter's command for conversation id in the stdio session host: the
 // runner that runner holds (prepared by the caller, as for every runner-hosted conversation) runs it, so the adapter
 // outlives this node process and a hot exit hands it over like any runner (runtime external:<adapter id>, adapter

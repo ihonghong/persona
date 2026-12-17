@@ -1,0 +1,7 @@
+{
+  "review": "{count} 件のメッセージをそれぞれ 1 回送信しますか？承認は {expiry} まで有効です。変更には再承認が必要です。",
+  "from": "Lark アカウント {account}（{command}）",
+  "to": "送信先 {chat}",
+  "reply": "{sender} のメッセージ {message} に返信 · {excerpt}",
+  "text": "メッセージ全文 · {text}"
+}

@@ -402,10 +402,10 @@ func TestPowerShell7ClassicGuardBeforePaneCreation(t *testing.T) {
 	}
 	blocked := errors.New("fixture reload refusal")
 	windowsClassicReload = func(context.Context, *herdr.Client) error { return blocked }
-	h := &herdrHost{c: &herdr.Client{Bin: filepath.Join(t.TempDir(), "missing-herdr.exe"), Socket: filepath.Join(t.TempDir(), "missing.sock")}}
+	h := newTestHerdrHost(&herdr.Client{Bin: filepath.Join(t.TempDir(), "missing-herdr.exe"), Socket: filepath.Join(t.TempDir(), "missing.sock")}, nil)
 	for name, create := range map[string]func() error{
 		"ordinary": func() error { _, err := h.CreateSpaceEnv(t.Context(), t.TempDir(), "work", nil); return err },
-		"home":     func() error { _, err := h.createHomeSpace(t.Context(), t.TempDir()); return err },
+		"home":     func() error { _, err := h.CreateHomeSpace(t.Context(), t.TempDir()); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := create(); !errors.Is(err, blocked) {

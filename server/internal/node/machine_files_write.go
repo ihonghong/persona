@@ -1,7 +1,6 @@
 package node
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,9 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -50,86 +48,36 @@ func machineFileChangedError(st os.FileInfo, sha string) error {
 }
 
 func machineBinaryError(msg string) error {
-	return &rpc.Error{Code: proto.CodeMachineFileBinary, Message: msg}
+	return machinefile.BinaryError(msg)
 }
 
 func machineTooLargeError(msg string) error {
-	return &rpc.Error{Code: proto.CodeTooLarge, Message: msg}
+	return machinefile.TooLargeError(msg)
 }
 
 func machineNotEmptyError() error {
-	return &rpc.Error{
-		Code:    proto.CodeMachineFileNotEmpty,
-		Message: "directory is not empty; only empty directories can be deleted",
-	}
+	return machinefile.NotEmptyError()
 }
 
 // validateMachineEntryName validates a single file/directory name component before any path join.
 func validateMachineEntryName(name string) (string, error) {
-	return validateMachineEntryNameForOS(name, runtime.GOOS == "windows")
+	return machinefile.ValidateEntryName(name)
 }
 
 func validateMachineEntryNameForOS(name string, isWin bool) (string, error) {
-	if strings.TrimSpace(name) == "" {
-		return "", machineBoundaryError("entry name is invalid")
-	}
-	for _, r := range name {
-		if r == 0 || r < 0x20 || r == 0x7f {
-			return "", machineBoundaryError("entry name contains invalid control characters")
-		}
-	}
-	if isWin && strings.TrimRight(name, ". ") != name {
-		return "", machineBoundaryError("entry name must not end with a dot or space on Windows")
-	}
-	if name == "." || name == ".." {
-		return "", machineBoundaryError("entry name is invalid")
-	}
-	if strings.ContainsAny(name, `/\`) {
-		return "", machineBoundaryError("entry name must not contain path separators")
-	}
-	if isWin {
-		if strings.ContainsRune(name, ':') {
-			return "", machineBoundaryError("entry name must not contain a colon on Windows")
-		}
-		if isWindowsReservedName(name) {
-			return "", machineBoundaryError("entry name uses a reserved Windows device name")
-		}
-	}
-	return name, nil
+	return machinefile.ValidateEntryNameForOS(name, isWin)
 }
 
 // validateMachineUTF8Text rejects oversized or binary/non-UTF-8 text payloads.
 func validateMachineUTF8Text(path string, data []byte) error {
-	if len(data) > proto.MachineFileEditMaxBytes {
-		return machineTooLargeError(fmt.Sprintf("text exceeds maximum editable size (%d bytes)", proto.MachineFileEditMaxBytes))
-	}
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return machineBinaryError("content must be valid UTF-8 text without NUL bytes")
-	}
-	if bin, _ := isBinaryPreviewContent(path, data, false, false); bin {
-		return machineBinaryError("binary content is not allowed for text editing")
-	}
-	return nil
+	return machinefile.ValidateUTF8Text(path, data)
 }
 
 // dataSecretAncestor reports whether rel (a folded path relative to a Persona data directory)
 // is the data directory itself or an ancestor of a protected data secret/directory (such as
 // "managers", "managers/<id>", or "extensions" above "extensions/data").
 func dataSecretAncestor(rel string) bool {
-	if rel == "" {
-		return true
-	}
-	parts := strings.Split(rel, "/")
-	if parts[0] == "managers" {
-		if len(parts) <= 2 {
-			return true
-		}
-		parts = parts[2:]
-	}
-	return slices.ContainsFunc(identity.DataSecretDirs, func(dir string) bool {
-		d := strings.Split(dir, "/")
-		return len(parts) < len(d) && slices.Equal(parts, d[:len(parts)])
-	})
+	return machinefile.DataSecretAncestor(rel)
 }
 
 // machineProtectedEntry reports whether canonical (parent already canonically resolved, leaf unfollowed)
@@ -307,8 +255,7 @@ func (n *Node) buildMachineEntry(displayPath, canonicalPath, rootPath string, in
 }
 
 func sha256HexBytes(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
+	return machinefile.SHA256HexBytes(b)
 }
 
 // machineFileWrite performs bounded UTF-8 text editing with strict mtime + SHA-256 CAS,

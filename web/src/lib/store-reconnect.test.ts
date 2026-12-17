@@ -1086,14 +1086,14 @@ describe("stale HTTP upgrade probe races (#15754)", () => {
 it("recovers live conversation features after hello and ignores older rosters or superseded reads", () => {
   online(["assistant_model_pick"]);
   const initial = getState().features;
-  const live = { online: true, assistant_segments: true, assistant_direction_clear: true };
+  const live = { online: true, assistant_segments: true, assistant_direction_clear: true, assistant_new_segment: true };
   syncConversationFeatures(initial, live);
   const ready = getState().features;
-  expect(ready).toEqual(["assistant_model_pick", "assistant_segments", "assistant_direction_clear"]);
+  expect(ready).toEqual(["assistant_model_pick", "assistant_segments", "assistant_direction_clear", "assistant_new_segment"]);
   syncConversationFeatures(initial, { ...live, online: false });
   syncConversationFeatures(ready, { online: true });
   expect(getState().features).toBe(ready);
-  syncConversationFeatures(ready, { ...live, assistant_direction_clear: false });
+  syncConversationFeatures(ready, { ...live, assistant_direction_clear: false, assistant_new_segment: false });
   expect(getState().features).toEqual(["assistant_model_pick", "assistant_segments"]);
   syncConversationFeatures(getState().features, { ...live, online: false });
   expect(getState().features).toEqual(["assistant_model_pick"]);

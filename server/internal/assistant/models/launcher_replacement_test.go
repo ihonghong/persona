@@ -35,3 +35,28 @@ func TestReplacementPriorityAndTaskClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRunbookOpsTaskText(t *testing.T) {
+	cases := []struct {
+		name       string
+		tier, desc string
+		readonly   bool
+		title, why string
+		want       bool
+	}{
+		{"tier wins over text", "dev", "Development", false, "deploy the thing", "runbook", false},
+		{"ops tier", "deploy", "Follow a runbook", false, "Fix bug", "", true},
+		{"readonly text never ops", "", "", true, "运维巡检", "照手册执行", false},
+		{"english ops text", "", "", false, "Run the deployment", "follow the runbook", true},
+		{"chinese ops text", "", "", false, "按手册巡检值守", "", true},
+		{"engineering text", "", "", false, "Fix a debug bug", "架构设计与研究", false},
+		{"empty text", "", "", false, "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsRunbookOpsTask(tc.tier, tc.desc, tc.readonly, tc.title, tc.why); got != tc.want {
+				t.Fatalf("IsRunbookOpsTask = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

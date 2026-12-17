@@ -159,7 +159,7 @@ func TestClaudeAgentEligible(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "-src-app", id+".jsonl")
 		st := statFile(t, path, "{}\n")
 		m := quickMeta{surface: transcript.SurfaceDesktop, cwd: "/src/app"}
-		elig := eligCtx{own: own, keep: map[string]bool{}, forked: map[string]bool{}, desktop: claudeDesktopIndex{deleted: map[string]bool{id: true}}}
+		elig := eligCtx{own: own, keep: map[string]bool{}, forked: map[string]bool{}, desktop: claudeDesktopIndex{Deleted: map[string]bool{id: true}}}
 		_, _, ok := n.claudeAgentEligible(elig, id, path, st, m, false, false)
 		if ok {
 			t.Error("a session deleted in the desktop app is listed")
@@ -238,7 +238,7 @@ func TestClaudeAgentEligible(t *testing.T) {
 		st := statFile(t, path, "{}") // tiny and silent, but counted in the desktop app's own bucket
 		m := quickMeta{}
 		elig := eligCtx{own: own, keep: map[string]bool{}, forked: map[string]bool{},
-			desktop: claudeDesktopIndex{about: map[string]claudeDesktopAbout{id: {title: "Desktop Title", cwd: "/d/c"}}}}
+			desktop: claudeDesktopIndex{About: map[string]claudeDesktopAbout{id: {Title: "Desktop Title", Cwd: "/d/c"}}}}
 		title, cwd, ok := n.claudeAgentEligible(elig, id, path, st, m, false, true)
 		if !ok || title != "Desktop Title" || cwd != "/d/c" {
 			t.Errorf("claudeAgentEligible = (%q, %q, %v), want (\"Desktop Title\", \"/d/c\", true)", title, cwd, ok)

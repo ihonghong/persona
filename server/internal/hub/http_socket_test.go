@@ -35,7 +35,7 @@ func TestWSSessionsUseFleetAfterRegistration(t *testing.T) {
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			ws, _, err := websocket.Dial(ctx, server.URL+"/api/v1/ws?features="+features, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+			ws, _, err := websocket.Dial(ctx, server.URL+"/api/v1/ws?features="+features, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 			requireNoError(t, err)
 			defer ws.CloseNow()
 			receiveWithin(t, store.entered, time.Second, "registration")

@@ -353,7 +353,7 @@ func (h secondOpinionHost) IsolatedSpace(ctx context.Context, machine, session s
 	space, ok := h.s.selfSpace(ctx, session)
 	_, guest, err := h.s.guestOf(ctx, machine, session)
 	p := h.s.trackPolicy(ctx, space)
-	return ok && space != "" && err == nil && !guest && h.s.sameMachine(machine, h.s.settings(ctx).MachineID) && p.NoKBWrite && p.ConfirmOutbound
+	return ok && space != "" && err == nil && !guest && h.s.spaceMachineAllowed(ctx, h.s.settings(ctx), machine, session) && p.NoKBWrite && p.ConfirmOutbound
 }
 func (h secondOpinionHost) OwnerTurn(ctx context.Context, machine, session string) bool {
 	return h.s.verifiedOwnerRequestTurn(ctx, machine, session)
@@ -767,7 +767,7 @@ func (h webPublishHost) RoutineConversation(ctx context.Context, machine, sessio
 			return true, nil
 		}
 	}
-	_, isTask := h.s.originTaskRef(ctx, "", session)
+	_, isTask, _ := h.s.originTaskRefChecked(ctx, "", session)
 	return isTask, nil
 }
 

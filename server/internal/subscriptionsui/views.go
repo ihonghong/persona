@@ -50,7 +50,7 @@ func (p *pages) failed(title string, err error) wire.View {
 
 // confirm is what a destination's switch asks before it turns on: what, how often, where it is kept, which model.
 func (p *pages) confirm(dest, label, kind, every string, push bool) string {
-	purpose := "inbox.triage" // Information filtering triages the Inbox's items
+	purpose := sortingItems // Information filtering triages the Inbox's items
 	if dest == "to_kb" {
 		purpose = "kb" // Information processing summarizes the knowledge base's
 	}

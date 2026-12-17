@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,13 +32,9 @@ type codexRetry struct {
 	fails int
 }
 
-// codexRetryWait is how long after an attempt the next goes, fails attempts in a row having failed.
-func codexRetryWait(fails int) time.Duration {
-	if fails > 5 { // 5 s << 4 is past the most already
-		return codexRetryMost
-	}
-	return min(codexRetryFirst<<max(fails-1, 0), codexRetryMost)
-}
+// codexRetryWait is how long after an attempt the next goes, fails attempts in a row having failed. The schedule
+// lives in agentexec/codex so it is covered by standalone tests.
+func codexRetryWait(fails int) time.Duration { return codex.RetryWait(fails) }
 
 // retryDue: spec may be dialled at now, its socket looking like print. Callers hold r.mu.
 func (r *codexRegistry) retryDue(spec proto.CodexServer, now time.Time, print string) bool {

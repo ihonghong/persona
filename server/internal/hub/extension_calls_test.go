@@ -249,6 +249,8 @@ func TestExtensionRelayedCallerHeaders(t *testing.T) {
 		t.Helper()
 		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/extensions/callee/echo", nil)
 		req.Header = forged.Clone()
+		req.Header.Set("X-Persona-Client-Protocol", "2")
+		req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -290,6 +292,8 @@ func TestExtensionRelayedCallerHeaders(t *testing.T) {
 	hd := forged.Clone()
 	hd.Set("Authorization", "Bearer "+phone)
 	hd.Set("Accept-Language", "ja")
+	hd.Set("X-Persona-Client-Protocol", "2")
+	hd.Set("X-Persona-Min-Hub-Protocol", "1")
 	c, _, err := websocket.Dial(ctx, wsURL(srv, "/api/v1/extensions/callee/ws"), &websocket.DialOptions{HTTPHeader: hd})
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +323,7 @@ func TestRevokingEndsRelayedSockets(t *testing.T) {
 	open := func(token string) *websocket.Conn {
 		t.Helper()
 		c, _, err := websocket.Dial(ctx, wsURL(srv, "/api/v1/extensions/callee/ws"),
-			&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+			&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -389,7 +393,7 @@ func TestDroppedExtensionTokenEndsItsRelayedSockets(t *testing.T) {
 	open := func(token string) *websocket.Conn {
 		t.Helper()
 		c, _, err := websocket.Dial(ctx, wsURL(srv, "/api/v1/extensions/callee/ws"),
-			&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+			&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -653,7 +657,7 @@ func TestRelayedPairingCallEndsWithTheCode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	c, _, err := websocket.Dial(ctx, wsURL(srv, "/api/v1/extensions/callee/ws"),
-		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}}})
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,8 +698,7 @@ func TestRelayedCallerHeadersSurviveConnection(t *testing.T) {
 	get := func(token string) map[string]string {
 		t.Helper()
 		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/extensions/callee/echo", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Connection", "X-Persona-Paired, X-Persona-Role, X-Persona-Device, X-Persona-Extension")
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Connection": {"X-Persona-Paired, X-Persona-Role, X-Persona-Device, X-Persona-Extension"}}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

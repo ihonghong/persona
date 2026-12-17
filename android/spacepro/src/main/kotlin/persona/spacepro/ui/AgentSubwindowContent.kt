@@ -1,5 +1,8 @@
 package persona.spacepro.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.view.View
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -24,12 +27,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,14 +44,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
@@ -68,7 +81,11 @@ import persona.core.domain.answer.AnswerAction
 import persona.core.domain.answer.AnswerDraft
 import persona.core.domain.tasks.SessionReviewPresentation
 import persona.spacepro.R
+import persona.spacepro.state.ScrollTailFingerprint
+import persona.spacepro.state.SpatialFollowBottomPolicy
+import persona.spacepro.state.SpatialTerminalFormatter
 import persona.spacepro.state.SpatialUiState
+import persona.spacepro.state.TerminalStyledLine
 import persona.spacepro.state.SubwindowMode
 import persona.spacepro.state.SubwindowTab
 import persona.spacepro.state.TerminalGeometry
@@ -113,6 +130,8 @@ fun CompanionSubwindowContent(
     onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
     onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
     onCloseSessionReviewPicker: ((SessionKey) -> Unit)? = null,
+    onRefreshSessionFiles: ((SessionKey) -> Unit)? = null,
+    onToggleSessionFileDiff: ((SessionKey, String, Boolean) -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
     Column(
@@ -217,6 +236,8 @@ fun CompanionSubwindowContent(
                 onRefreshSessionReview = onRefreshSessionReview,
                 onStartSessionReview = onStartSessionReview,
                 onCloseSessionReviewPicker = onCloseSessionReviewPicker,
+                onRefreshSessionFiles = onRefreshSessionFiles,
+                onToggleSessionFileDiff = onToggleSessionFileDiff,
             )
             is SubwindowMode.NeedsYouReviewer -> NeedsYouSubwindow(
                 state = state,
@@ -254,6 +275,8 @@ private fun ColumnScope.AgentInspectorSubwindow(
     onRefreshSessionReview: ((SessionKey) -> Unit)? = null,
     onStartSessionReview: ((SessionKey, SessionReviewRequest) -> Unit)? = null,
     onCloseSessionReviewPicker: ((SessionKey) -> Unit)? = null,
+    onRefreshSessionFiles: ((SessionKey) -> Unit)? = null,
+    onToggleSessionFileDiff: ((SessionKey, String, Boolean) -> Unit)? = null,
 ) {
     val palette = LocalSpatialPalette.current
     val session = state.sessions.firstOrNull { it.key == mode.sessionKey }
@@ -285,6 +308,9 @@ private fun ColumnScope.AgentInspectorSubwindow(
             }
             SpatialSegment(stringResource(R.string.spacepro_subwindow_approvals_tab), mode.tab == SubwindowTab.Approvals) {
                 onSwitchTab(SubwindowTab.Approvals)
+            }
+            SpatialSegment(stringResource(R.string.spacepro_subwindow_changes_tab), mode.tab == SubwindowTab.Changes) {
+                onSwitchTab(SubwindowTab.Changes)
             }
         }
     }
@@ -341,6 +367,14 @@ private fun ColumnScope.AgentInspectorSubwindow(
                         onQuickReply = onSendQuickPrompt,
                     )
                 }
+                SubwindowTab.Changes -> {
+                    SpatialSessionFilesPane(
+                        sessionKey = mode.sessionKey,
+                        filesState = state.sessionFilesBySession[mode.sessionKey],
+                        onRefresh = { onRefreshSessionFiles?.invoke(mode.sessionKey) },
+                        onToggleDiff = { path, staged -> onToggleSessionFileDiff?.invoke(mode.sessionKey, path, staged) },
+                    )
+                }
             }
         }
     }
@@ -360,15 +394,59 @@ fun LiveTerminalPanel(
     onTerminalPanelGone: (SessionKey, TerminalPanelRole) -> Unit = { _, _ -> },
 ) {
     val palette = LocalSpatialPalette.current
+    val context = LocalContext.current
+    val confirmHaptic = rememberSpatialConfirmHaptic()
+    val playSound = rememberSpatialAudioFeedback()
     val metaStyle = spatialMetaStyle()
     val monoStyle = remember(metaStyle) { metaStyle.copy(fontFamily = FontFamily.Monospace) }
     val snapshot = state.terminalSnapshots[sessionKey]
     val canType = snapshot?.isLive == true || state.workspaceMode == WorkspaceMode.Demo
     var cmdInput by remember(sessionKey) { mutableStateOf("") }
+    var copied by remember(sessionKey) { mutableStateOf(false) }
     val density = LocalDensity.current
     val focusRequester = remember(sessionKey) { FocusRequester() }
     var fitted by remember(sessionKey) { mutableStateOf<TerminalSize?>(null) }
+    val listState = rememberLazyListState()
+    val styledLines = remember(snapshot) {
+        snapshot?.styledLines?.takeIf { it.isNotEmpty() }
+            ?: snapshot?.lines.orEmpty().map { TerminalStyledLine(it) }
+    }
+    val firstLineSeq = snapshot?.droppedScrollbackCount ?: 0
+    val pinnedToBottom by remember(listState, styledLines.size) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()
+            SpatialFollowBottomPolicy.isNearBottom(
+                totalCount = styledLines.size,
+                lastVisibleIndex = lastVisible?.index,
+                lastVisibleBottomPx = lastVisible?.let { it.offset + it.size },
+                viewportEndPx = layout.viewportEndOffset,
+            )
+        }
+    }
+    var previousTail by remember { mutableStateOf<ScrollTailFingerprint?>(null) }
+    val currentTail = remember(sessionKey, styledLines) {
+        val lastLine = styledLines.lastOrNull()?.text.orEmpty()
+        ScrollTailFingerprint(
+            sessionKey = sessionKey,
+            itemCount = styledLines.size,
+            tailLength = lastLine.length,
+            tailId = "${styledLines.size}:${snapshot?.cursorRow ?: -1}:${snapshot?.cursorCol ?: -1}:$lastLine",
+        )
+    }
 
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_600)
+            copied = false
+        }
+    }
+    LaunchedEffect(currentTail) {
+        if (SpatialFollowBottomPolicy.shouldAutoScroll(pinnedToBottom, previousTail, currentTail)) {
+            listState.scrollToItem((styledLines.size - 1).coerceAtLeast(0))
+        }
+        previousTail = currentTail
+    }
     LaunchedEffect(sessionKey, fitted, snapshot?.cols, snapshot?.rows) {
         val size = fitted ?: return@LaunchedEffect
         delay(TerminalResizeDebounceMs)
@@ -385,7 +463,18 @@ fun LiveTerminalPanel(
         verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin),
     ) {
         val statusColor = if (snapshot?.isLive == true) palette.unreadDot else palette.accent
+        val copyText = {
+            val text = SpatialTerminalFormatter.copyableText(snapshot)
+            if (text.isNotEmpty()) {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("terminal", text))
+                confirmHaptic()
+                playSound(SpatialSoundCue.Success)
+                copied = true
+            }
+        }
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -401,20 +490,38 @@ fun LiveTerminalPanel(
                 style = metaStyle,
                 color = statusColor,
             )
+            Text(
+                text = "· " + stringResource(
+                    R.string.spacepro_terminal_size_hint,
+                    snapshot?.cols ?: TerminalGeometry.DEFAULT_COLS,
+                    snapshot?.rows ?: TerminalGeometry.DEFAULT_ROWS,
+                ),
+                style = metaStyle,
+                color = PicoTheme.colorScheme.labelSecondary,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            if (styledLines.isNotEmpty()) {
+                Button(
+                    onClick = copyText,
+                    size = ButtonDefaults.Regular,
+                    modifier = Modifier.spatialCompactHitTarget(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.controlFill,
+                        contentColor = palette.primaryInk,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(if (copied) R.string.spacepro_code_copied else R.string.spacepro_code_copy),
+                        style = metaStyle,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
 
-        Text(
-            text = stringResource(
-                R.string.spacepro_terminal_size_hint,
-                snapshot?.cols ?: TerminalGeometry.DEFAULT_COLS,
-                snapshot?.rows ?: TerminalGeometry.DEFAULT_ROWS,
-            ),
-            style = metaStyle,
-            color = PicoTheme.colorScheme.labelSecondary,
-            maxLines = 1,
-        )
-
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -469,14 +576,22 @@ fun LiveTerminalPanel(
                 .padding(TerminalPanelPadding),
             verticalArrangement = Arrangement.spacedBy(TerminalLineSpacing),
         ) {
-            val lines = snapshot?.lines.orEmpty()
-            items(count = lines.size) { idx ->
-                val line = lines[idx]
-                Text(
-                    text = line,
-                    style = monoStyle,
-                    color = if (line.startsWith("$")) palette.terminalPrompt else palette.terminalText,
-                )
+            items(count = styledLines.size, key = { idx -> firstLineSeq + idx }) { idx ->
+                val line = styledLines[idx]
+                if (line.spans.isEmpty()) {
+                    Text(
+                        text = line.text,
+                        style = monoStyle,
+                        color = if (line.text.startsWith("$")) palette.terminalPrompt else palette.terminalText,
+                    )
+                } else {
+                    val annotated = remember(line, palette.isDark) { buildTerminalAnnotatedLine(line, palette) }
+                    Text(
+                        text = annotated,
+                        style = monoStyle,
+                        color = palette.terminalText,
+                    )
+                }
             }
         }
 
@@ -818,5 +933,41 @@ private fun ApprovalCard(
                 }
             }
         }
+    }
+}
+
+private fun buildTerminalAnnotatedLine(
+    line: TerminalStyledLine,
+    palette: SpatialPalette,
+): AnnotatedString = buildAnnotatedString {
+    append(line.text)
+    for (span in line.spans) {
+        val start = span.start.coerceIn(0, line.text.length)
+        val end = span.end.coerceIn(start, line.text.length)
+        if (end <= start) continue
+        val st = span.style
+        val rawFg = SpatialTerminalFormatter.resolveColorArgb(st.fg, palette.isDark)?.let(::Color) ?: palette.terminalText
+        val rawBg = SpatialTerminalFormatter.resolveColorArgb(st.bg, palette.isDark)?.let(::Color) ?: Color.Unspecified
+        val (fg, bg) = when {
+            span.isCursor -> palette.terminalSurface to palette.accent
+            st.inverse -> (if (rawBg != Color.Unspecified) rawBg else palette.terminalSurface) to rawFg
+            else -> rawFg to rawBg
+        }
+        val finalFg = if (st.dim && !span.isCursor) fg.copy(alpha = 0.65f) else fg
+        val decorations = buildList {
+            if (st.underline) add(TextDecoration.Underline)
+            if (st.strike) add(TextDecoration.LineThrough)
+        }
+        addStyle(
+            style = SpanStyle(
+                color = finalFg,
+                background = bg,
+                fontWeight = if (st.bold) FontWeight.Bold else null,
+                fontStyle = if (st.italic) FontStyle.Italic else null,
+                textDecoration = if (decorations.isEmpty()) null else TextDecoration.combine(decorations),
+            ),
+            start = start,
+            end = end,
+        )
     }
 }

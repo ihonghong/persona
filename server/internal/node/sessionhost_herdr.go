@@ -292,25 +292,25 @@ type herdrPanes struct{ h *herdrHost }
 
 func (p herdrPanes) agentPanes(ctx context.Context) ([]host.Agent, error) { return p.h.Agents(ctx) }
 
-func (p herdrPanes) ownSession() string { return p.h.ownSession() }
+func (p herdrPanes) ownSession() string { return p.h.OwnSession() }
 
 // paneShell takes a pane of a named session that stopped for a pane herdr no longer has.
 func (p herdrPanes) paneShell(ctx context.Context, pane string) (int, string, bool, error) {
-	t, err := p.h.target(ctx, pane)
+	t, err := p.h.Target(ctx, pane)
 	if errors.Is(err, errNoSuchSession) {
 		return 0, "", false, nil
 	}
 	if err != nil {
 		return 0, "", false, err
 	}
-	pid, _, err := t.c.PaneShellProcesses(ctx, t.id)
+	pid, _, err := t.Client().PaneShellProcesses(ctx, t.PaneID())
 	if herdr.IsErrorCode(err, "pane_not_found") {
 		return 0, "", false, nil
 	}
 	if err != nil {
 		return 0, "", false, err
 	}
-	return pid, t.c.ServerID(), true, nil
+	return pid, t.Client().ServerID(), true, nil
 }
 
 func (p herdrPanes) observe(ctx context.Context, pane string, fn func(host.Frame)) error {
@@ -327,11 +327,11 @@ func (p herdrPanes) sendText(ctx context.Context, pane, text string) error {
 }
 
 func (p herdrPanes) closePane(ctx context.Context, pane string) error {
-	t, err := p.h.target(ctx, pane)
+	t, err := p.h.Target(ctx, pane)
 	if err != nil {
 		return err
 	}
-	return t.c.PaneClose(ctx, t.id)
+	return t.Client().PaneClose(ctx, t.PaneID())
 }
 
 // PTYHandoverSupported: this image lists herdr panes in its handover snapshots and takes them over from one

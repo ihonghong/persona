@@ -936,3 +936,5 @@ export function isAgentSessionKeyAvailable(detail: Record<string, Object>): stri
 export function isParentCycleError(status: number, code: string = ''): boolean {
   return status === 409 || code === 'conflict' || code === 'cycle' || code === 'depth_exceeded';
 }
+
+export * from './InboxHandoffDestinations.ts';

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extmgr/inboxsettings"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 )
 
@@ -73,9 +74,10 @@ type InboxReplyPolicyConfig = assistantwire.InboxReplyPolicyConfig
 // inboxSources is this code's part of the inbox: the wake-ups, one collection at a time, and what the manager
 // reported.
 type inboxSources struct {
-	twinMu sync.Mutex
-	once   sync.Once
-	kick   chan struct{}
+	settings inboxsettings.Cache
+	twinMu   sync.Mutex
+	once     sync.Once
+	kick     chan struct{}
 
 	kickMu  sync.Mutex
 	wide    bool                // a kick asked for every connector, under kickMu

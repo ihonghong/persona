@@ -12,6 +12,13 @@ type MCPToolSettings struct {
 	ownerReplyApproval, waitUntil                             bool
 	machine, main, mainMachine, background, backgroundMachine string
 	leaders                                                   map[string]struct{}
+	toolStartup, toolDiscovery, skillSummary, skillItem       int
+}
+
+// WithBudgets records the effective tool and pinned skill budget values, so a change rotates the discovery cursor.
+func (s MCPToolSettings) WithBudgets(toolStartup, toolDiscovery, skillSummary, skillItem int) MCPToolSettings {
+	s.toolStartup, s.toolDiscovery, s.skillSummary, s.skillItem = toolStartup, toolDiscovery, skillSummary, skillItem
+	return s
 }
 
 // NewMCPToolSettings applies the catalog defaults and captures the roles that can affect discovery.
@@ -45,5 +52,7 @@ func (s MCPToolSettings) Changed(next MCPToolSettings) bool {
 		s.dashboards != next.dashboards || s.ownerReplyApproval != next.ownerReplyApproval ||
 		s.waitUntil != next.waitUntil || s.machine != next.machine ||
 		s.main != next.main || s.mainMachine != next.mainMachine || s.background != next.background ||
-		s.backgroundMachine != next.backgroundMachine || !maps.Equal(s.leaders, next.leaders)
+		s.backgroundMachine != next.backgroundMachine || !maps.Equal(s.leaders, next.leaders) ||
+		s.toolStartup != next.toolStartup || s.toolDiscovery != next.toolDiscovery ||
+		s.skillSummary != next.skillSummary || s.skillItem != next.skillItem
 }

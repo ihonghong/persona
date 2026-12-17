@@ -99,6 +99,9 @@ import SwiftUI
     private(set) var armed: [String: Int] = [:]
     /// The hub of the conversation the row is in.
     @ObservationIgnored private let api: (String) -> APIClient?
+    /// The manager a request about the to-do names on the task routes (`TodoStore.named`); nil with one manager.
+    private static let defaultManager: @MainActor (String) -> String? = { TodoStore.shared.named($0) }
+    @ObservationIgnored private let manager: @MainActor (String) -> String?
     /// Says why an answer did not go; the buttons work again.
     @ObservationIgnored private let failed: (String) -> Void
     /// After an answer was taken (or found already handled): the to-do's state changed on the hub.
@@ -113,11 +116,13 @@ import SwiftUI
          failed: @escaping (String) -> Void = { AppModel.shared.toast = Toast($0, style: .error) },
          taken: @escaping () -> Void = { TasksStore.shared.reloadTodos() },
          hold: @escaping @MainActor () -> Hold? = { nil },
+         manager: (@MainActor (String) -> String?)? = nil,
          expect: @escaping @MainActor (SendReceipt.Key, SendReceipt.Target) -> Void = { AppModel.shared.sendReceipts.expect($0, target: $1) }) {
         self.api = api
         self.failed = failed
         self.taken = taken
         self.hold = hold
+        self.manager = manager ?? Self.defaultManager
         self.expect = expect
     }
 
@@ -160,7 +165,7 @@ import SwiftUI
     /// A tap on option `index`. A step that cannot be undone, or that other people will see, takes two: the first
     /// arms the option ("Confirm: …"), the second on the same one sends it. Any other decision sends at once (V1:
     /// holds it).
-    func choose(_ index: Int, of ask: TodoAsk, todo: String, group: String) async {
+    func choose(_ index: Int, of ask: TodoAsk, todo: String, group: String, manager: String? = nil) async {
         let options = ask.decisionOptions
         guard options.indices.contains(index) else { return }
         let key = Self.key(todo: todo, ask: ask, group: group)
@@ -176,7 +181,8 @@ import SwiftUI
             held(answer, todo: todo, group: group, key: key, hold)
             return
         }
-        await send(key, group: group, answer: "option:\(index)", done: .answered(String(localized: "Answered: \(label)"))) {
+        await send(key, todo: todo, manager: manager, group: group, answer: "option:\(index)",
+                   done: .answered(String(localized: "Answered: \(label)"))) {
             try await $0.acceptTodo(todo, askedAt: ask.askedAt, option: label)
         }
     }
@@ -185,7 +191,8 @@ import SwiftUI
     /// window, then sent. `arm`: an option that takes two taps (an open decision) is armed by the first, as `choose`.
     /// While V1 is off (a card drawn before the gate went), at once through today's routes. `todo` is the row's; a step's
     /// ask lifted onto it is kept, and answered through today's routes, as the step's.
-    func answer(_ answer: TodoOutbox.AskAnswer, todo: String, group: String, arm option: Int? = nil) async {
+    func answer(_ answer: TodoOutbox.AskAnswer, todo: String, group: String, arm option: Int? = nil,
+                manager: String? = nil) async {
         let round = answer.round ?? answer.ask
         let target = answer.step ?? todo
         let key = Self.key(todo: target, round: round, group: group)
@@ -198,7 +205,8 @@ import SwiftUI
             held(answer, todo: todo, group: group, key: key, hold)
             return
         }
-        await send(key, group: group, answer: answer.option.map { "option:" + $0 } ?? answer.kind,
+        await send(key, todo: todo, manager: manager, group: group,
+                   answer: answer.option.map { "option:" + $0 } ?? answer.kind,
                    done: .answered(String(localized: "Answered: \(answer.label)"))) {
             if answer.kind == OwnerAskKind.retry {
                 _ = try await $0.retryTodo(target)
@@ -296,7 +304,7 @@ import SwiftUI
     }
 
     /// Send again on a blocked round (#25490): its recorded answer, `option`, answers it once more, held as any answer.
-    func sendAgain(_ option: String, of ask: TodoAsk, todo: String, group: String) async {
+    func sendAgain(_ option: String, of ask: TodoAsk, todo: String, group: String, manager: String? = nil) async {
         let key = Self.key(todo: todo, ask: ask, group: group)
         guard Self.free(state(todo: todo, ask: ask, group: group)) else { return }
         armed[key] = nil
@@ -306,7 +314,8 @@ import SwiftUI
             held(answer, todo: todo, group: group, key: key, hold)
             return
         }
-        await send(key, group: group, answer: "resend", done: .answered(String(localized: "Answered: \(option)"))) {
+        await send(key, todo: todo, manager: manager, group: group, answer: "resend",
+                   done: .answered(String(localized: "Answered: \(option)"))) {
             try await $0.acceptTodo(todo, askedAt: ask.askedAt, option: option)
         }
     }
@@ -314,11 +323,13 @@ import SwiftUI
     /// One of the fixed answers ("You Decide", "This Isn't What I Asked For", "Tell Me the Background First"): never armed,
     /// nothing is taken, the task's supervisor hears it. The row stays answerable: "Tell Me the Background First"
     /// leaves the round open on the hub, and the others end it there, which the to-dos read after it says.
-    func respond(_ response: TodoAsk.Response, to ask: TodoAsk, todo: String, group: String) async {
+    func respond(_ response: TodoAsk.Response, to ask: TodoAsk, todo: String, group: String,
+                 manager: String? = nil) async {
         let key = Self.key(todo: todo, ask: ask, group: group)
         guard Self.free(state(todo: todo, ask: ask, group: group)) else { return }
         let hold = hold()
-        await send(key, group: group, answer: "response:\(response.rawValue)", done: .sentBack) {
+        await send(key, todo: todo, manager: manager, group: group, answer: "response:\(response.rawValue)",
+                   done: .sentBack) {
             if let hold {
                 try await hold.respond(todo, ask.askedAt, response.rawValue)
             } else {
@@ -349,12 +360,15 @@ import SwiftUI
         return hold.outbox.lastAnswer(hub: group) { Self.key($0, $1) == key }.map { ($0.entry.id, $0.answer) }
     }
 
-    private func send(_ key: String, group: String, answer: String, done: State, _ call: (APIClient) async throws -> Void) async {
-        guard let api = api(group) else {
+    private func send(_ key: String, todo: String, manager rowManager: String?, group: String, answer: String,
+                      done: State, _ call: (APIClient) async throws -> Void) async {
+        guard let base = api(group) else {
             let why = String(localized: "Not connected to a hub [Todo Store 04f822]")
             failed(String(localized: "Couldn't send your answer. \(why)"))
             return
         }
+        // The task routes carry the manager in the request; the legacy /todos/{id} routes found it by the to-do.
+        let api = (rowManager ?? manager(todo)).map { base.manager($0) } ?? base
         let before = states[key]
         states[key] = .busy(answer: answer)
         do {
@@ -568,7 +582,7 @@ struct DecisionRow: View {
                 .accessibilityIdentifier("decision.kept.\(todo.id)")
             HStack(spacing: Theme.Space.s) {
                 Button {
-                    Task { await answers.sendAgain(option, of: ask, todo: todo.id, group: group) }
+                    Task { await answers.sendAgain(option, of: ask, todo: todo.id, group: group, manager: todo.manager) }
                 } label: {
                     Label("Send again [To-dos Answers]", systemImage: Theme.Icon.send).lineLimit(1).buttonLabelHeight()
                         .opacity(sending ? 0 : 1)
@@ -731,7 +745,7 @@ struct DecisionRow: View {
     private func optionButton(_ option: TodoAsk.Option, index: Int) -> some View {
         let sending = state == .busy(answer: "option:\(index)")
         return Button {
-            Task { await answers.choose(index, of: ask, todo: todo.id, group: group) }
+            Task { await answers.choose(index, of: ask, todo: todo.id, group: group, manager: todo.manager) }
         } label: {
             // Its own height kept: a minimum-height frame alone gives way to a short proposal (the one column at the
             // accessibility sizes) and the words spill out of the capsule; Other… and ⋯ are fixed whole.
@@ -812,7 +826,7 @@ struct DecisionRow: View {
         }
         ForEach(ask.fixedResponses, id: \.self) { response in
             Button {
-                Task { await answers.respond(response, to: ask, todo: todo.id, group: group) }
+                Task { await answers.respond(response, to: ask, todo: todo.id, group: group, manager: todo.manager) }
             } label: {
                 Text(Self.title(response))
                 Text(Self.detail(response))
@@ -821,7 +835,7 @@ struct DecisionRow: View {
         ForEach(options.indices.filter { !shown.contains($0) }, id: \.self) { index in
             let option = options[index]
             Button {
-                Task { await answers.choose(index, of: ask, todo: todo.id, group: group) }
+                Task { await answers.choose(index, of: ask, todo: todo.id, group: group, manager: todo.manager) }
             } label: {
                 Text(label(option, index: index))
                 if let leadsTo = option.leadsTo, !leadsTo.isEmpty { Text(leadsTo) }

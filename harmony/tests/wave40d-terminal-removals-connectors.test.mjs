@@ -551,10 +551,11 @@ test('Wave 40D UI integration guards, Index.ets < 7450 line budget, zero hex/JSO
 
   // Exact persona://settings/connectors/phone deep-link in ExtensionUI + Index
   const extUISrc = readEts('models/ExtensionUI.ets');
+  const indexHelpers = readEts('pages/IndexRouteHelpers.ets');
   assert.match(extUISrc, /isPhoneConnectorSettingsLink/);
   assert.match(extUISrc, /kind:\s*'phone_settings'/);
   assert.match(indexSrc, /isPhoneConnectorSettingsLink\(address\)/);
-  assert.match(indexSrc, /effect\.kind === 'phone_settings'/);
+  assert.match(indexSrc + '\n' + indexHelpers, /effect\.kind === 'phone_settings'/);
 
   // Speech Setup on Call without voice service (#24461)
   const deviceSrc = readEts('components/DevicePage.ets');

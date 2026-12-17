@@ -560,6 +560,13 @@ func collectAssignmentEdits(v nfkcView) []textEdit {
 		name := strings.ToLower(s[m[4]:m[5]])
 		valueStart := m[1]
 		if u, ok := urlAt(m[4]); ok && valueStart <= u.end {
+			if valueStart < u.schemeEnd {
+				// A credential-like word that forms the URL's scheme (for example
+				// token://host/path) is not an assignment: the colon ends the scheme,
+				// so there is no value to redact and slicing from schemeEnd would run
+				// backwards. Sensitive URL parts are still handled by collectURLEdits.
+				continue
+			}
 			inQueryOrFrag := strings.IndexAny(s[u.schemeEnd:valueStart], "?#") >= 0
 			end := valueStart
 			for end < u.end {

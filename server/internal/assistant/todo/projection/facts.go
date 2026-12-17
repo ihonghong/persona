@@ -45,8 +45,13 @@ type Facts struct {
 	// DirectionID is the to-do's explicit direction membership (the row's direction_id); the card affordance offers
 	// ask_in_direction only when the manager's current-leader predicate accepts this or the supervisor/origin id.
 	DirectionID string `json:"direction_id,omitempty"`
-	PlanID      string `json:"plan_id,omitempty"`
-	StartError  string `json:"start_error,omitempty"`
+	// EffectiveDirectionID/Name are the board-resolved direction after explicit, supervisor, origin and parent-chain
+	// resolution. They are not row JSON: the assistant adapter fills them from the manager's direction pass before the
+	// Core Task summary is projected.
+	EffectiveDirectionID   string `json:"-"`
+	EffectiveDirectionName string `json:"-"`
+	PlanID                 string `json:"plan_id,omitempty"`
+	StartError             string `json:"start_error,omitempty"`
 	// DoneBy as the list sends it: auto, review (also for a cancellation: the ledger's cancelled state tells them
 	// apart), reported, or "" when the owner closed it.
 	DoneBy                  string       `json:"done_by,omitempty"`

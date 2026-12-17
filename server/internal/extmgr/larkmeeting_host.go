@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/meetingwire"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
@@ -43,6 +44,30 @@ func (a larkMeetingHost) MeetingsEnabled() bool {
 		_ = a.h.loadBotsLocked(context.Background())
 	}
 	return b.set.Enabled && b.set.Owner != nil && b.set.Features.Meetings
+}
+
+// MeetingJoinGen is the bot's joining generation as kept in its settings (FeishuBotSettings.MeetingJoinGen): it moves
+// in the same write that turns joining meetings on or off or changes the owner.
+func (a larkMeetingHost) MeetingJoinGen() uint64 {
+	b := &a.h.bots
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.loaded {
+		_ = a.h.loadBotsLocked(context.Background())
+	}
+	return b.set.MeetingJoinGen
+}
+
+// MeetingsSettingsKnown reports whether the bot's settings were read: until they are, joining meetings is neither on
+// nor off (the meetings layer decides nothing about the bot's bookings meanwhile).
+func (a larkMeetingHost) MeetingsSettingsKnown() bool {
+	b := &a.h.bots
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.loaded {
+		_ = a.h.loadBotsLocked(context.Background())
+	}
+	return b.loaded
 }
 
 func (a larkMeetingHost) Capture() recordingwire.Capture {
@@ -188,7 +213,9 @@ type ownerGrants interface {
 // meetingOwnerScope is the user scope the realtime meeting endpoint needs when it is asked as the owner.
 const meetingOwnerScope = "vc:meeting.bot.realtime:write"
 
-func (a larkMeetingHost) grants() (ownerGrants, string) {
+// pairedGrants is the owner's grant holder and the owner paired now (nil, "" on a member hub or with no owner paired):
+// the calendar's authorization, which is always the paired owner's (its token goes through grants).
+func (a larkMeetingHost) pairedGrants() (ownerGrants, string) {
 	if a.h == nil || a.h.isMember() {
 		return nil, ""
 	}
@@ -205,31 +232,52 @@ func (a larkMeetingHost) grants() (ownerGrants, string) {
 	return g, b.set.Owner.OpenID
 }
 
-// OwnerMeetingToken is the owner's user access token for the meeting bot's app, refreshed silently when it must be
-// (refused: the token a call saw refused); ok false when the owner has to authorize first.
-func (a larkMeetingHost) OwnerMeetingToken(ctx context.Context, refused string) (string, bool, error) {
-	g, owner := a.grants()
-	if g == nil || owner == "" {
+// grants is the owner's grant holder for owner (the open id a meeting's gate answered), only while owner is the owner
+// paired now and joining meetings is on (nil otherwise, and on a member hub): a meeting never gets another owner's
+// token or authorization, however its owner changed since it was asked.
+func (a larkMeetingHost) grants(owner string) ownerGrants {
+	if a.h == nil || a.h.isMember() || owner == "" || !a.MeetingsEnabled() {
+		return nil
+	}
+	g, ok := a.h.larkSync().(ownerGrants)
+	if !ok {
+		return nil
+	}
+	b := &a.h.bots
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.set.Owner == nil || b.set.Owner.OpenID != owner {
+		return nil
+	}
+	return g
+}
+
+// OwnerMeetingToken is owner's user access token for the meeting bot's app, refreshed silently when it must be
+// (refused: the token a call saw refused); ok false when the owner has to authorize first, or owner is not the owner
+// paired now with joining meetings on.
+func (a larkMeetingHost) OwnerMeetingToken(ctx context.Context, owner, refused string) (string, bool, error) {
+	g := a.grants(owner)
+	if g == nil {
 		return "", false, nil
 	}
 	return g.OwnerToken(ctx, owner, meetingOwnerScope, refused)
 }
 
-// AskOwnerMeetingGrant starts the owner's one-tap authorization, or joins the one under way, and gives its page; done
-// runs once it is in, while ctx (the waiting meeting's life) has not ended.
-func (a larkMeetingHost) AskOwnerMeetingGrant(ctx context.Context, done func()) (string, error) {
-	g, owner := a.grants()
-	if g == nil || owner == "" {
+// AskOwnerMeetingGrant starts owner's one-tap authorization, or joins the one under way, and gives its page; done runs
+// once it is in, while ctx (the waiting meeting's life) has not ended.
+func (a larkMeetingHost) AskOwnerMeetingGrant(ctx context.Context, owner string, done func()) (string, error) {
+	g := a.grants(owner)
+	if g == nil {
 		return "", errors.New("the owner's authorization is not available on this server")
 	}
 	return g.AskOwner(ctx, owner, meetingOwnerScope, done)
 }
 
-// AwaitOwnerMeetingGrant joins the owner's authorization under way (one a restart left, or another session's of the
-// same meeting) without starting one; false when there is none.
-func (a larkMeetingHost) AwaitOwnerMeetingGrant(ctx context.Context, done func()) bool {
-	g, owner := a.grants()
-	if g == nil || owner == "" {
+// AwaitOwnerMeetingGrant joins owner's authorization under way (one a restart left, or another session's of the same
+// meeting) without starting one; false when there is none.
+func (a larkMeetingHost) AwaitOwnerMeetingGrant(ctx context.Context, owner string, done func()) bool {
+	g := a.grants(owner)
+	if g == nil {
 		return false
 	}
 	return g.AwaitOwner(ctx, owner, done)
@@ -261,6 +309,28 @@ func (h *Manager) larkMeeting() botport.MeetingService {
 
 func (h *Manager) larkMeetingStart(ctx context.Context) {
 	h.larkMeeting().Start(ctx)
+}
+
+// meetingProviders are the meeting providers the manager hands the meetings layer (meetings_api.go): the lark module's
+// Feishu meeting bot, through botport; none with the module left out of the build or switched off.
+func (h *Manager) meetingProviders() []meetingwire.Provider {
+	if h == nil || !botport.Available(h.modules()) {
+		return nil
+	}
+	if p := h.larkMeeting().MeetingProvider(); p != nil {
+		return []meetingwire.Provider{p}
+	}
+	return nil
+}
+
+// revokeMeetings drops the bookings of the bot's meeting provider at once and for good: joining meetings was turned
+// off there, or its owner left or changed (the meetings layer keeps a revocation it cannot write now pending).
+func (h *Manager) revokeMeetings(ctx context.Context) {
+	for _, p := range h.meetingProviders() {
+		if err := h.meetings().Revoke(ctx, p.ID()); err != nil {
+			h.logf("meetings: revoking the bookings of %s: %v", p.ID(), err)
+		}
+	}
 }
 
 // ---- what the meeting service asks of the manager for a meeting the owner picks (bots_meeting_join.go) ----
@@ -323,11 +393,12 @@ func (a larkMeetingHost) SealSecret(plain string) (string, error) { return a.h.s
 // OpenSecret opens a sealed meeting password.
 func (a larkMeetingHost) OpenSecret(sealed string) (string, error) { return a.h.openKey(sealed) }
 
-// OwnerCalendarToken is the owner's user access token for the bot's app when their grant reads the calendar (one of
-// larkCalendarScopeSets), refreshed silently when it must be; ok false when it does not and the owner must authorize.
-func (a larkMeetingHost) OwnerCalendarToken(ctx context.Context, refused string) (string, bool, error) {
-	g, owner := a.grants()
-	if g == nil || owner == "" {
+// OwnerCalendarToken is owner's user access token for the bot's app when their grant reads the calendar (one of
+// larkCalendarScopeSets), refreshed silently when it must be; ok false when it does not and the owner must authorize,
+// or owner is not the owner paired now with joining meetings on (a refresh never gets another owner's token).
+func (a larkMeetingHost) OwnerCalendarToken(ctx context.Context, owner, refused string) (string, bool, error) {
+	g := a.grants(owner)
+	if g == nil {
 		return "", false, nil
 	}
 	return ownerCalendarToken(ctx, g, owner, refused)
@@ -336,7 +407,7 @@ func (a larkMeetingHost) OwnerCalendarToken(ctx context.Context, refused string)
 // OwnerCalendarGrantLink is the page of an authorization of the owner that asks for the calendar and is still open;
 // ok false when there is none. It only reads.
 func (a larkMeetingHost) OwnerCalendarGrantLink(ctx context.Context) (string, bool) {
-	g, owner := a.grants()
+	g, owner := a.pairedGrants()
 	if g == nil || owner == "" {
 		return "", false
 	}
@@ -345,14 +416,14 @@ func (a larkMeetingHost) OwnerCalendarGrantLink(ctx context.Context) (string, bo
 
 // CanAskOwnerCalendar reports whether the owner's one-tap authorization can be asked for here.
 func (a larkMeetingHost) CanAskOwnerCalendar(ctx context.Context) bool {
-	g, owner := a.grants()
+	g, owner := a.pairedGrants()
 	return g != nil && owner != "" && g.CanAskOwner(ctx)
 }
 
 // AskOwnerCalendarGrant starts the owner's one-tap authorization for reading their calendar, or joins the one under
 // way that asks for it, and gives its page; done runs once it is in, while ctx lives.
 func (a larkMeetingHost) AskOwnerCalendarGrant(ctx context.Context, done func()) (string, error) {
-	g, owner := a.grants()
+	g, owner := a.pairedGrants()
 	if g == nil || owner == "" {
 		return "", errors.New("the owner's authorization is not available on this server")
 	}

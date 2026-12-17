@@ -161,6 +161,9 @@ export function startFrame(s: VoiceStart): string {
   if (s.echoCancellation !== undefined) frame.echo_cancellation = s.echoCancellation;
   if (s.speechGate !== undefined) frame.speech_gate = s.speechGate;
   if (s.avatar) frame.avatar = { video: [...s.avatar.video], audio: [...s.avatar.audio] };
+  if (s.mode) frame.mode = s.mode;
+  if (s.callID) frame.call_id = s.callID;
+  if (s.contextPacket) frame.context_packet = s.contextPacket;
   return JSON.stringify(frame);
 }
 

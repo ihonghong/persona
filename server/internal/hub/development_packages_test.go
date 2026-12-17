@@ -53,7 +53,7 @@ func TestPublishedPackagesArePinnedToServingHubBuild(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, target.Packages+"/"+file, nil)
 		r.RemoteAddr = "127.0.0.1:12345"
 		if credential != "" {
-			r.Header.Set("Authorization", "Bearer "+credential)
+			r.Header = http.Header{"Authorization": {"Bearer " + credential}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
@@ -171,7 +171,7 @@ func TestDevelopmentPackagesRequireConfirmedAdoptionAndManagerAuth(t *testing.T)
 		r := httptest.NewRequest(http.MethodGet, target.Packages+"/"+file, nil)
 		r.RemoteAddr = "127.0.0.1:12345"
 		if bearer != "" {
-			r.Header.Set("Authorization", "Bearer "+bearer)
+			r.Header = http.Header{"Authorization": {"Bearer " + bearer}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)

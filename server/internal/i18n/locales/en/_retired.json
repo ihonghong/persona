@@ -271,5 +271,14 @@
   ],
   "link-tray.ssh_error_target_unreachable": [
     "The hub isn't answering at {target} through the SSH server; check that the hub is running and the target port is right."
+  ],
+  "assistant-reports.verdict_take_to_agent": [
+    "The user took the recommended option:\n{option}\n\nGo on with it."
+  ],
+  "assistant-reports.verdict_default_to_agent": [
+    "The user did not answer by the deadline, so the recommended option is taken by default (it can be undone; they may still change their mind):\n{option}\n\nGo on with it."
+  ],
+  "assistant-reports.verdict_decided_to_agent": [
+    "The user's decision (a reply in Lark):\n{decision}\n\nGo on with it."
   ]
 }

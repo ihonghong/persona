@@ -1,7 +1,7 @@
 // Refined one-line chat status bar (Settings › Labs: session-insights, #30151).
 // Loaded lazily from AgentStatusLine only when the browser-local lab toggle is on,
 // keeping session-insights and status-line preference code off the cold path when off.
-import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { currentContextTokens } from "../../lib/context-usage";
@@ -25,8 +25,7 @@ import { countdown, resetLabel, useUsageWindows, windowKey } from "../../lib/usa
 import { cx, EASE, Switch, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { placeMenu, useEscapeClose, useModalFocus } from "../../ui/overlay";
-import { gitPanelCwd, sessionQuota, workingLocation, type AgentStatusLineProps } from "./AgentStatusLine";
-import { ComposerLayout } from "./composer-layout/host";
+import { gitPanelCwd, sessionQuota, useStatusControls, workingLocation, type AgentStatusLineProps } from "./AgentStatusLine";
 import { meterVariant } from "./composer-layout/resolve";
 import {
   COMPOSER_STATUS_QUOTA,
@@ -261,24 +260,22 @@ export function RefinedAgentStatusLine({
   onJumpToItem,
 }: AgentStatusLineProps) {
   const isAssistant = Boolean(assistant || session.assistant);
-  const plan = useContext(ComposerLayout);
-  const inBar = (id: string) => !plan || plan.bottomBar.some((entry) => entry.id === id);
-  const variants = plan?.variants;
-  const placeVariant = variants?.[COMPOSER_STATUS_WORKSPACE];
-  const percentOnly = variants?.[COMPOSER_STATUS_QUOTA] === "percent";
-  const model = inBar("core/composer.model") && trailing;
-  const permission = inBar("core/composer.permission-mode") && leading;
+  const { entries, variants, wants } = useStatusControls();
+  const placeVariant = variants[COMPOSER_STATUS_WORKSPACE];
+  const percentOnly = variants[COMPOSER_STATUS_QUOTA] === "percent";
+  const model = wants("core/composer.model") && trailing;
+  const permission = wants("core/composer.permission-mode") && leading;
 
   const prefs = useStatusLinePrefs();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
 
-  const place = inBar(COMPOSER_STATUS_WORKSPACE) && !isAssistant ? workingLocation(session) : null;
+  const place = wants(COMPOSER_STATUS_WORKSPACE) && !isAssistant ? workingLocation(session) : null;
   const hasContext = currentContextTokens(session) > 0 || hasSessionTokenUsage(items);
-  const showContextInline = hasContext && inBar("core/composer.context-meter");
-  const runtime = inBar(COMPOSER_STATUS_SOURCE) ? conciseRuntime(session, isAssistant, showSource) : null;
-  const quotaAllowed = !isAssistant && inBar(COMPOSER_STATUS_QUOTA);
+  const showContextInline = hasContext && wants("core/composer.context-meter");
+  const runtime = wants(COMPOSER_STATUS_SOURCE) ? conciseRuntime(session, isAssistant, showSource) : null;
+  const quotaAllowed = !isAssistant && wants(COMPOSER_STATUS_QUOTA);
   const needQuota = quotaAllowed && (prefs.visible.quota || menuOpen);
   const accounts = useUsageWindows(needQuota);
   const now = useNow(30_000, needQuota && accounts.length > 0);
@@ -349,7 +346,7 @@ export function RefinedAgentStatusLine({
 
   const contextNode = showContextInline ? (
     <ContextMeter
-      variant={meterVariant(variants?.["core/composer.context-meter"])}
+      variant={meterVariant(variants["core/composer.context-meter"])}
       session={session}
       items={items}
       assistant={isAssistant}
@@ -389,7 +386,7 @@ export function RefinedAgentStatusLine({
       className="inline-flex min-w-0 shrink items-center gap-1 whitespace-nowrap text-submeta text-ink-3"
     >
       <Icon name={runtime.icon} size={12} className="shrink-0" />
-      <span className={variants?.[COMPOSER_STATUS_SOURCE] === "icon" ? "sr-only" : "min-w-0 truncate"}>{runtime.label}</span>
+      <span className={variants[COMPOSER_STATUS_SOURCE] === "icon" ? "sr-only" : "min-w-0 truncate"}>{runtime.label}</span>
     </span>
   ) : null;
 
@@ -425,15 +422,15 @@ export function RefinedAgentStatusLine({
               : quotaNode;
     if (node) renderedGroups.push({ id, node });
   }
-  if (plan && (model || permission)) {
+  if (model || permission) {
     const groupIds = new Map<string, string>([
       [COMPOSER_STATUS_WORKSPACE, "workspace"], [COMPOSER_STATUS_SOURCE, "runtime"],
       [COMPOSER_STATUS_QUOTA, "quota"], ["core/composer.context-meter", "context"],
     ]);
-    for (const [index, { id }] of plan.bottomBar.entries()) {
+    for (const [index, { id }] of entries.entries()) {
       const node = id === "core/composer.model" ? model : id === "core/composer.permission-mode" ? permission : null;
       if (!node) continue;
-      const next = plan.bottomBar.slice(index + 1).map((item) => groupIds.get(item.id));
+      const next = entries.slice(index + 1).map((item) => groupIds.get(item.id));
       const before = renderedGroups.findIndex((group) => next.includes(group.id));
       renderedGroups.splice(before < 0 ? renderedGroups.length : before, 0, { id, node });
     }

@@ -50,6 +50,8 @@ public nonisolated struct DirectionClearRefusal: Decodable, Equatable, Sendable 
         case epochChanged = "segment_clear_epoch_changed"
         case unsupported = "segment_clear_unsupported"
         case ineligible = "segment_clear_ineligible"
+        /// The new conversation's connection is not signed in on the conversation's computer; the hub's message names it.
+        case notLoggedIn = "segment_clear_not_logged_in"
         case unknown
 
         public init(from decoder: Decoder) throws {

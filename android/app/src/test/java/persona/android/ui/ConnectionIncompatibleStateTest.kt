@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.android.di.shouldCancelReconciliation
@@ -16,7 +17,8 @@ import persona.core.designsystem.Ambience
 @RunWith(AndroidJUnit4::class)
 @Config(application = android.app.Application::class, sdk = [35], qualifiers = "zh")
 class ConnectionIncompatibleStateTest {
-    @get:Rule val rule = createComposeRule()
+    private val rule = createComposeRule()
+    @get:Rule val host = RuleChain.outerRule(ComponentActivityHostRule()).around(rule)
 
     @Test
     fun incompatibleConnectionStatesRenderDistinctTitlesWithoutConnecting() {

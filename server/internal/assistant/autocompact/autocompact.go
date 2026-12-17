@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Automatic idle compaction of the main conversation and the direction leads (#14686), as the manager runs it: the
+// Automatic idle compaction of tracked conversations, as the manager runs it: the
 // input and turn ends it notes, when it tries, what holds a conversation back (its session row, queued relays, a
 // meeting turn, a pending question or interaction) and the node calls it makes. The policy, the transcript-load
 // evaluation and the per-session state live in internal/assistant/maincompact; the root's main_auto_compact.go reads
@@ -80,8 +80,17 @@ func (c *Component) NoteTurnEnded(ctx context.Context, machine, sid string) {
 // (the root's mainAutoCompactSessions names them): tracking compaction completions, native context drops, and delayed
 // token/rev exports arriving shortly after a turn ends.
 func (c *Component) ObserveSessions(ctx context.Context, machine string, sids []string, list []proto.Session) {
+	// Resolve the whole catalog in one inventory pass. Preserve the book's first match.
+	rows := make(map[string]int, len(list))
+	for i := len(list) - 1; i >= 0; i-- {
+		rows[list[i].SessionID] = i
+	}
 	for _, sid := range sids {
-		compactionFinished, scheduleDelayed := c.book.ObserveSessions(maincompact.NewRef(machine, sid), list)
+		i, found := rows[sid]
+		if !found {
+			continue
+		}
+		compactionFinished, scheduleDelayed := c.book.ObserveSessions(maincompact.NewRef(machine, sid), list[i:i+1])
 		if compactionFinished {
 			c.host.SchedulePendingSupervision()
 		}
@@ -127,7 +136,7 @@ func (c *Component) BeforeRelay(ctx context.Context, machine, sid string) (time.
 	return c.book.RelayWait(), true, tracked
 }
 
-// TurnSettled evaluates whether a tracked conversation (main or a direction lead)
+// TurnSettled evaluates whether a tracked conversation
 // exceeds compaction thresholds and, if so, silently invokes assistant.compact on its node.
 func (c *Component) TurnSettled(ctx context.Context, machine, sid string) {
 	_, _ = c.tryMainAutoCompact(ctx, machine, sid, false)
@@ -140,8 +149,8 @@ func (c *Component) tryMainAutoCompact(ctx context.Context, machine, sid string,
 		return false, false
 	}
 	policy := v.policy
-	if role == "leader" {
-		policy = policy.WithTag("leader")
+	if role != "main" {
+		policy = policy.WithTag(role)
 	}
 	return c.book.TryCompact(ctx, bookHost{c: c}, maincompact.NewRef(machine, sid), policy, ignoreQueuedRelays)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -15,9 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// The app's own starts count for launcher health too (#1642, docs/server/launcher-health.md): the hub says how one
-// the node ran before answering went (StartEnded), and one answered at once ("New Agent" with async: the node starts
-// it after) is followed in its machine's session list, from starting to started or failed.
+// App starts count for launcher health (#1642). A start accepted before it runs
+// settles on the machine's existing session feed, including with an older Hub.
 
 // startFollowFor is how long a start seen starting is followed, and a failed one remembered as counted: longer than a
 // start takes (node's startWait) and than the node lists a failed one (startFailedFor).
@@ -25,6 +25,7 @@ const startFollowFor = 20 * time.Minute
 
 // startWatch is a start answered at once that the manager saw starting.
 type startWatch struct {
+	result   *assistantwire.AgentStartResult
 	launcher string
 	seen     time.Time
 }
@@ -36,18 +37,90 @@ type countedStart struct {
 	At      time.Time `json:"at"`
 }
 
-// StartEnded: an app's start the node ran before answering went as r says (the hub's POST /api/v1/sessions). A
-// session it made in Claude's desktop app is named in the background (agentnaming/desktop_start_naming.go).
+// StartEnded handles the old health notification as well as negotiated node
+// results. Only the latter transfer model accounting from the Hub.
 func (c *Component) StartEnded(ctx context.Context, r assistantwire.StartEnded) {
-	if r.OK && r.Started != nil {
-		c.host.NameDesktopStart(r.MachineID, *r.Started)
+	if result := r.Result; result != nil {
+		r.Launcher = cmp.Or(result.Launcher, r.Launcher)
+		if strings.HasPrefix(r.Code, "work_") || r.Code == proto.CodeResumeUnknown || !c.claimStartReport(ctx, r) {
+			return
+		}
+		if r.OK && result.Starting {
+			// The terminal row may have arrived before the acknowledgement.
+			// Check the local inventory after registering, without querying the node.
+			if row, ok := c.host.NodeSession(r.MachineID, string(result.SessionID)); ok && !row.Starting {
+				c.FollowStarts(ctx, assistantwire.DeviceSessions{MachineID: r.MachineID, Sessions: []proto.Session{row}})
+			}
+			return
+		}
 	}
 	launcher := cmp.Or(r.Launcher, "claude")
-	if r.OK {
-		c.RecordStartSuccess(ctx, r.MachineID, launcher)
+	if !r.OK {
+		c.recordStartFailure(ctx, r.MachineID, launcher, r.Error, startfailure.ObserveAppStart(r))
 		return
 	}
-	c.recordStartFailure(ctx, r.MachineID, launcher, r.Error, startfailure.ObserveAppStart(r))
+	if r.Started != nil {
+		c.host.NameDesktopStart(r.MachineID, *r.Started)
+	}
+	c.RecordStartSuccess(ctx, r.MachineID, launcher)
+	if r.Result != nil && r.SessionID == "" && r.Result.SessionID != "" {
+		c.startModelUsed(ctx, r.MachineID, launcher, r.Result)
+	}
+}
+
+// claimStartReport claims one dispatch before any effects. A resume or a refused start may have
+// no new session ID, so a session alone cannot identify these notifications.
+func (c *Component) claimStartReport(ctx context.Context, r assistantwire.StartEnded) bool {
+	b, result, now := &c.health, r.Result, time.Now()
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	if b.startReports == nil {
+		b.startReports = make(map[assistantwire.AgentStartResultID]time.Time)
+	}
+	for id, at := range b.startReports {
+		if now.Sub(at) > startFollowFor {
+			delete(b.startReports, id)
+		}
+	}
+	if _, seen := b.startReports[result.ID]; seen || result.ID == "" {
+		return false
+	}
+	b.startReports[result.ID] = now
+	if r.OK && result.Starting {
+		c.HealthLoadLocked(ctx)
+		key := [2]string{r.MachineID, string(result.SessionID)}
+		if _, failed := b.Counted[key]; failed || result.SessionID == "" {
+			return false
+		}
+		if b.Starting == nil {
+			b.Starting = map[[2]string]startWatch{}
+		}
+		pending := *result
+		b.Starting[key] = startWatch{result: &pending, launcher: r.Launcher, seen: now}
+	}
+	return true
+}
+
+// Keep the accepted ID the app sent. A gateway can rewrite the transcript
+// model even when the launcher honored the pick. Only Instead.Model signals
+// a rejected pick, in which case the session must identify its replacement.
+func (c *Component) startModelUsed(ctx context.Context, machine, launcher string, r *assistantwire.AgentStartResult) {
+	model := strings.TrimSpace(r.PickedModel)
+	if model == "" {
+		return
+	}
+	if r.Instead != nil && r.Instead.Model != "" {
+		model = strings.TrimSpace(r.Model)
+		if model == "" || model == strings.TrimSpace(r.Instead.Model) {
+			return
+		}
+	} else if model != r.PlannedModel {
+		return
+	}
+	// Looking up the launcher's own list must not block session publication.
+	c.host.StartEventWrite(func() {
+		c.ModelUsed(context.WithoutCancel(ctx), assistantwire.ModelUsed{MachineID: machine, Launcher: launcher, Model: model})
+	})
 }
 
 // FollowStarts follows d's starts answered at once: one that was starting and is listed now without an error worked,
@@ -55,13 +128,13 @@ func (c *Component) StartEnded(ctx context.Context, r assistantwire.StartEnded) 
 // records, so a restart does not count them again (a start that worked since would be marked broken anew); the
 // failure's updated_at is not compared with anything, being the node's clock.
 func (c *Component) FollowStarts(ctx context.Context, d assistantwire.DeviceSessions) {
-	var worked []string
+	var worked []startWatch
 	var failed []*proto.Session
 	now := time.Now()
 	// started: whether each followed start's last row says it started (neither starting nor failed). Only followed
 	// ones are looked up below, and the last row of a session id is the one that left it followed or not, so the
 	// rest of the list is not copied.
-	var started map[string]bool
+	var started map[string]*proto.Session
 	b := &c.health
 	b.Mu.Lock()
 	if b.Starting == nil {
@@ -82,6 +155,7 @@ func (c *Component) FollowStarts(ctx context.Context, d assistantwire.DeviceSess
 				b.Starting[key] = startWatch{launcher: cmp.Or(sess.Launcher, "claude"), seen: now}
 			}
 		case sess.StartError != "" || sess.StartErrorCode != "":
+			watch := b.Starting[key]
 			delete(b.Starting, key)
 			if len(failed) == 0 {
 				c.HealthLoadLocked(ctx) // what was counted before a restart
@@ -91,24 +165,33 @@ func (c *Component) FollowStarts(ctx context.Context, d assistantwire.DeviceSess
 			}
 			if _, done := b.Counted[key]; !done {
 				b.Counted[key] = now
+				if sess.Launcher == "" && watch.result != nil {
+					row := *sess
+					row.Launcher = watch.launcher
+					sess = &row
+				}
 				failed = append(failed, sess)
 			}
 		}
 		if _, followed := b.Starting[key]; followed {
 			if started == nil {
-				started = map[string]bool{}
+				started = map[string]*proto.Session{}
 			}
-			started[sess.SessionID] = !sess.Starting // failed starts were removed above
+			started[sess.SessionID] = sess
 		}
 	}
 	for key, w := range b.Starting {
 		if key[0] != d.MachineID {
 			continue
 		}
-		clean, listed := started[key[1]]
+		row := started[key[1]]
 		switch {
-		case listed && clean:
-			worked = append(worked, w.launcher)
+		case row != nil && !row.Starting:
+			if w.result != nil {
+				w.launcher = cmp.Or(row.Launcher, w.launcher)
+				w.result.Model = cmp.Or(row.Model, w.result.Model)
+			}
+			worked = append(worked, w)
 			delete(b.Starting, key)
 		case now.Sub(w.seen) > startFollowFor:
 			delete(b.Starting, key)
@@ -123,8 +206,11 @@ func (c *Component) FollowStarts(ctx context.Context, d assistantwire.DeviceSess
 		c.healthSaveLocked(ctx) // counted, even when the failure says nothing of the launcher (recordStartFailure)
 	}
 	b.Mu.Unlock()
-	for _, l := range worked {
-		c.RecordStartSuccess(ctx, d.MachineID, l)
+	for _, w := range worked {
+		c.RecordStartSuccess(ctx, d.MachineID, w.launcher)
+		if w.result != nil {
+			c.startModelUsed(ctx, d.MachineID, w.launcher, w.result)
+		}
 	}
 	for _, sess := range failed {
 		c.recordStartFailure(ctx, d.MachineID, cmp.Or(sess.Launcher, "claude"), sess.StartError, startfailure.Observe(nil, sess, ""))

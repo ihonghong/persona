@@ -27,12 +27,12 @@ vi.hoisted(() => {
 
 import {
   connectModuleHub,
-  enabledSettingsTabs,
   MODULES_FEATURE,
   registerModule,
   resetModulesForTest,
   type ModuleDescriptor,
 } from "../../core/module-host";
+import { enabledSettingsTabs } from "../../core/module-settings";
 import { ModuleSettingsPage, forgetModuleSettingsPages } from "../../core/ModuleSettingsPage";
 import { forgetModuleSwitches, setModuleSwitchedOff } from "../../core/module-switch";
 import { clearTaskCache } from "../../features/tasks";

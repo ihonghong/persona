@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/integrationscompat"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -82,26 +81,16 @@ func PublishLabsSeen(ctx context.Context, h labsHost, ids []string) {
 	})
 }
 
-// AcceptGraduatedLabs preserves the write contract for clients that still offer graduated Labs.
-func AcceptGraduatedLabs(w http.ResponseWriter, todosV2, expectedTodosV2, tasksKernel, expectedTasksKernel,
-	integrationsV2, expectedIntegrationsV2 *bool, settingsOff bool) bool {
-	// The graduated fields are compatibility inputs. Keep the saved Labs values for binary rollback.
+// AcceptGraduatedLabs preserves the write contract for clients that still offer
+// the not-yet-retired Task Kernel Labs toggle. The todos, integrations and
+// settings v2 shells were retired with the protocol 2 floor.
+func AcceptGraduatedLabs(w http.ResponseWriter, tasksKernel, expectedTasksKernel *bool) bool {
 	switch {
-	case todosV2 != nil && !*todosV2:
-		apierr.WriteCode(w, http.StatusConflict, "todos_v2_graduated", i18n.Err("assistant-profile.todos_v2_graduated"))
-		return false
 	case tasksKernel != nil && !*tasksKernel:
 		apierr.WriteCode(w, http.StatusConflict, "tasks_kernel_graduated", i18n.Err("assistant-profile.tasks_kernel_graduated"))
 		return false
-	case settingsOff:
-		apierr.WriteCode(w, http.StatusConflict, "settings_v2_graduated", i18n.Err("assistant-profile.settings_v2_graduated"))
-		return false
 	}
-	if !integrationscompat.AcceptIntegrationsV2Write(w, integrationsV2, expectedIntegrationsV2) {
-		return false
-	}
-	if (todosV2 != nil && expectedTodosV2 != nil && !*expectedTodosV2) ||
-		(tasksKernel != nil && expectedTasksKernel != nil && !*expectedTasksKernel) {
+	if tasksKernel != nil && expectedTasksKernel != nil && !*expectedTasksKernel {
 		apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", i18n.Err("extension-status.settings_moved"))
 		return false
 	}
@@ -111,10 +100,5 @@ func AcceptGraduatedLabs(w http.ResponseWriter, todosV2, expectedTodosV2, tasksK
 // OnlyLabsSeen routes compatibility-only patches through the receipt path.
 func (fields ProfileFields) OnlyLabsSeen(seen bool) bool {
 	count := len(fields)
-	for key := range fields {
-		if strings.EqualFold(key, "settings_v2") {
-			count--
-		}
-	}
 	return count == 0 || count == 1 && seen
 }

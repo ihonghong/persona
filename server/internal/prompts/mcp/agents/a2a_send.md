@@ -8,6 +8,7 @@ Send a text request to another Persona session, start a new cross-machine or cro
     "text"
   ],
   "properties": {
+    "read_scopes": {{template "shared/read_scopes_schema" .}},
     "machine_id": {
       "type": "string"
     },

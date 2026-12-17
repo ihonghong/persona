@@ -214,6 +214,9 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 			e.Store.noteCommunicationStyle(KindPerson, id, false)
 		}
 	}()
+	if len(out.Posts) > 0 {
+		defer e.Store.invalidatePrompt()
+	}
 	e.Store.metaMu.Lock()
 	defer e.Store.metaMu.Unlock()
 	for _, id := range out.Chats {
@@ -223,6 +226,7 @@ func (e *Engine) ForgetSourceWithIndex(source string, archiveSources []string, u
 		if err := os.RemoveAll(e.Store.path(KindChat, id)); err != nil {
 			return out, err
 		}
+		e.Store.invalidatePrompt()
 		e.Store.meta.drop(e.Store.path(KindChat, id, "meta.json"))
 		forgottenChats = append(forgottenChats, id)
 	}

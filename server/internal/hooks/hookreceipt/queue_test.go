@@ -32,7 +32,7 @@ func TestConsecutivePermissionResults(t *testing.T) {
 		}
 	}
 	save("third", "one")
-	q.Boundary("Stop", "s", "", false)
+	q.Boundary("Stop", "s", "", "", false)
 	if q.Result("PostToolUse", "s/Bash", "", "one") != nil {
 		t.Fatal("receipt crossed turn")
 	}
@@ -91,7 +91,7 @@ func TestAgentBoundaries(t *testing.T) {
 			ix := proto.Interaction{ID: "card", SessionID: "s", AgentID: agent, CanAttachReceipt: true}
 			q.Save(ix, proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, AttachReceipt: true, ReceiptMessage: "Allowed"}, "s/"+agent, "key")
 		}
-		q.Boundary(tc.event, "s", tc.agent, tc.resume)
+		q.Boundary(tc.event, "s", tc.agent, "", tc.resume)
 		if (q.Result("PostToolUse", "s/", "", "key") != nil) != tc.main || (q.Result("PostToolUse", "s/child", "", "key") != nil) != tc.child {
 			t.Errorf("wrong surviving receipts for %+v", tc)
 		}
@@ -120,7 +120,7 @@ func TestConcurrentAgentStop(t *testing.T) {
 			ix := proto.Interaction{ID: "same", SessionID: "s", AgentID: agent, CanAttachReceipt: true}
 			q.Save(ix, proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, AttachReceipt: true, ReceiptMessage: "Allowed"}, "s/"+agent, "input")
 			if agent == "" {
-				q.Boundary("Stop", "s", agent, false)
+				q.Boundary("Stop", "s", agent, "", false)
 			}
 		})
 	}

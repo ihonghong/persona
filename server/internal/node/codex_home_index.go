@@ -674,6 +674,11 @@ func (n *Node) unavailableCodexRow(s proto.Session) proto.Session {
 		ParentThreadID: s.ParentThreadID, ParentSessionID: s.ParentSessionID, RootSessionID: s.RootSessionID,
 		IsSubagent: s.IsSubagent, Status: proto.StatusUnknown, Capabilities: &proto.SessionCapabilities{},
 	}
+	if withdrawn := n.withdrawnQueuedIDs(s.SessionID); len(withdrawn) > 0 {
+		row.SetWithdrawnQueuedIDs(withdrawn)
+	} else if len(s.WithdrawnQueuedIDs()) > 0 {
+		row.SetWithdrawnQueuedIDs(s.WithdrawnQueuedIDs())
+	}
 	// A history gap does not remove a live native pane. Only a healthy row for the
 	// same pane can retain its controls; a failed revalidation removes that evidence.
 	if agent, live := n.agent(s.SessionID); live && agent.Agent == "codex" && s.PaneID != "" && s.PaneID == agent.PaneID {

@@ -86,8 +86,8 @@ type Host interface {
 	OwnerWordsProgress() modapi.OwnerWordsProgressPort
 	// PageRoutineDeleted is the page routines' Deleted (pageroutine.Component).
 	PageRoutineDeleted(ctx context.Context, id string, routineID string)
-	// PageRoutineGrant is the page routines' Grant (pageroutine.Component).
-	PageRoutineGrant(ctx context.Context, machine string, session string, id string, routinePage string, action string, pageID string, listing bool) (*db.AssistantPageRow, string, string, error)
+	// PageRoutineGrant is the page routines' Grant (pageroutine.Component), including the exact current-run identity.
+	PageRoutineGrant(ctx context.Context, machine string, session string, id string, routinePage string, action string, pageID string, listing bool) (*db.AssistantPageRow, string, string, string, error)
 	// PageRoutineOf is the page routines' Of (pageroutine.Component).
 	PageRoutineOf(ctx context.Context, machine string, session string) (string, string, bool, error)
 	// PageRoutineRemoved is the page routines' Removed (pageroutine.Component).

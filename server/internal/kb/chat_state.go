@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"time"
 )
 
@@ -72,10 +73,17 @@ func (e *Engine) chatStateChanged(c *Chat) {
 // projectEnded reports whether p links chats and every one of them has ended at its source; last is the latest of
 // their last messages and state changes.
 func (e *Engine) projectEnded(p *Project) (ended bool, last time.Time) {
+	return e.projectEndedContext(context.Background(), p)
+}
+
+func (e *Engine) projectEndedContext(ctx context.Context, p *Project) (ended bool, last time.Time) {
 	if len(p.Chats) == 0 {
 		return false, last
 	}
 	for _, id := range p.Chats {
+		if ctx.Err() != nil {
+			return false, last
+		}
 		c, ok := e.Store.Chat(id)
 		if !ok || !c.Ended() {
 			return false, time.Time{}

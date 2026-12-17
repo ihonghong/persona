@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "extension_upload_unavailable",
+      "value": "このページではファイルをアップロードできません"
+    },
+    {
+      "name": "extension_upload_wrong_type",
+      "value": "{name} はこのページで受け付ける形式ではありません（{types}）"
+    },
+    {
+      "name": "extension_upload_too_large",
+      "value": "{name} は上限サイズ（{size}）を超えています"
+    },
+    {
+      "name": "extension_upload_failed",
+      "value": "ファイルをアップロードできませんでした"
+    },
+    {
+      "name": "extension_upload_too_many_one",
+      "value": "一度に選択できるのは {count} ファイルまでです"
+    },
+    {
+      "name": "extension_upload_too_many_other",
+      "value": "一度に選択できるのは {count} ファイルまでです"
+    },
+    {
+      "name": "extension_upload_progress",
+      "value": "{name} をアップロード中"
+    },
+    {
+      "name": "extension_side_panel_open",
+      "value": "サイドパネルで開く"
+    },
+    {
+      "name": "extension_side_panel_close",
+      "value": "サイドパネルを閉じる"
+    },
+    {
+      "name": "extension_side_panel_place",
+      "value": "{title} をサイドパネルで開く"
+    },
+    {
+      "name": "extension_side_panel_redraw",
+      "value": "再読み込み"
+    },
+    {
+      "name": "extension_side_panel_push_not_page",
+      "value": "別のサイドパネルページをパネル内で開くことはできません"
+    }
+  ]
+}

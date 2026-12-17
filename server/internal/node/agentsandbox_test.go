@@ -550,6 +550,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 	// Hook wrap skips built-in wrapAgent (no double sandbox) and strips hook env vars.
 	t.Setenv("PERSONA_AGENT_SANDBOX", "on")
 	hookDir := t.TempDir()
+	_ = os.Chmod(hookDir, 0o700)
 	wrapHook := filepath.Join(hookDir, "wrap.sh")
 	if err := os.WriteFile(wrapHook, []byte("#!/bin/sh\ncat >/dev/null\nprintf '{\"action\":\"wrap\",\"exe\":\"/usr/bin/bwrap\",\"argv\":[\"/usr/bin/bwrap\",\"--\",\"/opt/bin/claude\",\"--model\",\"m\"],\"env_set\":{\"KERNEL_SOCK\":\"/run/k/l1.sock\"},\"env_unset\":[\"SECRET\"]}\\n'\n"), 0o700); err != nil {
 		t.Fatal(err)

@@ -271,6 +271,9 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 			park = Parked{Reason: clip(oneLine(a.Reason), 200), WaitingOn: parkCoveredBy}
 		} else {
 			a.Evidence = prepareInternalDateEvidence(a.Reason, a.WaitingOn, a.Evidence)
+			if r := parkMisrouteRefusal(a); r != "" {
+				return taskReviewCall{}, errors.New(r)
+			}
 			p, err := readParkInput(a.Reason, a.Until, a.WaitingOn, a.Evidence, now, true)
 			if err != nil {
 				return taskReviewCall{}, err
@@ -561,6 +564,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 	}
 	if verdict == reviewAccepted && a.Outcome != outcomeCannot && !a.UserCheck && t.DoneAt == nil {
+		if ferr := s.investigationAggregateError(ctx, t, t.Supervision, a.Checks); ferr != nil {
+			s.recordCloseoutRejection(ctx, t.ID, ferr.Error(), time.Now())
+			return "", ferr
+		}
 		if err := s.acceptedGapError(ctx, t, a.Checks, note, a.Reason, gapDisposition); err != nil {
 			return "", err
 		}
@@ -570,8 +577,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	if verdict == reviewAccepted { // delivery_gate: owner wait & criteria first, then PR/issue/deploy gate (supervise_review_delivery.go)
 		ctx = withFollowupWatchHints(ctx)
-		if t.Supervision != nil {
-			if err := taskapp.StaleAcceptRefusal(t.ID, verdict, t.DoneAt == nil, false, t.Supervision.ResumedAt); err != nil {
+		if t.Supervision != nil && t.DoneAt == nil && t.Supervision.ResumedAt != nil {
+			if err := s.staleAcceptRefusalWithDetail(t.ID, verdict, true, false, t.Supervision.ResumedAt, s.resumedAcceptWaitDetail(ctx, t)); err != nil {
 				return "", err
 			}
 		}
@@ -853,6 +860,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 						return false
 					}
 				}
+				if park.Evidence != nil {
+					park.Evidence.SupervisorInitiated = verdict == reviewParked
+				}
 				if !(verdict == reviewCancelled && (currentInvestigationCancelAllowed(cur) || staleInvestigationCancelAllowed(cur, cancelCheckedAgents, cancelWorkersGone))) {
 					findingErr = s.investigationTransitionErrorWithProbe(ctx, cur, cur.Supervision, park.Evidence, staleCheckedAgents, staleWorkersGone)
 				}
@@ -877,6 +887,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if verdict == reviewAccepted && closing == nil {
 			s.tasks.completionMu.Lock()
 		}
+		// The round view is re-read inside the write closure below, which runs under
+		// completionMu: a turn start snapshotting before the lock cannot be judged stale
+		// from an earlier round view (#33827 review P1).
 		v, ledgerChanged, err = s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 			if rechecking {
 				pending := pendingDeliveryRecheck(v)
@@ -898,8 +911,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					return false
 				}
 			}
-			if resumedErr = taskapp.StaleAcceptRefusal(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt); resumedErr != nil {
-				return false
+			if verdict == reviewAccepted && v.ResumedAt != nil {
+				// Re-read under the write boundary's completionMu so a turn start
+				// that landed after the pre-check is observed before committing (#33827 P1).
+				resumedErr = s.staleAcceptRefusalAtWork(t.ID, verdict, t.DoneAt == nil, curOpen, v.ResumedAt)
+				if resumedErr != nil {
+					return false
+				}
 			}
 			if verdict == reviewAccepted && t.DoneAt == nil && v.Waits != nil && !withdraw {
 				w := *v.Waits
@@ -1073,7 +1091,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return "", autoReviewErr
 	}
 	if resumedErr != nil {
-		return "", resumedErr
+		if cur, ok := s.todoNow(t.ID); ok {
+			t = cur
+		}
+		return "", taskapp.ResumedWorkErrorWithDetail(t.ID, s.resumedAcceptWaitDetail(ctx, t))
 	}
 	if unauthorized {
 		return "", fmt.Errorf("task %s was not handed out from this conversation", t.ID)
@@ -1451,6 +1472,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if !background {
 			ans += s.supervisorBacklogHintOnWait(ctx, self, t.ID, reviewParked)
 		}
+		ans += s.tasks.sendFailures.ParkWarning(self, time.Now(), s.location(ctx))
 		if park.Evidence.isScheduledRecheck() {
 			return parkwatch.RecheckAnswer(t.ID, park.Until, assistantwire.WaitRecheckParked, ans), nil
 		}
@@ -1540,18 +1562,12 @@ func (s *Service) ReworkOwner(ctx context.Context, id, reason string) error {
 	return err
 }
 
-// withdrawNeedsUserError refuses task_review withdraw_needs_user on task t from conversation self unless self
-// supervises t (its ledger names it, or it is the main conversation) and t still waits for the user (needs_user).
 func withdrawNeedsUserError(t Todo, self string, isMain bool) error {
-	if t.Supervision == nil || !isMain && t.Supervision.Supervisor != self {
-		return fmt.Errorf("task %s: only its supervisor or the main conversation withdraws its needs_user", t.ID)
+	sup := ""
+	if t.Supervision != nil {
+		sup = t.Supervision.Supervisor
 	}
-	// A judge's owner wait the supervisor holds (noteOwnerWait) is withdrawn the same way: the supervisor found it is
-	// not the user's and the work is done.
-	if t.DoneAt != nil || t.Supervision.state(t) != reviewNeedsUser && t.Supervision.Waits == nil {
-		return fmt.Errorf("task %s does not wait for the user (needs_user): nothing to withdraw; review it as usual", t.ID)
-	}
-	return nil
+	return taskapp.WithdrawNeedsUserError(t.ID, t.Supervision != nil, isMain, sup, self, t.DoneAt != nil, t.Supervision.state(t), t.Supervision != nil && t.Supervision.Waits != nil)
 }
 
 // followUpDecisionPiece permits an authorized supervisor of an ordinary supervised parent to open needs_user on a linked child.
@@ -2038,27 +2054,12 @@ func restated(t Todo, verdict string, d reviewDecision) error {
 		return nil
 	}
 	prev := v.Reviews[len(v.Reviews)-1]
-	if prev.Verdict != reviewNeedsUser || prev.OwnerResponse != respondDecideYourself {
-		return nil
-	}
-	if neverDefault(prev.WhyOwner) {
-		if len(d.Options) != 2 {
-			return fmt.Errorf("the user answered this decision \"You decide\", and it cannot be taken for them (%s): restate it as a "+
-				"plain approval with exactly two options (go ahead, or not), each leads_to spelling out the consequence", prev.WhyOwner)
-		}
-		return nil
-	}
 	prevHead := prev.Headline
 	if prevHead == "" && prev.Reason != "" {
 		prevHead, _ = splitDecisionText(prev.Reason, decisionHeadlineMaxRunes)
 	}
-	sameQuestion := (d.Headline != "" && prevHead != "" && strings.EqualFold(d.Headline, prevHead)) ||
-		(d.Reason != "" && prev.Reason != "" && strings.EqualFold(d.Reason, prev.Reason))
-	if sameQuestion {
-		return errors.New("the user answered this decision \"You decide\": don't ask them the same thing again. Decide it, tell the " +
-			"task's agent (agent_send) and say in a line what you assumed. " + decisionElse)
-	}
-	return nil
+	return taskapp.RestatedDecisionError(verdict, prev.Verdict, prev.OwnerResponse, prev.WhyOwner,
+		prevHead, prev.Reason, d.Headline, d.Reason, decisionElse, neverDefault(prev.WhyOwner), len(d.Options))
 }
 
 // pushOwnerAccepted tells the owner on their phone that work they asked for themselves is accepted and closed (the

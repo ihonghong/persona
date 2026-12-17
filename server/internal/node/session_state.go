@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
+	"github.com/nwverse/persona/server/internal/compaction/discussion"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
@@ -162,6 +163,7 @@ type sessionState struct {
 	// RecoveryPending survives restarts until an input carrying this checkpoint is delivered.
 	RecoveryPending     string                       `json:"recovery_pending,omitempty"`
 	RecoveryHookPending bool                         `json:"recovery_hook_pending,omitempty"`
+	DiscussionLedger    string                       `json:"discussion_ledger,omitempty"`
 	CompactProfile      compaction.CompactionProfile `json:"compact_profile,omitzero"`
 	CompactInstructions string                       `json:"compact_instructions,omitempty"`
 	// IdleCompaction is the main chat's user-idle clock and unattended compaction latch.
@@ -299,6 +301,7 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			s.storeLocked(id, v)
 		} else {
 			cur.keepLaunchMetadata(v)
+			cur.DiscussionLedger = discussion.Reconcile(id, v.DiscussionLedger, cur.DiscussionLedger)
 			cur.SidePromoted = cur.SidePromoted || v.SidePromoted
 			if cur.SidePromoted {
 				cur.SideOf = ""
@@ -891,6 +894,7 @@ func (s *stateFile) put(id string, v sessionState) bool {
 		// idle clock, the latest compaction result, or the compaction latches.
 		v.IdleCompaction, v.Compaction = old.IdleCompaction, old.Compaction
 		v.AutomaticCompacts = old.AutomaticCompacts
+		v.DiscussionLedger = old.DiscussionLedger
 		v.CodexGoalPause = old.CodexGoalPause
 		v.AgyIdleUncompactable = old.AgyIdleUncompactable
 		v.AgyIdleCompacted = old.AgyIdleCompacted

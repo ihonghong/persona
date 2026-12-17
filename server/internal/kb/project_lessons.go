@@ -310,6 +310,11 @@ func PlanLessons(cur ProjectLessons, todoID, key string, now time.Time, found []
 			}
 			r := old
 			r.ID, r.SupersedesID, r.TodoID, r.RecordedAt, r.LastSeenAt = id, old.ID, todoID, at, at
+			if old.Origin == OriginHuman || old.Verification == ProjectMemoryOwner {
+				r.Origin = OriginHuman
+			} else {
+				r.Origin = OriginAgent
+			}
 			r.Seen = max(old.Seen, 1) + 1
 			r.FirstSeenAt = cmp.Or(old.FirstSeenAt, old.RecordedAt, at)
 			r.Sources = append(slices.Clone(old.Sources), todoID)
@@ -321,7 +326,7 @@ func PlanLessons(cur ProjectLessons, todoID, key string, now time.Time, found []
 			continue
 		}
 		r := ProjectMemoryRecord{ID: id, Type: ProjectMemoryLesson, Kind: l.kind, Conclusion: l.text, TodoID: todoID,
-			Verification: ProjectMemoryAccepted, RecordedAt: at, Seen: 1, FirstSeenAt: at, LastSeenAt: at, Sources: []string{todoID}}
+			Verification: ProjectMemoryAccepted, Origin: OriginAgent, RecordedAt: at, Seen: 1, FirstSeenAt: at, LastSeenAt: at, Sources: []string{todoID}}
 		byKey[k] = len(live)
 		live = append(live, r)
 		out = append(out, r)

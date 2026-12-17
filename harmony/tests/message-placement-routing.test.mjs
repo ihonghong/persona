@@ -16,7 +16,7 @@ const { nativeActionOrder } = await import('../entry/src/main/ets/core/UIPlaceme
 const { conversationActionLayout } = await import('../entry/src/main/ets/core/ConversationPlacements.ts');
 const source = readFileSync(new URL('../entry/src/main/ets/components/Conversation.ets', import.meta.url), 'utf8');
 const methods = ['messageMore', 'messagePinned', 'messageMenuIds', 'liftActions', 'messageFooterIDs',
-  'canSelectMessageText', 'canUseMessageRevision', 'messageAction', 'showMenuTranslation', 'runMessageAction'];
+  'canSelectMessageText', 'canUseMessageRevision', 'messageAction', 'showMenuTranslation', 'runMessageAction', 'sendSideReplyToMain', 'quoteLiftedText', 'forwardLiftedMessage'];
 const code = methods.map(name => {
   const start = source.indexOf('  private ' + name + '(');
   assert.ok(start >= 0, name);
@@ -102,7 +102,7 @@ test('side chat and device speech use the same More, pin and click eligibility a
   host.model.sideParentRow = () => ({});
   host.copyTextForMessage = message => message.text;
   host.openSelectionSideQuestion = text => events.push(text);
-  host.sendSideReplyToMain = () => events.push(send);
+  host.quoteSideReply = () => events.push(send);
   host.readMessageAloud = () => events.push(read);
   for (const lifted of [false, true]) {
     assert.deepEqual(host.messageMenuIds(owned, lifted).slice(0, 6), [
@@ -134,4 +134,22 @@ test('side chat and device speech use the same More, pin and click eligibility a
   assert.deepEqual(events, [owned.text, send, read, send]);
   host.messagePlacements.visibility.clear();
   for (const lifted of [true, false]) assert.deepEqual(host.messageMenuIds(owned, lifted), []);
+});
+
+test('retained inline and lifted actions recheck the live placement before dispatch', () => {
+  const { host, owned, events } = fixture();
+  host.model.sideParentRow = () => ({});
+  host.quoteSideReply = () => events.push('parent');
+  host.currentLift = () => owned;
+  host.translationEntry = () => ({ shown: true, switchable: true, hasSpeakableText: true });
+  host.sendSideReplyToMain(owned);
+  assert.deepEqual(events, ['parent']);
+  for (const id of host.messagePlacements.visibility.keys()) host.messagePlacements.visibility.set(id, 'hidden');
+  assert.deepEqual(host.messageFooterIDs(owned), []);
+  assert.deepEqual(host.liftActions(owned), []);
+  host.sendSideReplyToMain(owned);
+  host.quoteLiftedText('example');
+  host.forwardLiftedMessage(true);
+  host.forwardLiftedMessage(false);
+  assert.deepEqual(events, ['parent']);
 });

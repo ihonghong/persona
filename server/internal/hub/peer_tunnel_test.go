@@ -3,19 +3,13 @@ package hub
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
@@ -35,183 +29,11 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/tunneltest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/proxyproto"
-	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
-
-// tunnelTestCerts generates a test root CA and a CA-signed ECDSA P-256 leaf certificate for 127.0.0.1 / localhost.
-type tunnelTestCerts struct {
-	rootPool *x509.CertPool
-	certFile string
-	keyFile  string
-	cert     tls.Certificate
-}
-
-func makeTunnelTestCerts(t *testing.T, cn string) tunnelTestCerts {
-	t.Helper()
-	now := time.Now()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	caTmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Persona Test CA " + cn},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	caCert, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leafTmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(2),
-		Subject:               pkix.Name{CommonName: cn},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
-		DNSNames:              []string{"localhost"},
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
-	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	certPEM := append(
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})...,
-	)
-	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	certFile := filepath.Join(dir, "server.crt")
-	keyFile := filepath.Join(dir, "server.key")
-	if err := os.WriteFile(certFile, certPEM, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(keyFile, keyPEM, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool := x509.NewCertPool()
-	pool.AddCert(caCert)
-	return tunnelTestCerts{rootPool: pool, certFile: certFile, keyFile: keyFile, cert: cert}
-}
-
-// startL4ProxyV2Forwarder simulates a layer-4 forwarder that prepends PROXY protocol v2 with a public client IP
-// and relays raw TCP bytes to target without terminating TLS. If observer is non-nil, every raw relayed byte is copied to it.
-func startL4ProxyV2Forwarder(t *testing.T, target string, clientIP netip.Addr, observer io.Writer) (addr string, closeFn func()) {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	conns := map[net.Conn]struct{}{}
-	track := func(c net.Conn) {
-		mu.Lock()
-		conns[c] = struct{}{}
-		mu.Unlock()
-	}
-	untrack := func(c net.Conn) {
-		mu.Lock()
-		delete(conns, c)
-		mu.Unlock()
-	}
-	go func() {
-		for {
-			in, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			wg.Add(1)
-			go func(in net.Conn) {
-				defer wg.Done()
-				track(in)
-				defer func() {
-					untrack(in)
-					_ = in.Close()
-				}()
-				out, err := net.DialTimeout("tcp", target, 5*time.Second)
-				if err != nil {
-					return
-				}
-				track(out)
-				defer func() {
-					untrack(out)
-					_ = out.Close()
-				}()
-				srcPort := uint16(40000)
-				if ta, ok := in.RemoteAddr().(*net.TCPAddr); ok && ta.Port > 0 && ta.Port <= 65535 {
-					srcPort = uint16(ta.Port)
-				}
-				dstAP := netip.MustParseAddrPort("127.0.0.1:443")
-				if ta, ok := out.RemoteAddr().(*net.TCPAddr); ok {
-					if ip, ok := netip.AddrFromSlice(ta.IP); ok {
-						dstAP = netip.AddrPortFrom(ip.Unmap(), uint16(ta.Port))
-					}
-				}
-				hdr := proxyproto.AppendV2(nil, netip.AddrPortFrom(clientIP, srcPort), dstAP)
-				if _, err := out.Write(hdr); err != nil {
-					return
-				}
-				var wIn io.Writer = out
-				var wOut io.Writer = in
-				if observer != nil {
-					wIn = io.MultiWriter(out, observer)
-					wOut = io.MultiWriter(in, observer)
-				}
-				done := make(chan struct{}, 2)
-				go func() { _, _ = io.Copy(wIn, in); done <- struct{}{} }()
-				go func() { _, _ = io.Copy(wOut, out); done <- struct{}{} }()
-				<-done
-				_ = in.Close()
-				_ = out.Close()
-				<-done
-			}(in)
-		}
-	}()
-	var once sync.Once
-	stop := func() {
-		once.Do(func() {
-			_ = ln.Close()
-			mu.Lock()
-			for c := range conns {
-				_ = c.Close()
-			}
-			mu.Unlock()
-			wg.Wait()
-		})
-	}
-	t.Cleanup(stop)
-	return ln.Addr().String(), stop
-}
 
 type realTunnelHub struct {
 	h          *Hub
@@ -221,38 +43,44 @@ type realTunnelHub struct {
 	dir        string
 	cancel     context.CancelFunc
 	serveDone  chan error
-	certs      tunnelTestCerts
+	certs      tunneltest.Certs
 	stopL4     func()
 	byteTap    *syncBuffer
 	adminToken string
+	opts       realTunnelHubOpts
 }
 
 type realTunnelHubOpts struct {
 	id            string
 	name          string
 	store         Store
-	certs         *tunnelTestCerts // non-nil: use CA-signed cert + L4 PROXY v2 forwarder
+	certs         *tunneltest.Certs // non-nil: use CA-signed cert + L4 PROXY v2 forwarder
 	sharingOrigin string
 	unreachable   bool // primary in private network: advertise unreachable endpoint so entry cannot dial it
 	tapL4Bytes    bool
+	// dir, listen and tlsListen bring a stopped hub back where it was (restartRealTunnelHub); empty: new ones.
+	dir, listen, tlsListen string
 }
 
 func startRealTunnelHub(t *testing.T, opts realTunnelHubOpts) *realTunnelHub {
 	t.Helper()
-	dir := t.TempDir()
+	dir := opts.dir
+	if dir == "" {
+		dir = t.TempDir()
+	}
 	cfg := defaultConfig()
 	cfg.dir = dir
 	cfg.Name = opts.name
 	cfg.Machines = []MachineConfig{}
 	cfg.Token = "tok-" + randomHex(12)
 	cfg.Listen = "127.0.0.1:0"
-	cfg.Public.TLSListen = "127.0.0.1:0"
+	cfg.Public.TLSListen = cmp.Or(opts.tlsListen, "127.0.0.1:0")
 	off := false
 	cfg.Mesh.Discovery = &off
 	cfg.Mesh.PathSwitchSeconds = 1
 	if opts.certs != nil {
-		cfg.Public.CertFile = opts.certs.certFile
-		cfg.Public.KeyFile = opts.certs.keyFile
+		cfg.Public.CertFile = opts.certs.CertFile
+		cfg.Public.KeyFile = opts.certs.KeyFile
 		cfg.Security.ProxyProtocol = &ProxyProtocolConfig{
 			From:      []string{"127.0.0.1/32"},
 			Listeners: []string{"tls"},
@@ -282,7 +110,7 @@ func startRealTunnelHub(t *testing.T, opts realTunnelHubOpts) *realTunnelHub {
 		t.Fatal(err)
 	}
 
-	plainLn, err := net.Listen("tcp", "127.0.0.1:0")
+	plainLn, err := net.Listen("tcp", cmp.Or(opts.listen, "127.0.0.1:0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +154,7 @@ func startRealTunnelHub(t *testing.T, opts realTunnelHubOpts) *realTunnelHub {
 		cancel:     cancel,
 		serveDone:  make(chan error, 1),
 		adminToken: cfg.Token,
+		opts:       opts,
 	}
 	if opts.certs != nil {
 		rh.certs = *opts.certs
@@ -334,7 +163,7 @@ func startRealTunnelHub(t *testing.T, opts realTunnelHubOpts) *realTunnelHub {
 			rh.byteTap = &syncBuffer{}
 			obs = rh.byteTap
 		}
-		rh.l4Addr, rh.stopL4 = startL4ProxyV2Forwarder(t, tlsAddr, netip.MustParseAddr("203.0.113.42"), obs)
+		rh.l4Addr, rh.stopL4 = tunneltest.ProxyV2Forwarder(t, tlsAddr, netip.MustParseAddr("203.0.113.42"), obs)
 		_, l4PortStr, _ := net.SplitHostPort(rh.l4Addr)
 		l4Port, _ := strconv.Atoi(l4PortStr)
 		h.cfg.Public.Advertise = []string{"https://" + rh.l4Addr}
@@ -500,129 +329,11 @@ func startPostgresDevicesManager(t *testing.T, primary *realTunnelHub, pg *db.DB
 	})
 }
 
-// startFakeResidentNode serves Persona node JSON-line RPC over a real Unix socket for persona-link to dial.
-func startFakeResidentNode(t *testing.T, uid, sessionID, sessionTitle string, transcriptLines []string) (sockPath string, gotSent func() []string) {
-	t.Helper()
-	// shortTempDir, not t.TempDir(): a long subtest name under the test runner's TMPDIR passes sun_path's limit.
-	sockPath = filepath.Join(shortTempDir(t), "node-attach.sock")
-	ln, err := net.Listen("unix", sockPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	var sent []string
-	rawTranscript := []byte(strings.Join(transcriptLines, "\n") + "\n")
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func(c net.Conn) {
-				defer c.Close()
-				p := rpc.New("test-resident-node", c)
-				p.OnRequest = func(rctx context.Context, method string, params json.RawMessage) (any, error) {
-					switch method {
-					case "node.info":
-						return proto.NodeInfo{
-							MachineUID:   uid,
-							Hostname:     "synthetic-mac",
-							OS:           "darwin",
-							Arch:         "arm64",
-							Home:         "/synthetic",
-							Version:      "test",
-							Protocol:     nodeproto.Version,
-							ProtocolMin:  nodeproto.MinManagerVersion,
-							Capabilities: []string{nodeproto.Sessions, devicewire.CreationCapability, devicewire.ProjectionCapability, devicewire.AgyProjectionCapability},
-						}, nil
-					case "sessions.list":
-						return map[string]any{
-							"sessions": []proto.Session{{
-								SessionID: sessionID,
-								Title:     sessionTitle,
-								Agent:     "antigravity",
-								Status:    "idle",
-								Cwd:       "/synthetic/work",
-								UpdatedAt: time.Now().UTC(),
-							}},
-						}, nil
-					case "session.send":
-						var req struct {
-							Text string `json:"text"`
-						}
-						_ = json.Unmarshal(params, &req)
-						mu.Lock()
-						sent = append(sent, req.Text)
-						mu.Unlock()
-						return map[string]any{"ok": true}, nil
-					case devicewire.ProjectionMethod:
-						var req devicewire.ShareProjectionRequest
-						if err := json.Unmarshal(params, &req); err != nil {
-							return nil, err
-						}
-						return transcript.ProjectShareBytes(rctx, rawTranscript, "source:"+string(req.SessionID), req.Incarnation, req.Previous)
-					default:
-						return map[string]any{}, nil
-					}
-				}
-				_ = p.Serve(ctx, c)
-			}(c)
-		}
-	}()
-	t.Cleanup(func() {
-		cancel()
-		_ = ln.Close()
-	})
-	return sockPath, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]string{}, sent...)
-	}
-}
-
-func sendRawConnect(t *testing.T, addr string, tlsCfg *tls.Config, reqLine, hostHeader string) (int, net.Conn, *bufio.Reader) {
-	t.Helper()
-	status, _, conn, br := sendRawConnectResp(t, addr, tlsCfg, reqLine, hostHeader)
-	return status, conn, br
-}
-
-func sendRawConnectResp(t *testing.T, addr string, tlsCfg *tls.Config, reqLine, hostHeader string) (int, http.Header, net.Conn, *bufio.Reader) {
-	t.Helper()
-	raw, err := net.DialTimeout("tcp", addr, 5*time.Second)
-	if err != nil {
-		t.Fatalf("dial %s: %v", addr, err)
-	}
-	var conn net.Conn = raw
-	if tlsCfg != nil {
-		tc := tls.Client(raw, tlsCfg)
-		if err := tc.Handshake(); err != nil {
-			_ = raw.Close()
-			t.Fatalf("TLS handshake %s: %v", addr, err)
-		}
-		conn = tc
-	}
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	rawReq := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", reqLine, hostHeader)
-	if _, err := io.WriteString(conn, rawReq); err != nil {
-		_ = conn.Close()
-		t.Fatalf("write CONNECT: %v", err)
-	}
-	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		_ = conn.Close()
-		t.Fatalf("read CONNECT response: %v", err)
-	}
-	_ = conn.SetDeadline(time.Time{})
-	return resp.StatusCode, resp.Header, conn, br
-}
-
 // Test 4 + h2 ALPN / PROXY v2 check: CONNECT to any target other than the primary hub is refused,
 // while CONNECT to <primary_hub_id>.persona.invalid:<primary_tls_port> succeeds even on an h2-ALPN TLS listener.
 func TestMeshLinkTunnelConnectTargetRefused(t *testing.T) {
-	entryCerts := makeTunnelTestCerts(t, "entry.example.test")
-	restoreRoots := link.UseRootsForTesting(entryCerts.rootPool)
+	entryCerts := tunneltest.NewCerts(t, "entry.example.test")
+	restoreRoots := link.UseRootsForTesting(entryCerts.RootPool)
 	defer restoreRoots()
 
 	primary := startRealTunnelHub(t, realTunnelHubOpts{
@@ -644,7 +355,7 @@ func TestMeshLinkTunnelConnectTargetRefused(t *testing.T) {
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			ForceAttemptHTTP2: true,
-			TLSClientConfig:   &tls.Config{RootCAs: entryCerts.rootPool, ServerName: "127.0.0.1"},
+			TLSClientConfig:   &tls.Config{RootCAs: entryCerts.RootPool, ServerName: "127.0.0.1"},
 		},
 	}
 	resp, err := h2Client.Get("https://" + entry.l4Addr + "/api/v1/health")
@@ -663,7 +374,7 @@ func TestMeshLinkTunnelConnectTargetRefused(t *testing.T) {
 	entryTarget := fmt.Sprintf("%s.persona.invalid:%d", hubA, entryPort)
 
 	// No ALPN (matches persona-link proxyDial).
-	proxyTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: entryCerts.rootPool, ServerName: "127.0.0.1"}
+	proxyTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: entryCerts.RootPool, ServerName: "127.0.0.1"}
 
 	refused := []struct {
 		name    string
@@ -682,7 +393,7 @@ func TestMeshLinkTunnelConnectTargetRefused(t *testing.T) {
 	}
 	for _, tc := range refused {
 		t.Run(tc.name, func(t *testing.T) {
-			status, conn, _ := sendRawConnect(t, entry.l4Addr, proxyTLS, tc.reqLine, tc.host)
+			status, conn, _ := tunneltest.Connect(t, entry.l4Addr, proxyTLS, tc.reqLine, tc.host)
 			_ = conn.Close()
 			if status != http.StatusForbidden {
 				t.Fatalf("CONNECT %s (Host: %s) = %d, want 403", tc.reqLine, tc.host, status)
@@ -692,7 +403,7 @@ func TestMeshLinkTunnelConnectTargetRefused(t *testing.T) {
 
 	// CONNECT sent directly to the primary hub (not a member) is refused.
 	t.Run("connect on primary hub refused", func(t *testing.T) {
-		status, conn, _ := sendRawConnect(t, primary.tlsAddr, &tls.Config{InsecureSkipVerify: true}, validTarget, validTarget)
+		status, conn, _ := tunneltest.Connect(t, primary.tlsAddr, &tls.Config{InsecureSkipVerify: true}, validTarget, validTarget)
 		_ = conn.Close()
 		if status != http.StatusForbidden {
 			t.Fatalf("CONNECT on primary hub = %d, want 403", status)
@@ -752,7 +463,7 @@ func TestMeshLinkTunnelConnectTargetRefused(t *testing.T) {
 
 	// Valid primary target establishes raw inner TLS tunnel.
 	t.Run("connect valid primary target establishes raw inner TLS tunnel", func(t *testing.T) {
-		status, conn, br := sendRawConnect(t, entry.l4Addr, proxyTLS, validTarget, validTarget)
+		status, conn, br := tunneltest.Connect(t, entry.l4Addr, proxyTLS, validTarget, validTarget)
 		defer conn.Close()
 		if status != http.StatusOK {
 			t.Fatalf("CONNECT %s = %d, want 200", validTarget, status)
@@ -790,9 +501,9 @@ func TestMeshLinkTunnelConnectTargetRefused(t *testing.T) {
 // 1) A tampered or substituted certificate on the entry-hub path causes persona-link to fail with pin_mismatch and not connect.
 // 3) The entry hub relays only opaque TLS ciphertext and never sees inner plaintext.
 func TestMeshLinkTunnelPinMismatchAndOpaqueRelay(t *testing.T) {
-	entryCerts := makeTunnelTestCerts(t, "entry.example.test")
-	mitmCerts := makeTunnelTestCerts(t, "mitm.example.test")
-	restoreRoots := link.UseRootsForTesting(entryCerts.rootPool)
+	entryCerts := tunneltest.NewCerts(t, "entry.example.test")
+	mitmCerts := tunneltest.NewCerts(t, "mitm.example.test")
+	restoreRoots := link.UseRootsForTesting(entryCerts.RootPool)
 	defer restoreRoots()
 
 	primaryStore := newMeshStore()
@@ -830,7 +541,7 @@ func TestMeshLinkTunnelPinMismatchAndOpaqueRelay(t *testing.T) {
 		mitmSrv := &http.Server{
 			TLSConfig: &tls.Config{
 				MinVersion:   tls.VersionTLS12,
-				Certificates: []tls.Certificate{entryCerts.cert},
+				Certificates: []tls.Certificate{entryCerts.Cert},
 			},
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodConnect {
@@ -847,7 +558,7 @@ func TestMeshLinkTunnelPinMismatchAndOpaqueRelay(t *testing.T) {
 				inner := tls.Server(conn, &tls.Config{
 					MinVersion:   tls.VersionTLS12,
 					NextProtos:   []string{"http/1.1"},
-					Certificates: []tls.Certificate{mitmCerts.cert},
+					Certificates: []tls.Certificate{mitmCerts.Cert},
 				})
 				if err := inner.Handshake(); err != nil {
 					return
@@ -977,9 +688,9 @@ func TestMeshLinkTunnelPinMismatchAndOpaqueRelay(t *testing.T) {
 
 		// Also verify directly at the entry-hub CONNECT -> mesh Upgrade boundary that bytes entering the primary-dialed
 		// mesh stream are strictly TLS records (0x16 0x03 ... ClientHello) and contain zero HTTP/token plaintext.
-		proxyTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: entryCerts.rootPool, ServerName: "127.0.0.1"}
+		proxyTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: entryCerts.RootPool, ServerName: "127.0.0.1"}
 		validTarget := fmt.Sprintf("%s.persona.invalid:%d", hubB, primaryPort)
-		status, rawTunnel, _ := sendRawConnect(t, entry.l4Addr, proxyTLS, validTarget, validTarget)
+		status, rawTunnel, _ := tunneltest.Connect(t, entry.l4Addr, proxyTLS, validTarget, validTarget)
 		defer rawTunnel.Close()
 		if status != http.StatusOK {
 			t.Fatalf("CONNECT %s = %d, want 200", validTarget, status)
@@ -1081,8 +792,8 @@ func (p *pipeNetConn) SetWriteDeadline(time.Time) error { return nil }
 // existing via= phone relay still works, and deleting the computer on primary invalidates old public share links (404).
 func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 	pg := setupTestDB(t)
-	entryCerts := makeTunnelTestCerts(t, "entry.example.test")
-	restoreRoots := link.UseRootsForTesting(entryCerts.rootPool)
+	entryCerts := tunneltest.NewCerts(t, "entry.example.test")
+	restoreRoots := link.UseRootsForTesting(entryCerts.RootPool)
 	defer restoreRoots()
 
 	const shareOrigin = "http://share.example.test:18081"
@@ -1140,8 +851,7 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setupCodeReq.Header.Set("Authorization", "Bearer "+primary.adminToken)
-	setupCodeReq.Header.Set("Content-Type", "application/json")
+	setupCodeReq.Header = http.Header{"Authorization": {"Bearer " + primary.adminToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	setupCodeResp, err := adminHTTP.Do(setupCodeReq)
 	if err != nil {
 		t.Fatalf("admin setup-code: %v", err)
@@ -1191,7 +901,7 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 	}
 
 	// 2. Start fake resident node on the Mac and pair + run unmodified persona-link with --proxy + --proxy-always.
-	nodeSock, _ := startFakeResidentNode(t, "uid-mac-tunnel", sessionID, "Tunnel Antigravity Session", []string{
+	nodeSock, _ := tunneltest.ResidentNode(t, "uid-mac-tunnel", sessionID, "Tunnel Antigravity Session", []string{
 		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-02-01T00:00:00Z","content":"<USER_REQUEST>\nDirect question\n</USER_REQUEST>"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-02-01T00:00:01Z","content":"Synthetic tunnel share reply"}`,
 	})
@@ -1254,7 +964,7 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			ForceAttemptHTTP2: true,
-			TLSClientConfig:   &tls.Config{RootCAs: entryCerts.rootPool, ServerName: "127.0.0.1"},
+			TLSClientConfig:   &tls.Config{RootCAs: entryCerts.RootPool, ServerName: "127.0.0.1"},
 		},
 	}
 	phoneDo := func(baseURL string, client *http.Client, method, path, body string) (int, []byte) {
@@ -1263,8 +973,7 @@ func TestMeshLinkTunnelEndToEndSharingAndDeletionPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+phoneToken)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + phoneToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		req.Header.Set(ManagerHeader, devicesOwner)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -1561,8 +1270,8 @@ func TestAcquireEntryTunnelSlotCaps(t *testing.T) {
 // 2) Primary hub's in-memory tunnel server does not allow unauthenticated or non-long-lived requests to hold a slot idle.
 // 3) An already-paired computer's link + node stream stay connected past the short pre-auth timeout even while another IP saturates its cap.
 func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
-	entryCerts := makeTunnelTestCerts(t, "entry.example.test")
-	restoreRoots := link.UseRootsForTesting(entryCerts.rootPool)
+	entryCerts := tunneltest.NewCerts(t, "entry.example.test")
+	restoreRoots := link.UseRootsForTesting(entryCerts.RootPool)
 	defer restoreRoots()
 
 	primaryStore := newMeshStore()
@@ -1583,18 +1292,18 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 
 	primaryPort, primaryFP := primary.h.tlsPin()
 	validTarget := fmt.Sprintf("%s.persona.invalid:%d", hubB, primaryPort)
-	proxyTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: entryCerts.rootPool, ServerName: "127.0.0.1"}
+	proxyTLS := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: entryCerts.RootPool, ServerName: "127.0.0.1"}
 
 	// Separate L4 PROXY protocol v2 forwarders carrying distinct client IPs to the same entry hub TLS listener.
-	attackerV4Addr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.10"), nil)
-	otherV4Addr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.11"), nil)
-	attackerV6AAddr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:1::1"), nil)
-	attackerV6BAddr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:1::2"), nil)
-	otherV6Addr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:2::1"), nil)
+	attackerV4Addr, _ := tunneltest.ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.10"), nil)
+	otherV4Addr, _ := tunneltest.ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.11"), nil)
+	attackerV6AAddr, _ := tunneltest.ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:1::1"), nil)
+	attackerV6BAddr, _ := tunneltest.ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:1::2"), nil)
+	otherV6Addr, _ := tunneltest.ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("2001:db8:2::1"), nil)
 
 	checkInnerHealth := func(t *testing.T, addr string) {
 		t.Helper()
-		status, _, conn, _ := sendRawConnectResp(t, addr, proxyTLS, validTarget, validTarget)
+		status, _, conn, _ := tunneltest.ConnectResp(t, addr, proxyTLS, validTarget, validTarget)
 		defer conn.Close()
 		if status != http.StatusOK {
 			t.Fatalf("CONNECT via %s = %d, want 200", addr, status)
@@ -1636,7 +1345,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 
 		// Fill attacker IPv4's per-IP cap.
 		for i := range maxLinkTunnelsPerIP {
-			status, _, conn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+			status, _, conn, _ := tunneltest.ConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
 			if status != http.StatusOK {
 				_ = conn.Close()
 				t.Fatalf("attacker IPv4 tunnel %d/%d = %d, want 200", i+1, maxLinkTunnelsPerIP, status)
@@ -1648,7 +1357,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 		}
 
 		// 5th concurrent tunnel from the same IPv4 must be refused with 429 + Retry-After.
-		status, hdr, conn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+		status, hdr, conn, _ := tunneltest.ConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
 		_ = conn.Close()
 		if status != http.StatusTooManyRequests {
 			t.Fatalf("over-cap CONNECT from same IPv4 = %d, want 429", status)
@@ -1662,14 +1371,14 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 
 		// IPv6 clients are grouped by /64: filling via ::1 refuses ::2 in the same /64, while another /64 succeeds.
 		for i := range maxLinkTunnelsPerIP {
-			status, _, conn, _ := sendRawConnectResp(t, attackerV6AAddr, proxyTLS, validTarget, validTarget)
+			status, _, conn, _ := tunneltest.ConnectResp(t, attackerV6AAddr, proxyTLS, validTarget, validTarget)
 			if status != http.StatusOK {
 				_ = conn.Close()
 				t.Fatalf("attacker IPv6 tunnel %d/%d = %d, want 200", i+1, maxLinkTunnelsPerIP, status)
 			}
 			held = append(held, conn)
 		}
-		status, hdr, conn, _ = sendRawConnectResp(t, attackerV6BAddr, proxyTLS, validTarget, validTarget)
+		status, hdr, conn, _ = tunneltest.ConnectResp(t, attackerV6BAddr, proxyTLS, validTarget, validTarget)
 		_ = conn.Close()
 		if status != http.StatusTooManyRequests {
 			t.Fatalf("over-cap CONNECT from same IPv6 /64 = %d, want 429", status)
@@ -1696,7 +1405,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 
 	t.Run("unauthenticated idle tunneled connections close and release slots quickly", func(t *testing.T) {
 		// Case 1: GET /api/v1/health with Connection: keep-alive must NOT idle for 120s.
-		status, _, conn, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		status, _, conn, _ := tunneltest.ConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
 		if status != http.StatusOK {
 			_ = conn.Close()
 			t.Fatalf("CONNECT for keep-alive health = %d, want 200", status)
@@ -1739,7 +1448,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 		})
 
 		// Case 2: unauthenticated GET /api/v1/link (401) with Connection: keep-alive also closes immediately.
-		status, _, conn401, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		status, _, conn401, _ := tunneltest.ConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
 		if status != http.StatusOK {
 			_ = conn401.Close()
 			t.Fatalf("CONNECT for unauth link = %d, want 200", status)
@@ -1775,7 +1484,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 
 		// Case 3 & 4 (concurrent): idle after inner TLS before sending HTTP headers, and idle right after CONNECT before TLS.
 		// Both must be closed by primary within the short pre-auth timeout (< 7s; old server waited 10s).
-		status, _, connPreHdr, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		status, _, connPreHdr, _ := tunneltest.ConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
 		if status != http.StatusOK {
 			_ = connPreHdr.Close()
 			t.Fatalf("CONNECT for pre-header idle = %d, want 200", status)
@@ -1791,7 +1500,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 			t.Fatalf("pre-header inner TLS handshake: %v", err)
 		}
 
-		status, _, connPreTLS, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		status, _, connPreTLS, _ := tunneltest.ConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
 		if status != http.StatusOK {
 			_ = connPreTLS.Close()
 			t.Fatalf("CONNECT for pre-TLS idle = %d, want 200", status)
@@ -1819,7 +1528,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 			t.Fatalf("newPairCode: %v", err)
 		}
 
-		macProxyAddr, _ := startL4ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.20"), nil)
+		macProxyAddr, _ := tunneltest.ProxyV2Forwarder(t, entry.tlsAddr, netip.MustParseAddr("203.0.113.20"), nil)
 		linkPath := filepath.Join(t.TempDir(), "link.json")
 		if err := link.SetProxy(linkPath, "https://"+macProxyAddr); err != nil {
 			t.Fatalf("set proxy: %v", err)
@@ -1831,7 +1540,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 			t.Fatalf("link.Pair via tunnel: %v", err)
 		}
 
-		sockPath, gotSent := startFakeResidentNode(t, "11111111-2222-4333-8444-555555555555", sessionID, "Hardened Session", []string{
+		sockPath, gotSent := tunneltest.ResidentNode(t, "11111111-2222-4333-8444-555555555555", sessionID, "Hardened Session", []string{
 			`{"type":"user","timestamp":"2026-12-06T00:00:00Z","message":{"role":"user","content":"hello"}}`,
 		})
 		linkCtx, linkCancel := context.WithCancel(context.Background())
@@ -1861,8 +1570,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.Header.Set("Authorization", "Bearer "+primary.adminToken)
-			req.Header.Set("Content-Type", "application/json")
+			req.Header = http.Header{"Authorization": {"Bearer " + primary.adminToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 			req.Header.Set(ManagerHeader, devicesOwner)
 			resp, err := apiHTTP.Do(req)
 			if err != nil {
@@ -1886,7 +1594,7 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 		// Open an unauthenticated pre-header idle witness tunnel after the paired computer is connected and wait
 		// for the primary's pre-auth timeout to close it. Once that witness closes, the paired computer has
 		// demonstrably outlived the pre-auth timeout without any fixed sleep.
-		witnessStatus, _, witnessConn, _ := sendRawConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
+		witnessStatus, _, witnessConn, _ := tunneltest.ConnectResp(t, otherV4Addr, proxyTLS, validTarget, validTarget)
 		if witnessStatus != http.StatusOK {
 			_ = witnessConn.Close()
 			t.Fatalf("witness CONNECT = %d, want 200", witnessStatus)
@@ -1917,14 +1625,14 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 			}
 		}()
 		for i := range maxLinkTunnelsPerIP {
-			status, _, conn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+			status, _, conn, _ := tunneltest.ConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
 			if status != http.StatusOK {
 				_ = conn.Close()
 				t.Fatalf("attacker fill %d/%d = %d, want 200", i+1, maxLinkTunnelsPerIP, status)
 			}
 			attackerHeld = append(attackerHeld, conn)
 		}
-		status, hdr, overConn, _ := sendRawConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
+		status, hdr, overConn, _ := tunneltest.ConnectResp(t, attackerV4Addr, proxyTLS, validTarget, validTarget)
 		_ = overConn.Close()
 		if status != http.StatusTooManyRequests {
 			t.Fatalf("attacker 5th CONNECT = %d, want 429", status)
@@ -1948,4 +1656,224 @@ func TestMeshLinkTunnelAvailabilityHardening(t *testing.T) {
 			t.Fatalf("resident node did not receive live message through tunnel: got %v", sent)
 		}
 	})
+}
+
+// The entry hub's public name in these tests, as the center names it to computers.
+const entryHubName = "entry.example.test"
+
+// entryHubGroup is a center (behind an address its computers cannot reach unless centerReachable) and an entry hub
+// under its public name in one group, the devices manager on pg when there is one, and a computer's network.
+func entryHubGroup(t *testing.T, pg *db.DB, centerReachable bool) (center, entry *realTunnelHub, entryURL string, n *tunneltest.Network) {
+	t.Helper()
+	var store Store = newMeshStore()
+	if pg != nil {
+		store = pg
+	}
+	center = startRealTunnelHub(t, realTunnelHubOpts{id: hubB, name: "Primary", store: store, unreachable: true})
+	entry = startRealTunnelHub(t, realTunnelHubOpts{id: hubA, name: "Entry", store: newMeshStore()})
+	if pg != nil {
+		startPostgresDevicesManager(t, center, pg)
+	}
+	// The center dials the mesh link, the entry hub being unable to reach it; then it says its own address, for the
+	// computer, when the computer reaches it.
+	pairPrimaryToEntry(t, center, entry)
+	if centerReachable {
+		port, _ := center.h.tlsPin()
+		center.h.public.mu.Lock()
+		center.h.public.endpoints = []Endpoint{{URL: "https://" + center.tlsAddr, Kind: "lan", Port: port, Scheme: "https"}}
+		center.h.public.mu.Unlock()
+	}
+	entryURL = advertiseEntryName(t, center, entry, entryHubName)
+	_, port, _ := net.SplitHostPort(entry.tlsAddr)
+	n = tunneltest.NewNetwork(t, net.JoinHostPort(entryHubName, port), entry.tlsAddr, center.plainAddr, center.tlsAddr, "127.0.0.1:1")
+	n.CenterOpen.Store(centerReachable)
+	return center, entry, entryURL, n
+}
+
+// advertiseEntryName gives the entry hub a public name, as a member on the internet has, next to its loopback address
+// (never named to a computer, not being public; the center redials it), and waits until the center has it.
+func advertiseEntryName(t *testing.T, center, entry *realTunnelHub, name string) string {
+	t.Helper()
+	port, _ := entry.h.tlsPin()
+	entryURL := "https://" + net.JoinHostPort(name, strconv.Itoa(port))
+	setEntryEndpoints(entry, Endpoint{URL: entryURL, Kind: "name", Port: port, Scheme: "https"},
+		Endpoint{URL: "https://" + entry.tlsAddr, Kind: "lan", Port: port, Scheme: "https"})
+	eventually(t, 15*time.Second, "the center has the entry hub's "+name, func() bool {
+		vh := center.h.meshView().hubs[entry.h.hubID()]
+		return vh != nil && vh.reachable && vh.rec != nil && slices.Contains(vh.rec.Endpoints, entryURL)
+	})
+	return entryURL
+}
+
+func setEntryEndpoints(entry *realTunnelHub, eps ...Endpoint) {
+	entry.h.public.mu.Lock()
+	entry.h.public.endpoints = eps
+	entry.h.public.mu.Unlock()
+	entry.h.meshPublish(true)
+}
+
+// restartRealTunnelHub stops rh and starts it again on its addresses, directory (its TLS key) and store.
+func restartRealTunnelHub(t *testing.T, rh *realTunnelHub) *realTunnelHub {
+	t.Helper()
+	rh.h.stopPeerLinks()
+	rh.cancel()
+	err := <-rh.serveDone
+	rh.serveDone <- err // for its cleanup
+	opts := rh.opts
+	opts.dir, opts.listen, opts.tlsListen = rh.dir, rh.plainAddr, rh.tlsAddr
+	return startRealTunnelHub(t, opts)
+}
+
+// linkComputer adds a computer to center and returns its pairing code; pairLink pairs persona-link with it alone.
+func linkComputer(t *testing.T, center *realTunnelHub, id string) *pairCode {
+	t.Helper()
+	requireNoError(t, center.h.addMachine(&MachineConfig{ID: id, Name: id, Kind: kindLink}, "admin"))
+	pc, err := center.h.newPairCode(context.Background(), id)
+	requireNoError(t, err)
+	return pc
+}
+
+func pairLink(t *testing.T, pc *pairCode) (string, error) {
+	path := filepath.Join(t.TempDir(), "link.json")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := link.Pair(ctx, pc.PairURL, "", "", path)
+	return path, err
+}
+
+// onlineWithSession: a signed-in phone sees the computer online as the center's own link computer, and its session
+// (which the center reads from the computer's node over a stream through the link).
+func onlineWithSession(t *testing.T, pg *db.DB, center *realTunnelHub, machineID, sessionID string) func() bool {
+	token, client := "jd_"+randomHex(24), &http.Client{Timeout: 15 * time.Second}
+	requireNoError(t, pg.CreateDeviceToken(context.Background(), db.DeviceToken{ID: "dev_" + randomHex(6), Name: "Phone", Kind: "phone",
+		Role: roleFull}, hashToken(token)))
+	get := func(path string) []byte {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+center.plainAddr+path, nil)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
+		req.Header.Set(ManagerHeader, devicesOwner)
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return b
+	}
+	return func() bool {
+		var out struct {
+			Machines []proto.Machine `json:"machines"`
+		}
+		if json.Unmarshal(get("/api/v1/machines"), &out) != nil {
+			return false
+		}
+		i := slices.IndexFunc(out.Machines, func(m proto.Machine) bool { return m.ID == machineID })
+		return i >= 0 && out.Machines[i].Online && out.Machines[i].HubID == hubB && out.Machines[i].Route != nil &&
+			out.Machines[i].Route.Via == kindLink && bytes.Contains(get("/api/v1/sessions"), []byte(sessionID))
+	}
+}
+
+// A computer whose network cannot reach the center joins it with nothing but the pairing link the center issued:
+// it pairs, links and serves its sessions through the entry hub the link names, and comes back through it after the
+// entry hub restarts. The entry hub only relays: the computer is the center's own link computer.
+func TestComputerJoinsThroughTheEntryHubFromItsPairingLinkPostgres(t *testing.T) {
+	pg := setupTestDB(t)
+	center, entry, entryURL, network := entryHubGroup(t, pg, false)
+	_, entryPin := entry.h.tlsPin()
+	const machineID, sessionID = "mac-entry", "agy-e2000000-0000-4000-8000-000000000002"
+	pc := linkComputer(t, center, machineID)
+	u, err := url.Parse(pc.PairURL)
+	if err != nil || !slices.Equal(pc.Via, []string{entryURL}) || !slices.Equal(pc.ViaFP, []string{entryPin}) ||
+		!slices.Equal(u.Query()["via"], pc.Via) || !slices.Contains(u.Query()["alt"], center.h.linkTunnelURL()) {
+		t.Fatalf("the computer's pairing link %s (%v)", pc.PairURL, err)
+	}
+	node, _ := tunneltest.ResidentNode(t, "uid-mac-entry", sessionID, "Entry Session", nil)
+	path, err := pairLink(t, pc)
+	if saved, _ := link.Load(path); err != nil || saved.Proxy != "" || !slices.Equal(saved.Via, []link.Entry{{URL: entryURL, FP: entryPin}}) ||
+		network.CenterDials.Load() == 0 || network.EntryDials.Load() == 0 {
+		t.Fatalf("pairing with the pairing link alone: %v, link.json %+v (center dials %d, entry dials %d)", err, saved,
+			network.CenterDials.Load(), network.EntryDials.Load())
+	}
+	statuses, _ := tunneltest.RunLink(t, path, node)
+	first := tunneltest.WaitStatus(t, statuses, "linked through the entry hub", tunneltest.LinkedToNode)
+	if first.Kind != link.KindEntry || first.Address != entryURL || first.Proxy != "" {
+		t.Fatalf("linked %+v", first)
+	}
+	online := onlineWithSession(t, pg, center, machineID, sessionID)
+	eventually(t, 30*time.Second, "the computer online on the center with its session", online)
+
+	// The entry hub restarts. The computer comes back through it, still with no direct route to the center.
+	entry = restartRealTunnelHub(t, entry)
+	advertiseEntryName(t, center, entry, entryHubName)
+	back := tunneltest.WaitStatus(t, statuses, "back through the restarted entry hub", func(s link.Status) bool {
+		return tunneltest.LinkedToNode(s) && s.Conn != first.Conn
+	})
+	if back.Kind != link.KindEntry || back.Address != entryURL {
+		t.Fatalf("after the restart %+v", back)
+	}
+	eventually(t, 30*time.Second, "the computer online again with its session", online)
+}
+
+// A center the computer reaches directly is used directly, though its pairing link names an entry hub; the
+// endpoints updates then remove, change and add the entry hub in link.json without pairing again.
+func TestReachableCenterUsesNoTunnelAndEndpointsFollowTheEntryHubPostgres(t *testing.T) {
+	pg := setupTestDB(t)
+	center, entry, entryURL, network := entryHubGroup(t, pg, true)
+	_, entryPin := entry.h.tlsPin()
+	node, _ := tunneltest.ResidentNode(t, "uid-mac-direct", "agy-e3000000-0000-4000-8000-000000000003", "Direct Session", nil)
+	path, err := pairLink(t, linkComputer(t, center, "mac-direct"))
+	requireNoError(t, err)
+	statuses, last := tunneltest.RunLink(t, path, node)
+	st := tunneltest.WaitStatus(t, statuses, "linked", tunneltest.LinkedToNode)
+	if st.Kind == link.KindEntry || network.EntryDials.Load() != 0 {
+		t.Fatalf("a reachable center through the entry hub: %+v (entry dials %d)", st, network.EntryDials.Load())
+	}
+	viaIs := func(want ...link.Entry) func() bool {
+		return func() bool { c, err := link.Load(path); return err == nil && slices.Equal(c.Via, want) }
+	}
+	eventually(t, 15*time.Second, "link.json names the entry hub", viaIs(link.Entry{URL: entryURL, FP: entryPin}))
+	// No public address any more: the update removes it. Back under another name: the update adds it as it is now.
+	port, _ := entry.h.tlsPin()
+	setEntryEndpoints(entry, Endpoint{URL: "https://" + entry.tlsAddr, Kind: "lan", Port: port, Scheme: "https"})
+	eventually(t, 15*time.Second, "the entry hub removed from link.json", viaIs())
+	other := advertiseEntryName(t, center, entry, "entry2.example.test")
+	eventually(t, 15*time.Second, "the entry hub's new name in link.json", viaIs(link.Entry{URL: other, FP: entryPin}))
+	if now := last(); network.EntryDials.Load() != 0 || !tunneltest.LinkedToNode(now) || now.Conn != st.Conn {
+		t.Fatalf("the link moved: %+v (entry dials %d)", now, network.EntryDials.Load())
+	}
+}
+
+// Through an entry hub that is offline, refuses (its per-address tunnel limit, as before: 4, then 429) or cannot
+// reach the center, pairing fails saying which hop failed.
+func TestEntryHubFailuresSayWhichHopFailed(t *testing.T) {
+	center, entry, entryURL, network := entryHubGroup(t, nil, false)
+	fails := func(pc *pairCode, key string, args i18n.Args) {
+		t.Helper()
+		_, err := pairLink(t, pc)
+		if text, want := link.ErrorText(i18n.Default, err), entryURL+": "+i18n.T(i18n.Default, key, args); err == nil || !strings.Contains(text, want) {
+			t.Fatalf("%q does not say %q", text, want)
+		}
+	}
+	cut, busy := linkComputer(t, center, "mac-cut"), linkComputer(t, center, "mac-busy") // name the linked entry hub
+	network.EntryDown.Store(true)
+	fails(linkComputer(t, center, "mac-offline"), "link-errors.entry_unreachable", nil)
+	network.EntryDown.Store(false)
+
+	port, _ := center.h.tlsPin()
+	target, raw := linkTunnelAuthority(center.h.hubID(), port), &tls.Config{InsecureSkipVerify: true} // Link pins it
+	var held []net.Conn
+	for i := range maxLinkTunnelsPerIP + 1 {
+		status, conn, _ := tunneltest.Connect(t, entry.tlsAddr, raw, target, target)
+		held = append(held, conn)
+		if want := cmp.Or(http.StatusTooManyRequests*min(1, i/maxLinkTunnelsPerIP), http.StatusOK); status != want {
+			t.Fatalf("tunnel %d: %d, want %d", i+1, status, want)
+		}
+	}
+	fails(busy, "link-errors.entry_busy", i18n.Args{"status": http.StatusTooManyRequests})
+	for _, c := range held {
+		_ = c.Close()
+	}
+
+	center.h.stopPeerLinks()
+	eventually(t, 15*time.Second, "the entry hub lost the center", func() bool { return entry.h.peerLinkTo(center.h.hubID()) == nil })
+	fails(cut, "link-errors.entry_no_hub", i18n.Args{"status": http.StatusServiceUnavailable})
 }

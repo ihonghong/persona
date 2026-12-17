@@ -94,14 +94,14 @@ export async function waitForConversationSwitch(
   session: Pick<Session, "machine_id" | "session_id">,
   operationId: string,
   signal?: AbortSignal,
-  opts?: { pollMs?: number; timeoutMs?: number },
+  opts?: { pollMs?: number; timeoutMs?: number; manager?: string },
 ): Promise<void> {
   const pollMs = opts?.pollMs ?? FRESH_SEGMENT_POLL_MS;
   const deadline = Date.now() + (opts?.timeoutMs ?? FRESH_SEGMENT_TIMEOUT_MS);
   const path = `${conversationAPIPath(session)}/switch/${encodeURIComponent(operationId)}?machine_id=${encodeURIComponent(session.machine_id)}`;
   while (Date.now() < deadline) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-    const status = await api<ConversationSwitchOperationStatus>(path, { signal, dedupe: false });
+    const status = await api<ConversationSwitchOperationStatus>(path, { signal, dedupe: false, headers: opts?.manager ? { [MANAGER_HEADER]: opts.manager } : undefined });
     if (status.phase === "active" || status.phase === "accepted") return;
     if (status.phase === "rejected") {
       throw new Error(status.error || t("chat-modelpanel.switch_unavailable"));

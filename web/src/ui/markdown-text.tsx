@@ -1,6 +1,6 @@
 import type { Ref } from "react";
 import { t } from "../i18n";
-import { assistantCardText } from "../lib/assistant-blocks";
+import { assistantCardText } from "../lib/assistant-card-text";
 
 /** Readable text while the renderer loads, or for a block that is too long to parse. */
 export function MarkdownText({ text, small, compact, ref }: { text: string; small?: boolean; compact?: boolean; ref?: Ref<HTMLDivElement> }) {

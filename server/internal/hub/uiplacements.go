@@ -77,12 +77,8 @@ func (h *Hub) forwardUIPlacements(w http.ResponseWriter, r *http.Request) {
 }
 
 func isUIPlacementsRoute(pattern string) bool {
-	switch pattern {
-	case assistantwire.RouteUIPlacementsGet, assistantwire.RouteUIPlacementsPatch,
-		assistantwire.RoutePrivatePlacementsGet, assistantwire.RoutePrivatePlacementsPatch:
-		return true
-	}
-	return false
+	return pattern == assistantwire.RouteUIPlacementsGet || pattern == assistantwire.RouteUIPlacementsPatch ||
+		pattern == assistantwire.RoutePrivatePlacementsGet || pattern == assistantwire.RoutePrivatePlacementsPatch
 }
 
 // A public invalidation is only ever accepted from the same Manager that serves the public routes.

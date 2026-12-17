@@ -181,22 +181,6 @@ func TestAssistantCompactionSettings(t *testing.T) {
 	}
 }
 
-func TestAssistantCodexCapacity(t *testing.T) {
-	for _, tt := range []struct {
-		args []string
-		want int
-	}{
-		{[]string{"-c", "model_context_window=128000"}, 128000},
-		{[]string{"--config=model_context_window=200_000"}, 200000},
-		{[]string{"model_context_window=1000000\n[profiles.small]\nmodel_context_window=128000 # cap\n"}, 128000},
-		{[]string{"-c", "model_auto_compact_token_limit=200000"}, 0},
-	} {
-		if got := codexCapacity(tt.args); got != tt.want {
-			t.Fatalf("%q: %d, want %d", tt.args, got, tt.want)
-		}
-	}
-}
-
 // A conversation started through a shell launcher (not a managed one), the main one or another: Persona writes no
 // compact window or context window (#3066). What the launcher exports reaches claude as it is, and nothing is added
 // when it exports nothing (`ccc --model opus`-like: Claude Code compacts by the model). The idle threshold is 75% of

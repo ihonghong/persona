@@ -11,6 +11,16 @@ SCRIPT = Path(__file__).with_name("transcript_stats.py")
 
 
 class TranscriptStatsTests(unittest.TestCase):
+    def test_bracketed_root_does_not_select_a_sibling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, kind in (("[a]", "user"), ("a", "assistant")):
+                folder = root / name / "nested"
+                folder.mkdir(parents=True)
+                (folder / "session.jsonl").write_text(json.dumps({"type": kind}) + "\n")
+            output = subprocess.check_output([sys.executable, "-B", str(SCRIPT), "--json", str(root / "[a]")])
+            self.assertEqual(json.loads(output)["kinds"], {"claude user": 1})
+
     def test_rejects_missing_or_nondirectory_explicit_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

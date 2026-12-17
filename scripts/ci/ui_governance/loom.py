@@ -35,7 +35,14 @@ def dispatch(source, body):
         yield arg if w[i] == 'emit' else w[i] + (arg if w[i].startswith('open') else '')
 
 
-def actions(source):
+def actions(source, is_atomic=atomic):
+    """Yield ``(kind, name)`` controls.
+
+    ``is_atomic`` decides which callback/dispatch names are harmless enough to omit. The broad
+    :func:`atomic` predicate is the historical default for undiscovered Loom screens; registered
+    core shell hosts pass the narrow ``shell_atomic`` predicate so a renamed ``retry``/``confirm``
+    action cannot wash through the name exemption.
+    """
     w = source.words
     for i, kind in enumerate(w[:-1]):
         if kind not in CONTROLS or w[i + 1] not in ('(', '{') or w[i - 1] in ('component', 'func', 'on'):
@@ -49,6 +56,6 @@ def actions(source):
             if w[source.ends[body] + 1:source.ends[body] + 3] == ['.', 'onTap']:
                 continue
             name = ' '.join(dispatch(source, body)) or name
-            if atomic(name):
+            if is_atomic(name):
                 continue
         yield kind, name

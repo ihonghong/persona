@@ -21,6 +21,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/linkwire"
 )
 
 // link is one live link to the hub.
@@ -30,6 +31,7 @@ type link struct {
 	baseURL string       // https base URL for streams (ep.URL when direct; tunnelBaseURL when over SSH)
 	tunnel  *sshTunnel   // non-nil when this link runs over an SSH tunnel
 	proxy   string       // the outbound proxy it runs through, without credentials (Status.Proxy); "" when none
+	entry   string       // the entry hub it runs through (KindEntry, Status.Address); "" when none
 	local   netip.Addr   // this side's address of the link's TCP connection
 	streams *http.Client // checked the same way (pin or system CAs); streams go where the link went
 	token   string
@@ -93,21 +95,14 @@ func dialViaNetwork(ctx context.Context, c *Config, eps []Endpoint, p *url.URL, 
 		}
 	}
 	l, ep, err := raceCandidates(ctx, candidates, true, groups, observe, func(ctx context.Context, ep Endpoint, ordinal int) (*link, error) {
-		var local netip.Addr
-		hc := hubClient(c, p, func(raw net.Conn) {
-			addr := raw.LocalAddr()
-			if a, ok := addr.(*net.TCPAddr); ok {
-				local = a.AddrPort().Addr().Unmap()
-			} else if a, err := netip.ParseAddrPort(addr.String()); err == nil {
-				local = a.Addr().Unmap()
-			}
-		})
+		var local net.Addr
+		hc := hubClient(c, p, func(raw net.Conn) { local = raw.LocalAddr() })
 		defer hc.CloseIdleConnections()
 		conn, err := controlSocket(ctx, hc, ep.URL, c.Token, ep.Kind, ordinal)
 		if err != nil {
 			return nil, err
 		}
-		candidate := &link{conn: conn, local: local, token: c.Token}
+		candidate := &link{conn: conn, local: addrOf(local), token: c.Token}
 		if groups != nil && groups[ordinal-1] != 0 {
 			if err := candidate.verifyReady(ctx, dialTimeout); err != nil {
 				return nil, err
@@ -128,6 +123,19 @@ func dialViaNetwork(ctx context.Context, c *Config, eps []Endpoint, p *url.URL, 
 		l.proxy = RedactedProxy(p.String())
 	}
 	return l, nil
+}
+
+// addrOf is the IP of a connection's local address; the zero Addr when there is none.
+func addrOf(addr net.Addr) netip.Addr {
+	if a, ok := addr.(*net.TCPAddr); ok {
+		return a.AddrPort().Addr().Unmap()
+	}
+	if addr != nil {
+		if a, err := netip.ParseAddrPort(addr.String()); err == nil {
+			return a.Addr().Unmap()
+		}
+	}
+	return netip.Addr{}
 }
 
 func controlSocket(ctx context.Context, client *http.Client, base, token, kind string, ordinal int) (*websocket.Conn, error) {
@@ -228,7 +236,7 @@ func (l *link) serve(ctx context.Context, c *Config, o Options, rep *reporter, m
 	since := time.Now()
 	status := c.activeStatus("connected")
 	status.Conn, status.Since, status.Node = l.gen, &since, "unknown"
-	status.Address, status.Kind, status.Proxy = l.ep.URL, l.ep.Kind, l.proxy
+	status.Address, status.Kind, status.Proxy = cmp.Or(l.entry, l.ep.URL), l.ep.Kind, l.proxy
 	rep.replace(status)
 	if memory != nil {
 		memory.connected(l.ep.Kind)
@@ -319,7 +327,8 @@ func (l *link) monitor(ctx context.Context, cancel context.CancelCauseFunc, c *C
 	pairT := time.NewTicker(cmp.Or(o.PairCheck, pairCheck))
 	defer pairT.Stop()
 	// Fallback recovery is independent of the slower automatic direct measurements.
-	fallback := (l.ep.Kind == KindProxy && !c.ProxyAlways) || (l.ep.Kind == KindSSH && c.SSH != nil && !c.SSH.Always)
+	fallback := (l.ep.Kind == KindProxy && !c.ProxyAlways) || (l.ep.Kind == KindSSH && c.SSH != nil && !c.SSH.Always) ||
+		l.ep.Kind == KindEntry
 	if c.ProxyFirst {
 		fallback = l.ep.Kind != KindProxy && !c.ProxyAlways && (c.SSH == nil || !c.SSH.Always)
 	}
@@ -623,8 +632,20 @@ func (l *link) endpoints(m Message, c *Config, o Options, rep *reporter) {
 	if machine != "" {
 		l.named.Store(true)
 	}
-	if len(m.Endpoints) > 0 || (name != "" && name != c.HubName) || (machine != "" && machine != c.MachineName) {
+	var via []Entry
+	if m.Via != nil {
+		via = cleanEntries(*m.Via)
+		// The entry hub this link runs through stays, last, until the link runs another way: a list sent before the
+		// hub saw the entry hub again must not strand a computer that reaches the hub only through it.
+		if i := slices.IndexFunc(c.Via, func(e Entry) bool { return e.URL == l.entry }); i >= 0 &&
+			!slices.ContainsFunc(via, func(e Entry) bool { return e.URL == l.entry }) {
+			via = append(via[:min(len(via), linkwire.MaxEntries-1)], c.Via[i])
+		}
+	}
+	newVia := m.Via != nil && !slices.Equal(via, c.Via)
+	if len(m.Endpoints) > 0 || newVia || (name != "" && name != c.HubName) || (machine != "" && machine != c.MachineName) {
 		var eps []Endpoint
+		var saved []Entry
 		ok := l.updatePairing(o.Path, c.Token, func(f *Config) {
 			f.HubName, f.MachineName = cmp.Or(name, f.HubName), cmp.Or(machine, f.MachineName)
 			if len(m.Endpoints) > 0 {
@@ -636,14 +657,22 @@ func (l *link) endpoints(m Message, c *Config, o Options, rep *reporter) {
 				}
 				f.Endpoints = hub
 			}
-			eps = f.Endpoints
+			if m.Via != nil {
+				// The hub's entry hubs now, with the one this link runs through kept last (above): the next dial uses
+				// them. That one leaves with the first list after the link runs another way.
+				f.Via = via
+			}
+			eps, saved = f.Endpoints, f.Via
 		})
 		if !ok {
 			return
 		}
-		c.Endpoints = eps
+		c.Endpoints, c.Via = eps, saved
 		l.setEndpoints(eps)
 		c.HubName, c.MachineName = cmp.Or(name, c.HubName), cmp.Or(machine, c.MachineName)
+		if newVia {
+			o.Logf("link: the hub names %d entry hubs", len(saved))
+		}
 	}
 	rep.set(func(s *Status) {
 		s.Endpoints = Ranked(c.Endpoints)

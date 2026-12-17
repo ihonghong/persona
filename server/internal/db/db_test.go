@@ -2103,6 +2103,14 @@ func TestSettings(t *testing.T) {
 	if ok, err := d.Setting(ctx, "assistant", &v); !ok || err != nil || v.Launcher != "cc_max" {
 		t.Fatalf("setting = %+v %v %v", v, ok, err)
 	}
+	if empty, err := d.Settings(ctx, nil); err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty batch: %v %v", empty, err)
+	}
+	values, err := d.Settings(ctx, []string{"assistant", "missing", "assistant"})
+	if err != nil || len(values) != 1 || values["assistant"] == nil {
+		t.Fatalf("batch: %v %v", values, err)
+	}
+
 }
 
 func TestSessionViews(t *testing.T) {

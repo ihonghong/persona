@@ -41,6 +41,8 @@ struct TodoDecisionForm: Identifiable, Equatable {
     var display = TodoDecisionsDisplay.first
     var form: TodoDecisionForm?
     @ObservationIgnored private(set) var todoID = ""
+    /// The manager a caller addresses the todo by (a Core Task detail's manager), named on the task route when set.
+    @ObservationIgnored private var managerOverride: String?
     /// Only the newest read lands: a slow earlier one must not put back an older list.
     @ObservationIgnored private var loads = 0
     @ObservationIgnored private let deps: Deps
@@ -48,7 +50,7 @@ struct TodoDecisionForm: Identifiable, Equatable {
     init(deps: Deps = .live) { self.deps = deps }
 
     /// The hub's client for this to-do's decisions: its manager named.
-    private var client: APIClient? { deps.api()?.manager(deps.named(todoID)) }
+    private var client: APIClient? { deps.api()?.manager(managerOverride ?? deps.named(todoID)) }
 
     var current: [TodoDecision] { TodoDecisionsLogic.current(all ?? []) }
     var revisedCount: Int { (all?.count ?? 0) - current.count }
@@ -79,10 +81,11 @@ struct TodoDecisionForm: Identifiable, Equatable {
         TodoDecisionsLogic.supersedeCandidates(for: d, in: all ?? [])
     }
 
-    /// The todo whose decisions these are; another one starts over.
-    func select(_ todoID: String) {
-        guard todoID != self.todoID else { return }
+    /// The todo whose decisions these are; another one (or another manager's) starts over.
+    func select(_ todoID: String, manager: String? = nil) {
+        guard todoID != self.todoID || manager != managerOverride else { return }
         self.todoID = todoID
+        managerOverride = manager
         loads += 1
         all = nil
         failed = nil

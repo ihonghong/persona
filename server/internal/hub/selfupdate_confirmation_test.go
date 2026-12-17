@@ -24,12 +24,12 @@ func compatibilityHub(t *testing.T) (*Hub, string, func() []string) {
 	t.Helper()
 	commit := strings.Repeat("a", 40)
 	publisher := newPublisherWith(t, "v2.0.0", 202611021700, func(manifest *update.Manifest) {
-		manifest.MinClientProtocol, manifest.Commit = 2, commit
+		manifest.MinClientProtocol, manifest.Commit = proto.MinClientProtocol+1, commit // one floor above current: tablet accepted now, newly incompatible
 	})
 	server, _, target, execs := updatingHub(t, publisher, update.Release)
 	server.build.Commit = commit
 	server.apps.byCred = map[string]assistantwire.ClientApp{
-		"tablet": {Platform: "ios", Version: "1.0", Build: "10", ClientProtocol: 1, SeenAt: time.Now().Add(-time.Hour)},
+		"tablet": {Platform: "ios", Version: "1.0", Build: "10", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: proto.Protocol, SeenAt: time.Now().Add(-time.Hour)},
 	}
 	return server, target, execs
 }
@@ -52,7 +52,7 @@ func TestClientCompatibilityPausesAutomaticUpdates(t *testing.T) {
 		t.Run(fmt.Sprintf("online=%t", online), func(t *testing.T) {
 			server, _, execs := compatibilityHub(t)
 			if online {
-				addTestClient(server, &client{device: "tablet", role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "1.0+10", ClientProtocol: 1}})
+				addTestClient(server, &client{device: "tablet", role: roleFull, meta: clientMeta{Platform: "ios-app", Version: "1.0+10", ClientProtocol: proto.MinClientProtocol, MinHubProtocol: proto.Protocol}})
 			}
 			updater := server.upd
 			var notices []string
@@ -100,7 +100,7 @@ func TestClientCompatibilityNotifiesOnlyForNewImpact(t *testing.T) {
 	if view := updater.view(); view.ConfirmClientCompat != "" || view.Upgrade.PreviouslyIncompatibleCount != 1 {
 		t.Fatal("an already incompatible app prompted for confirmation")
 	}
-	old.MinHubProtocol = 0
+	old.MinHubProtocol = proto.Protocol // keep the current 2/1 pair; zero min-hub would already be previously incompatible
 	server.apps.byCred["first"] = old
 	check(1)
 	check(1)

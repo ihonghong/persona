@@ -1,8 +1,6 @@
 package node
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/machineops/local/filescan"
 )
 
 // fs.find: every file under a directory, as paths relative to it, for the web client's ⌘K file search (docs/web/web.md
@@ -18,14 +18,17 @@ import (
 // what it does not ignore, so node_modules and build output are not in it; elsewhere it is a bounded breadth-first
 // walk. Both go through the path guard of fs.list: the directory is resolved with realPath, no name that is off limits
 // is listed, and the walk never follows a link.
+//
+// The listing engine lives in machineops/local/filescan; this file keeps the node path resolution, guard, result cache
+// and RPC shape.
 
 const (
 	// maxFindFiles caps one listing; a bigger tree comes back truncated (walk: the shallowest files first).
-	maxFindFiles = 50000
+	maxFindFiles = filescan.MaxFiles
 	// findWalkBudget bounds the walk of a directory that is not a repository.
-	findWalkBudget = 5 * time.Second
+	findWalkBudget = filescan.WalkBudget
 	// findGitBudget bounds git ls-files.
-	findGitBudget = 10 * time.Second
+	findGitBudget = filescan.GitBudget
 	// findCacheMax is how many directories' lists are kept.
 	findCacheMax = 16
 )
@@ -33,15 +36,8 @@ const (
 // findTTL is how long a directory's list is reused: the palette is opened again and again while someone works.
 var findTTL = 10 * time.Second
 
-// walkSkip are the directories a walk does not enter: version control and the caches builds leave behind.
-var walkSkip = map[string]bool{
-	".git": true, ".hg": true, ".svn": true, "node_modules": true, "__pycache__": true, ".cache": true,
-	".gradle": true, ".tox": true, ".mypy_cache": true, ".pytest_cache": true, ".ruff_cache": true,
-	".next": true, ".nuxt": true, ".turbo": true, ".parcel-cache": true, ".venv": true, "DerivedData": true,
-	".Trash": true,
-}
-
-// FindResult is the list fs.find returns.
+// FindResult is the list fs.find returns on the wire. The listing engine lives in
+// machineops/local/filescan and returns an encapsulated result; this is the JSON shape.
 type FindResult struct {
 	Cwd       string   `json:"cwd"`
 	Files     []string `json:"files"`
@@ -61,8 +57,10 @@ var finds = struct {
 	m  map[string]*findEntry
 }{m: map[string]*findEntry{}}
 
-// findFiles lists the files under dir (cwd as the conversation has it); limit <= 0 or above the cap means the cap.
-// A directory asked again within findTTL, or while it is being listed, shares the one list.
+func (n *Node) findScanner() *filescan.Scanner {
+	return filescan.NewScanner(n.home, n.offLimitsResolved)
+}
+
 func (n *Node) findFiles(ctx context.Context, dir string, limit int) (*FindResult, error) {
 	if limit <= 0 || limit > maxFindFiles {
 		limit = maxFindFiles
@@ -147,107 +145,6 @@ func evictFinds(keep string) {
 }
 
 func (n *Node) listFiles(ctx context.Context, real string, limit int) (*FindResult, error) {
-	if res := n.gitFiles(ctx, real, limit); res != nil {
-		return res, nil
-	}
-	return n.walkFiles(ctx, real, limit), nil
-}
-
-// gitFiles is git ls-files for a directory inside a work tree, or nil when it is not one (or git is not there).
-func (n *Node) gitFiles(ctx context.Context, real string, limit int) *FindResult {
-	ctx, cancel := context.WithTimeout(ctx, findGitBudget)
-	defer cancel()
-	cmd := gitCmd(ctx, real, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil
-	}
-	if err := cmd.Start(); err != nil {
-		return nil
-	}
-	res := &FindResult{Source: "git", Files: []string{}}
-	seen := map[string]bool{}
-	sc := bufio.NewScanner(out)
-	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		if i := bytes.IndexByte(data, 0); i >= 0 {
-			return i + 1, data[:i], nil
-		}
-		if atEOF && len(data) > 0 {
-			return len(data), data, nil
-		}
-		return 0, nil, nil
-	})
-	for sc.Scan() {
-		rel := sc.Text()
-		if rel == "" || seen[rel] { // a file in a merge conflict is listed once per stage
-			continue
-		}
-		seen[rel] = true
-		full := filepath.Join(real, filepath.FromSlash(rel))
-		if n.offLimitsResolved(full) != nil {
-			continue
-		}
-		// Not what git lists but is gone, nor a submodule's folder.
-		if st, err := os.Lstat(full); err != nil || st.IsDir() {
-			continue
-		}
-		if len(res.Files) >= limit {
-			res.Truncated = true
-			break
-		}
-		res.Files = append(res.Files, rel)
-	}
-	if res.Truncated || sc.Err() != nil {
-		cancel() // stop git; the rest is not wanted
-	}
-	if err := cmd.Wait(); err != nil && !res.Truncated && sc.Err() == nil {
-		return nil // not a repository (exit 128), or git failed
-	}
-	return res
-}
-
-// walkFiles lists real breadth first, so a tree too big for the caps keeps its shallow files.
-func (n *Node) walkFiles(ctx context.Context, real string, limit int) *FindResult {
-	ctx, cancel := context.WithTimeout(ctx, findWalkBudget)
-	defer cancel()
-	res := &FindResult{Source: "walk", Files: []string{}}
-	queue := []string{""}
-	for len(queue) > 0 {
-		rel := queue[0]
-		queue = queue[1:]
-		if ctx.Err() != nil {
-			res.Truncated = true
-			break
-		}
-		ents, err := os.ReadDir(filepath.Join(real, filepath.FromSlash(rel))) // sorted by name
-		if err != nil {
-			continue
-		}
-		var dirs []string
-		for _, e := range ents {
-			name := e.Name()
-			child := name
-			if rel != "" {
-				child = rel + "/" + name
-			}
-			full := filepath.Join(real, filepath.FromSlash(child))
-			if n.offLimitsResolved(full) != nil {
-				continue
-			}
-			if e.IsDir() { // a link to a directory is not IsDir: it is listed as a file and not entered
-				if !walkSkip[name] && !(rel == "" && n.home != "" && real == filepath.Clean(n.home) && name == "Library") {
-					dirs = append(dirs, child)
-				}
-				continue
-			}
-			if len(res.Files) >= limit {
-				res.Truncated = true
-				return res
-			}
-			res.Files = append(res.Files, child)
-		}
-		queue = append(queue, dirs...)
-	}
-	return res
+	r := n.findScanner().List(ctx, real, limit)
+	return &FindResult{Files: r.Files(), Truncated: r.Truncated(), Source: r.Source()}, nil
 }

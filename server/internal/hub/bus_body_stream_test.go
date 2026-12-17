@@ -113,8 +113,7 @@ func putRecording(t *testing.T, h *Hub, srv *httptest.Server, id string, body []
 	t.Helper()
 	r, err := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/recordings/"+id+"?x=1", bytes.NewReader(body))
 	requireNoError(t, err)
-	r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-	r.Header.Set("Content-Type", "application/json")
+	r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	res, err := srv.Client().Do(r)
 	requireNoError(t, err)
 	defer res.Body.Close()
@@ -193,6 +192,7 @@ func TestRelayOmitsQueryCredentials(t *testing.T) {
 				"&empty=&escaped=a%2Fb&tokenized=keep"
 			req, err := http.NewRequest(http.MethodPut, srv.URL+"/api/v1/recordings/query-credential?"+query, bytes.NewReader(payload))
 			requireNoError(t, err)
+			req.Header = http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			if tc.unknown {
 				req.Body, req.ContentLength, req.GetBody = io.NopCloser(bytes.NewReader(payload)), -1, nil
 			}

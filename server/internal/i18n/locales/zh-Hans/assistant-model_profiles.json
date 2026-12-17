@@ -21,6 +21,7 @@
   "err_effort": "{where} 的思考深度 {effort} 无效。可用值：{levels}。",
   "err_tier_speed": "预设 {tier} 的速度 {speed} 无效。可用值：standard、fast、ultrafast。",
   "err_tier_candidate_policy": "预设 {tier} 的候选策略 {policy} 无效。可用值：pace、ordered。",
+  "err_tier_quota_class": "预设 {tier} 的额度类别 {class} 无效。可用值：execution、judgment。",
   "err_tier_balanced": "预设 {tier} 是均衡池，需要按配额轮换两个或以上候选：请使用 pace 候选策略并至少设两个候选，或关闭均衡。",
   "err_cannot_run": "{purpose} 无法运行：{error}",
   "err_profiles": "最多可创建 {max} 个模型方案。",

@@ -122,7 +122,8 @@ func PercentOr(v *float64, def float64) float64 {
 // maxSwap% of the RAM-based swap budget (2/5 of physical RAM, giving 32% of RAM at the default 80%). Both paths require
 // available memory under a quarter of RAM and skip missing or out-of-range swap readings (swapTotal == 0).
 func Swap(os string, available, memTotal, swapUsed, swapTotal int64, maxSwap float64) (string, i18n.Args) {
-	if swapTotal <= 0 || available >= memTotal/SwapFreeShare {
+	os = strings.ToLower(strings.TrimSpace(os))
+	if swapTotal <= 0 || swapUsed < 0 || swapUsed > swapTotal || available >= memTotal/SwapFreeShare {
 		return "", nil
 	}
 	if os == "darwin" {
@@ -254,6 +255,31 @@ func CheckPlatformConstraints(machineLabel, osName, arch string, isHub bool, req
 		}
 	}
 	return "", nil, nil
+}
+
+// ProblemKeys words the machine-health line by the problem's kind.
+var ProblemKeys = map[proto.MachineProblemKind]string{
+	proto.ProblemDisk:      "assistant-tasks.admission_disk_full",
+	proto.ProblemProcesses: "assistant-tasks.admission_out_of_processes",
+	proto.ProblemOpenFiles: "assistant-tasks.admission_out_of_files",
+}
+
+// DirectionLineClear reports whether an in-flight count is below a positive direction cap. A non-positive cap
+// returns false because the queue's unlimited case is handled by its caller before this check.
+func DirectionLineClear(inFlight, limit int) bool {
+	return limit > 0 && inFlight < limit
+}
+
+// ResourceRefusal reports whether key is a machine resource line whose reading can change while
+// the task waits, so the queue may re-evaluate it before the normal retry time.
+func ResourceRefusal(key string) bool {
+	switch key {
+	case "assistant-tasks.admission_memory", "assistant-tasks.admission_slots",
+		"assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory",
+		"assistant-tasks.admission_load", FreeDiskKey, FreeDiskUnknownKey:
+		return true
+	}
+	return false
 }
 
 // NormalizePlatformConstraints validates and normalizes optional OS, workload, and capability tags.

@@ -10,253 +10,671 @@
     "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/TodoBoardWire.kt",
     "arkts": "harmony/entry/src/main/ets/models/TodoBoardWire.ets"
   },
-  "x-guard": ["rust"],
+  "x-guard": [
+    "rust"
+  ],
   "$defs": {
     "TodoBoardSectionKey": {
       "description": "A status group on the v2 board, in the manager's display order.",
       "type": "string",
       "x-enum": "closed",
-      "enum": ["needs_you", "can_wait", "in_progress", "pending_review", "waiting", "todo", "someday", "done", "cancelled"]
+      "enum": [
+        "needs_you",
+        "can_wait",
+        "in_progress",
+        "pending_review",
+        "waiting",
+        "todo",
+        "someday",
+        "done",
+        "cancelled"
+      ]
     },
     "TodoBoardItemType": {
       "type": "string",
       "x-enum": "closed",
       "description": "Personal and task are current. Quick, concern and goal are read from older rows.",
-      "enum": ["personal", "task", "quick", "concern", "goal"]
+      "enum": [
+        "personal",
+        "task",
+        "quick",
+        "concern",
+        "goal"
+      ]
     },
     "TodoChildSummary": {
       "description": "Read-only progress across a goal's direct children.",
       "type": "object",
-      "required": ["total", "open", "needs_you", "working", "done"],
+      "required": [
+        "total",
+        "open",
+        "needs_you",
+        "working",
+        "done"
+      ],
       "properties": {
-        "total": {"type": "integer", "minimum": 0},
-        "open": {"type": "integer", "minimum": 0},
-        "needs_you": {"type": "integer", "minimum": 0},
-        "working": {"type": "integer", "minimum": 0},
-        "done": {"type": "integer", "minimum": 0}
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "needs_you": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "working": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "TodoBoardEntry": {
       "description": "One displayed row in a status group. The manager identifies folded and surfaced descendants.",
       "type": "object",
-      "required": ["todo_id"],
+      "required": [
+        "todo_id"
+      ],
       "properties": {
-        "todo_id": {"type": "string", "x-id": "TodoID"},
-        "folded_child_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}},
-        "surfaced_child_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}},
-        "folded_count": {"type": "integer", "minimum": 0},
-        "child_summary": {"$ref": "#/$defs/TodoChildSummary"},
-        "parent_title": {"type": "string"},
-        "part_of": {"description": "The visible open parent in the same direction, supplied by the Task Workspace tree query.", "type": "string", "x-id": "TodoID"}
+        "todo_id": {
+          "type": "string",
+          "x-id": "TodoID"
+        },
+        "folded_child_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        },
+        "surfaced_child_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        },
+        "folded_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "child_summary": {
+          "$ref": "#/$defs/TodoChildSummary"
+        },
+        "parent_title": {
+          "type": "string"
+        },
+        "part_of": {
+          "description": "The visible open parent in the same direction, supplied by the Task Workspace tree query.",
+          "type": "string",
+          "x-id": "TodoID"
+        }
       }
     },
     "TodoBoardStatusGroup": {
       "description": "One board section. Total count includes folded rows. Visible count includes top-level and surfaced rows.",
       "type": "object",
-      "required": ["key", "total_count", "visible_count", "entries"],
+      "required": [
+        "key",
+        "total_count",
+        "visible_count",
+        "entries"
+      ],
       "properties": {
-        "key": {"$ref": "#/$defs/TodoBoardSectionKey"},
-        "total_count": {"type": "integer", "minimum": 0},
-        "visible_count": {"type": "integer", "minimum": 0},
-        "entries": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardEntry"}}
+        "key": {
+          "$ref": "#/$defs/TodoBoardSectionKey"
+        },
+        "total_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visible_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoBoardEntry"
+          }
+        }
       }
     },
     "TodoBoardDirectionCounts": {
       "type": "object",
-      "required": ["needs_you", "in_progress", "pending_review", "waiting", "done", "total"],
+      "required": [
+        "needs_you",
+        "in_progress",
+        "pending_review",
+        "waiting",
+        "done",
+        "total"
+      ],
       "properties": {
-        "needs_you": {"type": "integer", "minimum": 0},
-        "in_progress": {"type": "integer", "minimum": 0},
-        "pending_review": {"type": "integer", "minimum": 0},
-        "waiting": {"type": "integer", "minimum": 0},
-        "done": {"type": "integer", "minimum": 0},
-        "total": {"type": "integer", "minimum": 0}
+        "needs_you": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "in_progress": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pending_review": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waiting": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "TodoBoardDirectionGroup": {
       "description": "Board members under one direction. An empty direction_id names the ungrouped rows.",
       "type": "object",
-      "required": ["direction_id", "counts", "todo_ids"],
+      "required": [
+        "direction_id",
+        "counts",
+        "todo_ids"
+      ],
       "properties": {
-        "direction_id": {"type": "string", "x-id": "ConversationID"},
-        "label": {"type": "string"},
-        "counts": {"$ref": "#/$defs/TodoBoardDirectionCounts"},
-        "todo_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}}
+        "direction_id": {
+          "type": "string",
+          "x-id": "ConversationID"
+        },
+        "label": {
+          "type": "string"
+        },
+        "counts": {
+          "$ref": "#/$defs/TodoBoardDirectionCounts"
+        },
+        "todo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        }
       }
     },
     "TodoBoardRepository": {
       "type": "object",
-      "required": ["repo_id", "label"],
+      "required": [
+        "repo_id",
+        "label"
+      ],
       "properties": {
-        "repo_id": {"$ref": "todo-wait.schema.json#/$defs/TodoRepositoryID"},
-        "label": {"type": "string"}
+        "repo_id": {
+          "$ref": "todo-wait.schema.json#/$defs/TodoRepositoryID"
+        },
+        "label": {
+          "type": "string"
+        }
       }
     },
     "TodoBoardProjectCounts": {
       "type": "object",
-      "required": ["total", "open", "needs_you"],
+      "required": [
+        "total",
+        "open",
+        "needs_you"
+      ],
       "properties": {
-        "total": {"type": "integer", "minimum": 0},
-        "open": {"type": "integer", "minimum": 0},
-        "needs_you": {"type": "integer", "minimum": 0}
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "needs_you": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "TodoBoardProjectGroup": {
       "description": "The authoritative membership by direction and explicit project or bound repository set.",
       "type": "object",
-      "required": ["key", "todo_ids", "counts"],
+      "required": [
+        "key",
+        "todo_ids",
+        "counts"
+      ],
       "properties": {
-        "key": {"type": "string"},
-        "direction_id": {"type": "string", "x-id": "ConversationID"},
-        "project": {"type": "string"},
-        "label": {"type": "string"},
-        "repositories": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardRepository"}},
-        "todo_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}},
-        "counts": {"$ref": "#/$defs/TodoBoardProjectCounts"}
+        "key": {
+          "type": "string"
+        },
+        "direction_id": {
+          "type": "string",
+          "x-id": "ConversationID"
+        },
+        "project": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoBoardRepository"
+          }
+        },
+        "todo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/TodoBoardProjectCounts"
+        }
       }
     },
     "TodoBoardSidebarNode": {
       "description": "An open top-level row or surfaced descendant in the By-to-do sidebar.",
       "type": "object",
-      "required": ["todo_id", "section", "item_type", "folded_count", "needs_you_count", "active_count"],
+      "required": [
+        "todo_id",
+        "section",
+        "item_type",
+        "folded_count",
+        "needs_you_count",
+        "active_count"
+      ],
       "properties": {
-        "todo_id": {"type": "string", "x-id": "TodoID"},
-        "section": {"$ref": "#/$defs/TodoBoardSectionKey"},
-        "item_type": {"$ref": "#/$defs/TodoBoardItemType"},
-        "direction_id": {"type": "string", "x-id": "ConversationID"},
-        "child_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}},
-        "surfaced_child_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}},
-        "folded_count": {"type": "integer", "minimum": 0},
-        "needs_you_count": {"type": "integer", "minimum": 0},
-        "active_count": {"type": "integer", "minimum": 0},
-        "child_summary": {"$ref": "#/$defs/TodoChildSummary"},
-        "parent_title": {"type": "string"}
+        "todo_id": {
+          "type": "string",
+          "x-id": "TodoID"
+        },
+        "section": {
+          "$ref": "#/$defs/TodoBoardSectionKey"
+        },
+        "item_type": {
+          "$ref": "#/$defs/TodoBoardItemType"
+        },
+        "direction_id": {
+          "type": "string",
+          "x-id": "ConversationID"
+        },
+        "child_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        },
+        "surfaced_child_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        },
+        "folded_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "needs_you_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "active_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "child_summary": {
+          "$ref": "#/$defs/TodoChildSummary"
+        },
+        "parent_title": {
+          "type": "string"
+        }
       }
     },
     "TodoBoardCounts": {
       "description": "Board totals, or the signed change in those totals when carried in a write response.",
       "type": "object",
-      "required": ["needs_you", "can_wait", "in_progress", "pending_review", "waiting", "todo", "someday", "done", "cancelled", "open_total"],
+      "required": [
+        "needs_you",
+        "can_wait",
+        "in_progress",
+        "pending_review",
+        "waiting",
+        "todo",
+        "someday",
+        "done",
+        "cancelled",
+        "open_total"
+      ],
       "properties": {
-        "needs_you": {"type": "integer"},
-        "can_wait": {"type": "integer"},
-        "in_progress": {"type": "integer"},
-        "pending_review": {"type": "integer"},
-        "waiting": {"type": "integer"},
-        "todo": {"type": "integer"},
-        "someday": {"type": "integer"},
-        "done": {"type": "integer"},
-        "cancelled": {"type": "integer"},
-        "open_total": {"type": "integer"}
+        "needs_you": {
+          "type": "integer"
+        },
+        "can_wait": {
+          "type": "integer"
+        },
+        "in_progress": {
+          "type": "integer"
+        },
+        "pending_review": {
+          "type": "integer"
+        },
+        "waiting": {
+          "type": "integer"
+        },
+        "todo": {
+          "type": "integer"
+        },
+        "someday": {
+          "type": "integer"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "integer"
+        },
+        "open_total": {
+          "type": "integer"
+        }
       }
     },
     "TodoBoardDueKey": {
       "description": "A due bucket of the open to-dos, in display order: overdue, due today in the owner's time zone, and later (a later day, or no due date).",
       "type": "string",
       "x-enum": "closed",
-      "enum": ["overdue", "due_today", "later"]
+      "enum": [
+        "overdue",
+        "due_today",
+        "later"
+      ]
     },
     "TodoBoardDueGroup": {
       "description": "One due bucket, its to-dos in the manager's order. Due groups fold nothing, so visible_count equals total_count.",
       "type": "object",
-      "required": ["key", "total_count", "visible_count", "todo_ids"],
+      "required": [
+        "key",
+        "total_count",
+        "visible_count",
+        "todo_ids"
+      ],
       "properties": {
-        "key": {"$ref": "#/$defs/TodoBoardDueKey"},
-        "total_count": {"type": "integer", "minimum": 0},
-        "visible_count": {"type": "integer", "minimum": 0},
-        "todo_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}}
+        "key": {
+          "$ref": "#/$defs/TodoBoardDueKey"
+        },
+        "total_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visible_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "todo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        }
       }
     },
     "TodoBoardDue": {
       "description": "The open to-dos by when they are due (#19376): every bucket in order, each open to-do in exactly one. next_boundary is the next moment a to-do changes bucket, absent when none will; zone is the owner's time zone the days were read in, absent when unknown.",
       "type": "object",
-      "required": ["groups"],
+      "required": [
+        "groups"
+      ],
       "properties": {
-        "groups": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardDueGroup"}},
-        "next_boundary": {"type": "string", "format": "date-time"},
-        "zone": {"type": "string"}
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoBoardDueGroup"
+          }
+        },
+        "next_boundary": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "zone": {
+          "type": "string"
+        }
       }
     },
     "TodoBoardProjection": {
       "description": "The complete v2 board, even when the list carries only a bounded closed window. Older managers omit project_groups, pending_decisions and due. An empty array means the manager supplied the field.",
       "type": "object",
-      "required": ["status_groups", "direction_groups", "sidebar_tree", "counts"],
+      "required": [
+        "status_groups",
+        "direction_groups",
+        "sidebar_tree",
+        "counts"
+      ],
       "properties": {
-        "status_groups": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardStatusGroup"}},
-        "direction_groups": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardDirectionGroup"}},
-        "project_groups": {"type": "array", "x-go-pointer": true, "items": {"$ref": "#/$defs/TodoBoardProjectGroup"}},
-        "pending_decisions": {"type": "array", "x-go-pointer": true, "items": {"$ref": "#/$defs/TodoPendingDecision"}},
-        "due": {"$ref": "#/$defs/TodoBoardDue"},
-        "sidebar_tree": {"type": "array", "items": {"$ref": "#/$defs/TodoBoardSidebarNode"}},
-        "counts": {"$ref": "#/$defs/TodoBoardCounts"}
+        "status_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoBoardStatusGroup"
+          }
+        },
+        "direction_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoBoardDirectionGroup"
+          }
+        },
+        "project_groups": {
+          "type": "array",
+          "x-go-pointer": true,
+          "items": {
+            "$ref": "#/$defs/TodoBoardProjectGroup"
+          }
+        },
+        "pending_decisions": {
+          "type": "array",
+          "x-go-pointer": true,
+          "items": {
+            "$ref": "#/$defs/TodoPendingDecision"
+          }
+        },
+        "due": {
+          "$ref": "#/$defs/TodoBoardDue"
+        },
+        "sidebar_tree": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoBoardSidebarNode"
+          }
+        },
+        "counts": {
+          "$ref": "#/$defs/TodoBoardCounts"
+        }
       }
     },
     "TodoRepoGateState": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["blocked_ci", "blocked_conflict", "blocked_changes", "awaiting_review", "checks_pending", "missing_pr", "ready", "reference_only", "blocked"]
+      "enum": [
+        "blocked_ci",
+        "blocked_conflict",
+        "blocked_changes",
+        "awaiting_review",
+        "checks_pending",
+        "missing_pr",
+        "ready",
+        "reference_only",
+        "blocked"
+      ]
     },
     "RepoGate": {
       "description": "The weakest delivery gate across the to-do's target repositories.",
       "type": "object",
-      "required": ["state", "target_count", "ready_count", "reference_count"],
+      "required": [
+        "state",
+        "target_count",
+        "ready_count",
+        "reference_count"
+      ],
       "properties": {
-        "state": {"$ref": "#/$defs/TodoRepoGateState"},
-        "target_count": {"type": "integer", "minimum": 0},
-        "ready_count": {"type": "integer", "minimum": 0},
-        "reference_count": {"type": "integer", "minimum": 0},
-        "blocking_repo": {"type": "string"},
-        "blocking_pr": {"type": "string"},
-        "reason": {"type": "string"}
+        "state": {
+          "$ref": "#/$defs/TodoRepoGateState"
+        },
+        "target_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ready_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reference_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocking_repo": {
+          "type": "string"
+        },
+        "blocking_pr": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
       }
     },
     "TodoActiveBlockerKind": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["manual_wait", "todo_done", "todo_stage", "external_pr", "write_conflict", "merge_train", "owner_decision"]
+      "enum": [
+        "manual_wait",
+        "todo_done",
+        "todo_stage",
+        "external_pr",
+        "write_conflict",
+        "merge_train",
+        "owner_decision"
+      ]
     },
     "TodoBlockerState": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["active", "resolved", "cancelled"]
+      "enum": [
+        "active",
+        "resolved",
+        "cancelled"
+      ]
     },
     "TodoBlockerTargetStatus": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["open", "done", "cancelled"]
+      "enum": [
+        "open",
+        "done",
+        "cancelled"
+      ]
     },
     "TodoActiveBlocker": {
       "description": "One persisted blocker edge projected on a v2 to-do row.",
       "type": "object",
-      "required": ["id", "kind", "target_ref", "state"],
+      "required": [
+        "id",
+        "kind",
+        "target_ref",
+        "state"
+      ],
       "properties": {
-        "id": {"$ref": "todo-wait.schema.json#/$defs/TodoBlockerID"},
-        "kind": {"$ref": "#/$defs/TodoActiveBlockerKind"},
-        "target_ref": {"type": "string"},
-        "state": {"$ref": "#/$defs/TodoBlockerState"},
-        "attempts": {"type": "integer", "minimum": 0},
-        "target_title": {"type": "string"},
-        "target_status": {"$ref": "#/$defs/TodoBlockerTargetStatus"}
+        "id": {
+          "$ref": "todo-wait.schema.json#/$defs/TodoBlockerID"
+        },
+        "kind": {
+          "$ref": "#/$defs/TodoActiveBlockerKind"
+        },
+        "target_ref": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/TodoBlockerState"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target_title": {
+          "type": "string"
+        },
+        "target_status": {
+          "$ref": "#/$defs/TodoBlockerTargetStatus"
+        }
       }
     },
     "TodoSharedBlockerKind": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["pull_request", "issue", "external_target", "todo"]
+      "enum": [
+        "pull_request",
+        "issue",
+        "external_target",
+        "todo"
+      ]
     },
     "TodoSharedBlocker": {
       "description": "Two or more open to-dos waiting on the same target.",
       "type": "object",
-      "required": ["key", "kind", "label", "todo_ids", "count"],
+      "required": [
+        "key",
+        "kind",
+        "label",
+        "todo_ids",
+        "count"
+      ],
       "properties": {
-        "key": {"type": "string"},
-        "kind": {"$ref": "#/$defs/TodoSharedBlockerKind"},
-        "label": {"type": "string"},
-        "url": {"type": "string"},
-        "todo_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}},
-        "count": {"type": "integer", "minimum": 2},
-        "target_todo_id": {"type": "string", "x-id": "TodoID"},
-        "target_status": {"$ref": "#/$defs/TodoBlockerTargetStatus"}
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/TodoSharedBlockerKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "todo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "target_todo_id": {
+          "type": "string",
+          "x-id": "TodoID"
+        },
+        "target_status": {
+          "$ref": "#/$defs/TodoBlockerTargetStatus"
+        }
       }
     },
     "TodoAskID": {
@@ -271,64 +689,137 @@
     },
     "TodoDecisionOption": {
       "type": "object",
-      "required": ["label", "leads_to"],
+      "required": [
+        "label",
+        "leads_to"
+      ],
       "properties": {
-        "id": {"$ref": "#/$defs/TodoDecisionOptionID"},
-        "label": {"type": "string"},
-        "leads_to": {"type": "string"},
-        "grants_execute": {"type": "boolean"}
+        "id": {
+          "$ref": "#/$defs/TodoDecisionOptionID"
+        },
+        "label": {
+          "type": "string"
+        },
+        "leads_to": {
+          "type": "string"
+        },
+        "grants_execute": {
+          "type": "boolean"
+        },
+        "attests_delivery": {
+          "type": "boolean",
+          "description": "The owner's explicit option confirms an external deployment or release is live; used as an owner-attested deployment proof for the delivery gate."
+        }
       }
     },
     "TodoDecisionOrigin": {
       "type": "object",
-      "required": ["at"],
+      "required": [
+        "at"
+      ],
       "properties": {
-        "conversation": {"type": "string", "x-id": "ConversationID"},
-        "title": {"type": "string"},
-        "main": {"type": "boolean"},
-        "at": {"type": "string", "format": "date-time"},
-        "message": {"type": "string"},
-        "by_assistant": {"type": "boolean"},
-        "started_by": {"type": "string"}
+        "conversation": {
+          "type": "string",
+          "x-id": "ConversationID"
+        },
+        "title": {
+          "type": "string"
+        },
+        "main": {
+          "type": "boolean"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "message": {
+          "type": "string"
+        },
+        "by_assistant": {
+          "type": "boolean"
+        },
+        "started_by": {
+          "type": "string"
+        }
       }
     },
     "TodoDecisionOutsideKind": {
       "description": "The authenticated kind of the caller that raised a decision outside a supervisor.",
       "type": "string",
       "x-enum": "closed",
-      "enum": ["script", "extension", "app"]
+      "enum": [
+        "script",
+        "extension",
+        "app"
+      ]
     },
     "TodoDecisionOutside": {
       "description": "The caller that raised a decision outside a supervisor (an extension, a script on a connected computer, an app), as the hub authenticated it; never text from the caller's request.",
       "type": "object",
-      "required": ["kind", "name"],
+      "required": [
+        "kind",
+        "name"
+      ],
       "properties": {
-        "kind": {"$ref": "#/$defs/TodoDecisionOutsideKind"},
-        "name": {"type": "string"}
+        "kind": {
+          "$ref": "#/$defs/TodoDecisionOutsideKind"
+        },
+        "name": {
+          "type": "string"
+        }
       }
     },
     "TodoDecisionTerminal": {
       "type": "object",
-      "required": ["machine_id", "session_id"],
+      "required": [
+        "machine_id",
+        "session_id"
+      ],
       "properties": {
-        "machine_id": {"type": "string", "x-id": "MachineID"},
-        "session_id": {"type": "string", "x-id": "SessionID"}
+        "machine_id": {
+          "type": "string",
+          "x-id": "MachineID"
+        },
+        "session_id": {
+          "type": "string",
+          "x-id": "SessionID"
+        }
       }
     },
     "TodoDecisionSuggestionKind": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["plan_start", "standing_authorization", "delegate"]
+      "enum": [
+        "plan_start",
+        "standing_authorization",
+        "delegate"
+      ]
     },
     "TodoDecisionRuleScope": {
       "type": "object",
       "properties": {
-        "machine_id": {"type": "string", "x-id": "MachineID"},
-        "machine": {"type": "string"},
-        "directory": {"type": "string"},
-        "action": {"type": "string"},
-        "conditions": {"type": "array", "items": {"type": "string"}},
-        "quote": {"type": "string"}
+        "machine_id": {
+          "type": "string",
+          "x-id": "MachineID"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "quote": {
+          "type": "string"
+        }
       }
     },
     "TodoDecisionRuleSuggestionID": {
@@ -338,26 +829,59 @@
     },
     "TodoDecisionRuleSuggestion": {
       "type": "object",
-      "required": ["id", "kind", "text", "scope", "creates", "count"],
+      "required": [
+        "id",
+        "kind",
+        "text",
+        "scope",
+        "creates",
+        "count"
+      ],
       "properties": {
-        "id": {"$ref": "#/$defs/TodoDecisionRuleSuggestionID"},
-        "kind": {"$ref": "#/$defs/TodoDecisionSuggestionKind"},
-        "text": {"type": "string"},
-        "scope": {"$ref": "#/$defs/TodoDecisionRuleScope"},
-        "creates": {"type": "string"},
-        "setting": {"type": "string"},
-        "count": {"type": "integer", "minimum": 0}
+        "id": {
+          "$ref": "#/$defs/TodoDecisionRuleSuggestionID"
+        },
+        "kind": {
+          "$ref": "#/$defs/TodoDecisionSuggestionKind"
+        },
+        "text": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/TodoDecisionRuleScope"
+        },
+        "creates": {
+          "type": "string"
+        },
+        "setting": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "TodoDecisionAsk": {
       "description": "The to-do's own answerable ask. Expired multi-question forms are handled separately on the to-do.",
       "type": "object",
-      "required": ["verdict", "asked_at"],
+      "required": [
+        "verdict",
+        "asked_at"
+      ],
       "properties": {
-        "outcome": {"type": "string"},
-        "verdict": {"type": "string"},
-        "summary": {"type": "string"},
-        "recommend": {"type": "string"},
+        "outcome": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "recommend": {
+          "type": "string"
+        },
         "delivery": {
           "type": "string",
           "enum": [
@@ -369,13 +893,31 @@
           "type": "string",
           "description": "With delivery blocked: the answer recorded for this round (an option's label, or the owner's words)."
         },
-        "link": {"type": "string"},
-        "links": {"type": "array", "items": {"$ref": "card-links.schema.json#/$defs/TodoCardLink"}},
-        "asked_at": {"type": "string", "format": "date-time"},
-        "risk": {"type": "string"},
-        "resume_terminal": {"$ref": "#/$defs/TodoDecisionTerminal"},
-        "terminal_option": {"type": "string"},
-        "question": {"type": "string"},
+        "link": {
+          "type": "string"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "card-links.schema.json#/$defs/TodoCardLink"
+          }
+        },
+        "asked_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "risk": {
+          "type": "string"
+        },
+        "resume_terminal": {
+          "$ref": "#/$defs/TodoDecisionTerminal"
+        },
+        "terminal_option": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
         "headline": {
           "type": "string",
           "description": "A decision's question in one sentence, the words its card leads with. Absent from an older manager: clients draw question."
@@ -388,145 +930,399 @@
           "type": "string",
           "description": "What choosing an option sends as a one-shot bot message, and where, in the words question appends; absent when no option sends one."
         },
-        "why_owner": {"type": "string"},
-        "options": {"type": "array", "items": {"$ref": "#/$defs/TodoDecisionOption"}},
-        "cost_of_waiting": {"type": "string"},
-        "from": {"$ref": "#/$defs/TodoDecisionOrigin"},
+        "why_owner": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoDecisionOption"
+          }
+        },
+        "cost_of_waiting": {
+          "type": "string"
+        },
+        "from": {
+          "$ref": "#/$defs/TodoDecisionOrigin"
+        },
         "outside": {
           "$ref": "#/$defs/TodoDecisionOutside",
           "description": "Who raised a decision outside a supervisor; such a decision has no from, and its stands is the background its caller gave."
         },
-        "stands": {"type": "string"},
-        "background": {"type": "string"},
-        "deadline": {"type": "string", "format": "date-time"},
-        "default": {"type": "string"},
-        "responses": {"type": "array", "items": {"type": "string"}},
-        "response": {"type": "string"},
-        "suggestion": {"$ref": "#/$defs/TodoDecisionRuleSuggestion"},
-        "for_briefing": {"type": "boolean"},
-        "card": {"$ref": "card-actions.schema.json#/$defs/PendingCard", "description": "The ask's card class (answer for a decision; none for any other ask) and its secondary actions in the order a client draws them (#24104, spec/fixtures/card-actions); the fixed answers stay in responses. Absent from a hub before #24104."}
+        "stands": {
+          "type": "string"
+        },
+        "background": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "default": {
+          "type": "string"
+        },
+        "responses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "response": {
+          "type": "string"
+        },
+        "suggestion": {
+          "$ref": "#/$defs/TodoDecisionRuleSuggestion"
+        },
+        "for_briefing": {
+          "type": "boolean"
+        },
+        "card": {
+          "$ref": "card-actions.schema.json#/$defs/PendingCard",
+          "description": "The ask's card class (answer for a decision; none for any other ask) and its secondary actions in the order a client draws them (#24104, spec/fixtures/card-actions); the fixed answers stay in responses. Absent from a hub before #24104."
+        }
       }
     },
     "TodoPendingDecision": {
       "description": "A batch-answerable decision and its exact ask round, selected by the manager.",
       "type": "object",
-      "required": ["todo_id", "ask_id", "asked_at", "ask"],
+      "required": [
+        "todo_id",
+        "ask_id",
+        "asked_at",
+        "ask"
+      ],
       "properties": {
-        "todo_id": {"type": "string", "x-id": "TodoID"},
-        "ask_id": {"$ref": "#/$defs/TodoAskID"},
-        "asked_at": {"type": "string", "format": "date-time"},
-        "ask": {"$ref": "#/$defs/TodoDecisionAsk"}
+        "todo_id": {
+          "type": "string",
+          "x-id": "TodoID"
+        },
+        "ask_id": {
+          "$ref": "#/$defs/TodoAskID"
+        },
+        "asked_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ask": {
+          "$ref": "#/$defs/TodoDecisionAsk"
+        }
       }
     },
     "TodoDecisionCauseKind": {
       "type": "string",
       "x-enum": "closed",
-      "enum": ["shared_blocker", "shared_pr", "shared_parent", "shared_cause", "singleton"]
+      "enum": [
+        "shared_blocker",
+        "shared_pr",
+        "shared_parent",
+        "shared_cause",
+        "singleton"
+      ]
     },
     "TodoDecisionGroup": {
       "description": "One same-cause cluster of pending decisions.",
       "type": "object",
-      "required": ["key", "cause_kind", "label", "todo_ids", "count"],
+      "required": [
+        "key",
+        "cause_kind",
+        "label",
+        "todo_ids",
+        "count"
+      ],
       "properties": {
-        "key": {"type": "string"},
-        "cause_kind": {"$ref": "#/$defs/TodoDecisionCauseKind"},
-        "label": {"type": "string"},
-        "url": {"type": "string"},
-        "todo_ids": {"type": "array", "items": {"type": "string", "x-id": "TodoID"}},
-        "count": {"type": "integer", "minimum": 1}
+        "key": {
+          "type": "string"
+        },
+        "cause_kind": {
+          "$ref": "#/$defs/TodoDecisionCauseKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "todo_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "TodoID"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "TodoDecisionGroupsResponse": {
       "description": "GET /api/v1/todos/decisions/groups.",
       "type": "object",
-      "required": ["groups", "total_pending"],
+      "required": [
+        "groups",
+        "total_pending"
+      ],
       "properties": {
-        "groups": {"type": "array", "items": {"$ref": "#/$defs/TodoDecisionGroup"}},
-        "total_pending": {"type": "integer", "minimum": 0}
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoDecisionGroup"
+          }
+        },
+        "total_pending": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "TodoReadCapabilities": {
       "description": "The server's read contract, independent of the selected board layout.",
       "type": "object",
-      "required": ["version", "canonical_states", "project_groups", "primary_wait", "pending_decisions", "write_counts"],
+      "required": [
+        "version",
+        "canonical_states",
+        "project_groups",
+        "primary_wait",
+        "pending_decisions",
+        "write_counts"
+      ],
       "properties": {
-        "version": {"type": "integer", "minimum": 1},
-        "canonical_states": {"type": "boolean"},
-        "project_groups": {"type": "boolean"},
-        "primary_wait": {"type": "boolean"},
-        "pending_decisions": {"type": "boolean"},
-        "write_counts": {"type": "boolean"}
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "canonical_states": {
+          "type": "boolean"
+        },
+        "project_groups": {
+          "type": "boolean"
+        },
+        "primary_wait": {
+          "type": "boolean"
+        },
+        "pending_decisions": {
+          "type": "boolean"
+        },
+        "write_counts": {
+          "type": "boolean"
+        }
       }
     },
     "TodoReadMetadata": {
       "description": "Optional contract capabilities and settings revision on list and settings responses.",
       "type": "object",
       "properties": {
-        "settings_revision": {"type": "string"},
-        "todo_contract": {"anyOf": [{"$ref": "#/$defs/TodoReadCapabilities"}, {"type": "null"}]}
+        "settings_revision": {
+          "type": "string"
+        },
+        "todo_contract": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TodoReadCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       }
     },
     "TodoClosedCursor": {
       "description": "A manager's cursor for closed rows beyond the bounded default window.",
       "type": "object",
-      "required": ["next_cursor", "has_more"],
+      "required": [
+        "next_cursor",
+        "has_more"
+      ],
       "properties": {
-        "next_cursor": {"type": "string"},
-        "has_more": {"type": "boolean"}
+        "next_cursor": {
+          "type": "string"
+        },
+        "has_more": {
+          "type": "boolean"
+        }
       }
     },
     "TodoClosedWindow": {
       "description": "The manager's continuation fields on the bounded list.",
       "type": "object",
       "properties": {
-        "closed_next_cursor": {"type": "string"},
-        "closed_has_more": {"type": "boolean"}
+        "closed_next_cursor": {
+          "type": "string"
+        },
+        "closed_has_more": {
+          "type": "boolean"
+        }
       }
     },
     "TodoPageMetadata": {
       "description": "Continuation fields on a paginated list. An oversized page contains its one complete row.",
       "type": "object",
-      "required": ["has_more"],
+      "required": [
+        "has_more"
+      ],
       "properties": {
-        "next_cursor": {"type": "string"},
-        "has_more": {"type": "boolean"},
-        "oversized": {"type": "boolean"}
+        "next_cursor": {
+          "type": "string"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "oversized": {
+          "type": "boolean"
+        }
       }
     },
     "TodoBoardRead": {
       "description": "Optional board, history and count revision fields on a to-do list. The hub adds manager-scoped values on a merged list.",
       "type": "object",
       "properties": {
-        "board": {"$ref": "#/$defs/TodoBoardProjection"},
-        "boards_by_manager": {"type": "object", "additionalProperties": {"$ref": "#/$defs/TodoBoardProjection"}},
-        "shared_blockers": {"type": "array", "items": {"$ref": "#/$defs/TodoSharedBlocker"}},
-        "closed_cursors": {"type": "object", "additionalProperties": {"$ref": "#/$defs/TodoClosedCursor"}},
-        "count_revision": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-        "count_revisions_by_manager": {"type": "object", "additionalProperties": {"type": "string"}},
-        "settings_revisions_by_manager": {"type": "object", "additionalProperties": {"type": "string"}}
+        "board": {
+          "$ref": "#/$defs/TodoBoardProjection"
+        },
+        "boards_by_manager": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/TodoBoardProjection"
+          }
+        },
+        "shared_blockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TodoSharedBlocker"
+          }
+        },
+        "closed_cursors": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/TodoClosedCursor"
+          }
+        },
+        "count_revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "count_revisions_by_manager": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "settings_revisions_by_manager": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
       }
     },
     "TodoWriteSummary": {
       "description": "The changed row's projected summary, or its deletion marker.",
       "type": "object",
-      "required": ["todo_id"],
+      "required": [
+        "todo_id"
+      ],
       "properties": {
-        "todo_id": {"type": "string", "x-id": "TodoID"},
-        "deleted": {"type": "boolean"},
-        "section": {"$ref": "#/$defs/TodoBoardSectionKey"},
-        "view": {"$ref": "todo-view.schema.json#/$defs/TodoSummary"},
-        "primary_wait": {"$ref": "todo-wait.schema.json#/$defs/TodoPrimaryWait"}
+        "todo_id": {
+          "type": "string",
+          "x-id": "TodoID"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "section": {
+          "$ref": "#/$defs/TodoBoardSectionKey"
+        },
+        "view": {
+          "$ref": "todo-view.schema.json#/$defs/TodoSummary"
+        },
+        "primary_wait": {
+          "$ref": "todo-wait.schema.json#/$defs/TodoPrimaryWait"
+        }
       }
     },
     "TodoWriteDelta": {
       "description": "The optional v2 augmentation on PATCH, seen and DELETE replies. A count delta applies only to its named base revision. still_running is the owner-close notice (#25811), not part of the delta.",
       "type": "object",
       "properties": {
-        "summary": {"$ref": "#/$defs/TodoWriteSummary"},
-        "counts": {"$ref": "#/$defs/TodoBoardCounts"},
-        "base_count_revision": {"type": "string"},
-        "count_revision": {"type": "string"},
-        "still_running": {"$ref": "todo-view.schema.json#/$defs/TodoStillRunning", "description": "On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811)."}
+        "summary": {
+          "$ref": "#/$defs/TodoWriteSummary"
+        },
+        "counts": {
+          "$ref": "#/$defs/TodoBoardCounts"
+        },
+        "base_count_revision": {
+          "type": "string"
+        },
+        "count_revision": {
+          "type": "string"
+        },
+        "still_running": {
+          "$ref": "todo-view.schema.json#/$defs/TodoStillRunning",
+          "description": "On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811)."
+        }
+      }
+    },
+    "TodoOwnerAttestation": {
+      "type": "object",
+      "description": "The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live. Written only from an owner card answer.",
+      "required": [
+        "ask_id",
+        "option_label",
+        "completion_mode",
+        "gate"
+      ],
+      "properties": {
+        "decision_id": {
+          "type": "string"
+        },
+        "ask_id": {
+          "type": "string"
+        },
+        "option_label": {
+          "type": "string"
+        },
+        "why_owner": {
+          "type": "string"
+        },
+        "completion_mode": {
+          "type": "string"
+        },
+        "gate": {
+          "type": "string"
+        },
+        "delivery_prs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "delivery_issues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pr_heads": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "repo_revision": {
+          "type": "integer"
+        },
+        "attested_at": {
+          "type": "string",
+          "format": "date-time"
+        }
       }
     }
   }

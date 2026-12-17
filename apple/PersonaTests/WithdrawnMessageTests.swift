@@ -352,4 +352,31 @@ struct WithdrawnMessageTests {
         aged.record(PendingMessage(text: "today", images: []))
         #expect(aged.entries.map(\.text) == ["today"])
     }
+
+    // MARK: Native queue deletion (#32509)
+
+    @Test func withdrawnQueuedIDsDecodeAndSettlePendingWithoutComposerRestore() throws {
+        let withIDs = #"{"machine_id":"m","session_id":"s","title":"t","cwd":"/tmp","status":"working","state":"working","withdrawn_queued_ids":["ABC-123"]}"#
+        let decoded = try JSON.decoder.decode(Session.self, from: Data(withIDs.utf8))
+        #expect(decoded.withdrawnQueuedIDs == ["ABC-123"])
+
+        let summaryJSON = #"{"machine_id":"m","session_id":"s","title":"t","cwd":"/tmp","status":"working","state":"working","waiting":true}"#
+        let summary = try JSON.decoder.decode(Session.self, from: Data(summaryJSON.utf8))
+        #expect(summary.preservingDetails(from: decoded).withdrawnQueuedIDs == ["ABC-123"])
+
+        let store = ChatStore(key: key, cacheFolder: folder)
+        var told: [String] = []
+        store.onWithdrawn = { told += $0 }
+        let msg = sent("Delete me in Codex")
+        store.pending = [msg]
+        store.beginSendFeedback(msg, now: now)
+        store.settleSendFeedback(msg.id, state: .sent, now: now)
+        #expect(store.sendFeedback?.phase == .processing)
+
+        let removed = store.settleWithdrawnQueued([msg.id.uuidString.lowercased()])
+        #expect(removed)
+        #expect(store.pending.isEmpty)
+        #expect(store.sendFeedback?.phase == .finished)
+        #expect(told.isEmpty, "external Codex queue deletion must not trigger Claude composer restore")
+    }
 }

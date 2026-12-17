@@ -14,10 +14,29 @@ import (
 
 // Default caps the setting falls back to.
 const (
-	// DefaultMaxClaudeProcs bounds sessions working a turn at once on one computer.
+	// DefaultMaxClaudeProcs is the legacy fixed process line used while dynamic slots are off or only observed
+	// in shadow mode, so enabling observation changes no admission decision.
 	DefaultMaxClaudeProcs = 20
-	// DefaultHubMaxClaudeProcs is the same line for the hub's own computer.
+	// DefaultHubMaxClaudeProcs is the same legacy line for the hub's own computer.
 	DefaultHubMaxClaudeProcs = 20
+	// AutoMaxClaudeProcs removes the fixed process cap when dynamic slot enforcement is on: CPU, memory, disk
+	// and swap headroom then decide how many starts fit. An explicit setting remains a hard cap.
+	AutoMaxClaudeProcs = 0
+	// DefaultDynamicSlots only computes and exposes the estimate. Empty settings keep this mode.
+	DefaultDynamicSlots = DynamicSlotsShadow
+	// DefaultSpill keeps tasks on their named machine.
+	DefaultSpill = SpillOff
+
+	// DynamicSlots values.
+	DynamicSlotsOff    = "off"
+	DynamicSlotsShadow = "shadow"
+	DynamicSlotsOn     = "on"
+
+	// Spill values.
+	SpillOff       = "off"
+	SpillOnRefusal = "on_refusal"
+	SpillProactive = "proactive"
+
 	// DefaultDirectionCap is the direction line when the setting names none: unlimited.
 	DefaultDirectionCap = 0
 	// DefaultRuntimeBusyWaitMinutes bounds a busy-runtime wait when the setting names none.
@@ -86,9 +105,16 @@ func HasMinMemory(w *assistantwire.AdmissionWindow) bool {
 // lines for the hub's computer and the general lines for every other, with the OS-aware defaults underneath.
 func StaticLimits(osName string, isHub bool, cfg assistantwire.AdmissionSettings) Limits {
 	minMemory := ResolveMinMemoryBytes(osName, isHub, cfg.MinMemoryBytes, cfg.HubMinMemoryBytes, nil)
+	auto := DynamicSlotsMode(cfg) == DynamicSlotsOn
 	maxProcs := PositiveOrInt(cfg.MaxClaudeProcs, DefaultMaxClaudeProcs)
+	if auto && cfg.MaxClaudeProcs == nil {
+		maxProcs = AutoMaxClaudeProcs
+	}
 	if isHub {
 		maxProcs = PositiveOrInt(cfg.HubMaxClaudeProcs, DefaultHubMaxClaudeProcs)
+		if auto && cfg.HubMaxClaudeProcs == nil {
+			maxProcs = AutoMaxClaudeProcs
+		}
 	}
 	lim := NewLimits(minMemory, maxProcs,
 		PositiveOrFloat(cfg.LoadPerCore, DefaultLoadPerCore),
@@ -101,6 +127,33 @@ func StaticLimits(osName string, isHub bool, cfg assistantwire.AdmissionSettings
 // using it only as the fallback when no online non-hub computer meets a task's hard constraints (off by default).
 func HubAsWorker(cfg assistantwire.AdmissionSettings) bool {
 	return cfg.HubAsWorker != nil && *cfg.HubAsWorker
+}
+
+// DynamicSlotsMode normalizes assistant.admission.dynamic_slots. An empty or unknown value falls
+// back to shadow: the estimate is observable but cannot change an admission decision.
+func DynamicSlotsMode(cfg assistantwire.AdmissionSettings) string {
+	switch strings.ToLower(strings.TrimSpace(cfg.DynamicSlots)) {
+	case DynamicSlotsOff:
+		return DynamicSlotsOff
+	case DynamicSlotsOn:
+		return DynamicSlotsOn
+	default:
+		return DynamicSlotsShadow
+	}
+}
+
+// SpillMode normalizes assistant.admission.spill. Overflow only acts while dynamic slot
+// enforcement is on; shadow observation and off preserve the existing placement behavior.
+func SpillMode(cfg assistantwire.AdmissionSettings) string {
+	if DynamicSlotsMode(cfg) != DynamicSlotsOn {
+		return SpillOff
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Spill)) {
+	case SpillOnRefusal:
+		return SpillOnRefusal
+	default:
+		return SpillOff
+	}
 }
 
 // DefaultAdmissionDefaults returns the built-in default admission limits exposed by the settings API.
@@ -185,10 +238,80 @@ func EffectiveLimits(cfg assistantwire.AdmissionSettings, machineID, osName stri
 	return out
 }
 
+// MachineView builds one settings-API machine row from its resolved lines and isolation tags.
+func MachineView(id, name, osName string, isHub bool, eff Effective, dedicated []string) assistantwire.AdmissionMachineView {
+	lim := eff.Limits()
+	return assistantwire.AdmissionMachineView{
+		ID: assistantwire.AdmissionMachineID(id), Name: name, OS: osName, IsHub: isHub,
+		Effective: assistantwire.AdmissionEffective{
+			MinMemoryBytes: lim.MinMemory(), MaxClaudeProcs: lim.MaxProcs(), LoadPerCore: lim.LoadPerCore(),
+			MaxSwapPercent: lim.MaxSwap(), MinFreeDiskBytes: lim.MinFreeDisk(),
+		},
+		DedicatedCapabilities: dedicated,
+		ActiveWindow:          eff.Window(), Timezone: eff.Timezone(), TimezoneSource: eff.TimezoneSource(),
+	}
+}
+
+// DirectionCap resolves the direction line from the exact conversation id, the direction's
+// displayed name, the knowledge-base project and finally the global value. Empty ids/names skip
+// their map. Nil and zero mean unlimited.
+func DirectionCap(cfg assistantwire.AdmissionSettings, direction, directionName, project string) int {
+	if direction != "" {
+		if cap, ok := cfg.DirectionCapByDirection[direction]; ok && cap > 0 {
+			return cap
+		}
+		if directionName != "" {
+			if cap, ok := cfg.DirectionCapByDirection[directionName]; ok && cap > 0 {
+				return cap
+			}
+		}
+	}
+	if cap, ok := cfg.DirectionCapByProject[project]; ok && cap > 0 {
+		return cap
+	}
+	if cfg.DirectionCap != nil && *cfg.DirectionCap > 0 {
+		return *cfg.DirectionCap
+	}
+	return DefaultDirectionCap
+}
+
+// ValidateDynamic validates the dynamic-slot, spill and repository-path additions. Empty values
+// select the defaults; unknown mode spellings are rejected rather than silently changing
+// admission behavior.
+func ValidateDynamic(cfg assistantwire.AdmissionSettings) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.DynamicSlots)) {
+	case "", DynamicSlotsOff, DynamicSlotsShadow, DynamicSlotsOn:
+	default:
+		return fmt.Errorf("dynamic_slots must be one of off, shadow, on")
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Spill)) {
+	case "", SpillOff, SpillOnRefusal:
+	default:
+		return fmt.Errorf("spill must be off or on_refusal; proactive is not available yet")
+	}
+	for remote, machines := range cfg.RepoPaths {
+		if strings.TrimSpace(remote) == "" {
+			return fmt.Errorf("repo_paths entries need a repository remote")
+		}
+		if len(machines) == 0 {
+			return fmt.Errorf("repo_paths for %q needs at least one computer path", remote)
+		}
+		for machine, path := range machines {
+			if strings.TrimSpace(machine) == "" || strings.TrimSpace(path) == "" {
+				return fmt.Errorf("repo_paths for %q needs a computer id and a non-empty path", remote)
+			}
+		}
+	}
+	return nil
+}
+
 // ValidateSettings rejects negative direction_cap and other explicitly non-positive lines rather than letting the
 // positiveOr* fallbacks silently ignore them, keeps every map key non-empty so a setting cannot carry dead entries,
 // and validates every time window (schedule.go).
 func ValidateSettings(cfg assistantwire.AdmissionSettings) error {
+	if err := ValidateDynamic(cfg); err != nil {
+		return err
+	}
 	bad := func(field string) error { return fmt.Errorf("%s must be a positive number when set", field) }
 	if cfg.LoadPerCore != nil && *cfg.LoadPerCore <= 0 {
 		return bad("load_per_core")

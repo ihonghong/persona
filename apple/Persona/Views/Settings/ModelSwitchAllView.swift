@@ -57,6 +57,9 @@ struct ModelSwitchAllView: View {
         .task {
             await model.loadAll()
         }
+        .onDisappear {
+            model.close()
+        }
         .sheet(isPresented: pinDraftPresented) {
             if let draft = model.pinDraft {
                 DirectionPinEditorSheet(model: model, draft: draft)
@@ -256,13 +259,31 @@ struct ModelSwitchAllView: View {
 
     private var optionsSection: some View {
         Section(String(localized: "Options [Switch All]")) {
-            optionRow(
-                String(localized: "Also switch background processing models [Switch All]"),
-                subtitle: String(localized: "Off by default: background processing calls run frequently, and switching them to a sign-in subscription launcher can trigger rate limits or risk controls. [Switch All]"),
-                get: { model.includeBackground },
-                set: { model.setIncludeBackground($0) },
-                id: "switch-all-includeBackground"
-            )
+            if model.backgroundOptInSupported {
+                optionRow(
+                    String(localized: "Also switch background processing models [Switch All]"),
+                    subtitle: String(localized: "Off by default: background processing calls run frequently, and switching them to a sign-in subscription launcher can trigger rate limits or risk controls. [Switch All]"),
+                    get: { model.includeBackground },
+                    set: { model.setIncludeBackground($0) },
+                    id: "switch-all-includeBackground"
+                )
+            } else if model.needsLegacyBackgroundConfirmation {
+                NoticeBanner(
+                    text: String(localized: "This older version cannot keep background processing models unchanged. Applying will switch them too. [Switch All]"),
+                    tone: .caution,
+                    lineLimit: nil
+                )
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("switch-all-legacy-background-warning")
+
+                optionRow(
+                    String(localized: "I understand and want to switch background processing models too. [Switch All]"),
+                    get: { model.legacyBackgroundConfirmed },
+                    set: { model.confirmLegacyBackgroundSwitch($0) },
+                    id: "switch-all-legacy-background-confirm"
+                )
+            }
 
             optionRow(
                 String(localized: "Also switch uses that set their own model [Switch All]"),

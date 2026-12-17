@@ -109,10 +109,10 @@ func (e Entry) Guarded(lang string) string {
 	}
 	l := i18n.Lang(lang)
 	switch lang {
-	case "English":
-		l = "en"
-	case "日本語":
-		l = "ja"
+	case i18n.En.Name():
+		l = i18n.En
+	case i18n.Ja.Name():
+		l = i18n.Ja
 	}
 	return i18n.T(l, "assistant-memory.verify_speaker") + " " + e.record.Text
 }
@@ -267,6 +267,18 @@ func (s *Scene) Narrow(domain string, layers []string, project string) bool {
 	}
 	s.params.Layers = slices.Clone(layers)
 	return true
+}
+
+// NarrowRecall intersects a recall query's filters with the receiving scene before
+// any RPC. Outside a named space, queries that do not need a project (for example
+// an unspaced leader requesting channel="all" without an explicit project) drop
+// the conversation's default project scope; named spaces keep their configured
+// project isolation unchanged.
+func (s *Scene) NarrowRecall(q memrecall.Query, project string) bool {
+	if !s.InSpace() && !q.NeedsProject(project) {
+		s.params.Projects = nil
+	}
+	return s.Narrow(q.Domain(), q.Layers(), project)
 }
 
 type turnKey struct{}

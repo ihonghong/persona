@@ -43,6 +43,9 @@ type Run struct {
 	Started time.Time `json:"started"`
 	// Seen: the conversation was seen working since (until then a quiet one may just not have started).
 	Seen bool `json:"seen,omitempty"`
+	// ReceiptPending keeps the original IDs after a missing reply. Only a matching
+	// transcript can resolve it. Never send more input on this run.
+	ReceiptPending bool `json:"receipt_pending,omitempty"`
 	// Held: answered once; its background work goes on, and the turn that work starts is answered too.
 	Held bool `json:"held,omitempty"`
 	// HeldAt is when the current background wait began. Started stays at the original message for HeldMost; HeldAt
@@ -316,7 +319,7 @@ type End string
 const (
 	EndDone      End = ""
 	EndStopped   End = "stopped"   // interrupted (/stop, the app, the terminal)
-	EndError     End = "error"     // the turn ended in a model API error
+	EndError     End = "error"     // the turn failed or returned no answer after recovery
 	EndGaveUp    End = "gave_up"   // not done in RunMost (HeldMost for a held run)
 	EndGone      End = "gone"      // the conversation was closed or deleted
 	EndOffline   End = "offline"   // its machine is offline
@@ -369,9 +372,12 @@ func (r *Run) Check(l Look) Step {
 
 // Reading is what reading the conversation found.
 type Reading struct {
-	Answer string // the turn's answer ("" when it has no words)
-	Found  bool   // the run's message is in the conversation
-	Last   int    // the last line read
+	// receiptTail identifies the watched input at the end of this transcript, even if its answer is not yet confirmed.
+	receiptTail   bool
+	receiptLastID string // guards a continuation-only page against history renumbering
+	Answer        string // the turn's answer ("" when it has no words)
+	Found         bool   // the run's message is in the conversation
+	Last          int    // the last line read
 	// History is the transcript history generation observed while reading ("" when the source reports none).
 	History string
 	// Rescanned reports that ReadTurn recovered the turn by scanning from the start after a history change or seq shrink.
@@ -394,11 +400,13 @@ type Reading struct {
 
 // Result is what to send when a run is over (or held: answered once, waiting on its background work).
 type Result struct {
-	Answer string
-	Note   string
-	Held   bool
-	End    End // how a final one ended
-	Last   int
+	// ReceiptOnly closes an earlier watch without claiming the conversation's current turn.
+	ReceiptOnly bool
+	Answer      string
+	Note        string
+	Held        bool
+	End         End // how a final one ended
+	Last        int
 	// History is the transcript history generation the read ended in ("" when unknown).
 	History string
 	// Rescanned reports that the read recovered from a renumbered or shrunk transcript.
@@ -410,9 +418,19 @@ type Result struct {
 	Stopped string
 }
 
-// Decide is, after reading, whether the run is answered: nil to keep waiting. A message not found past QueuedMost
-// never gets here: the caller gives up and asks for it again (reading the whole tail would answer with the previous
-// turn's words).
+// MarkNoAnswer explains a silent or placeholder reply once recovery is exhausted.
+// The explanation must not turn that failure into a successful completion.
+func (res *Result) MarkNoAnswer(lang i18n.Lang) {
+	reason := i18n.T(lang, "assistant-channels_runs.reason_silent")
+	if Placeholder(res.Answer) {
+		reason = i18n.T(lang, "assistant-channels_runs.reason_placeholder", i18n.Args{"text": strings.TrimSpace(res.Answer)})
+	}
+	res.Answer = i18n.T(lang, "assistant-channels_runs.no_answer", i18n.Args{"reason": reason})
+	res.End = EndError
+}
+
+// Decide is, after reading, whether the run is answered: nil to keep waiting.
+// The caller handles a missing answer without borrowing another turn's words.
 func (r *Run) Decide(rd Reading, l Look) *Result {
 	held := l.Background > 0
 	if r.Held && rd.Unrelated {

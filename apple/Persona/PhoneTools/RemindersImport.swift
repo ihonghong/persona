@@ -17,7 +17,7 @@ nonisolated enum RemindersImport {
     /// The hash of the last batch the hub took, by hub group (`StateCache`).
     static let sentCache = "reminders-import-sent"
 
-    /// One reminder as `POST /api/v1/todos/import/reminders` takes it.
+    /// One reminder as `POST /api/v1/modules/personal-todos/import/reminders` takes it.
     struct Item: Encodable, Equatable, Sendable {
         var externalID: String
         var title: String
@@ -72,6 +72,16 @@ nonisolated enum RemindersImport {
     }
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+
+    /// Sends one batch through the personal-todos module route (#34278); a Hub without it takes the legacy reminders
+    /// route.
+    static func send(_ batch: Batch, api: APIClient) async throws {
+        _ = try await TaskRouteFallback.write(canonical: api.personalTodosModule) {
+            try await api.post("/api/v1/modules/personal-todos/import/reminders", body: batch)
+        } legacy: {
+            try await api.post("/api/v1/todos/import/reminders", body: batch)
+        }
+    }
 
     /// The lists picked; nil: all of them.
     static var lists: Set<String>? {
@@ -212,7 +222,7 @@ nonisolated enum RemindersImport {
             // One request per batch; the hash counts as sent only once all of them were taken, so a batch that
             // failed is sent again next time (the ones before it change nothing then).
             for batch in batches {
-                _ = try await api.post("/api/v1/todos/import/reminders", body: batch)
+                try await RemindersImport.send(batch, api: api)
             }
             sent?[link.group] = hash
             await RemindersImport.saveSent(sent ?? [:])

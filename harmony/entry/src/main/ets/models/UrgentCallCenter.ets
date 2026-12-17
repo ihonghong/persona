@@ -1,19 +1,28 @@
 import { common } from '@kit.AbilityKit';
 import { i18n } from '@kit.LocalizationKit';
 import {
+  buildUrgentCallFeedbackBody,
   buildUrgentCallStateBody,
+  DEFAULT_REALTIME_FALLBACK_MS,
   isReviewUrgentCall,
+  launchOutboundCall,
   parseLiveCallsList,
   parseLiveCallsWsEvent,
+  parseUrgentCallFeedbackResponse,
   parseUrgentCallInfo,
   parseUrgentCallWsEvent,
   shouldEndLocalVoiceCall,
   URGENT_CALL_RING_TIMEOUT_MS,
+  urgentCallFeedbackPath,
   UrgentCallStateMachine
 } from '../core/UrgentCallSession';
 import type {
+  CallFeedbackVerdict,
   LiveCallRecord,
+  OutboundCallMode,
+  OutboundVoiceStartRequest,
   UrgentCallCardInput,
+  UrgentCallFeedbackResponse,
   UrgentCallInfo,
   UrgentCallPendingDecision,
   UrgentCallPhase,
@@ -21,6 +30,8 @@ import type {
   UrgentCallTranscriptLine,
   UrgentCallTurnOutcome
 } from '../core/UrgentCallSession';
+import { buildUndoTightenBody, parseUrgentCallSettingsAnswer, URGENT_CALL_UNDO_TIGHTEN_PATH } from '../core/UrgentCallSettings';
+import type { UrgentCallSettingsAnswer } from '../core/UrgentCallSettings';
 import { tr } from '../design/Strings';
 import { HttpFailure } from '../platform/HubTransport';
 import { NativeDictation } from '../platform/NativeDictation';
@@ -96,6 +107,9 @@ export class UrgentCallCenter {
   @Trace liveCalls: LiveCallRecord[] = [];
   @Trace activeReviewId: string = '';
   @Trace activeReviewCallId: string = '';
+  @Trace callMode: OutboundCallMode = 'walkie_talkie';
+  @Trace feedbackSubmitted: string = '';
+  @Trace feedbackAutoTightened: boolean = false;
 
   private readonly machine: UrgentCallStateMachine = new UrgentCallStateMachine();
   private ownerModel: ClientModel | undefined = undefined;
@@ -108,6 +122,7 @@ export class UrgentCallCenter {
   private speechSequence: number = 0;
   private onOpenReviewCall: ((reviewId: string, callId: string) => void) | undefined = undefined;
   private onRemoteEndVoiceCall: ((callIds: string[]) => void) | undefined = undefined;
+  private onStartOutboundRealtime: ((mid: string, sid: string, outbound: OutboundVoiceStartRequest, onEnded: (sec: number, transcript: string) => void) => void) | undefined = undefined;
 
   constructor() {
     nativeVoipCall.setCallbacks({
@@ -143,12 +158,14 @@ export class UrgentCallCenter {
     model: ClientModel,
     context: common.UIAbilityContext | undefined,
     onOpenReviewCall?: (reviewId: string, callId: string) => void,
-    onRemoteEndVoiceCall?: (callIds: string[]) => void
+    onRemoteEndVoiceCall?: (callIds: string[]) => void,
+    onStartOutboundRealtime?: (mid: string, sid: string, outbound: OutboundVoiceStartRequest, onEnded: (sec: number, transcript: string) => void) => void
   ): void {
     this.ownerModel = model;
     if (context) this.abilityContext = context;
     if (onOpenReviewCall) this.onOpenReviewCall = onOpenReviewCall;
     if (onRemoteEndVoiceCall) this.onRemoteEndVoiceCall = onRemoteEndVoiceCall;
+    if (onStartOutboundRealtime) this.onStartOutboundRealtime = onStartOutboundRealtime;
   }
 
   hasActiveCall(): boolean {
@@ -306,6 +323,7 @@ export class UrgentCallCenter {
     this.clearTimers();
     this.stopDictation();
     this.activeCall = info;
+    this.callMode = 'walkie_talkie';
     this.elapsedSeconds = 0;
     this.minimized = false;
     this.activeReviewId = isReviewUrgentCall(info) ? info.review : '';
@@ -399,7 +417,37 @@ export class UrgentCallCenter {
       return;
     }
 
-    const intro = this.buildIntroduction(info, this.machine.card);
+    const startRealtime = this.onStartOutboundRealtime;
+    if (info.machine_id && info.conversation_id && startRealtime) {
+      this.machine.setThreeTierPolicy(!!info.context_packet);
+      const callId = info.id;
+      const mode = await launchOutboundCall({
+        callId: callId,
+        machineId: info.machine_id,
+        conversationId: info.conversation_id,
+        contextPacket: info.context_packet,
+        timeoutMs: info.context_packet?.fallback_after_ms ?? DEFAULT_REALTIME_FALLBACK_MS,
+        requestRealtime: (mid: string, sid: string, outbound: OutboundVoiceStartRequest): void => {
+          startRealtime(mid, sid, outbound, (seconds: number, transcript: string): void => {
+            if (this.activeCall && this.activeCall.id === callId) {
+              this.reportCallState(model, callId, 'ended', seconds, '', transcript).catch(() => {});
+              this.resetCallState();
+            }
+          });
+        }
+      });
+      if (!this.activeCall || this.activeCall.id !== callId || !this.hasActiveCall()) {
+        return;
+      }
+      this.callMode = mode;
+      if (mode === 'realtime') {
+        this.overlayVisible = false;
+        this.minimized = true;
+        return;
+      }
+    }
+
+    const intro = info.context_packet?.opening_line || this.buildIntroduction(info, this.machine.card);
     this.speakPersonaLine(intro);
   }
 
@@ -445,7 +493,7 @@ export class UrgentCallCenter {
   }
 
   chooseOption(label: string): void {
-    const outcome = this.machine.offerDecision({ kind: 'option', value: label });
+    const outcome = this.machine.offerDecision({ kind: 'option', value: label }, true);
     this.syncFromMachine();
     if (outcome.kind === 'confirm_needed') {
       this.speakPersonaLine(tr('urgent_call_confirm_prompt').replace('{choice}', outcome.prompt));
@@ -453,7 +501,7 @@ export class UrgentCallCenter {
   }
 
   decideApproval(allow: boolean): void {
-    const outcome = this.machine.offerDecision({ kind: allow ? 'allow' : 'deny', value: '' });
+    const outcome = this.machine.offerDecision({ kind: allow ? 'allow' : 'deny', value: '' }, true);
     this.syncFromMachine();
     if (outcome.kind === 'confirm_needed') {
       this.speakPersonaLine(tr('urgent_call_confirm_prompt').replace('{choice}', outcome.prompt));
@@ -501,9 +549,54 @@ export class UrgentCallCenter {
       this.speakPersonaLine(tr('urgent_call_forwarded_prompt'));
       return;
     }
+    if (outcome.kind === 'screen_only') {
+      this.speakPersonaLine(tr('urgent_call_screen_only_approval'));
+      return;
+    }
     if (outcome.kind === 'hang_up') {
       this.speakPersonaLine(tr('urgent_call_goodbye_prompt'));
       await this.hangUp();
+    }
+  }
+
+  async submitCallFeedback(
+    model: ClientModel,
+    callId: string,
+    verdict: CallFeedbackVerdict
+  ): Promise<UrgentCallFeedbackResponse | undefined> {
+    const cleanId = (callId || '').trim();
+    if (!cleanId) return undefined;
+    try {
+      const raw = await model.repo().call(
+        urgentCallFeedbackPath(cleanId),
+        'POST',
+        buildUrgentCallFeedbackBody(verdict)
+      );
+      const parsed = parseUrgentCallFeedbackResponse(raw);
+      if (parsed) {
+        this.feedbackSubmitted = parsed.feedback;
+        this.feedbackAutoTightened = !!parsed.auto_tightened;
+      }
+      return parsed;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  async undoAutoTighten(
+    model: ClientModel,
+    entryId: string = '',
+    ruleId: string = ''
+  ): Promise<UrgentCallSettingsAnswer | undefined> {
+    try {
+      const raw = await model.repo().call(
+        URGENT_CALL_UNDO_TIGHTEN_PATH,
+        'POST',
+        buildUndoTightenBody(entryId, ruleId)
+      );
+      return parseUrgentCallSettingsAnswer(raw);
+    } catch (_) {
+      return undefined;
     }
   }
 
@@ -656,6 +749,7 @@ export class UrgentCallCenter {
     this.stopDictation();
     this.activeCall = undefined;
     this.phase = 'idle';
+    this.callMode = 'walkie_talkie';
     this.overlayVisible = false;
     this.minimized = false;
     this.lines = [];

@@ -424,11 +424,39 @@ class HttpTasksApiTest {
             api(server).linkTodoSpace("todo_1", "mac", "web/app")
             val put = server.takeRequest()
             assertEquals("PUT", (put.method).zhAny())
-            assertEquals("/api/v1/todos/todo_1/spaces/mac/web%2Fapp", (put.path).zhAny())
+            assertEquals("/api/v1/tasks/todo_1/spaces/mac/web%2Fapp", (put.path).zhAny())
             api(server).unlinkTodoSpace("todo_1", "mac", "web/app")
             val delete = server.takeRequest()
             assertEquals("DELETE", (delete.method).zhAny())
-            assertEquals("/api/v1/todos/todo_1/spaces/mac/web%2Fapp", (delete.path).zhAny())
+            assertEquals("/api/v1/tasks/todo_1/spaces/mac/web%2Fapp", (delete.path).zhAny())
+        }
+    }
+
+    @Test fun aSpaceLinkRetriesTheLegacyTodosRouteOnAnOlderHub() = runBlocking {
+        MockWebServer().use { server ->
+            // The Core /tasks twin is absent on an N-1 hub (404), so the client retries /todos once.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
+            server.enqueue(MockResponse().setBody("""{"ok":true,"linked":1}"""))
+            api(server).linkTodoSpace("todo_1", "mac", "web/app")
+            assertEquals("/api/v1/tasks/todo_1/spaces/mac/web%2Fapp", server.takeRequest().path)
+            assertEquals("/api/v1/todos/todo_1/spaces/mac/web%2Fapp", server.takeRequest().path)
+
+            // A real refusal on the registered /tasks twin (403 policy) must not re-execute on /todos.
+            server.enqueue(
+                MockResponse().setResponseCode(403).setBody(
+                    """{"error":"forbidden","code":"forbidden","retryable":false}""",
+                ),
+            )
+            try {
+                api(server).unlinkTodoSpace("todo_1", "mac", "web/app")
+                fail("a 403 policy refusal should propagate")
+            } catch (failure: HubFailure) {
+                assertEquals(403, failure.status)
+            }
+            val only = server.takeRequest()
+            assertEquals("/api/v1/tasks/todo_1/spaces/mac/web%2Fapp", only.path)
+            // Two requests for the fallback link (tasks + todos), then exactly one for the refused unlink.
+            assertEquals(3, server.requestCount)
         }
     }
 
@@ -824,21 +852,28 @@ class HttpTasksApiTest {
             val tasksApi = api(server)
             val parkAt = "2026-12-13T10:15:30.123456Z"
 
-            // checkTaskWatch sends POST /api/v1/todos/{id}/watch/check with {"park_at":...} and accepts empty 202.
+            // checkTaskWatch sends POST /api/v1/tasks/{id}/watch/check with {"park_at":...} and accepts empty 202.
             server.enqueue(MockResponse().setResponseCode(202))
             tasksApi.checkTaskWatch("todo/one", parkAt)
             val checkReq = server.takeRequest()
             assertEquals("POST", checkReq.method)
-            assertEquals("/api/v1/todos/todo%2Fone/watch/check", checkReq.path)
+            assertEquals("/api/v1/tasks/todo%2Fone/watch/check", checkReq.path)
             assertEquals("""{"park_at":"$parkAt"}""", checkReq.body.readUtf8())
 
-            // stopTaskWatch sends POST /api/v1/todos/{id}/watch/stop with {"park_at":...} and accepts empty 204.
+            // stopTaskWatch sends POST /api/v1/tasks/{id}/watch/stop with {"park_at":...} and accepts empty 204.
             server.enqueue(MockResponse().setResponseCode(204))
             tasksApi.stopTaskWatch("todo/one", parkAt)
             val stopReq = server.takeRequest()
             assertEquals("POST", stopReq.method)
-            assertEquals("/api/v1/todos/todo%2Fone/watch/stop", stopReq.path)
+            assertEquals("/api/v1/tasks/todo%2Fone/watch/stop", stopReq.path)
             assertEquals("""{"park_at":"$parkAt"}""", stopReq.body.readUtf8())
+
+            // An N-1 hub without the /tasks twin answers 404 on it; the client retries /todos and succeeds.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
+            server.enqueue(MockResponse().setResponseCode(202))
+            tasksApi.checkTaskWatch("todo/one", parkAt)
+            assertEquals("/api/v1/tasks/todo%2Fone/watch/check", server.takeRequest().path)
+            assertEquals("/api/v1/todos/todo%2Fone/watch/check", server.takeRequest().path)
 
             // 403 policy approval refusal (#31139) is preserved as HubError.Server with its localized server message.
             server.enqueue(
@@ -888,8 +923,10 @@ class HttpTasksApiTest {
             }
             server.takeRequest()
 
-            // Older hubs without the watch control routes (404 / 405 / 501) map to TaskWatchUnsupportedException.
+            // Hubs without the watch control routes on either prefix (404 / 405 / 501) map to
+            // TaskWatchUnsupportedException; the client tries /tasks then /todos once each.
             for (status in listOf(404, 405, 501)) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"not found"}"""))
                 server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"not found"}"""))
                 try {
                     tasksApi.checkTaskWatch("todo/one", parkAt)
@@ -897,7 +934,8 @@ class HttpTasksApiTest {
                 } catch (_: persona.core.contracts.api.TaskWatchUnsupportedException) {
                     // expected
                 }
-                server.takeRequest()
+                assertEquals("/api/v1/tasks/todo%2Fone/watch/check", server.takeRequest().path)
+                assertEquals("/api/v1/todos/todo%2Fone/watch/check", server.takeRequest().path)
             }
         }
     }
@@ -932,7 +970,7 @@ class HttpTasksApiTest {
             )
             val request = server.takeRequest()
             assertEquals("POST", request.method)
-            assertEquals("/api/v1/todos/accept-verifications", request.path)
+            assertEquals("/api/v1/tasks/accept-verifications", request.path)
             assertEquals(
                 """{"conversation":"main","items":[{"todo_id":"t1","asked_at":"$round"},{"todo_id":"t2"}]}""",
                 request.body.readUtf8(),
@@ -944,8 +982,24 @@ class HttpTasksApiTest {
             assertEquals(1, reply.activeWorkSkippedCount)
             assertEquals(2, reply.results.size)
 
-            // Older hubs without /api/v1/todos/accept-verifications map 404 / 405 / 501 to unsupported exception.
+            // An N-1 hub without the /tasks twin falls back to the identical /todos route and decodes the same reply.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"results":[{"todo_id":"t1","result":"accepted"}],"accepted":1,"handled":0,"skipped":0,"failed":0}""",
+                ),
+            )
+            val fallback = tasksApi.acceptVerifications(
+                conversation = "main",
+                items = listOf(persona.core.contracts.api.AcceptVerificationItem("t1", round)),
+            )
+            assertEquals(1, fallback.accepted)
+            assertEquals("/api/v1/tasks/accept-verifications", server.takeRequest().path)
+            assertEquals("/api/v1/todos/accept-verifications", server.takeRequest().path)
+
+            // Hubs without the route on either prefix map 404 / 405 / 501 to the unsupported exception.
             for (status in listOf(404, 405, 501)) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"not found"}"""))
                 server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"not found"}"""))
                 try {
                     tasksApi.acceptVerifications(
@@ -956,7 +1010,8 @@ class HttpTasksApiTest {
                 } catch (_: persona.core.contracts.api.AcceptVerificationsUnsupportedException) {
                     // expected
                 }
-                server.takeRequest()
+                assertEquals("/api/v1/tasks/accept-verifications", server.takeRequest().path)
+                assertEquals("/api/v1/todos/accept-verifications", server.takeRequest().path)
             }
 
             // Non-main conversation rejection (403) preserves HubFailure code and status.

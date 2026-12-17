@@ -97,7 +97,7 @@ export function orthogonalSidebarChats(
 
 /**
  * Orthogonal-pin-aware All Chats filter groups. Adds the `'directions'` filter chip
- * ("Directions / 仅看方向") after `'mine'` when `orthogonal` is true.
+ * ("Directions") after `'mine'` when `orthogonal` is true.
  */
 export function orthogonalAllAssistantChatGroups(
   conversations: ResourceRow[],

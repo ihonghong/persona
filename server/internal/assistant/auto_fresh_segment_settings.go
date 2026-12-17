@@ -1,11 +1,9 @@
 package assistant
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
@@ -13,28 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
-
-var errAutoFreshSegmentPatch = errors.New("invalid automatic chat section settings")
-
-func decodeAutoFreshSegmentPatch(raw json.RawMessage) (assistantwire.AutoFreshSegmentPatch, error) {
-	var p assistantwire.AutoFreshSegmentPatch
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return p, fmt.Errorf("%w: %v", errAutoFreshSegmentPatch, err)
-	}
-	if p == (assistantwire.AutoFreshSegmentPatch{}) {
-		return p, errAutoFreshSegmentPatch
-	}
-	return p, nil
-}
-
-func freshSegmentValues(p segmentrotate.Policy) assistantwire.AutoFreshSegmentValues {
-	return assistantwire.AutoFreshSegmentValues{
-		Enabled: p.Enabled(), IdleMinutes: p.IdleMinutes(), MinCompactions: p.MinCompactions(),
-		MaxItems: p.MaxItems(), MaxTokens: p.MaxTokens(),
-	}
-}
 
 func (s *Service) autoFreshSegmentPolicyFor(saved *assistantwire.AutoFreshSegmentPatch) (segmentrotate.Policy, error) {
 	cfg, err := readAutoFreshSegmentConfig(s.repositoryConfig)
@@ -53,7 +29,7 @@ func (s *Service) autoFreshSegmentView(saved *assistantwire.AutoFreshSegmentPatc
 		return nil
 	}
 	return &assistantwire.AutoFreshSegmentSettings{
-		AutoFreshSegmentValues: freshSegmentValues(p),
+		AutoFreshSegmentValues: settings.FreshSegmentValues(p),
 		IdleMinutesDefault:     segmentrotate.DefaultIdleMinutes, IdleMinutesMax: segmentrotate.MaxIdleMinutes,
 		IdleMinutesMin:        segmentrotate.MinIdleMinutes,
 		MinCompactionsDefault: segmentrotate.DefaultMinCompactions, MinCompactionsMax: segmentrotate.MaxMinCompactions,
@@ -72,7 +48,7 @@ func (s *Service) applyAutoFreshSegment(v *Settings, patch assistantwire.AutoFre
 	}
 	p, err := s.autoFreshSegmentPolicyFor(&patch)
 	if err != nil {
-		return p, fmt.Errorf("%w: %v", errAutoFreshSegmentPatch, err)
+		return p, fmt.Errorf("%w: %v", settings.ErrAutoFreshSegmentPatch, err)
 	}
 	v.AutoFreshSegment = &patch
 	return p, nil
@@ -84,14 +60,14 @@ func (s *Service) autoFreshSegmentSetting(actions []string) ownSetting {
 		cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_auto_fresh_segment") },
 		get: func(ctx context.Context) (string, error) {
 			p, err := s.autoFreshSegmentPolicyFor(s.settings(ctx).AutoFreshSegment)
-			return string(reversibleSettingJSON(freshSegmentValues(p))), err
+			return string(reversibleSettingJSON(settings.FreshSegmentValues(p))), err
 		},
 		set: s.setAutoFreshSegment,
 	}
 }
 
 func (s *Service) setAutoFreshSegment(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
-	patch, err := decodeAutoFreshSegmentPatch(raw)
+	patch, err := settings.DecodeAutoFreshSegmentPatch(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +97,7 @@ func (s *Service) setAutoFreshSegment(ctx context.Context, raw json.RawMessage) 
 				if err != nil {
 					return err
 				}
-				if freshSegmentValues(current) != freshSegmentValues(before) {
+				if settings.FreshSegmentValues(current) != settings.FreshSegmentValues(before) {
 					return i18n.Err("assistant-settings_tool.auto_fresh_segment_changed")
 				}
 				_, err = s.applyAutoFreshSegment(v, patch)

@@ -22,6 +22,10 @@ When the matter is unclear, call `task_plan` with the proposed tasks and `previe
 - Pass a requested model verbatim in `model`. If the target cannot run it, fix the binding using the options in the error and retry with the same model and scope.
 - `permission` (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`); empty is the writable default; TRAE and omp take none.
 
+## Read access
+
+For a new worker, set `read_scopes` on its task only when needed. For example, use `{"sources":["connector:chat"],"tools":["chat_messages"],"chat_scope":{"allowed_chats":["example-group"]}}`. Tools narrow the selected sources. Omit sources to request individual names. Use `ext:id` for an extension or `group:id` for a connector family. The worker uses Persona MCP and never needs local scripts or credentials. Private chats and excluded groups stay blocked. A child can only narrow its parent's grant. Omission adds no reads.
+
 ## Leads and supervision
 
 - Leads own their tasks and escalate `needs_user` to main. Main picks leads; `agent_transfer` persists the choice. `supervisor` is an optional leader id (`assistant.leaders`) chosen by main; omitted, the planning lead or main supervises. Use `supervision_policy` for incompatible leads.

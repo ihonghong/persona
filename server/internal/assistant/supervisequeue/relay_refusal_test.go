@@ -65,18 +65,16 @@ func TestRelayFailureClassification(t *testing.T) {
 		{"conversation_deleted", coded("conversation_deleted"), FailureRefused},
 		{"an unknown code", coded("unheard_of"), FailureRefused},
 	}
-	// The codes the review of #11393 found missing are named here, not only reached through the lists.
+	// The busy codes are written as explicit literals, not generated from RelayBusyCodes: removing a code from the
+	// list must not silently remove its classification assertion (#33479 steer_timeout is pinned here too).
 	for _, code := range []string{"busy", "adapter_busy", "compacting", "runtime_away", "assistant_control_failed", "adapter_timeout",
-		"adapter_unavailable", "adapter_revision_mismatch", "handover", "node_restarting", "deadline"} {
+		"adapter_unavailable", "adapter_revision_mismatch", "handover", "node_restarting", "deadline", "steer_timeout"} {
 		cases = append(cases, row{code, coded(code), FailureBusy})
 	}
 	for _, code := range []string{proto.CodeClaudeMissing, proto.CodeLauncherMissing, proto.CodeNodeOutdated, "no_device",
 		"adapter_credentials_missing", "adapter_disabled", "adapter_config_conflict", "launcher_out_of_scope", "launcher_own_service",
 		"launcher_other_kind", "assistant_launcher_profile_switch", "assistant_model_unresolved"} {
 		cases = append(cases, row{code, coded(code), FailureSetup})
-	}
-	for _, code := range RelayBusyCodes {
-		cases = append(cases, row{code, coded(code), FailureBusy})
 	}
 	for _, code := range RelaySetupCodes {
 		cases = append(cases, row{code, coded(code), FailureSetup})

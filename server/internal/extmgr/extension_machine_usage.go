@@ -154,26 +154,38 @@ func (manager *Manager) readMachineUsage(ctx context.Context, machine wire.Usage
 }
 
 func projectMachineUsage(records []tokenuse.Record, end time.Time) json.RawMessage {
-	slices.SortStableFunc(records, func(left, right tokenuse.Record) int { return left.Time.Compare(right.Time) })
+	slices.SortStableFunc(records, func(left, right tokenuse.Record) int {
+		if left.TimeNanos < right.TimeNanos {
+			return -1
+		}
+		if left.TimeNanos > right.TimeNanos {
+			return 1
+		}
+		return 0
+	})
 	prior := make(map[[2]string]time.Time)
 	seen := make(map[string]bool)
 	snapshot := wire.MachineUsageSnapshot{AsOf: end, Entries: make([]wire.MachineUsageEntry, 0, min(len(records), usageMaxEntries))}
 	for _, record := range records {
 		engine := wire.MachineUsageEngine(record.Agent)
-		if !engine.Valid() || record.More || record.Zero() || record.Session == "" || record.Time.IsZero() || !record.Time.Before(end) ||
+		if !engine.Valid() || record.More || record.Zero() || record.Session == "" || record.TimeNanos == 0 {
+			continue
+		}
+		recordTime := time.Unix(0, record.TimeNanos).UTC()
+		if !recordTime.Before(end) ||
 			min(record.Input, record.Output, record.CacheRead, record.CacheWrite) < 0 || max(record.Input, record.Output, record.CacheRead, record.CacheWrite) > 1<<53-1 {
 			continue
 		}
 		session := [2]string{record.Agent, record.Session}
 		previous := prior[session]
-		prior[session] = record.Time
+		prior[session] = recordTime
 		if record.Key != "" {
 			if seen[record.Key] {
 				continue
 			}
 			seen[record.Key] = true
 		}
-		age := end.Sub(record.Time)
+		age := end.Sub(recordTime)
 		if age > usageWindow {
 			continue
 		}
@@ -184,7 +196,7 @@ func projectMachineUsage(records []tokenuse.Record, end time.Time) json.RawMessa
 		entry := wire.MachineUsageEntry{Engine: engine, Model: model, AgeMs: ceilMillis(age),
 			Input: record.Input, Output: record.Output, CacheRead: record.CacheRead, CacheWrite: record.CacheWrite}
 		if !previous.IsZero() {
-			gap := ceilMillis(min(usageWindow, record.Time.Sub(previous)))
+			gap := ceilMillis(min(usageWindow, recordTime.Sub(previous)))
 			entry.GapMs = &gap
 		}
 		snapshot.Entries = append(snapshot.Entries, entry)

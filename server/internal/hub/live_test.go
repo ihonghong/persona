@@ -80,7 +80,7 @@ func TestSessionLiveFeatureFromTheURL(t *testing.T) {
 	for query, want := range map[string]bool{"?features=sessions_delta,session_live": true, "?features=sessions_delta": false} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws" + query
-		conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}}})
+		conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		cancel()
 		if err != nil {
 			t.Fatal(err)

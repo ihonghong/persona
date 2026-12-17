@@ -523,7 +523,8 @@ func (h *Manager) switchBotTokenSource(ctx context.Context, provider string, app
 	b.mu.Unlock()
 	h.auditBot(ctx, botRecord{auditBotCredentials, d})
 	if ownerLeft {
-		h.larkMeeting().ForgetOwner(ctx)
+		h.larkMeeting().ForgetOwner(ctx) // the joins the owner picked go with them, quietly
+		h.revokeMeetings(ctx)            // and the bookings, at once and for good
 	}
 	h.restartBot()
 	syncCtx := h.ctx

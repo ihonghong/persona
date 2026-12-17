@@ -85,11 +85,14 @@ type asker struct {
 
 // askState is the card being asked, with its answers so far.
 type askState struct {
-	ix       proto.Interaction
-	a        *channel.Ask
-	at       time.Time // it began to be asked
-	again    int       // answers in a row not heard
-	lastText string    // latest spoken answer sent to hub.resolve (used if released on screen-only refusal)
+	ix              proto.Interaction
+	a               *channel.Ask
+	at              time.Time // it began to be asked
+	again           int       // answers in a row not heard
+	lastText        string    // latest spoken answer sent to hub.resolve (used if released on screen-only refusal)
+	tier            int
+	awaitingConfirm bool   // medium-risk approval: target has been read back, waiting for explicit "confirm"
+	confirmTarget   string // concise target description read back for medium-risk confirmation
 	// resolving: its answers are with the hub; answers handed over meanwhile wait in held for how that went.
 	resolving bool
 	held      []func()
@@ -195,9 +198,22 @@ func (k *asker) look(ctx context.Context) {
 	var screen []prompts.VoiceCard
 	var ids []string
 	outboundConfirm := false
+	highRiskScreen := false
+	inCall := k.t.c.outboundCall != nil
+	k.t.c.mu.Lock()
+	gateOff := k.t.c.gate.off
+	k.t.c.mu.Unlock()
 	for _, ix := range fresh {
 		k.seen[ix.ID] = true
-		if voiceAnswerable(ix) {
+		if inCall && (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) {
+			tier := classifyCallApproval(ix)
+			// When the user-speech gate is turned off on this device, medium-risk actions stay on screen (M3).
+			if tier == tierLow || (tier == tierMedium && !gateOff) {
+				k.queue = append(k.queue, ix)
+				continue
+			}
+			highRiskScreen = true
+		} else if voiceAnswerable(ix) {
 			k.queue = append(k.queue, ix)
 			continue
 		}
@@ -216,6 +232,8 @@ func (k *asker) look(ctx context.Context) {
 			Cards: screen, Here: k.v2})
 		if outboundConfirm {
 			text += "\n" + i18n.T(c.language(), "voice-session.outbound_approval_on_screen")
+		} else if highRiskScreen {
+			text += "\n" + prompts.RenderVoiceCallApproval(prompts.VoiceCallApproval{Lang: string(c.language()), Action: "on_screen"})
 		}
 		c.deliver(&sentWords{words: plainWords(text), cards: ids, prio: prioCard})
 	}
@@ -238,8 +256,33 @@ func (k *asker) next() {
 	ix := k.queue[0]
 	k.queue = k.queue[1:]
 	now := time.Now()
-	k.cur = &askState{ix: ix, a: channel.NewAsk("voice", ix, now), at: now}
+	cur := &askState{ix: ix, a: channel.NewAsk("voice", ix, now), at: now, tier: classifyCallApproval(ix)}
+	k.cur = cur
 	k.t.c.startAsk(ix.ID)
+	if k.t.c.outboundCall != nil && (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) {
+		cur.confirmTarget = approvalTargetSummary(ix)
+		k.t.c.mu.Lock()
+		ownerSpoke := k.t.c.hasUserSpoken()
+		k.t.c.mu.Unlock()
+		if cur.tier == tierMedium || !ownerSpoke {
+			cur.awaitingConfirm = true
+			k.say(plainWords(prompts.RenderVoiceCallApproval(prompts.VoiceCallApproval{
+				Lang: string(k.t.c.language()), Action: "readback", Target: cur.confirmTarget,
+			})), ix.ID, true)
+			return
+		}
+		// Tier 1 (low-risk read-only permission requested during active conversation): resolve directly.
+		cur.resolving = true
+		go func() {
+			allow := true
+			out := resolveCard(k.t.c.ctx, k.t.c.pl.hub, k.t.c.language(), ix.ID, proto.Resolution{Allow: &allow})
+			select {
+			case k.t.ops <- func() { k.resolved(cur, out, "", 0) }:
+			case <-k.t.c.ctx.Done():
+			}
+		}()
+		return
+	}
 	k.say(k.question(false), ix.ID, true)
 }
 
@@ -261,6 +304,15 @@ func (k *asker) to() string {
 func (k *asker) question(again bool) words {
 	c, cur := k.t.c, k.cur
 	l := c.language()
+	if cur.ix.Kind != proto.IxQuestion || len(cur.a.Questions) == 0 {
+		target := cur.confirmTarget
+		if target == "" {
+			target = approvalTargetSummary(cur.ix)
+		}
+		return plainWords(prompts.RenderVoiceCallApproval(prompts.VoiceCallApproval{
+			Lang: string(l), Action: "readback", Target: target,
+		}))
+	}
 	q := cur.a.Questions[min(cur.a.Step, len(cur.a.Questions)-1)]
 	spoken := func(s string, most int) string { return clipRunes(oneLine(speakable(l, s)), most) }
 	qText := questionVoiceText(cur.ix, q)
@@ -297,6 +349,10 @@ func (k *asker) answer(card, text, delegation string, gen int) {
 	cur := k.cur
 	if cur == nil || cur.ix.ID != card {
 		reply(k.answered(saidLate), false, "") // it was answered elsewhere meanwhile
+		return
+	}
+	if c.outboundCall != nil && (cur.ix.Kind == proto.IxPermission || cur.ix.Kind == proto.IxPlan) {
+		k.answerOutboundApproval(cur, card, text, delegation, gen, reply)
 		return
 	}
 	if cur.ix.Kind == proto.IxPermission || requiresScreenConfirm(cur.ix) {
@@ -346,6 +402,101 @@ func (k *asker) answer(card, text, delegation string, gen int) {
 	cur.lastText = clipRunes(text, taskMost)
 	go func() {
 		out := resolveCard(c.ctx, c.pl.hub, c.language(), card, res)
+		select {
+		case k.t.ops <- func() { k.resolved(cur, out, delegation, gen) }:
+		case <-c.ctx.Done():
+		}
+	}()
+}
+
+// answerOutboundApproval enforces the three-tier spoken approval rules during an outbound call (mode: "call"):
+//   - tierHigh (delete, outward send, deploy, all file writes, all plans, forms/secrets, hub DecisionClass, or unknown):
+//     strictly on-screen only;
+//   - tierMedium (strictly whitelisted local test commands): requires speech gate on, read-back reply-end completed
+//     for this exact card ID, and the owner's actual utterance starting strictly after reply-end to be an exact
+//     explicit confirm word;
+//   - tierLow (verified read-only permissions): runs directly once the owner has spoken in the call.
+func (k *asker) answerOutboundApproval(cur *askState, card, text, delegation string, gen int, reply func(words, bool, string)) {
+	c := k.t.c
+	tier := classifyCallApproval(cur.ix)
+	c.mu.Lock()
+	gateOff := c.gate.off
+	confirmCard := c.askConfirmCard
+	sentAt := c.askReadbackSentAt
+	readbackDoneAt := c.askReadbackDoneAt
+	var ownerAfter string
+	var hasOwnerAfter bool
+	if confirmCard == card && !readbackDoneAt.IsZero() {
+		ownerAfter, hasOwnerAfter = c.lastUserLineAfter(readbackDoneAt)
+	}
+	var ownerSinceSent string
+	var hasOwnerSinceSent bool
+	if confirmCard == card && !sentAt.IsZero() {
+		ownerSinceSent, hasOwnerSinceSent = c.lastUserLineAfter(sentAt)
+	}
+	c.mu.Unlock()
+
+	if tier == tierHigh || requiresScreenConfirm(cur.ix) || (tier == tierMedium && gateOff) {
+		k.end(askReleased, "", false)
+		reply(plainWords(prompts.RenderVoiceRefused(prompts.VoiceRefused{
+			Lang:   string(c.language()),
+			Code:   "on_screen",
+			Task:   clipRunes(strings.TrimSpace(text), taskMost),
+			Reason: prompts.RenderVoiceCallApproval(prompts.VoiceCallApproval{Lang: string(c.language()), Action: "on_screen"}),
+			To:     k.to(),
+		})), false, "")
+		k.next()
+		return
+	}
+	if cur.resolving {
+		cur.held = append(cur.held, func() { k.answer(card, text, delegation, gen) })
+		return
+	}
+	trimmed := strings.TrimSpace(text)
+	if isDenyWord(trimmed) || (hasOwnerSinceSent && isDenyWord(ownerSinceSent)) || (hasOwnerAfter && isDenyWord(ownerAfter)) {
+		cur.resolving = true
+		cur.lastText = clipRunes(trimmed, taskMost)
+		go func() {
+			allow := false
+			out := resolveCard(c.ctx, c.pl.hub, c.language(), card, proto.Resolution{Allow: &allow, Message: trimmed})
+			select {
+			case k.t.ops <- func() { k.resolved(cur, out, delegation, gen) }:
+			case <-c.ctx.Done():
+			}
+		}()
+		return
+	}
+	if tier == tierMedium || cur.awaitingConfirm {
+		if cur.confirmTarget == "" {
+			cur.confirmTarget = approvalTargetSummary(cur.ix)
+		}
+		readback := plainWords(prompts.RenderVoiceCallApproval(prompts.VoiceCallApproval{
+			Lang: string(c.language()), Action: "readback", Target: cur.confirmTarget,
+		}))
+		// Confirmation is strictly bound to this card ID and requires the read-back reply to have finished (reply-end)
+		// before the owner began speaking the explicit confirm word.
+		if !cur.awaitingConfirm || confirmCard != card || readbackDoneAt.IsZero() {
+			cur.awaitingConfirm = true
+			reply(readback, true, card)
+			return
+		}
+		// Match ONLY the owner's actual utterance starting after reply-end, never the model's paraphrase.
+		if !hasOwnerAfter || !isExplicitConfirmWord(ownerAfter) {
+			if cur.again++; cur.again >= askAgainMost {
+				k.end(askReleased, "", false)
+				reply(k.answered(saidScreen), false, "")
+				k.next()
+				return
+			}
+			reply(readback, true, card)
+			return
+		}
+	}
+	cur.resolving = true
+	cur.lastText = clipRunes(firstNonEmpty(ownerAfter, trimmed), taskMost)
+	go func() {
+		allow := true
+		out := resolveCard(c.ctx, c.pl.hub, c.language(), card, proto.Resolution{Allow: &allow})
 		select {
 		case k.t.ops <- func() { k.resolved(cur, out, delegation, gen) }:
 		case <-c.ctx.Done():
@@ -601,6 +752,7 @@ func (c *conversation) handTool() string {
 func (c *conversation) startAsk(card string) {
 	c.mu.Lock()
 	c.askCur, c.askTold = card, false
+	c.askConfirmCard, c.askReadbackSentAt, c.askReadbackReplied, c.askReadbackDoneAt = "", time.Time{}, false, time.Time{}
 	c.mu.Unlock()
 }
 
@@ -611,6 +763,10 @@ func (c *conversation) told(card string) {
 		return
 	}
 	c.askGen = c.gen
+	c.askConfirmCard = card
+	c.askReadbackSentAt = time.Now()
+	c.askReadbackReplied = false
+	c.askReadbackDoneAt = time.Time{}
 	if c.askTold {
 		return
 	}
@@ -619,6 +775,20 @@ func (c *conversation) told(card string) {
 	c.logf("card %s: asked by voice", card)
 	if c.version >= 2 {
 		c.sendApp(askFrame(card, askAsking, ""))
+	}
+}
+
+// noteReadbackReplyStartLocked marks that the model's reply following a card read-back has begun (mu held).
+func (c *conversation) noteReadbackReplyStartLocked() {
+	if c.askConfirmCard != "" && c.askConfirmCard == c.askCur && !c.askReadbackSentAt.IsZero() && c.askReadbackDoneAt.IsZero() {
+		c.askReadbackReplied = true
+	}
+}
+
+// noteReadbackReplyEndLocked marks the reply-end boundary after which owner confirmation speech counts (mu held).
+func (c *conversation) noteReadbackReplyEndLocked(now time.Time) {
+	if c.askConfirmCard != "" && c.askConfirmCard == c.askCur && c.askTold && c.askReadbackReplied && c.askReadbackDoneAt.IsZero() {
+		c.askReadbackDoneAt = now
 	}
 }
 
@@ -632,6 +802,7 @@ func (c *conversation) endAsk(card, state, by string) bool {
 	}
 	told := c.askTold
 	c.askCur, c.askTold = "", false
+	c.askConfirmCard, c.askReadbackSentAt, c.askReadbackReplied, c.askReadbackDoneAt = "", time.Time{}, false, time.Time{}
 	c.queue = slices.DeleteFunc(c.queue, func(s *sentWords) bool { return s.card == card && s.delegation == "" })
 	switch {
 	case !told:

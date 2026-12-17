@@ -183,7 +183,7 @@ func (p *pages) newEvery(src subscriptions.CatalogSource, r subscriptions.Recipe
 // call to the triage model.
 func (p *pages) recommendConfirm(source, kind, every string) string {
 	provider := ""
-	if m := p.modelOf("inbox.triage"); m.OK && m.Provider != "" {
+	if m := p.modelOf(sortingItems); m.OK && m.Provider != "" {
 		provider = p.t("confirm.provider", i18n.Args{"name": modelName(m)})
 	}
 	return p.t("confirm.recommend", i18n.Args{"source": source, "noun": p.noun(kind), "every": every, "provider": provider})

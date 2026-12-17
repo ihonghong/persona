@@ -3,6 +3,8 @@ package httpauth
 import (
 	"slices"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/linkwire"
 )
 
 func TestSelectPairViaAlignmentAndCaps(t *testing.T) {
@@ -95,4 +97,17 @@ func TestSelectPairViaAlignmentAndCaps(t *testing.T) {
 			t.Fatalf("expected nil/nil, got %v / %v", via, viaFP)
 		}
 	})
+}
+
+func TestLinkEntriesKeepTheOrderAndThePins(t *testing.T) {
+	got := LinkEntries([]string{"https://a.example.com", "https://203.0.113.7:18662"}, []string{"", "pin"})
+	if want := []linkwire.Entry{{URL: "https://a.example.com"}, {URL: "https://203.0.113.7:18662", FP: "pin"}}; !slices.Equal(got, want) {
+		t.Fatalf("entries %+v, want %+v", got, want)
+	}
+	if got := LinkEntries([]string{"https://a.example.com"}, nil); len(got) != 1 || got[0].FP != "" {
+		t.Fatalf("no pins: %+v", got)
+	}
+	if got := LinkEntries(nil, nil); got == nil || len(got) != 0 {
+		t.Fatalf("none is an empty list: %#v", got)
+	}
 }

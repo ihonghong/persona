@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/titleguard"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -23,6 +24,9 @@ import (
 )
 
 var (
+	titleTopic               = titleguard.Topic
+	cleanTitleNoise          = titleguard.CleanNoise
+	cutRunes                 = titleguard.CutRunes
 	stripTitleThinking       = titleguard.StripThinking
 	firstTitleLine           = titleguard.FirstLine
 	titleReplyIsThinkingLeak = titleguard.ReplyIsThinkingLeak
@@ -47,8 +51,8 @@ var (
 var titleKinds = []string{"功能", "设计", "修复", "优化", "发布", "探索", "文档", "研究", "评审", "定时"}
 
 const (
-	maxTitleTopic = 14 // characters, in Chinese; titleTopicMax for the user's language
-	maxTitleHint  = 80 // characters of an extension's title (titleHinted) the model reads
+	maxTitleTopic = titleguard.MaxTopic // characters, in Chinese; titleTopicMax for the user's language
+	maxTitleHint  = 80                  // characters of an extension's title (titleHinted) the model reads
 	titlesKey     = "assistant.titles"
 	titleTask     = "定时"
 	// titleReview is a weekly review meeting's conversation (#19127): "review | the meeting's name".
@@ -102,7 +106,8 @@ type convTitle struct {
 	// the first exchange.
 	Hint string `json:"hint,omitempty"`
 	// Refine records the unused early refinement. Older title records have no such opportunity.
-	Refine bool `json:"refine,omitempty"`
+	Refine bool                    `json:"refine,omitempty"`
+	codex  *agentnaming.CodexTitle // transient, only the creating manager follows this title
 }
 
 // awaitsName: the hub names the conversation after its next turn: never named yet, or only given the stand-in.
@@ -196,6 +201,11 @@ func (s *Service) noteTitle(machine, id string, started time.Time, kind, topic s
 			t.By = titleByInbox
 		}
 	}
+	s.insertTitle(ctx, id, t)
+}
+
+func (s *Service) insertTitle(ctx context.Context, id string, t *convTitle) {
+	publish := t.By != titlePending
 	b := &s.titles
 	b.mu.Lock()
 	if !s.titlesLocked(ctx) {
@@ -205,9 +215,10 @@ func (s *Service) noteTitle(machine, id string, started time.Time, kind, topic s
 	if _, ok := b.m[id]; !ok {
 		b.m[id] = t
 		s.saveTitlesLocked()
+		t.codex.Start()
 	}
 	b.mu.Unlock()
-	if kind != "" {
+	if publish {
 		s.publish(ctx)
 	}
 }
@@ -246,6 +257,7 @@ func (s *Service) titleSet(machine, id, title, by string) {
 	t.Title, t.By = title, by
 	t.Tries, t.Refine = 0, false
 	s.saveTitlesLocked()
+	t.codex.Update(title, false)
 	b.mu.Unlock()
 	s.publish(context.Background())
 }
@@ -283,8 +295,8 @@ func (s *Service) titleHinted(machine, id, hint string) {
 }
 
 // renameConversation names an assistant conversation for the assistant's conversation_rename: like the app's "Rename",
-// Claude's transcript gets the title too (its own lists show it); a Codex conversation's title is only the
-// assistant's (the node would write Claude's custom-title line into the Codex rollout).
+// Claude's transcript gets the title too. A new Codex conversation uses the guarded native update
+// from titleSet, since the ordinary writer would append a Claude custom-title line to its rollout.
 func (s *Service) renameConversation(ctx context.Context, c proto.Session, title, by string) error {
 	if c.Agent != "codex" {
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -442,6 +454,7 @@ func (s *Service) titleForEndedTurn(ctx context.Context, machine, id string) (ag
 		}
 	}
 	s.saveTitlesLocked()
+	t.codex.Update(title, true)
 	b.mu.Unlock()
 	if final {
 		s.logf("assistant conversation %s: titled %q", short(id), title)
@@ -789,41 +802,3 @@ func stripTitleKindEcho(kind, topic string) string {
 }
 
 var contextBlock = lazyre.New(`(?s)<` + compat.ContextPattern() + `\b[^>]*>.*?</` + compat.ContextPattern() + `>`)
-
-var (
-	// A whole tag block a source channel wraps text in (an at mention or font tag from a card, an older node's
-	// injected context block): nothing inside it is part of the title.
-	titleTagBlock = lazyre.New(`(?s)<[a-zA-Z][\w-]*[^>]*>.*?</[a-zA-Z][\w-]*>`)
-	// Markdown punctuation that is only syntax at the start of a line: an ATX heading, a quote, a list bullet and
-	// the clock a scheduled task opens with. The same character mid-line is text: C#, A*, #3471, a>b (#3869). The
-	// anchored group repeats, so a whole prefix chain (">>>", "> - x", "- # x") goes in one linear-time match.
-	titleLineHead = lazyre.New(`(?m)^[ \t]*(?:[ \t]{0,3}#{1,6}[ \t]+|[ \t]*>+[ \t]?|[ \t]*[-*+][ \t]+|[ \t]*⏰)+`)
-	// A paired inline wrap is unwrapped and the text inside is kept; a lone marker is not a wrap and stays.
-	titleCodeWrap = lazyre.New("`([^`\n]+)`")
-	titleBoldWrap = lazyre.New(`\*\*([^*\n]+)\*\*`)
-)
-
-// cleanTitleNoise drops the tag blocks and markdown wrapping a title comes with, without deleting characters that
-// are part of the text (# in C#, * in A*, a #-number, > in a>b, a path fragment): line syntax is only taken at the
-// start of a line, inline markers only when they pair around text.
-func cleanTitleNoise(s string) string {
-	s = titleTagBlock.ReplaceAllString(s, " ")
-	s = titleCodeWrap.ReplaceAllString(s, "$1")
-	s = titleBoldWrap.ReplaceAllString(s, "$1")
-	return titleLineHead.ReplaceAllString(s, "")
-}
-
-// titleTopic is at most maxTitleTopic characters of s on one line: a task's name, or the fallback from the first
-// message (without the tags and markdown around what the user wrote).
-func titleTopic(s string) string {
-	s = strings.Join(strings.Fields(cleanTitleNoise(s)), " ")
-	s = strings.Trim(s, "，。,.：:；; ")
-	return cutRunes(s, maxTitleTopic)
-}
-
-func cutRunes(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return strings.TrimSpace(string(r[:n]))
-	}
-	return s
-}

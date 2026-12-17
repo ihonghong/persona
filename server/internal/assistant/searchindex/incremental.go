@@ -34,7 +34,7 @@ type indexStore interface {
 	SearchStageCursors(ctx context.Context) ([]db.SearchCursorRow, error)
 	SearchRebuildState(ctx context.Context) (db.SearchRebuildRow, bool, error)
 	BeginSearchRebuild(ctx context.Context, generation string, targetReset int64) error
-	SwapSearchStage(ctx context.Context, generation string, targetReset int64) error
+	SwapSearchStage(ctx context.Context, generation string, targetReset int64, caughtUp []db.SearchConversationKey) error
 }
 
 // errSearchBudget says a bounded unit of background work spent its pages/time budget; the checkpoint is saved and

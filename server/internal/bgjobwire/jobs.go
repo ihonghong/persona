@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type JobState string
@@ -55,9 +56,8 @@ type JobsStatusResult struct {
 	Jobs []JobSnapshot `json:"jobs"`
 }
 
-type ExtensionID string
 type JobHint struct {
-	ExtensionID ExtensionID
+	ExtensionID wireids.ExtensionID
 	JobKey      string
 }
 type ProbeSpec struct {
@@ -70,51 +70,49 @@ type ProbeSpec struct {
 // Job is the persisted manager projection. Revision guards an observation
 // against an acknowledgement or configuration edit during a slow probe.
 type Job struct {
-	ID                  JobID        `json:"id"`
-	SupervisorID        SupervisorID `json:"supervisor_id"`
-	TodoID              TodoID       `json:"todo_id"`
-	Title               string       `json:"title"`
-	ProbeKind           string       `json:"probe_kind"`
-	ProbeTarget         string       `json:"probe_target"`
-	ProbeSpec           ProbeSpec    `json:"probe_spec"`
-	PollIntervalSec     int          `json:"poll_interval_sec"`
-	StepTimeoutSec      int          `json:"step_timeout_sec"`
-	MaxRestSec          int          `json:"max_rest_sec"`
-	EscalateAfterSec    int          `json:"escalate_after_sec"`
-	RequireCursorMove   bool         `json:"require_cursor_move"`
-	Enabled             bool         `json:"enabled"`
-	DedupKey            string       `json:"dedup_key"`
-	Shadow              bool         `json:"shadow"`
-	IncidentSeq         int          `json:"incident_seq"`
-	Revision            int64        `json:"revision"`
-	IdleTicks           int          `json:"idle_ticks"`
-	ApprovedAt          *time.Time   `json:"approved_at"`
-	ActionHint          string       `json:"action_hint"`
-	ObservedState       JobState     `json:"observed_state"`
-	AlertState          string       `json:"alert_state"`
-	ReasonCode          string       `json:"reason_code"`
-	Summary             string       `json:"summary"`
-	LastProgressAt      *time.Time   `json:"last_progress_at"`
-	LastCursor          string       `json:"last_cursor"`
-	CursorChangedAt     *time.Time   `json:"cursor_changed_at"`
-	ResumeAt            *time.Time   `json:"resume_at"`
-	LastPolledAt        *time.Time   `json:"last_polled_at"`
-	NextPollAt          time.Time    `json:"next_poll_at"`
-	ConsecutiveProbeErr int          `json:"consecutive_probe_err"`
-	IncidentKey         string       `json:"incident_key"`
-	IncidentOpenedAt    *time.Time   `json:"incident_opened_at"`
-	LastNotifiedAt      *time.Time   `json:"last_notified_at"`
-	NotifyCount         int          `json:"notify_count"`
-	AckedAt             *time.Time   `json:"acked_at"`
-	AckUntil            *time.Time   `json:"ack_until"`
-	AckNote             string       `json:"ack_note"`
-	EscalatedAt         *time.Time   `json:"escalated_at"`
-	CompletedNotifiedAt *time.Time   `json:"completed_notified_at"`
-	CreatedAt           time.Time    `json:"created_at"`
-	UpdatedAt           time.Time    `json:"updated_at"`
+	ID                  JobID          `json:"id"`
+	SupervisorID        SupervisorID   `json:"supervisor_id"`
+	TodoID              wireids.TodoID `json:"todo_id"`
+	Title               string         `json:"title"`
+	ProbeKind           string         `json:"probe_kind"`
+	ProbeTarget         string         `json:"probe_target"`
+	ProbeSpec           ProbeSpec      `json:"probe_spec"`
+	PollIntervalSec     int            `json:"poll_interval_sec"`
+	StepTimeoutSec      int            `json:"step_timeout_sec"`
+	MaxRestSec          int            `json:"max_rest_sec"`
+	EscalateAfterSec    int            `json:"escalate_after_sec"`
+	RequireCursorMove   bool           `json:"require_cursor_move"`
+	Enabled             bool           `json:"enabled"`
+	DedupKey            string         `json:"dedup_key"`
+	Shadow              bool           `json:"shadow"`
+	IncidentSeq         int            `json:"incident_seq"`
+	Revision            int64          `json:"revision"`
+	IdleTicks           int            `json:"idle_ticks"`
+	ApprovedAt          *time.Time     `json:"approved_at"`
+	ActionHint          string         `json:"action_hint"`
+	ObservedState       JobState       `json:"observed_state"`
+	AlertState          string         `json:"alert_state"`
+	ReasonCode          string         `json:"reason_code"`
+	Summary             string         `json:"summary"`
+	LastProgressAt      *time.Time     `json:"last_progress_at"`
+	LastCursor          string         `json:"last_cursor"`
+	CursorChangedAt     *time.Time     `json:"cursor_changed_at"`
+	ResumeAt            *time.Time     `json:"resume_at"`
+	LastPolledAt        *time.Time     `json:"last_polled_at"`
+	NextPollAt          time.Time      `json:"next_poll_at"`
+	ConsecutiveProbeErr int            `json:"consecutive_probe_err"`
+	IncidentKey         string         `json:"incident_key"`
+	IncidentOpenedAt    *time.Time     `json:"incident_opened_at"`
+	LastNotifiedAt      *time.Time     `json:"last_notified_at"`
+	NotifyCount         int            `json:"notify_count"`
+	AckedAt             *time.Time     `json:"acked_at"`
+	AckUntil            *time.Time     `json:"ack_until"`
+	AckNote             string         `json:"ack_note"`
+	EscalatedAt         *time.Time     `json:"escalated_at"`
+	CompletedNotifiedAt *time.Time     `json:"completed_notified_at"`
+	CreatedAt           time.Time      `json:"created_at"`
+	UpdatedAt           time.Time      `json:"updated_at"`
 }
-
-type TodoID string
 
 // Caller carries the verified conversation and trust verdicts for one tool call.
 type Caller struct {

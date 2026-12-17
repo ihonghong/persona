@@ -234,7 +234,7 @@ it("refreshes the assistant and invalidates the list when settings change in ano
   const a = row("primary");
   let enabled = true;
   const sent: (string | null)[] = [];
-  const assistant = () => Response.json({ manager: "assistant", todos_v2: enabled, conversations: [] });
+  const assistant = () => Response.json({ manager: "assistant", timeline_highlights: enabled, conversations: [] });
   const held = deferred<Response>();
   let hold = false;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -268,14 +268,14 @@ it("refreshes the assistant and invalidates the list when settings change in ano
   enabled = false;
   Socket.latest.push({ type: "assistant_settings", manager: "assistant" });
   await vi.waitFor(() => {
-    expect(getState().assistant?.todos_v2).toBe(false);
+    expect(getState().assistant?.timeline_highlights).toBe(false);
     expect(getState().todoBoard).toBeNull();
   });
   held.resolve(old);
   expect(await stale).toBe(false);
   expect(changed).toHaveBeenCalledOnce();
   expect(sent).toEqual([null, null]);
-  expect(getState().assistant?.todos_v2).toBe(false);
+  expect(getState().assistant?.timeline_highlights).toBe(false);
   unsubscribe();
 });
 

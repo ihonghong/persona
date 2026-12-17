@@ -133,6 +133,7 @@ class ChatTapsTest {
         )
         assertEquals(listOf("c2"), chatBubbles(outbox, key, items).map { it.clientMessageId })
         assertEquals(listOf("c1", "c2", "c3"), chatBubbles(outbox, key, emptyList()).map { it.clientMessageId })
+        assertEquals(listOf("c2", "c3"), chatBubbles(outbox, key, emptyList(), withdrawnQueuedIds = listOf("C1")).map { it.clientMessageId })
     }
 
     @Test fun keptBubblesDoNotDuplicateTranscriptOrLocalIds() {

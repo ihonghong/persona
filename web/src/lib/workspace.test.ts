@@ -5,7 +5,7 @@ import { closePanel, getPanel, getPanelHistory, openPanel, type Panel } from "./
 import { getState } from "./store";
 import type { Session } from "./types";
 import { conversationTasks } from "../views/chat/ConversationTasksPanel";
-import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, pageOfRoute, resetWorkspace, watchWorkspace, WORKSPACE_LAB_KEY, workspaceOf } from "./workspace";
+import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, openWorkerTab, pageOfRoute, resetWorkspace, watchWorkspace, WORKSPACE_LAB_KEY, workspaceOf } from "./workspace";
 
 const page = { mid: "m1", sid: "s1" };
 const files: Panel = { kind: "files", mid: "m1", sid: "s1", cwd: "/code" };
@@ -138,7 +138,87 @@ describe("workspace", () => {
       expect(homeTab(chat, task)).toBe("chat");
       expect(homeTab(chat, { kind: "agent", mid: "m2", sid: "a1" })).toBe("chat");
       expect(homeTab(chat, { kind: "terminal", mid: "m2", sid: "a1" })).toBe("terminal");
+      for (const panel of [files, git]) {
+        expect(homeTab(chat, panel)).toBe("files");
+        expect(homeTab(chat, { ...panel, sid: "" })).toBe("temp");
+      }
       expect(homeTab(chat, link)).toBe("temp");
+    });
+
+    it("resumes the worker's Files stack and treats a later Tasks click as explicit", () => {
+      const start = { ...tasks, workspaceDefault: true };
+      const worker = { mid: "m1", sid: "s1" };
+      const chatPanel = { kind: "agent", ...worker } as const;
+      openPanel(start);
+      openWorkerTab(chat, worker, chatPanel);
+      expect(getPanel()).toEqual(chatPanel);
+      chooseTab(chat, "files", files);
+      openPanel(git, { push: true });
+      closePanel();
+      openPanel(start);
+      openWorkerTab(chat, worker, chatPanel);
+      expect(getPanel()).toEqual(git);
+      expect(getPanelHistory()).toEqual([files]);
+      chooseTab(chat, "tasks", tasks);
+      expect(getPanel()).toMatchObject({ kind: "conversation-tasks", workspaceDefault: false });
+      chooseTab(chat, "chat");
+      closePanel();
+      openPanel(start);
+      openWorkerTab(chat, worker, chatPanel);
+      expect(getPanel()).toEqual(chatPanel);
+    });
+
+    it.each(["files", "git"] as const)("moves %s from a worker chat to Files and preserves the task", (kind) => {
+      openPanel(task);
+      const panel = { kind, mid: "m2", sid: "a1", cwd: "/trip" };
+      openPanel(panel, { push: true });
+      expect(workspaceOf(chat)).toMatchObject({ active: "files", subject: { todo: "t1", manager: "home", mid: "m2", sid: "a1" } });
+      expect(getPanelHistory()).toEqual([]);
+      chooseTab(chat, "chat");
+      expect(getPanel()).toEqual(task);
+      chooseTab(chat, "files");
+      expect(getPanel()).toEqual(panel);
+      openPanel(git, { push: false });
+      expect(workspaceOf(chat).subject).toEqual({ mid: "m1", sid: "s1" });
+    });
+
+    it("pins the worker selected from Tasks and never reopens its Git panel for another task", () => {
+      openPanel(tasks);
+      const first = { mid: "m1", sid: "s1", todo: "t0", manager: "home" };
+      chooseTab(chat, "files", files, first);
+      openPanel(git, { push: true });
+      expect(workspaceOf(chat).subject).toEqual(first);
+      openPanel(task, { push: false });
+      expect(workspaceOf(chat).held).not.toContain("files");
+      const next: Panel = { kind: "files", mid: "m2", sid: "a1", cwd: "/trip" };
+      chooseTab(chat, "files", next);
+      expect(getPanel()).toEqual(next);
+    });
+
+    it.each([task, { kind: "agent", mid: "m2", sid: "a1" } as const])("opens the $kind selected in Tasks under Chat and forgets the previous worker's Git", (panel) => {
+      openPanel(files);
+      openPanel(git, { push: true });
+      chooseTab(chat, "tasks", tasks);
+      openPanel(panel, { push: true });
+      expect(workspaceOf(chat)).toMatchObject({ active: "chat", subject: { mid: "m2", sid: "a1" } });
+      expect(getPanelHistory()).toEqual([]);
+      const next: Panel = { kind: "files", mid: "m2", sid: "a1", cwd: "/trip" };
+      chooseTab(chat, "files", next);
+      expect(getPanel()).toEqual(next);
+      chooseTab(chat, "tasks");
+      expect(getPanel()).toEqual(tasks);
+      chooseTab(chat, "chat");
+      expect(getPanel()).toEqual(panel);
+    });
+
+    it("drops the old worker's stacks and falls back to Chat when the new worker has no directory", () => {
+      openPanel(task);
+      chooseTab(chat, "terminal", { kind: "terminal", mid: "m2", sid: "a1" });
+      chooseTab(chat, "files", { kind: "files", mid: "m2", sid: "a1", cwd: "/trip" });
+      const next = { mid: "m3", sid: "b1" };
+      chooseSubject(chat, next, (tab) => tab === "chat" ? { kind: "agent", ...next } : undefined);
+      expect(workspaceOf(chat)).toMatchObject({ active: "chat", subject: next, held: ["chat"] });
+      expect(getPanel()).toEqual({ kind: "agent", ...next });
     });
 
     it("follows the Agent of the task opened, and of its terminal", () => {

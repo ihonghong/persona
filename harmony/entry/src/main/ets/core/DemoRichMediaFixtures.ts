@@ -323,3 +323,369 @@ export const DEMO_HTML_VIEW_BLOCK: Record<string, Object> = {
     }
   ]
 };
+
+export const DEMO_V17_HEALTH_CHART_BLOCK: Record<string, Object> = {
+  title: 'Weekly Steps & Resting HR',
+  fallback: '7-day steps (avg 8,943) vs resting heart rate (avg 55.7 bpm).',
+  sections: [
+    {
+      items: [
+        {
+          type: 'header',
+          title: 'Weekly Steps & Resting HR',
+          subtitle: '7-day HarmonyOS Health summary',
+          thumbnail: {
+            path: '/demo/ReleaseDesk/preview-card.png',
+            aspect: 'wide'
+          }
+        },
+        {
+          type: 'chart',
+          kind: 'bar',
+          title: 'Steps vs Resting HR',
+          unit: 'steps',
+          right_unit: 'bpm',
+          series: [
+            {
+              name: 'Steps',
+              kind: 'bar',
+              axis: 'left',
+              tone: 'positive',
+              points: [
+                { label: 'Mon', value: 7200, display: '7,200' },
+                { label: 'Tue', value: 8900, display: '8,900' },
+                { label: 'Wed', value: 9400, display: '9,400' },
+                { label: 'Thu', value: 6800, display: '6,800' },
+                { label: 'Fri', value: 10200, display: '10,200' },
+                { label: 'Sat', value: 11500, display: '11,500' },
+                { label: 'Sun', value: 8600, display: '8,600' }
+              ]
+            },
+            {
+              name: 'Resting HR',
+              kind: 'line',
+              axis: 'right',
+              tone: 'caution',
+              points: [
+                { label: 'Mon', value: 58, display: '58 bpm' },
+                { label: 'Tue', value: 56, display: '56 bpm' },
+                { label: 'Wed', value: 55, display: '55 bpm' },
+                { label: 'Thu', value: 59, display: '59 bpm' },
+                { label: 'Fri', value: 54, display: '54 bpm' },
+                { label: 'Sat', value: 53, display: '53 bpm' },
+                { label: 'Sun', value: 55, display: '55 bpm' }
+              ]
+            }
+          ],
+          reference_lines: [
+            { value: 8000, label: 'Daily goal', tone: 'positive', axis: 'left' }
+          ]
+        }
+      ]
+    }
+  ]
+};
+
+export const DEMO_ACTION_BATCH_SUMMARY: string = [
+  'Review 2 personal Lark messages before 2026-12-31 23:59:59 UTC.',
+  '1. Send as Demo User via lark.send\nTo: "Release Team" oc_demo_release\nText: "Wave 55 demo build passed on all targets."',
+  '2. Send as Demo User via lark.reply\nTo: "Design QA" oc_demo_qa\nIn reply to om_qa_42 ("Mina": "Ready for visual pass?")\nText: "Yes, ready on Phone, Foldable, and Mate XT 2."'
+].join('\n\n');
+
+export function utf8Bytes(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x7f) bytes++;
+    else if (code <= 0x7ff) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; index++; }
+      else bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+export function demoNormalizeInboxFolder(raw: string): string {
+  const segs: string[] = [];
+  let bytes = 0;
+  for (const part of (raw || '').replace(/\\/g, '/').split('/')) {
+    let cleaned = '';
+    for (let i = 0; i < part.length; i++) {
+      const code = part.charCodeAt(i);
+      cleaned += (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) ? ' ' : part.charAt(i);
+    }
+    let seg = cleaned.trim().replace(/\s+/g, ' ');
+    if (!seg || seg === '.' || seg === '..') continue;
+    const runes = Array.from(seg);
+    if (runes.length > 40) seg = runes.slice(0, 40).join('').trim();
+    const segBytes = utf8Bytes(seg);
+    if (segs.length >= 6 || bytes + segBytes + segs.length > 200) break;
+    segs.push(seg);
+    bytes += segBytes;
+  }
+  return segs.join('/');
+}
+
+export const DEMO_ASIDE_ORIGIN: string = 'aside';
+export const DEMO_SIDE_TEXT_MAX: number = 32000;
+export const DEMO_ENGINE_SWITCH_KIND: string = 'engine-switch';
+export function demoAsideSupportedEngine(agent: string, launcher: string, sourceKind: string): boolean {
+  if ((sourceKind || '').trim() === 'runtime') return false;
+  const candidate = (agent || launcher || '').trim().toLowerCase().replace(/[\s._-]+/g, '');
+  return !candidate || candidate.startsWith('claude') || candidate.startsWith('codex');
+}
+
+export const DEMO_TODOS_V2_AUTO_SEEN: string[] = ['off', 'subtasks', 'all_autonomous'];
+export const DEMO_TODOS_V2_REVIEW_SLA: number[] = [0, 12, 24, 48];
+export const DEMO_TODOS_V2_CAN_WAIT_SLA: number[] = [0, 24, 48, 72];
+export const DEMO_TODOS_V2_DIGEST_WINDOW: number[] = [0, 30, 60, 120];
+export const DEMO_QUIET_RE: RegExp = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
+
+export interface DemoCronCheck {
+  valid: boolean;
+  normalized: string;
+  error: string;
+}
+
+export interface DemoTodosV2AttentionPrefs {
+  readonly todos_v2_auto_seen: string;
+  readonly todos_v2_pending_review_sla_hours: number;
+  readonly todos_v2_can_wait_sla_hours: number;
+  readonly todos_v2_fold_children: boolean;
+  readonly todos_v2_quiet_hours: string;
+  readonly todos_v2_digest_window_minutes: number;
+}
+
+export function validDemoQuietHours(raw: string): boolean {
+  if (raw === '') return true;
+  const m = DEMO_QUIET_RE.exec(raw);
+  return !!m && `${m[1]}:${m[2]}` !== `${m[3]}:${m[4]}`;
+}
+
+export function mergeDemoLabsSeen(existing: string[], additions: string[]): string[] {
+  const out = existing.slice();
+  for (const id of additions) {
+    const clean = id.trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  }
+  return out;
+}
+
+export function demoValidSpaceSlug(slug: string): boolean {
+  if (!slug || slug.length < 2 || slug.length > 32) return false;
+  if (!/^[a-z][a-z0-9-]{1,31}$/.test(slug)) return false;
+  return !['main', 'health', 'assistant', 'guest', 'spaces', 'tracks'].includes(slug);
+}
+
+export function demoManagedBlocks(content: string): string[] {
+  const blocks: string[] = [];
+  const head = '<!-- persona:managed:';
+  const tail = ':begin -->';
+  let search = 0;
+  while (true) {
+    const begin = content.indexOf(head, search);
+    if (begin < 0) break;
+    let i = begin + head.length;
+    while (i < content.length && /[a-z0-9_-]/.test(content.charAt(i))) i++;
+    if (i <= begin + head.length || !content.startsWith(tail, i)) {
+      search = begin + 1;
+      continue;
+    }
+    const name = content.slice(begin + head.length, i);
+    const endMarker = '<!-- persona:managed:' + name + ':end -->';
+    const endAt = content.indexOf(endMarker, i + tail.length);
+    const stop = endAt >= 0 ? endAt + endMarker.length : content.length;
+    blocks.push(content.slice(begin, stop));
+    search = stop;
+  }
+  return blocks;
+}
+
+export function demoSameManagedBlocks(before: string, after: string): boolean {
+  const a = demoManagedBlocks(before);
+  const b = demoManagedBlocks(after);
+  return a.length === b.length && a.every((v: string, idx: number) => v === b[idx]);
+}
+
+export function demoValidApprovalPhrases(phrases: string[]): boolean {
+  if (phrases.length > 8) return false;
+  const seen = new Set<string>();
+  for (const phrase of phrases) {
+    if (!phrase || phrase.trim() !== phrase || Array.from(phrase).length > 32 || seen.has(phrase)) return false;
+    seen.add(phrase);
+  }
+  return true;
+}
+
+export const DEMO_PERSONAL_TODO_FIELDS: string[] = [
+  'id', 'title', 'notes', 'created_at', 'updated_at', 'done_at', 'due_at', 'due_date', 'remind_at', 'reminded_at',
+  'priority', 'someday_until', 'restored_at', 'schedule_only', 'section', 'checklist', 'handoffs', 'linked_tasks'
+];
+
+export const DEMO_INFO_CATEGORIES: readonly string[] = ['health', 'finance', 'relationships', 'emotion', 'legal_id'];
+
+const DEMO_SHA256_K: readonly number[] = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+];
+
+export function demoSha256Hex(text: string): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    let cp = text.charCodeAt(i);
+    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00); i++; }
+    }
+    if (cp < 0x80) bytes.push(cp);
+    else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    else if (cp < 0x10000) bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    else bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+  }
+  const input = new Uint8Array(bytes);
+  const paddedLen = Math.ceil((input.length + 9) / 64) * 64;
+  const msg = new Uint8Array(paddedLen);
+  msg.set(input, 0);
+  msg[input.length] = 0x80;
+  const dv = new DataView(msg.buffer);
+  dv.setUint32(paddedLen - 8, Math.floor((input.length * 8) / 0x100000000) >>> 0, false);
+  dv.setUint32(paddedLen - 4, (input.length * 8) >>> 0, false);
+  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+  let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  const rotr = (v: number, b: number): number => ((v >>> b) | (v << (32 - b))) >>> 0;
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const s1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (h + s1 + ch + DEMO_SHA256_K[i] + w[i]) >>> 0;
+      const s0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (s0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v: number): string => v.toString(16).padStart(8, '0')).join('');
+}
+
+export function demoWatchWordsMap(lang: string): Record<string, string> {
+  if (lang === 'zh-Hans') {
+    return {
+      't1': 'Alice 发来的发票邮件',
+      't2': '团队群里的账单问题',
+      't3': '发布 PR 的检查结果',
+      't4': '旅行订阅里的降价',
+      'mail': '邮件 · 收件箱',
+      'lark': '飞书聊天 · 团队群',
+      'github': 'GitHub · example/weather-app · PR #42',
+      'sub': '订阅 · feeds.example.com',
+      'from': '发件人：{value}',
+      'kw': '关键词：{value}',
+      'notify': '直接发通知',
+      'wake': '让助手读了再跟进',
+      'standing': '一直有效，直到关掉',
+      'once': '只触发一次',
+      'active': '正在盯',
+      'paused': '已暂停',
+      'completed': '已触发',
+      'travel': '旅行',
+      'do': '总结是谁问的、需要什么'
+    };
+  }
+  if (lang === 'ja') {
+    return {
+      't1': 'Aliceからの請求書メール',
+      't2': 'チームチャットの請求に関する質問',
+      't3': 'リリースPRのチェック結果',
+      't4': '旅行フィードの値下げ情報',
+      'mail': 'メール · 受信トレイ',
+      'lark': 'Larkチャット · チーム',
+      'github': 'GitHub · example/weather-app · PR #42',
+      'sub': '購読 · feeds.example.com',
+      'from': '送信元：{value}',
+      'kw': 'キーワード：{value}',
+      'notify': '直接通知する',
+      'wake': 'アシスタントが確認して対応する',
+      'standing': 'オフにするまでずっと有効',
+      'once': '1 回のみ',
+      'active': '見守り中',
+      'paused': '一時停止',
+      'completed': '通知済み',
+      'travel': '旅行',
+      'do': '誰が何を求めているかをまとめる'
+    };
+  }
+  return {
+    't1': 'Mail from Alice about invoices',
+    't2': 'Billing questions in the team chat',
+    't3': 'Checks on the release pull request',
+    't4': 'Price drops on the travel feed',
+    'mail': 'Mail · Inbox',
+    'lark': 'Lark chat · Team chat',
+    'github': 'GitHub · example/weather-app · PR #42',
+    'sub': 'Subscription · feeds.example.com',
+    'from': 'From {value}',
+    'kw': 'Keywords: {value}',
+    'notify': 'Notify me directly',
+    'wake': 'Ask Persona to read and follow up',
+    'standing': 'Always on until turned off',
+    'once': 'Once',
+    'active': 'Watching',
+    'paused': 'Paused',
+    'completed': 'Triggered',
+    'travel': 'Travel',
+    'do': 'Summarize who asked and what they need'
+  };
+}
+
+export function demoTranslateSegmentText(source: string, target: string): string {
+  const family = target.split(/[-_]/)[0].toLowerCase();
+  const mapZh: Record<string, string> = {
+    'Ready to explore the local Persona demo. Messages stay on this device and do not reach an agent or service.':
+      '已准备好体验本地 Persona 演示。消息仅保留在此设备上，不会发送至任何智能体或服务。',
+    'What you can preview offline': '离线可预览的功能',
+    '**Agents & Live Workbench** — inspect rich Markdown reports, code blocks, diffs, files, and terminal output':
+      '**智能体与实时工作台** — 查看富文本 Markdown 报告、代码块、Diff、文件与终端输出',
+    '**Needs You Queue** — approve or decline the open release plan in *Review release checks*':
+      '**待你处理队列** — 在「核对发布检查」中批准或拒绝待定发布计划',
+    '**Machines & Quota** — browse live-shaped CPU, memory, per-core load, and subscription windows':
+      '**机器与配额** — 浏览实时形态的 CPU、内存、每核负载与订阅窗口',
+    '**Inbox & To-Dos** — reply to sample threads, hand off items, or complete tasks':
+      '**收件箱与待办** — 回复示例线索、转交事项或完成任务',
+    'Start with the release checks, then confirm the changelog and open issues.':
+      '先检查发布验证项，再确认更新日志与未关闭问题。',
+    'Area': '领域', 'Status': '状态', 'Notes': '说明',
+    'Host tests': '主机测试', 'Pass': '通过', '42/42 suites green': '42/42 套件全部通过',
+    'Diff review': '变更审查', 'Needs You': '待你处理', 'Awaiting plan sign-off': '等待计划签核',
+    'Docs': '文档', 'Working': '处理中', 'Changelog draft in progress': '更新日志草稿编写中'
+  };
+  const mapJa: Record<string, string> = {
+    'Ready to explore the local Persona demo. Messages stay on this device and do not reach an agent or service.':
+      'ローカルの Persona デモを始める準備が整いました。メッセージはこの端末内に留まり、外部には送信されません。',
+    'What you can preview offline': 'オフラインで確認できる項目',
+    'Start with the release checks, then confirm the changelog and open issues.':
+      'リリースチェックから始め、変更履歴と未解決課題を確認してください。'
+  };
+  if (family === 'zh' && mapZh[source]) return mapZh[source];
+  if (family === 'ja' && mapJa[source]) return mapJa[source];
+  if (family === 'zh') return '[译 · ' + target + '] ' + source;
+  if (family === 'ja') return '[訳 · ' + target + '] ' + source;
+  return '[' + target + '] ' + source;
+}

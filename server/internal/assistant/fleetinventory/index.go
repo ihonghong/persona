@@ -19,10 +19,11 @@ const readTimeout = 2 * time.Second
 // how long a list can reflect an old logical-to-physical mapping.
 const MaxStale = time.Minute
 
-// Index is the serialized read cache for one fleet's logical conversation index.
+// Index is the shared read cache for one fleet's logical conversation index.
 // Its zero value is ready for use. Returned rows and indexes are read-only snapshots.
 type Index struct {
 	mu          sync.Mutex
+	loading     *indexLoad
 	at          time.Time // last successful read, even when invalidated
 	invalidated bool
 	soft        bool // revision/list activity only: a coalesced reader may use the TTL snapshot
@@ -30,6 +31,15 @@ type Index struct {
 	rows        []db.LogicalConversation
 	index       map[[2]string]*db.LogicalConversation
 	timeout     time.Duration // a read's bound (zero: readTimeout); SetReadTimeout
+}
+
+// An in-flight read owns no cache lock while it waits for Postgres.
+// Mutations during the read either supersede it or update the snapshot it will publish.
+type indexLoad struct {
+	done            chan struct{}
+	err             error
+	discard, soft   bool
+	roots, segments map[[2]string]int64
 }
 
 // SetReadTimeout bounds the reads from now on by d instead of readTimeout, for a test whose foreground pool is held
@@ -56,42 +66,106 @@ func (b *Index) ReadCoalesced(useLastGood bool, load func(context.Context) ([]db
 func (b *Index) read(useLastGood, flushSoft bool, load func(context.Context) ([]db.LogicalConversation, error), logf func(string, ...any)) ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.index != nil && time.Since(b.at) < time.Second && (!b.invalidated || !flushSoft && b.soft) {
-		return b.rows, b.index, nil
-	}
-	// With no pool role on its context, this read borrows from the foreground pool.
-	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(b.timeout, readTimeout))
-	defer cancel()
-	started := time.Now()
-	rows, err := load(ctx)
-	if err != nil {
-		finished := time.Now()
-		deadlineExceeded := ctx.Err() == context.DeadlineExceeded
-		age := finished.Sub(b.at)
-		showLastGood := useLastGood && b.index != nil && age < MaxStale
-		if !b.readFailed {
-			b.readFailed = true
-			if logf != nil {
-				fallback := "no index to show"
-				if showLastGood {
-					fallback = "showing the last index read " + age.Round(time.Millisecond).String() + " ago"
-				}
-				logf("logical conversation index read failed after %s (deadline: %t): %v; %s",
-					finished.Sub(started).Round(time.Millisecond), deadlineExceeded, err, fallback)
-			}
-		}
-		if showLastGood {
+	var ctx context.Context
+	var err error
+	for err == nil {
+		if b.index != nil && time.Since(b.at) < time.Second && (!b.invalidated || !flushSoft && b.soft) {
 			return b.rows, b.index, nil
 		}
-		return nil, nil, err
-	}
-	if b.readFailed {
-		b.readFailed = false
-		if logf != nil {
-			logf("logical conversation index reads recovered")
+		// A structural change can force a retry. Keep retries within one read budget.
+		if ctx == nil {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.Background(), cmp.Or(b.timeout, readTimeout))
+			defer cancel()
+		} else if err = ctx.Err(); err != nil {
+			break
 		}
+		f := b.loading
+		// Only a soft change that predates this request needs a strict follow-up.
+		// Later list notifications stay dirty for the next reader, never starving this one.
+		flushSoft = flushSoft && f != nil && f.soft
+		if f == nil {
+			f = &indexLoad{done: make(chan struct{})}
+			b.loading = f
+			b.refresh(f, ctx, useLastGood, load, logf)
+			err = f.err
+		} else {
+			b.mu.Unlock()
+			select {
+			case <-f.done:
+				err = f.err
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+			b.mu.Lock()
+		}
+		// Recheck under the lock: a structural change may have superseded the read.
 	}
-	index := map[[2]string]*db.LogicalConversation{}
+	// Only display callers may fall back after a failed or timed-out refresh.
+	if useLastGood && b.index != nil && time.Since(b.at) < MaxStale {
+		return b.rows, b.index, nil
+	}
+	return nil, nil, err
+}
+
+// refresh is called with mu held and returns with it held.
+func (b *Index) refresh(f *indexLoad, ctx context.Context, useLastGood bool, load func(context.Context) ([]db.LogicalConversation, error), logf func(string, ...any)) {
+	started := time.Now()
+	var rows []db.LogicalConversation
+	var index map[[2]string]*db.LogicalConversation
+	func() {
+		b.mu.Unlock()
+		defer func() {
+			b.mu.Lock()
+			b.loading = nil
+			close(f.done) // publishes f.err to waiters
+		}()
+		rows, f.err = load(ctx)
+		if f.err == nil {
+			index = indexRows(rows)
+		}
+	}()
+	if f.err != nil {
+		finished := time.Now()
+		age := finished.Sub(b.at)
+		if !b.readFailed && logf != nil {
+			fallback := "no index to show"
+			if useLastGood && b.index != nil && age < MaxStale {
+				fallback = "showing the last index read " + age.Round(time.Millisecond).String() + " ago"
+			}
+			logf("logical conversation index read failed after %s (deadline: %t): %v; %s",
+				finished.Sub(started).Round(time.Millisecond), ctx.Err() == context.DeadlineExceeded, f.err, fallback)
+		}
+		b.readFailed = true
+		return
+	}
+	if f.discard {
+		return
+	}
+	if b.readFailed && logf != nil {
+		logf("logical conversation index reads recovered")
+	}
+	b.readFailed = false
+	if f.roots != nil {
+		// The store may share backing arrays with readers of the previous snapshot.
+		rows = slices.Clone(rows)
+		for i := range rows {
+			c := &rows[i]
+			c.Segments = slices.Clone(c.Segments)
+			c.Revision = max(c.Revision, f.roots[[2]string{c.MachineID, c.SessionID}])
+			for j := range c.Segments {
+				seg := &c.Segments[j]
+				seg.SourceRevision = max(seg.SourceRevision, f.segments[[2]string{seg.MachineID, seg.SessionID}])
+			}
+		}
+		index = indexRows(rows)
+	}
+	b.rows, b.index, b.at = rows, index, time.Now()
+	b.invalidated, b.soft = f.soft, f.soft
+}
+
+func indexRows(rows []db.LogicalConversation) map[[2]string]*db.LogicalConversation {
+	index := make(map[[2]string]*db.LogicalConversation, len(rows))
 	for i := range rows {
 		c := &rows[i]
 		index[[2]string{c.MachineID, c.SessionID}] = c
@@ -99,15 +173,16 @@ func (b *Index) read(useLastGood, flushSoft bool, load func(context.Context) ([]
 			index[[2]string{seg.MachineID, seg.SessionID}] = c
 		}
 	}
-	b.rows, b.index, b.at = rows, index, time.Now()
-	b.invalidated, b.soft = false, false
-	return rows, index, nil
+	return index
 }
 
 // Invalidate forces the next ordinary Read to reload. Structural changes use it.
 func (b *Index) Invalidate() {
 	b.mu.Lock()
 	b.invalidated, b.soft = true, false
+	if b.loading != nil {
+		b.loading.discard = true
+	}
 	b.mu.Unlock()
 }
 
@@ -116,6 +191,9 @@ func (b *Index) Invalidate() {
 // guarantees.
 func (b *Index) InvalidateCoalesced() {
 	b.mu.Lock()
+	if b.loading != nil {
+		b.loading.soft = true
+	}
 	if !b.invalidated {
 		b.invalidated, b.soft = true, true
 	}
@@ -129,6 +207,21 @@ func (b *Index) InvalidateCoalesced() {
 func (b *Index) ApplyRevisions(physicalMachine string, physical map[string]int64, roots map[string]map[string]int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if f := b.loading; f != nil && !f.discard {
+		if f.roots == nil {
+			f.roots, f.segments = make(map[[2]string]int64), make(map[[2]string]int64)
+		}
+		for machine, sessions := range roots {
+			for session, rev := range sessions {
+				key := [2]string{machine, session}
+				f.roots[key] = max(f.roots[key], rev)
+			}
+		}
+		for session, rev := range physical {
+			key := [2]string{physicalMachine, session}
+			f.segments[key] = max(f.segments[key], rev)
+		}
+	}
 	if b.index == nil || len(b.rows) == 0 {
 		return
 	}
@@ -178,15 +271,7 @@ func (b *Index) ApplyRevisions(physicalMachine string, physical map[string]int64
 	if !changed {
 		return
 	}
-	index := map[[2]string]*db.LogicalConversation{}
-	for i := range rows {
-		c := &rows[i]
-		index[[2]string{c.MachineID, c.SessionID}] = c
-		for _, seg := range c.Segments {
-			index[[2]string{seg.MachineID, seg.SessionID}] = c
-		}
-	}
-	b.rows, b.index = rows, index
+	b.rows, b.index = rows, indexRows(rows)
 }
 
 // Cached returns the last successful snapshot without I/O or an age check.

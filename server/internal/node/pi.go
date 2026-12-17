@@ -8,10 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/herdr"
+	light "github.com/nwverse/persona/server/internal/agentexec/light"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,14 +24,11 @@ import (
 // piResumeWait is how long a resume in the engine waits for the pi it started to list the session (its extension).
 var piResumeWait = 30 * time.Second
 
-var paneIDRe = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+// validPane: a pane id a runtime may name.
+func validPane(p string) bool { return light.ValidPane(p) }
 
-// validPane: a pane id a runtime may name (herdr's "w1:p1", a named session's "@<session>:w1:p1": herdr.QualifyID),
-// nothing that could mean something else.
-func validPane(p string) bool {
-	_, bare := herdr.SplitID(p)
-	return paneIDRe.MatchString(bare)
-}
+// piNoExtension is the notice a running pi without Persona's extension carries.
+const piNoExtension = light.PiNoExtension
 
 // piSession is the session the pi in pane a runs: what herdr's pi integration reported (its session file), else what
 // the extension in it said (the pane in its list), else the pane a resume of ours started it in.
@@ -87,8 +83,6 @@ func (n *Node) mergePiRow(s *proto.Session) {
 		s.Status = proto.StatusBlocked
 	}
 }
-
-const piNoExtension = "这个 pi 没有装 Persona 的扩展：手机上只能看终端。装上（pi install <Persona>/integrations/pi）再重开 pi，就能看对话、发消息"
 
 // resumeInEngine resumes a session its runtime lists offline with a resume_argv (a pi that ran in herdr) in a new tab
 // of the engine, waits for the pi it starts to list the session, and sends the phone's message there. Without an engine

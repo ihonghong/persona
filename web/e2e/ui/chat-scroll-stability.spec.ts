@@ -298,6 +298,10 @@ function messageOffset(scroller: Locator, id: string) {
   );
 }
 
+function virtualCount(scroller: Locator) {
+  return scroller.evaluate((el) => Number(el.querySelector<HTMLElement>("[data-virtual-transcript]")?.dataset.virtualCount ?? 0));
+}
+
 async function scrollToReadingPosition(scroller: Locator, top: number) {
   await scroller.evaluate((el, top) => {
     el.dispatchEvent(new WheelEvent("wheel", { deltaY: top - el.scrollTop, bubbles: true }));
@@ -512,10 +516,10 @@ test.describe("main chat history scroll anchor", () => {
       const offset = await messageOffset(scroller, "u3#0");
       await expect(scroller.getByText("Question 3:", { exact: false })).toBeInViewport();
       older.release();
-      await expect(scroller.getByTestId("feed-notice")).toHaveCount(olderNotices.length + 1);
+      await expect.poll(() => virtualCount(scroller)).toBeGreaterThanOrEqual(olderNotices.length + 1 + 5);
       await expect(scroller.locator("[data-loading-earlier]")).toHaveCount(0);
       expect(ctrl.beforeSeqRequests).toContain(9);
-      expect(Math.abs(await messageOffset(scroller, "u3#0") - offset)).toBeLessThan(1);
+      await expect.poll(async () => Math.abs(await messageOffset(scroller, "u3#0") - offset)).toBeLessThan(1);
     });
   }
 
@@ -540,8 +544,26 @@ test.describe("main chat history scroll anchor", () => {
     await scrollToReadingPosition(scroller, top + 50);
     const offset = await messageOffset(scroller, "u3#0");
     feed.release();
-    await expect(scroller.getByTestId("feed-notice")).toHaveCount(olderNotices.length);
-    expect(Math.abs(await messageOffset(scroller, "u3#0") - offset)).toBeLessThan(1);
+    await expect.poll(() => virtualCount(scroller)).toBeGreaterThanOrEqual(olderNotices.length + 7);
+    await expect.poll(async () => Math.abs(await messageOffset(scroller, "u3#0") - offset)).toBeLessThan(1);
+  });
+
+  test("preserves the visible exchange when prepending into an existing virtual window", async ({ openLongChat }) => {
+    const older = holdResponse();
+    const { page } = await openLongChat({
+      totalTurns: 65, initialTailTurns: 55,
+      loadOlder: async (items) => { await older.ready; return items; },
+    });
+    const scroller = page.locator("[data-chat-scroll]");
+    await expect.poll(() => virtualCount(scroller)).toBeGreaterThanOrEqual(55);
+    await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+    await scrollToReadingPosition(scroller, 100);
+    await expect(scroller.locator("[data-loading-earlier]")).toBeVisible();
+    await expect(scroller.getByText("Question 11:", { exact: false })).toBeInViewport();
+    const offset = await messageOffset(scroller, "u11#0");
+    older.release();
+    await expect.poll(() => virtualCount(scroller)).toBeGreaterThanOrEqual(65);
+    await expect.poll(async () => Math.abs(await messageOffset(scroller, "u11#0") - offset)).toBeLessThanOrEqual(2);
   });
 
   for (const scrolling of [false, true]) {
@@ -567,27 +589,37 @@ test.describe("main chat history scroll anchor", () => {
       await scrollToReadingPosition(scroller, 40);
       await expect(scroller.locator("[data-loading-earlier]")).toBeVisible();
       const offset = await messageOffset(scroller, "u3#0");
+      const transcriptCount = () => virtualCount(scroller);
+      const beforeCards = await transcriptCount();
       const requested = page.waitForRequest((request) => cardChunk.test(request.url()));
+      if (scrolling) {
+        await scroller.evaluate((el) => {
+          const content = el.querySelector("[data-chat-content]")!;
+          const count = () => Number(el.querySelector<HTMLElement>("[data-virtual-transcript]")?.dataset.virtualCount ?? 0);
+          const start = count();
+          const observer = new MutationObserver(() => {
+            if (count() <= start) return;
+            observer.disconnect();
+            // Deliver the scroll event right after the older cards join the transcript, before resize observers settle it.
+            el.scrollTop += 10;
+            el.dispatchEvent(new Event("scroll"));
+          });
+          observer.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-virtual-count"] });
+        });
+      }
       older.release();
       await requested;
       const cards = scroller.getByRole("button", { name: /Earlier call/ });
       await expect(cards).toHaveCount(0);
-      if (scrolling) {
-        await scroller.evaluate((el) => {
-          const content = el.querySelector("[data-chat-content]")!;
-          const observer = new MutationObserver(() => {
-            if (!content.textContent?.includes("Earlier call ")) return;
-            observer.disconnect();
-            // Deliver the scroll event after the cards mount and before resize observers run.
-            el.scrollTop += 10;
-            el.dispatchEvent(new Event("scroll"));
-          });
-          observer.observe(content, { childList: true, subtree: true });
-        });
-      }
       cardModule.release();
-      await expect(cards).toHaveCount(calls.length);
+      // The older cards join the virtual transcript above the visible exchange; the reading anchor keeps that exchange
+      // at the same offset while the rows around it mount, measure and conform.
+      await expect.poll(transcriptCount).toBeGreaterThan(beforeCards);
       await expect.poll(async () => Math.abs(await messageOffset(scroller, "u3#0") - offset + (scrolling ? 10 : 0))).toBeLessThan(1);
+      // Only the cards near the viewport are mounted; scrolling up mounts the older ones too, never all 24 at once.
+      await scrollToReadingPosition(scroller, 0);
+      await expect.poll(async () => cards.count()).toBeGreaterThan(0);
+      expect(await cards.count()).toBeLessThan(calls.length);
     });
   }
 
@@ -610,6 +642,42 @@ test.describe("main chat history scroll anchor", () => {
       section.prepend(attachment);
     });
     await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(1);
+  });
+
+  test("anchors a newly rendered paragraph before the first compensated scroll event", async ({ page, openLongChat }) => {
+    const markdown = holdResponse();
+    await page.context().route(/\/assets\/Markdown-[^/]+\.js$/, async (route) => {
+      await markdown.ready;
+      await route.continue();
+    });
+    await openLongChat({ totalTurns: 5, initialTailTurns: 5 });
+    const scroller = page.locator("[data-chat-scroll]");
+    await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+    await scrollToReadingPosition(scroller, 180);
+    const turn = scroller.locator('[data-line="seg:u1#0"] > section');
+    await turn.evaluate((section) => {
+      const view = section.closest<HTMLElement>("[data-chat-scroll]")!;
+      // The chat's resize observer compensates for the plain-to-rich transition.
+      // Model an attachment arriving before the browser delivers that scroll event.
+      const observer = new ResizeObserver(() => {
+        const paragraph = section.querySelector("[data-answer] p:last-of-type");
+        if (!paragraph) return;
+        observer.disconnect();
+        const attachment = document.createElement("div");
+        attachment.dataset.beforeAttachment = String(paragraph.getBoundingClientRect().top);
+        attachment.style.flex = "0 0 160px";
+        section.prepend(attachment);
+        view.dispatchEvent(new Event("scroll"));
+      });
+      observer.observe(section);
+    });
+    markdown.release();
+    const attachment = turn.locator("[data-before-attachment]");
+    await expect(attachment).toBeAttached();
+    await expect.poll(() => attachment.evaluate((el) => Math.abs(
+      el.parentElement!.querySelector("[data-answer] p:last-of-type")!.getBoundingClientRect().top
+      - Number(el.getAttribute("data-before-attachment")),
+    ))).toBeLessThan(1);
   });
 
   test("fills a short first page while keeping the latest messages in view", async ({ page, openLongChat }) => {
@@ -768,9 +836,13 @@ test.describe("chat-scroll-stability real Chromium regression suite", () => {
       const { page } = ctrl;
       const scroller = page.locator("[data-chat-scroll]");
 
-      // Verify deferred long-chat windowing is active (> 40 segments).
-      await page.waitForFunction(() => document.querySelectorAll("[data-chat-scroll] section[data-segment]").length >= 45);
-      await expect(page.locator("[data-segment-placeholder]").first()).toBeAttached();
+      // Verify the bidirectional virtual window is active (> 40 exchanges, fewer mounted).
+      await page.waitForFunction(() => Number(document.querySelector<HTMLElement>("[data-chat-scroll] [data-virtual-transcript]")?.dataset.virtualCount ?? 0) >= 45);
+      const windowed = await scroller.evaluate((el) => {
+        const list = el.querySelector<HTMLElement>("[data-virtual-transcript]")!;
+        return Number(list.dataset.virtualMounted) < Number(list.dataset.virtualCount);
+      });
+      expect(windowed).toBe(true);
 
       // 1. Click wide empty dark centering margin (outside NavRail gutter & content column) + blur + rapid streaming bursts.
       const box = await scroller.boundingBox();
@@ -808,14 +880,15 @@ test.describe("chat-scroll-stability real Chromium regression suite", () => {
         el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
         el.scrollTop = 120;
       });
-      await page.waitForFunction(() => document.body.textContent?.includes("Question 1:"));
+      await expect.poll(() => virtualCount(scroller)).toBeGreaterThanOrEqual(65);
       ctrl.beforeSeqRequests.length = 0;
 
       await scroller.evaluate((el) => {
         el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
         el.scrollTop = 90;
       });
-      // Let deferred older turns near the top finish mounting/measuring before probing the jump itself.
+      await expect(scroller.getByText("Question 1:", { exact: false }).first()).toBeVisible();
+      // Let older turns near the top finish mounting/measuring before probing the jump itself.
       await page.waitForTimeout(250);
       ctrl.beforeSeqRequests.length = 0;
       const pill = page.locator("[data-jump-pill]");
@@ -887,13 +960,27 @@ test.describe("chat-scroll-stability real Chromium regression suite", () => {
     const initialTicks = await rail.locator("button[data-tick]").count();
     expect(initialTicks).toBeGreaterThanOrEqual(10);
 
-    // Load older pages and anchor on Question 15 in the viewport.
-    await scroller.evaluate((el) => {
-      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
-      el.scrollTop = 100;
-    });
-    await page.waitForFunction(() => document.body.textContent?.includes("Question 1:"));
+    // The rail is also present on the lazy preview. Start the paging gesture on the
+    // settled virtual list so that the requested position refers to all 55 turns.
+    await expect.poll(() => virtualCount(scroller)).toBeGreaterThanOrEqual(55);
+    await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
+    await scrollToReadingPosition(scroller, 100);
+    await expect.poll(() => virtualCount(scroller)).toBeGreaterThanOrEqual(65);
 
+    await scrollToReadingPosition(scroller, 0);
+    await expect(scroller.getByText("Question 1:", { exact: false }).first()).toBeVisible();
+
+    // A windowed transcript mounts Question 15 only once the view is near it: step down until it is in the window.
+    for (let y = 0; y < 12_000; y += 400) {
+      const found = await page.evaluate((top) => {
+        const sc = document.querySelector<HTMLElement>("[data-chat-scroll]")!;
+        sc.scrollTop = top;
+        sc.dispatchEvent(new Event("scroll"));
+        return [...document.querySelectorAll<HTMLElement>("[data-user-bubble]")].some((el) => el.textContent?.includes("Question 15:"));
+      }, y);
+      if (found) break;
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    }
     await scroller.evaluate(() => {
       const target = [...document.querySelectorAll<HTMLElement>("[data-user-bubble]")].find((el) =>
         el.textContent?.includes("Question 15:"),
@@ -935,6 +1022,7 @@ test.describe("chat-scroll-stability real Chromium regression suite", () => {
       { id: "u66#0", seq: 261, role: "user", kind: "text", text: "Background turn", ts: AT },
       { id: "a66#0", seq: 263, role: "assistant", kind: "text", text: "Exported final background answer", ts: AT },
     ];
+    const ticksBefore = await page.evaluate(() => document.querySelectorAll("[data-nav-rail] button[data-tick]").length);
     ctrl.setServerState({
       history: "agy:h2",
       newestPageItems: graduatedTail,
@@ -953,25 +1041,32 @@ test.describe("chat-scroll-stability real Chromium regression suite", () => {
       items: [],
     });
 
-    await page.waitForFunction(() => document.body.textContent?.includes("Exported final background answer"));
+    // The exported tail answer sits outside the mounted window while the reader stays on Question 15: the rail's new
+    // tick is the virtualizer-visible sign that the graduated history has been applied.
+    await expect.poll(async () => page.evaluate(() => document.querySelectorAll("[data-nav-rail] button[data-tick]").length)).toBeGreaterThan(ticksBefore);
     await page.waitForTimeout(150);
 
     const afterState = await page.evaluate(() => {
       const sc = document.querySelector<HTMLElement>("[data-chat-scroll]")!;
-      const hasQ1 = [...document.querySelectorAll("[data-chat-scroll] section[data-segment]")].some((x) =>
-        x.textContent?.includes("Question 1:"),
-      );
+      const list = sc.querySelector<HTMLElement>("[data-virtual-transcript]");
+      const virtualCount = Number(list?.dataset.virtualCount ?? 0);
       const q15 = [...document.querySelectorAll<HTMLElement>("[data-user-bubble]")].find((x) =>
         x.textContent?.includes("Question 15:"),
       );
       const anchorTop = q15 ? q15.getBoundingClientRect().top - sc.getBoundingClientRect().top : NaN;
       const railTicks = document.querySelectorAll("[data-nav-rail] button[data-tick]").length;
-      return { hasQ1, anchorTop, railTicks };
+      return { virtualCount, anchorTop, railTicks };
     });
 
-    expect(afterState.hasQ1).toBe(true);
+    // Earlier turns stay loaded (the virtualizer knows them all) while only the window around Question 15 is mounted.
+    expect(afterState.virtualCount).toBeGreaterThanOrEqual(60);
     expect(Math.abs(afterState.anchorTop - anchorBefore)).toBeLessThanOrEqual(2);
     expect(afterState.railTicks).toBeGreaterThanOrEqual(initialTicks);
+    // Visit both ends to check the actual projected content after the anchor assertion.
+    await scroller.evaluate((el) => { el.scrollTop = 0; });
+    await expect(scroller.getByText("Question 1:", { exact: false }).first()).toBeVisible();
+    await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(scroller.getByText("Exported final background answer").first()).toBeVisible();
   });
 
   test("consumes one-shot ?at= deep link so reloading after returning to bottom stays at latest messages", async ({
@@ -1015,6 +1110,7 @@ test.describe("chat-scroll-stability real Chromium regression suite", () => {
         initialTailTurns: 20,
       });
       const scroller = page.locator("[data-chat-scroll]");
+      await expect.poll(() => bottomGap(scroller)).toBeLessThanOrEqual(1);
       await scroller.evaluate((el) => {
         el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
         el.scrollTop = 200;

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -74,72 +76,21 @@ func deliveryRecheckKey(at time.Time, delivery *reviewDelivery) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func prHeadsChanged(before, after map[string]string) bool {
-	for k, oldHead := range before {
-		if oldHead == "" {
-			continue
-		}
-		if newHead := after[k]; newHead != "" && newHead != oldHead {
-			return true
-		}
-	}
-	return false
-}
-
-func legacyStageCoversDelivery(stage *db.TodoReviewStage, current *reviewDelivery) bool {
-	if stage == nil || current == nil || len(current.DeliveryIssues) > 0 {
-		return false
-	}
-	allowed := map[string]bool{}
-	for _, raw := range append([]string{stage.PR}, stage.PRs...) {
-		if key := normalizePRKey(raw); key != "" {
-			allowed[key] = true
-		}
-	}
-	for _, pr := range current.DeliveryPRs {
-		if !allowed[pr] {
-			return false
-		}
-	}
-	return true
-}
-
 func deliveryChangeReason(before, after *reviewDelivery) string {
 	if before == nil || after == nil {
 		return "delivery"
 	}
-	if before.CompletionMode != after.CompletionMode || (before.Gate != "" && !taskapp.DeliveryGateCovers(before.Gate, after.Gate)) {
-		return "completion"
+	bStage, aStage := before.Stage != nil, after.Stage != nil
+	var bPR, aPR string
+	var bPRs, aPRs []string
+	if before.Stage != nil {
+		bPR, bPRs = before.Stage.PR, before.Stage.PRs
 	}
-	if before.DeliverySnapshot && after.DeliverySnapshot {
-		if !slices.Equal(before.DeliveryPRs, after.DeliveryPRs) || !slices.Equal(before.DeliveryIssues, after.DeliveryIssues) {
-			if before.Stage != nil && after.Stage != nil &&
-				(before.Stage.PR != after.Stage.PR || !slices.Equal(before.Stage.PRs, after.Stage.PRs)) {
-				return "links"
-			}
-			return "repository"
-		}
-		if prHeadsChanged(before.PRHeads, after.PRHeads) {
-			return "delivery"
-		}
-		if before.Gate == "" {
-			return "delivery"
-		}
-		return ""
+	if after.Stage != nil {
+		aPR, aPRs = after.Stage.PR, after.Stage.PRs
 	}
-	if before.Stage == nil {
-		return "delivery"
-	}
-	if after.Stage == nil || before.Stage.PR != after.Stage.PR || !slices.Equal(before.Stage.PRs, after.Stage.PRs) {
-		return "links"
-	}
-	if before.Gate == "" {
-		return "delivery"
-	}
-	if (before.RepoRevision == nil) != (after.RepoRevision == nil) || before.RepoRevision != nil && *before.RepoRevision != *after.RepoRevision {
-		return "repository"
-	}
-	return ""
+	return taskapp.DeliveryChangeReason(before.CompletionMode, before.Gate, before.DeliverySnapshot, before.DeliveryPRs, before.DeliveryIssues, before.PRHeads, before.RepoRevision, bStage, bPR, bPRs,
+		after.CompletionMode, after.Gate, after.DeliverySnapshot, after.DeliveryPRs, after.DeliveryIssues, after.PRHeads, after.RepoRevision, aStage, aPR, aPRs)
 }
 
 func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDelivery, error) {
@@ -150,6 +101,43 @@ func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDe
 	}
 	prs := deliveryPRURLs(t, links, excluded)
 	return s.deliveryProof(ctx, t, brief.CompletionModeNow, revision, prs, issues)
+}
+
+func (s *Service) attestationForAnswer(ctx context.Context, t Todo, a *acceptAsk, label, id string) *assistantwire.TodoOwnerAttestation { // #33743
+	if a == nil || a.ByDefault {
+		return nil
+	}
+	i := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == label })
+	if i < 0 || !taskapp.AnswerAttests(ctx.Value(ownerDecisionCardKey{}) == true, a.ByDefault, a.WhyOwner, a.Options[i]) {
+		return nil
+	}
+	p, err := s.currentRecheckDelivery(ctx, t)
+	if err != nil || p == nil {
+		return nil
+	}
+	at := taskapp.BuildAttestation(id, projection.DecisionAskID(a.AskedAt), decisionText(label), a.WhyOwner, string(p.CompletionMode), p.Gate, p.DeliveryPRs, p.DeliveryIssues, p.PRHeads, p.RepoRevision, time.Now().UTC())
+	return &at
+}
+
+func (s *Service) liftingAttestation(t Todo, p *reviewDelivery) *assistantwire.TodoOwnerAttestation {
+	a, ok := s.askCopy(t.ID)
+	if !ok || a.Answer == nil || a.Answer.Attestation == nil || p == nil || t.ReopenedAt != nil && a.Answer.Attestation.AttestedAt.Before(*t.ReopenedAt) {
+		return nil
+	}
+	at := a.Answer.Attestation
+	if taskapp.AttestationMatches(*at, string(p.CompletionMode), p.Gate, p.DeliveryPRs, p.DeliveryIssues, p.PRHeads, p.RepoRevision) {
+		return at
+	}
+	return nil
+}
+
+func (s *Service) finishAcceptanceAttestation(ctx context.Context, id string, askedAt time.Time, a *acceptAsk, receipt decisionAnswerReceipt) (acceptResult, error) {
+	receipt.Delivery = decisionAnswerNone
+	if err := s.updateDecisionAnswerDelivery(ctx, id, askedAt, receipt); err != nil {
+		return acceptResult{}, err
+	}
+	s.signal(superviseSignal{Todo: id, Kind: sigCheck, Report: checkDecidedReport, Key: "acceptance_attested@" + a.AskedAt.UTC().Format(time.RFC3339Nano), Detail: receipt.Choice, Decision: s.signalDecision(ctx, a)})
+	return acceptSucceeded(), nil
 }
 
 var (
@@ -195,11 +183,11 @@ func (s *Service) resolveOwnerPassDelivery(ctx context.Context, t Todo, saved *r
 			if !slices.Equal(saved.DeliveryPRs, current.DeliveryPRs) || !slices.Equal(saved.DeliveryIssues, current.DeliveryIssues) {
 				return nil, db.ErrTodoRepositoryRevision
 			}
-			if prHeadsChanged(saved.PRHeads, current.PRHeads) {
+			if taskapp.PRHeadsChanged(saved.PRHeads, current.PRHeads) {
 				return nil, db.ErrTodoDeliveryChanged
 			}
 		} else if saved.Stage != nil && tracksLinks && saved.RepoRevision != nil && current.RepoRevision != nil && *saved.RepoRevision != *current.RepoRevision {
-			if !legacyStageCoversDelivery(saved.Stage, current) {
+			if current == nil || len(current.DeliveryIssues) > 0 || !taskapp.LegacyStageCovers(saved.Stage.PR, saved.Stage.PRs, current.DeliveryPRs) {
 				return nil, db.ErrTodoRepositoryRevision
 			}
 		}

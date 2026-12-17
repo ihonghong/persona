@@ -579,7 +579,7 @@ func TestWorkAgentSendRefusedByHerdrBlocked(t *testing.T) {
 	// Windows pre-paste blocked detection also marks ErrNotDelivered and ErrDialogOpen alongside ErrAgentBlocked.
 	n, f, home := herdrNode(t)
 	f.reply("agent.get", map[string]any{"agent": agentOf(agyAgent, "", proto.StatusBlocked, "w1:p2", "w1:t2", "w1", home, agyAgent)})
-	err := n.defaultHost().(*herdrHost).prompt(context.Background(), host.ParsePane("w1:p2"), "hello", true)
+	err := n.defaultHost().(*herdrHost).PromptPlatform(context.Background(), host.ParsePane("w1:p2"), "hello", true)
 	if !errors.Is(err, host.ErrAgentBlocked) || !errors.Is(err, host.ErrNotDelivered) || !errors.Is(err, host.ErrDialogOpen) {
 		t.Fatalf("windows blocked error missing markers: %v", err)
 	}

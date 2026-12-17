@@ -59,7 +59,7 @@ final class AppController {
         reader.onProjectionChanged = { [weak self] in
             guard let self else { return }
             self.window.secondaryLayoutChanged()
-            let placement = ConversationHeaderPlacement.terminal.visibility(in: self.uiPlacements.projection, on: .mac)
+            let placement = self.shellPlacements.effectiveHeaderVisibility(.terminal)
             guard placement != self.sessionTerminalPlacement else { return }
             self.sessionTerminalPlacement = placement
             self.window.sessionTerminalChanged(placement.rawValue)
@@ -71,6 +71,14 @@ final class AppController {
         }
         return reader
     }()
+
+    var shellPlacements: AppleShellPlacements {
+        AppleShellPlacements(
+            scope: .mac,
+            header: uiPlacements.projection,
+            sidebar: uiPlacements.currentProjection(in: SidebarConversationPlacement.region.id)
+        )
+    }
 
     lazy var window = MainWindow(controller: self, window: windowShell)
     lazy var statusMenu = StatusMenu(controller: self)
@@ -540,14 +548,14 @@ final class AppController {
     }
 
     var directionMarkVisible: Bool {
-        let projection = uiPlacements.currentProjection(in: SidebarConversationPlacement.region.id)
-        return SidebarConversationPlacement.directionBadge.shows(in: projection)
+        SidebarConversationPlacement.directionBadge.shows(in: shellPlacements.sidebar)
     }
 
     func secondaryPlacementValue(in region: SecondaryPlacementRegion) -> Value {
         let projection = uiPlacements.currentProjection(in: region.id)
+        let placements = shellPlacements
         func value(_ action: some SecondaryPlacementAction) -> Value {
-            .string(action.visibility(in: projection, native: .pinned).rawValue)
+            .string(placements.secondaryVisibility(action, in: projection).rawValue)
         }
         switch region {
         case .inboxList: return .record(["history": value(InboxListPlacement.history)])

@@ -80,6 +80,24 @@ class ClassifyTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_default_discovery_treats_directory_names_literally(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d) / "home[1]"
+            config = Path(d) / "config[1]"
+            codex = Path(d) / "codex[1]"
+            projects = [home / ".claude-alt" / "projects" / "x-persona-assistant",
+                        config / "projects" / "y-persona-assistant"]
+            rollout = codex / "sessions" / "day" / "rollout-test.jsonl"
+            for folder in projects:
+                folder.mkdir(parents=True)
+            rollout.parent.mkdir(parents=True)
+            meta = {"type": "session_meta", "payload": {"cwd": str(home / ".persona" / "assistant")}}
+            rollout.write_text(json.dumps(meta) + "\n")
+            with patch.dict("os.environ", {"HOME": str(home), "USERPROFILE": str(home),
+                                           "CLAUDE_CONFIG_DIR": str(config), "CODEX_HOME": str(codex)}):
+                self.assertCountEqual(report.default_paths(), list(map(str, projects)))
+                self.assertEqual(list(report.default_codex_files()), [str(rollout)])
+
     def test_cli_counts_each_resolved_transcript_path_once(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

@@ -34,8 +34,8 @@ func TestMain(main *testing.M) {
 }
 
 func TestCandidatePreflightLegacyWebDevManifest(t *testing.T) {
-	manifest, err := update.ParseManifest([]byte(`{"version":"web-dev-legacy","build":10,
-		"files":{"linux-amd64":{}},"hub_preflight":{"format":1}}`))
+	manifest, err := update.ParseManifest([]byte(fmt.Sprintf(`{"version":"web-dev-legacy","build":10,
+		"files":{"linux-amd64":{}},"min_client_protocol":%d,"hub_preflight":{"format":1}}`, proto.MinClientProtocol)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,10 +94,13 @@ func TestCandidatePreflightChecksProjectedMilestones(t *testing.T) {
 		{"legacy generation-only caller", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			const source = `{"format":1,"hub_from_generation":1}`
-			request := fmt.Sprintf(`{"format":1,"policy":%s,"snapshot":{"build":10,"protocol":%d%s}}`, source, proto.Protocol, generations+tc.facts)
+			// The embedded declaration passed for compilation stays raw; the
+			// request policy mirrors what a release manifest injects.
+			const rawSource = `{"format":1,"hub_from_generation":1}`
+			policy := fmt.Sprintf(`{"format":1,"hub_from_generation":1,"client":{"min_client_protocol":%d}}`, proto.MinClientProtocol)
+			request := fmt.Sprintf(`{"format":1,"policy":%s,"snapshot":{"build":10,"protocol":%d%s}}`, policy, proto.Protocol, generations+tc.facts)
 			var out bytes.Buffer
-			err := upgrade.ServeHubPreflightWithRegistry(t.Context(), strings.NewReader(request), &out, 10, []byte(source), upgrade.HubMigrationRegistry(), compatibility)
+			err := upgrade.ServeHubPreflightWithRegistry(t.Context(), strings.NewReader(request), &out, 10, []byte(rawSource), upgrade.HubMigrationRegistry(), compatibility)
 			if err != nil {
 				t.Fatal(err)
 			}

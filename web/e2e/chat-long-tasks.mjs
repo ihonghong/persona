@@ -136,7 +136,7 @@ async function scenario(browser, name, { path, assistant, items, last, stream })
       totalElements: document.querySelectorAll("*").length,
       chatElements: document.querySelectorAll("[data-chat-scroll] *").length,
       segments: document.querySelectorAll("[data-segment]").length,
-      placeholders: document.querySelectorAll("[data-segment-placeholder]").length,
+      virtualMounted: Number(document.querySelector("[data-virtual-transcript]")?.dataset.virtualMounted ?? 0),
     })),
     new Promise((done) => setTimeout(() => done(null), 30_000)),
   ]);

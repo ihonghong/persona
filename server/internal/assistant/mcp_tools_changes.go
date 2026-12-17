@@ -73,8 +73,9 @@ func (h *mcpDiscoveryHost) ToolLanguage(ctx context.Context) string { return h.s
 func (h *mcpDiscoveryHost) VisibleTools(ctx context.Context, machine, session string, assistant, guest bool, visibility assistantwire.ToolVisibilityDecision, language string) ([]proto.Tool, error) {
 	return h.s.sessionMCPToolsVisible(ctx, machine, session, assistant, guest, visibility, language)
 }
-func (h *mcpDiscoveryHost) GuardDiscoveryCursor(ctx context.Context, machine, session string, assistant bool, base string) string {
-	return h.s.guardDiscoveryCursor(ctx, machine, session, assistant, base)
+func (h *mcpDiscoveryHost) GuardDiscoveryCursor(ctx context.Context, machine, session string, assistant bool, base string) (string, error) {
+	// Open adds no visibility suffix here: discovery appends its catalog digest before the actual decision's suffix.
+	return h.s.guardDiscoveryCursorChecked(ctx, machine, session, assistant, base, assistantwire.ToolVisibilityDecision{Mode: assistantwire.ToolVisibilityOpen})
 }
 func (h *mcpDiscoveryHost) Heartbeat() time.Duration           { return mcpToolsHeartbeat }
 func (h *mcpDiscoveryHost) WatchEvent(event string)            { noteMCPWatchEvent(event) }

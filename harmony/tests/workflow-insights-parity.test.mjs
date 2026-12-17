@@ -426,7 +426,12 @@ test('UI wiring, >=44vp touch targets, zero hex literals, and trilingual string 
   assert.match(usageSheet, /\(bar: ActivityBarItem\) => bar\.id \+ ':' \+ String\(bar\.tokens\.total\) \+ ':' \+ \(\(pickedId \|\| summary\.peakId\) === bar\.id \? '1' : '0'\)/);
 
   const conv = readEts('components/Conversation.ets');
-  assert.match(conv, /suggestionChipsBar\(/);
+  assert.match(conv, /this\.suggestionChipMenu\(\)/);
+  assert.match(conv, /@Builder suggestionChipMenu\(\)\s*\{\s*ConversationSuggestionChipsBar\(/);
+  const interaction = readEts('components/ConversationInteractionHost.ets');
+  assert.match(interaction, /\.bindContextMenu\(this\.chipMenu\(chip\), ResponseType\.LongPress\)/);
+  assert.match(interaction, /if \(canDirectSendSuggestion\(chip\)\)[\s\S]*?this\.onSendNow\(chip\)/);
+  assert.match(interaction, /this\.onFill\(chip\)/);
   assert.match(conv, /canDirectSendSuggestion\(/);
 
   const adminPage = readEts('components/AdminWorkspacePage.ets');

@@ -135,7 +135,7 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceNotReview(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:12345"
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		r.Header.Set(ManagerHeader, assistantwire.AssistantID)
 		reply := httptest.NewRecorder()
 		h.routes().ServeHTTP(reply, r)
@@ -169,8 +169,7 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceNotReview(t *testing.T) {
 		t.Helper()
 		r, err := http.NewRequestWithContext(ctx, method, srv.URL+path, bytes.NewReader(body))
 		requireNoError(t, err)
-		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set("Accept-Language", "en")
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {"en"}}
 		r.Header.Set(ManagerHeader, manager)
 		r.Header.Set(extwire.HeaderWebBundleOwnerProof, "caller-supplied-proof")
 		resp, err := srv.Client().Do(r)

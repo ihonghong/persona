@@ -3,10 +3,9 @@ package node
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
@@ -15,7 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// compactTestHost is a host whose Read returns one scripted screen or error for every pane.
+const compactWorking = "• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-6 xhigh · /tmp/proj\n"
+
 type compactTestHost struct {
 	bareHost
 	screen string
@@ -23,118 +23,117 @@ type compactTestHost struct {
 }
 
 func (h *compactTestHost) Read(context.Context, host.PaneRef, host.ReadOpts) (string, error) {
-	if h.err != nil {
-		return "", h.err
-	}
-	return h.screen, nil
+	return h.screen, h.err
 }
 
-func newCompactTestNode(h host.Host) *Node {
-	return &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{}, paths: map[string]string{}}
+func newCompactTestNode(screen string, err error) (*Node, *compactTestHost) {
+	h := &compactTestHost{bareHost: bareHost{kind: host.Herdr}, screen: screen, err: err}
+	a := host.Agent{Agent: "codex", PaneID: "w1:p1", AgentStatus: proto.StatusIdle}
+	return &Node{hosts: host.NewRegistry(h), agents: map[string]host.Agent{"s1": a}, paths: map[string]string{}}, h
 }
 
-// classify through the same debounce tracker the compaction wait uses, so the node adapter is judged by behaviour
-// rather than the subpackage's unexported observation fields.
-func compactObservationGone(t *testing.T, n *Node, id, pane string, registered bool, ticks int) bool {
-	t.Helper()
-	tr := compactliveness.NewTracker(ticks)
-	obs := n.compactLivenessObservation(context.Background(), id, pane, registered)
-	return tr.Observe(obs)
-}
-
-// A live Codex TUI (composer or an active turn) is live evidence even when the inventory map briefly lacks the
-// session: one missing entry must not confirm the Agent gone (#33691).
 func TestCompactLivenessLiveScreenNotQuit(t *testing.T) {
-	n := newCompactTestNode(&compactTestHost{bareHost: bareHost{kind: host.Herdr}, screen: cxReady})
-	if compactObservationGone(t, n, "s1", "w1:p1", false, 1) {
-		t.Fatal("a readable composer TUI must be live evidence, not a terminal exit")
-	}
-
-	working := "• Working (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  gpt-6 xhigh · /tmp/proj\n"
-	n = newCompactTestNode(&compactTestHost{bareHost: bareHost{kind: host.Herdr}, screen: working})
-	if compactObservationGone(t, n, "s1", "w1:p1", false, 1) {
-		t.Fatal("a working TUI must be live evidence, not a terminal exit")
-	}
-}
-
-// A definite pane-not-found / terminal-finished read confirms the exit immediately; an unrelated read error says
-// neither live nor dead and leaves the debounce in charge.
-func TestCompactLivenessTerminalConfirmed(t *testing.T) {
-	for _, err := range []error{
-		&herdr.Error{Code: "pane_not_found", Message: "pane gone"},
-		host.ErrNotRunning,
-		errTerminalFinished,
-	} {
-		n := newCompactTestNode(&compactTestHost{bareHost: bareHost{kind: host.Herdr}, err: err})
-		if !compactObservationGone(t, n, "s1", "w1:p1", false, 4) {
-			t.Fatalf("err %v must confirm the terminal gone immediately", err)
+	for _, text := range []string{cxReady, compactWorking} {
+		n, _ := newCompactTestNode(text, nil)
+		delete(n.agents, "s1")
+		if compactliveness.NewTracker(1).Observe(n.compactLivenessObservation(t.Context(), "s1", "w1:p1", false)) {
+			t.Fatalf("live screen counted as exit: %q", text)
 		}
 	}
-	n := newCompactTestNode(&compactTestHost{bareHost: bareHost{kind: host.Herdr}, err: errors.New("socket busy")})
-	if compactObservationGone(t, n, "s1", "w1:p1", false, 4) {
-		t.Fatal("an unrelated read error must not be treated as a confirmed exit")
+}
+
+func TestCompactLivenessTerminalConfirmed(t *testing.T) {
+	transient := errors.New("socket busy")
+	for _, err := range []error{&herdr.Error{Code: "pane_not_found"}, host.ErrNotRunning, errTerminalFinished, transient} {
+		n, _ := newCompactTestNode("", err)
+		delete(n.agents, "s1")
+		obs := n.compactLivenessObservation(t.Context(), "s1", "w1:p1", false)
+		if gone := compactliveness.NewTracker(4).Observe(obs); gone != (err != transient) {
+			t.Fatalf("read error %v: gone = %v", err, gone)
+		}
 	}
 }
 
-// A fresh open Codex rollout turn is live evidence for the gone decision and a collision for the pre-/compact gate;
-// an old open turn is not fresh enough to collide.
 func TestCompactTurnCollisionFromRollout(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "rollout-2026-12-16T20-17-39-01a27e94-08c4-7ed0-8d1c-a8b600a187dc.jsonl")
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	meta := `{"timestamp":"` + now + `","type":"session_meta","payload":{"id":"s1","cwd":"` + dir + `","originator":"codex-tui"}}` + "\n"
-	start := `{"timestamp":"` + now + `","type":"event_msg","payload":{"type":"task_started","turn_id":"t1","turn_attribution":{"turn_trigger":"goal"}}}` + "\n"
-	if err := os.WriteFile(p, []byte(meta+start), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	n := &Node{home: dir, paths: map[string]string{"s1": p}, pathsAt: map[string]time.Time{"s1": time.Now()},
-		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, agents: map[string]host.Agent{}}
-	if !n.compactRolloutFresh(context.Background(), "s1") {
-		t.Fatal("fresh open goal turn must be live evidence")
-	}
-	if !n.compactTurnCollisionNow(context.Background(), "s1", "") {
-		t.Fatal("a fresh goal turn must collide with /compact")
-	}
-
-	old := time.Now().Add(-2 * time.Minute).UTC().Format(time.RFC3339Nano)
-	oldStart := strings.Replace(start, now, old, 1)
-	if err := os.WriteFile(p, []byte(meta+oldStart), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	delete(n.metas, p)
-	if n.compactRolloutFresh(context.Background(), "s1") {
-		t.Fatal("a stale open turn must not be fresh evidence")
-	}
-	if n.compactTurnCollisionNow(context.Background(), "s1", "") {
-		t.Fatal("a stale open turn without working signs must not collide")
+	for _, age := range []time.Duration{0, 2 * time.Minute} {
+		dir, at := t.TempDir(), time.Now().Add(-age)
+		start := `{"timestamp":"` + at.UTC().Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"task_started","turn_id":"t1","turn_attribution":{"turn_trigger":"goal"}}}`
+		p := writeCodexTestRollout(t, dir, "s1", dir, "codex-tui", nil, at, start)
+		n := &Node{home: dir, paths: map[string]string{}, metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}}
+		n.setPath("s1", p)
+		if n.compactRolloutFresh(t.Context(), "s1") != (age == 0) || n.compactTurnCollisionNow(t.Context(), "s1", "") != (age == 0) {
+			t.Fatalf("unexpected freshness or collision for open turn aged %s", age)
+		}
 	}
 }
 
-// compactLocked must refuse to type /compact when the session is already in a working turn (a goal resume can start
-// in the same wake instant): it returns errCompactTurnActive before any send, so the caller holds the message instead
-// of forcing the command into the turn and later misreading the missing record as a quit (#33691).
 func TestCompactLockedDefersActiveTurnWithoutTyping(t *testing.T) {
-	h := &compactTestHost{bareHost: bareHost{kind: host.Herdr}, screen: cxReady}
-	n := newCompactTestNode(h)
-	n.agents["s1"] = host.Agent{Agent: "codex", PaneID: "w1:p1", AgentStatus: proto.StatusWorking}
-	err := n.compactLocked(context.Background(), "s1")
-	if !errors.Is(err, errCompactTurnActive) {
+	n, _ := newCompactTestNode(cxReady, nil)
+	setAgentStatus(n, "s1", proto.StatusWorking)
+	if err := n.compactLocked(t.Context(), "s1"); !errors.Is(err, errCompactTurnActive) {
 		t.Fatalf("compactLocked with an active turn = %v, want errCompactTurnActive", err)
 	}
 }
 
 func TestClassifyCompactFailure(t *testing.T) {
-	if got := classifyCompactFailure(errCompactTurnActive); got != compactFailureHoldTurn {
-		t.Fatalf("turn-active class = %v, want hold", got)
+	if classifyCompactFailure(errCompactTurnActive) != compactFailureHoldTurn ||
+		classifyCompactFailure(errors.New("no compaction record within 10m0s")) != compactFailureOther {
+		t.Fatal("only a turn collision should defer delivery")
 	}
-	quit := &compactConfirmedQuitError{cause: errors.New("the agent quit")}
-	if got := classifyCompactFailure(quit); got != compactFailureQuit {
-		t.Fatalf("confirmed-quit class = %v, want quit", got)
-	}
-	if got := classifyCompactFailure(errors.New("no compaction record within 10m0s")); got != compactFailureOther {
-		t.Fatalf("ordinary failure class = %v, want other", got)
-	}
-	if compactliveness.Classify(true, false) != compactliveness.ClassHoldTurn {
-		t.Fatal("pure classification mismatch")
-	}
+}
+
+func TestWaitTurnEndUsesCollisionEvidence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _ := newCompactTestNode("", nil) // Only the agent row knows the pane.
+		h := &readinessFrames{stateless: stateless{screenHost{bareHost: bareHost{kind: host.Herdr}}}, frames: []string{compactWorking, cxReady}}
+		n.hosts = host.NewRegistry(h)
+		start := time.Now()
+		if err := n.waitTurnEnd(t.Context(), "s1"); err != nil || time.Since(start) != compactPoll || len(h.reads) != 2 {
+			t.Fatalf("wait = %v in %s, want one poll between working and ready, reads %v", err, time.Since(start), h.reads)
+		}
+	})
+}
+
+func TestCodexComposerReadyConfirmedExitKeepsQuitClass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _ := newCompactTestNode("", &herdr.Error{Code: "pane_not_found"})
+		done := make(chan error, 1)
+		go func() { done <- n.codexComposerReady(t.Context(), "s1") }()
+		synctest.Wait()
+		n.mu.Lock()
+		delete(n.agents, "s1")
+		n.mu.Unlock()
+		if err := <-done; !errors.As(err, new(*compactConfirmedQuitError)) || classifyCompactFailure(err) != compactFailureQuit {
+			t.Fatalf("expected a confirmed quit, got %T: %v", err, err)
+		}
+	})
+}
+
+func TestSendAfterTurnReleasesInputDuringRetryWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, h := newCompactTestNode("", nil)
+		p := filepath.Join(t.TempDir(), "s1.jsonl")
+		st := statFile(t, p, "")
+		n.setPath("s1", p)
+		n.metas = map[string]quickMeta{p: {mtime: st.ModTime(), contextTokens: 99000, contextWindow: 100000}}
+		done := make(chan time.Time, 1)
+		go func() { n.sendAfterTurn("s1", "held", nil, sendOpts{}); done <- time.Now() }()
+		synctest.Wait() // The attempt owns input while waiting for the composer.
+		if release, ok := n.execution().Writes().TryTake("s1"); ok {
+			release()
+			t.Error("attempt did not reserve input")
+		}
+		h.screen = cxReady
+		setAgentStatus(n, "s1", proto.StatusWorking)
+		retry := <-time.After(compactPoll)
+		synctest.Wait() // The collision has sent the holder back to waitTurnEnd.
+		release, ok := n.execution().Writes().TryTake("s1")
+		n.mu.Lock()
+		delete(n.agents, "s1")
+		n.mu.Unlock()
+		if end := <-done; !ok || !end.After(retry) {
+			t.Fatalf("input available = %t at %v, holder ended at %v", ok, retry, end)
+		}
+		release()
+	})
 }

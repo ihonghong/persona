@@ -25,8 +25,7 @@ func chooseRequest(t *testing.T, handler http.Handler, token, id, body, lang, op
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "https://hub.example.com/api/v1/interactions/"+id+"/choose", strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:12345"
-	r.Header.Set("Authorization", "Bearer "+token)
-	r.Header.Set("Accept-Language", lang)
+	r.Header = http.Header{"Authorization": {"Bearer " + token}, "Accept-Language": {lang}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if op != "" {
 		r.Header.Set("X-Persona-Op-Id", op)
 	}

@@ -15,7 +15,7 @@ func TestServeWSCompressionNegotiation(t *testing.T) {
 	h := newPublicTestHub(t)
 	server := httptest.NewServer(h.routes())
 	defer server.Close()
-	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/v1/ws?token=" + h.cfg.Token
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/v1/ws?token=" + h.cfg.Token + "&client_protocol=2&min_hub_protocol=1"
 
 	cases := []struct {
 		name           string

@@ -5,11 +5,11 @@ import "strings"
 // plainReaders only read and print to standard output (cd only changes where later commands read), whatever their
 // arguments are.
 var plainReaders = map[string]bool{
-	"basename": true, "cat": true, "cd": true, "cksum": true, "cmp": true, "column": true, "comm": true, "cut": true,
+	"b2sum": true, "basename": true, "cat": true, "cd": true, "cksum": true, "cmp": true, "column": true, "comm": true, "cut": true,
 	"df": true, "diff": true, "dirname": true, "du": true, "echo": true, "egrep": true, "expand": true, "fgrep": true,
-	"fmt": true, "fold": true, "grep": true, "head": true, "hexdump": true, "id": true, "jq": true, "ls": true, "md5": true,
+	"fmt": true, "fold": true, "free": true, "grep": true, "head": true, "hexdump": true, "id": true, "jq": true, "ls": true, "md5": true,
 	"md5sum": true, "nl": true, "nproc": true, "od": true, "paste": true, "printenv": true, "pwd": true, "readlink": true,
-	"realpath": true, "rev": true, "sha1sum": true, "sha256sum": true, "sha512sum": true, "shasum": true, "stat": true,
+	"realpath": true, "rev": true, "sha1sum": true, "sha224sum": true, "sha256sum": true, "sha384sum": true, "sha512sum": true, "shasum": true, "stat": true,
 	"strings": true, "tac": true, "tail": true, "tr": true, "type": true, "uname": true, "unexpand": true, "uptime": true,
 	"wc": true, "whereis": true, "which": true, "whoami": true,
 }
@@ -75,7 +75,7 @@ func programReads(name string, args []string) bool {
 			!anyLongOption(args, fileShortBool, fileShortVal, fileLongBool, "--compile")
 	case "tree":
 		// -o FILE writes; -R writes an index file into every directory.
-		const treeShortBool = "adlfspugDhxNCncrQvq"
+		const treeShortBool = "adlfspugDhxNCncrQvqFJtUiAS"
 		const treeShortVal = "LPI"
 		return shortOptionsAvoid(args, 'l', treeShortVal, treeShortBool, treeLongBool) && shortOptionsAvoid(args, 'o', treeShortVal, treeShortBool, treeLongBool) &&
 			shortOptionsAvoid(args, 'R', treeShortVal, treeShortBool, treeLongBool) &&
@@ -129,11 +129,13 @@ var (
 		"--pcre2": true, "--heading": true, "--no-heading": true, "--column": true, "--vimgrep": true,
 		"--json": true, "--stats": true, "--null": true, "--null-data": true, "--trim": true,
 		"--text": true, "--binary": true, "--no-config": true, "--one-file-system": true,
-		"--passthrough": true, "--glob-case-insensitive": true, "--include-zero": true,
+		"--passthrough": true, "--passthru": true, "--glob-case-insensitive": true, "--include-zero": true,
 		"--byte-offset": true, "--pretty": true, "--max-columns-preview": true,
 		"--no-context-separator": true, "--line-buffered": true, "--block-buffered": true,
-		"--files": true, "--follow": true, "--search-zip": true, "--unrestricted": true,
-		"--no-unicode": true, "--crlf": true, "--mmap": true, "--no-mmap": true,
+		"--files": true, "--follow": true, "--no-follow": true, "--search-zip": true, "--unrestricted": true,
+		"--unicode": true, "--no-unicode": true, "--crlf": true, "--no-crlf": true, "--mmap": true, "--no-mmap": true,
+		"--no-column": true, "--stop-on-nonmatch": true, "--no-stats": true, "--type-list": true,
+		"--no-ignore-messages": true, "--no-ignore-files": true, "--no-ignore-exclude": true,
 	}
 )
 
@@ -256,9 +258,9 @@ var (
 		"--hidden": true, "--no-hidden": true, "--no-ignore": true, "--no-ignore-vcs": true,
 		"--no-ignore-parent": true, "--no-ignore-dot": true, "--no-ignore-global": true,
 		"--no-require-git": true, "--unrestricted": true, "--case-sensitive": true,
-		"--ignore-case": true, "--glob": true, "--fixed-strings": true, "--absolute-path": true,
+		"--ignore-case": true, "--glob": true, "--regex": true, "--fixed-strings": true, "--absolute-path": true,
 		"--list-details": true, "--follow": true, "--no-follow": true, "--full-path": true,
-		"--print0": true, "--quiet": true, "--prune": true, "--strip-cwd-prefix": true,
+		"--print0": true, "--quiet": true, "--prune": true,
 		"--one-file-system": true, "--show-errors": true,
 	}
 	fdLongValued = map[string]bool{
@@ -266,6 +268,7 @@ var (
 		"--extension": true, "--exclude": true, "--size": true, "--changed-within": true,
 		"--changed-after": true, "--changed-before": true, "--color": true, "--threads": true,
 		"--max-results": true, "--format": true, "--path-separator": true, "--ignore-file": true,
+		"--ignore-contain": true, "--max-buffer-time": true,
 		"--search-path": true, "--base-directory": true, "--and": true,
 	}
 )
@@ -281,6 +284,12 @@ func FdReads(args []string) bool {
 		}
 		if strings.HasPrefix(a, "--") {
 			flag, val, inline := strings.Cut(a, "=")
+			if flag == "--strip-cwd-prefix" {
+				if inline && val != "auto" && val != "always" && val != "never" {
+					return false
+				}
+				continue
+			}
 			if fdLongBool[flag] {
 				if inline {
 					return false
@@ -405,11 +414,23 @@ func uniqReads(args []string) bool {
 // dateReads allows only output formats and options that change how the date is printed: an operand, -s or --set
 // sets the clock, and BSD's -d and -f differ from GNU's.
 func dateReads(args []string) bool {
+	noSet := false
+	hasInputFormat := false
+	nonFormatPos := 0
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case strings.HasPrefix(a, "+"), a == "-u", a == "-R", a == "--utc", a == "--universal", a == "--rfc-email", a == "--rfc-2822",
 			strings.HasPrefix(a, "-I"), strings.HasPrefix(a, "--iso-8601"), strings.HasPrefix(a, "--rfc-3339="):
+		case a == "--date":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return false
+			}
+			i++
+		case strings.HasPrefix(a, "--date="):
+			if strings.TrimPrefix(a, "--date=") == "" {
+				return false
+			}
 		case a == "--rfc-3339":
 			if i+1 >= len(args) {
 				return false
@@ -418,9 +439,44 @@ func dateReads(args []string) bool {
 			if args[i] != "date" && args[i] != "seconds" && args[i] != "ns" {
 				return false
 			}
+		case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1:
+			for j := 1; j < len(a); j++ {
+				switch a[j] {
+				case 'u', 'R':
+				case 'j':
+					noSet = true
+				case 'I':
+					j = len(a)
+				case 'v', 'z', 'f':
+					var val string
+					if j+1 < len(a) {
+						val = a[j+1:]
+					} else {
+						if i+1 >= len(args) {
+							return false
+						}
+						i++
+						val = args[i]
+					}
+					if val == "" {
+						return false
+					}
+					if a[j] == 'f' {
+						hasInputFormat = true
+					}
+					j = len(a)
+				default:
+					return false
+				}
+			}
+		case !strings.HasPrefix(a, "-") && a != "":
+			nonFormatPos++
 		default:
 			return false
 		}
+	}
+	if hasInputFormat || nonFormatPos > 0 {
+		return noSet && nonFormatPos == 1
 	}
 	return true
 }

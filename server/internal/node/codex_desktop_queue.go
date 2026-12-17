@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -229,7 +230,73 @@ func codexDesktopDeliveryError(ctx context.Context, err error) error {
 	if maybeDelivered(err) {
 		return uncertain(errors.New(i18n.T(i18n.From(ctx), codexDesktopDeliveryUnknownKey)))
 	}
+	if errors.Is(err, errCodexDesktopQueuePaused) {
+		return codexDesktopQueuePausedError(ctx)
+	}
 	return codexDesktopUnavailable(ctx)
+}
+
+var (
+	codexHistoryLastTurnsCache = codexdesktop.NewLastTurnCache()
+	codexHistoryLastTurnsQuery = querySQLite
+)
+
+func codexHistoryLastTurnsIn(home string, pass *codexListPass) map[string]string {
+	var names []string
+	var hasNames bool
+	if pass != nil {
+		if dir, err := pass.dirNames(home); err == nil {
+			names, hasNames = dir, true
+		}
+	}
+	return codexHistoryLastTurnsCache.ReadHome(home, names, hasNames, codexNumberedDBGlob, codexSQLiteStamp(), codexAppDBRefresh, codexHistoryLastTurnsQuery)
+}
+
+func codexHistoryTurnKey(src codexSource, pass *codexListPass) string {
+	if pass != nil {
+		if app, ok := pass.appThreads(src.home)[src.thread]; ok {
+			return codexdesktop.HistoryThreadKey(src.thread, app.RolloutPath)
+		}
+	} else if app, ok := codexAppThreadOf(src); ok {
+		return codexdesktop.HistoryThreadKey(src.thread, app.RolloutPath)
+	}
+	return src.thread
+}
+
+// codexDesktopQueuePausedIn reports whether src's latest turn ended as interrupted, which causes
+// Codex's native queue dispatcher to pause automatic draining until a new turn starts in the App.
+func (n *Node) codexDesktopQueuePausedIn(src codexSource, pass *codexListPass) bool {
+	if t, ok := pass.paginatedThreadOf(src); ok {
+		if status := pass.historyLastTurns(src.home)[codexdesktop.HistoryThreadKey(src.thread, t.RolloutPath)]; status != "" {
+			return status == "interrupted"
+		}
+	}
+	if s := withoutGoneRollout(src, pass); s.path != "" {
+		_, interrupted := n.codexDesktopTurnInfo(s.path)
+		return interrupted
+	}
+	return pass.historyLastTurns(src.home)[codexHistoryTurnKey(src, pass)] == "interrupted"
+}
+
+func (n *Node) codexDesktopQueuePaused(ctx context.Context, src codexSource) bool {
+	if t, ok := codexPaginatedThreadOf(src); ok {
+		key := codexdesktop.HistoryThreadKey(src.thread, t.RolloutPath)
+		if _, status, found := codexHistoryLastTurn(ctx, codexSource{home: src.home, thread: key}); found {
+			return status == "interrupted"
+		}
+		if status := codexHistoryLastTurnsIn(src.home, nil)[key]; status != "" {
+			return status == "interrupted"
+		}
+	}
+	if s := withoutGoneRollout(src, nil); s.path != "" {
+		_, interrupted := n.codexDesktopTurnInfo(s.path)
+		return interrupted
+	}
+	key := codexHistoryTurnKey(src, nil)
+	if _, status, ok := codexHistoryLastTurn(ctx, codexSource{home: src.home, thread: key}); ok {
+		return status == "interrupted"
+	}
+	return codexHistoryLastTurnsIn(src.home, nil)[key] == "interrupted"
 }
 
 // codexDesktopTurnState: whether the App runs a turn in src's thread now, and a mark that changes whenever the App

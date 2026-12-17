@@ -68,6 +68,6 @@ func (s *Service) isShadowedAssistant(cfg Settings, machine, sid string) bool {
 }
 
 func (s *Service) shadowedAssistantKeys(cfg Settings, machine string, rows []proto.Session) map[[2]string]bool {
-	logical, _, _ := s.readLogicalIndex(true)
+	logical, _, _ := s.readLogicalIndex(true, true)
 	return logicalrow.ShadowedAssistantKeys(machine, rows, cfg.MachineID, func(id string) string { return s.explicitAssistantOwner(cfg, id) }, s.sameMachine, logical, s.listsAssistantSession)
 }

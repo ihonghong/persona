@@ -10,15 +10,25 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestIntegrationsGAProfileMatrix(t *testing.T) {
+// assertIntegrationsGAProfile is a load sanity check for channel-routing tests:
+// the profile reads successfully, carries the manager identity and no longer
+// emits the retired integrations_v2 boolean.
+func assertIntegrationsGAProfile(t *testing.T, s *Service) {
+	t.Helper()
+	w, view := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
+	if w.Code != http.StatusOK || view.Manager != s.managerIdentity() {
+		t.Fatalf("GET /api/v1/assistant: %d %s", w.Code, w.Body)
+	}
+	assertProfileWireAbsent(t, w, "integrations_v2")
+}
+
+func TestIntegrationsV2ShellRetired(t *testing.T) {
 	check := func(t *testing.T, newStore func(*testing.T) Store) {
 		for _, tc := range []struct{ name, stored string }{
 			{"unset", ""}, {"off", "false"}, {"on", "true"},
@@ -30,25 +40,31 @@ func TestIntegrationsGAProfileMatrix(t *testing.T) {
 				if tc.stored != "" {
 					putRawSetting(t, s, settingsKey, `{"integrations_v2":`+tc.stored+`}`)
 				}
-				assertIntegrationsGAProfile(t, s)
-				w, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full",
-					`{"integrations_v2":true,"expected_integrations_v2":false}`)
-				assertChannelUpdateStatus(t, w, http.StatusConflict, "configuration_conflict")
+				w, _ := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
+				if w.Code != http.StatusOK {
+					t.Fatalf("GET /api/v1/assistant: %d %s", w.Code, w.Body)
+				}
+				assertProfileWireAbsent(t, w, "integrations_v2")
+
+				// The retired write check is gone: an explicit false or a stale
+				// expected value no longer raises configuration_conflict /
+				// integrations_v2_graduated. The L3 rollback value is preserved.
 				for _, patch := range []string{
-					`{"timezone":"UTC"}`, `{"labs_seen":["integrations_v2"]}`, `{"labs_seen":[]}`,
-					`{"integrations_v2":true,"expected_integrations_v2":true}`, `{"integrations_v2":null}`,
+					`{"integrations_v2":false}`,
+					`{"integrations_v2":true,"expected_integrations_v2":false}`,
+					`{"integrations_v2":null}`,
+					`{"integrations_v2":true,"expected_integrations_v2":true}`,
 				} {
-					w, view := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", patch)
-					if w.Code != http.StatusOK || !view.IntegrationsV2 {
-						t.Fatalf("PUT %s: %d %s", patch, w.Code, w.Body)
+					pw, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", patch)
+					if pw.Code != http.StatusOK {
+						t.Fatalf("PUT %s: %d %s", patch, pw.Code, pw.Body)
 					}
+					assertProfileWireAbsent(t, pw, "integrations_v2")
 					var saved map[string]json.RawMessage
-					ok, err := st.Setting(t.Context(), settingsKey, &saved)
-					if !ok || err != nil || string(saved["integrations_v2"]) != tc.stored || string(saved["timezone"]) != `"UTC"` {
-						t.Fatalf("PUT %s, stored flag=%s timezone=%s, found=%t err=%v", patch, saved["integrations_v2"], saved["timezone"], ok, err)
+					if ok, err := st.Setting(t.Context(), settingsKey, &saved); !ok || err != nil || string(saved["integrations_v2"]) != tc.stored {
+						t.Fatalf("PUT %s stored flag=%s, want %s (found=%t err=%v)", patch, saved["integrations_v2"], tc.stored, ok, err)
 					}
 				}
-				assertIntegrationsGAProfile(t, newServiceOn(t, f, st))
 			})
 		}
 	}
@@ -58,60 +74,23 @@ func TestIntegrationsGAProfileMatrix(t *testing.T) {
 	})
 }
 
-func assertIntegrationsGAProfile(t *testing.T, s *Service) {
-	t.Helper()
-	w, view := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
-	if w.Code != http.StatusOK || !view.IntegrationsV2 || view.Manager != s.managerIdentity() {
-		t.Fatalf("GET /api/v1/assistant: %d %s", w.Code, w.Body)
-	}
-}
-
-func TestIntegrationsGARejectsDisableBeforeSideEffects(t *testing.T) {
+// Malformed types and role restrictions still apply to the retained storage field.
+func TestIntegrationsV2ShellWriteValidation(t *testing.T) {
 	s := newServiceOn(t, newFakeHub().withMachine(), &memStore{})
-	setSettings(t, s, func(v *Settings) { v.Main = "current-main" })
-	s.originSet(t.Context(), "server", "extension-chat", OriginExtension, "", "example-ext")
-	keys := []string{settingsKey, models.ModelRecordKey("assistant"), originsKey}
-	before := make(map[string]string, len(keys))
-	for _, key := range keys {
-		before[key] = rawSetting(t, s, key)
-	}
 	for _, tc := range []struct {
 		manager, role, patch string
 		status               int
 	}{
-		{"", "full", `{"integrations_v2":false}`, http.StatusBadRequest},
-		{"another-assistant", "full", `{"integrations_v2":false}`, http.StatusForbidden},
 		{s.managerIdentity(), "answer", `{"integrations_v2":false}`, http.StatusForbidden},
 		{s.managerIdentity(), "full", `{"integrations_v2":"false"}`, http.StatusBadRequest},
-		{s.managerIdentity(), "full", `{"integrations_v2":false,"expected_integrations_v2":"true"}`, http.StatusBadRequest},
 	} {
 		w, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", tc.manager, tc.role, tc.patch)
 		if w.Code != tc.status {
-			t.Errorf("validation for %s (manager=%q role=%q): %d %s, want %d", tc.patch, tc.manager, tc.role, w.Code, w.Body, tc.status)
+			t.Errorf("validation for %s (role=%s): %d %s, want %d", tc.patch, tc.role, w.Code, w.Body, tc.status)
 		}
 	}
-	reasons := map[string]bool{}
-	for _, lang := range []string{"en", "zh-Hans", "ja"} {
-		res, err := serveHTTP(t.Context(), s, assistantwire.HTTPRequest{
-			Method: http.MethodPut, Path: "/api/v1/assistant",
-			Header: map[string][]string{
-				assistantwire.ManagerHeader: {s.managerIdentity()}, "Accept-Language": {lang}, RoleHeader: {"full"},
-			},
-			Body: []byte(`{"integrations_v2":false,"expected_integrations_v2":false,"launcher":"claude","main":"extension-chat","timezone":"UTC","labs_seen":["integrations_v2"]}`),
-		}, nil)
-		var body struct {
-			Code  string `json:"code"`
-			Error string `json:"error"`
-		}
-		if err != nil || json.Unmarshal(res.Body, &body) != nil || res.Status != http.StatusConflict || body.Code != "integrations_v2_graduated" || body.Error == "" || reasons[body.Error] {
-			t.Errorf("disable in %s: %d %s, err=%v", lang, res.Status, res.Body, err)
-		}
-		reasons[body.Error] = true
-	}
-	for _, key := range keys {
-		if rawSetting(t, s, key) != before[key] {
-			t.Errorf("rejected request changed %s", key)
-		}
+	if saved, ok := s.savedSettings(t.Context()); !ok || saved.IntegrationsV2 != nil {
+		t.Fatal("a rejected patch changed the saved integrations_v2 preference")
 	}
 }
 
@@ -231,15 +210,14 @@ func TestIntegrationsGALegacyPluginThreadOnlyMatrix(t *testing.T) {
 
 			if !tc.wantDedicated {
 				if f.sent() != 0 || lastSendOnceSession(f) != "m1" || boundThread(s, "legacy:thread_42") != "" {
-					t.Fatalf("expected default target m1: starts=%d session=%q bound=%q",
-						f.sent(), lastSendOnceSession(f), boundThread(s, "legacy:thread_42"))
+					t.Fatalf("expected default target m1: starts=%d session=%q bound=%q", f.sent(), lastSendOnceSession(f), boundThread(s, "legacy:thread_42"))
 				}
 				return
 			}
 
 			sess := boundThread(s, "legacy:thread_42")
 			if f.sent() != 1 || sess == "" || sess == "m1" {
-				t.Fatalf("expected dedicated thread session: starts=%d sess=%q", f.sent(), sess)
+				t.Fatalf("expected dedicated thread session: starts=%d session=%q", f.sent(), sess)
 			}
 			registerAssistantSession(f, sess)
 

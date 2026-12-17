@@ -292,7 +292,7 @@ describe("the card in the chat", () => {
       await act(async () => {
         root.render(
           <ChatContext.Provider value={ctx(lineStyle)}>
-            <SegmentView seg={seg} live={false} mid="m" sid="s" expandFold={async () => {}} offscreen={() => () => {}} />
+            <SegmentView seg={seg} live={false} mid="m" sid="s" expandFold={async () => {}} />
           </ChatContext.Provider>,
         );
       });

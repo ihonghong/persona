@@ -283,6 +283,8 @@ type Clients struct {
 	ElicitationPush bool `json:"elicitation_push"`
 	// AppOnline: at least one full user app (iOS, macOS, Android, web) is connected to the hub.
 	AppOnline bool `json:"app_online,omitempty"`
+	// DesktopActive: the owner is currently active at a computer (a connected desktop app or active Persona Link presence).
+	DesktopActive bool `json:"desktop_active,omitempty"`
 }
 
 // FleetSeen is EventSeen's params.

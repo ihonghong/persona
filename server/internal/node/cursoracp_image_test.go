@@ -221,7 +221,7 @@ func TestCursorACPNilProcGuardNoPanic(t *testing.T) {
 	}
 	nilProc.Close()
 
-	// 2. runOnePrompt when s.proc == nil due to session close/stop must settle silently
+	// 2. runOnePrompt when s.ProcForTest() == nil due to session close/stop must settle silently
 	//    with StatusIdle, StopUser, TurnErrorStopped, and no error item.
 	c1, c2 := net.Pipe()
 	defer c1.Close()
@@ -236,55 +236,44 @@ func TestCursorACPNilProcGuardNoPanic(t *testing.T) {
 	}()
 	b := newCursorACPBridge(t.TempDir(), c2, func(string, ...any) {})
 
-	closedSession := &cursorACPSession{
-		id:       "cursor-cli-closed-test",
-		uuid:     "closed-test",
-		status:   proto.StatusWorking,
-		stopping: true,
-		proc:     nil,
-	}
-	b.runOnePrompt(context.Background(), closedSession, cursorACPQueuedPrompt{text: "hello"}, false)
+	closedSession := newCursorSessionForTest("cursor-cli-closed-test", "closed-test", proto.StatusWorking, true, nil)
+	b.RunOnePromptForTest(context.Background(), closedSession, newCursorQueuedPromptForTest("hello"), false)
 
-	closedSession.mu.Lock()
-	if closedSession.status != proto.StatusIdle {
-		t.Fatalf("closed session status = %q, want %q", closedSession.status, proto.StatusIdle)
+	closedSession.MuLockForTest()
+	if closedSession.StatusForTest() != proto.StatusIdle {
+		t.Fatalf("closed session status = %q, want %q", closedSession.StatusForTest(), proto.StatusIdle)
 	}
-	if closedSession.stopCause != proto.StopUser {
-		t.Fatalf("closed session stopCause = %q, want %q", closedSession.stopCause, proto.StopUser)
+	if closedSession.StopCauseForTest() != proto.StopUser {
+		t.Fatalf("closed session stopCause = %q, want %q", closedSession.StopCauseForTest(), proto.StopUser)
 	}
-	if closedSession.turnErrorKind != proto.TurnErrorStopped {
-		t.Fatalf("closed session turnErrorKind = %q, want %q", closedSession.turnErrorKind, proto.TurnErrorStopped)
+	if closedSession.TurnErrorKindForTest() != proto.TurnErrorStopped {
+		t.Fatalf("closed session turnErrorKind = %q, want %q", closedSession.TurnErrorKindForTest(), proto.TurnErrorStopped)
 	}
-	for _, it := range closedSession.items {
+	for _, it := range closedSession.ItemsForTest() {
 		if it.IsError {
 			t.Fatalf("expected no error item on closed session, got %+v", it)
 		}
 	}
-	closedSession.mu.Unlock()
+	closedSession.MuUnlockForTest()
 
-	// 3. settlePromptWithoutProc when s.proc == nil due to unexpected process exit
+	// 3. settlePromptWithoutProc when s.ProcForTest() == nil due to unexpected process exit
 	//    (not closed/canceled) must record a visible assistant error item and set
 	//    non-empty stopCause and turnErrorKind so users and supervisors see the failure.
-	exitedSession := &cursorACPSession{
-		id:     "cursor-cli-exited-test",
-		uuid:   "exited-test",
-		status: proto.StatusIdle,
-		proc:   nil,
-	}
-	b.settlePromptWithoutProc(context.Background(), exitedSession)
+	exitedSession := newCursorSessionForTest("cursor-cli-exited-test", "exited-test", proto.StatusIdle, false, nil)
+	b.SettlePromptWithoutProcForTest(context.Background(), exitedSession)
 
-	exitedSession.mu.Lock()
-	if exitedSession.status != proto.StatusIdle {
-		t.Fatalf("exited session status = %q, want %q", exitedSession.status, proto.StatusIdle)
+	exitedSession.MuLockForTest()
+	if exitedSession.StatusForTest() != proto.StatusIdle {
+		t.Fatalf("exited session status = %q, want %q", exitedSession.StatusForTest(), proto.StatusIdle)
 	}
-	if exitedSession.stopCause == "" || exitedSession.stopCause == proto.StopUnknown {
-		t.Fatalf("exited session stopCause = %q, want non-empty failure cause", exitedSession.stopCause)
+	if exitedSession.StopCauseForTest() == "" || exitedSession.StopCauseForTest() == proto.StopUnknown {
+		t.Fatalf("exited session stopCause = %q, want non-empty failure cause", exitedSession.StopCauseForTest())
 	}
-	if exitedSession.turnErrorKind == "" || exitedSession.turnError == "" {
-		t.Fatalf("exited session turnErrorKind=%q turnError=%q, want both non-empty", exitedSession.turnErrorKind, exitedSession.turnError)
+	if exitedSession.TurnErrorKindForTest() == "" || exitedSession.TurnErrorForTest() == "" {
+		t.Fatalf("exited session turnErrorKind=%q turnError=%q, want both non-empty", exitedSession.TurnErrorKindForTest(), exitedSession.TurnErrorForTest())
 	}
 	var errCount int
-	for _, it := range exitedSession.items {
+	for _, it := range exitedSession.ItemsForTest() {
 		if it.IsError && it.Role == "assistant" {
 			errCount++
 		}
@@ -292,37 +281,28 @@ func TestCursorACPNilProcGuardNoPanic(t *testing.T) {
 	if errCount != 1 {
 		t.Fatalf("exited session assistant error items = %d, want 1", errCount)
 	}
-	exitedSession.mu.Unlock()
+	exitedSession.MuUnlockForTest()
 
 	// 4. runOnePrompt end-to-end when the subprocess has already closed (not explicitly
 	//    closed/canceled): proc.Call returns the process-closed error and records one
 	//    visible assistant error item with non-empty stopCause and turnErrorKind.
-	deadProc := &cursorACPProc{
-		closed:   true,
-		closeErr: errCursorACPProcUnavailable,
-		done:     make(chan struct{}), // simulates process dying right after ensureLoaded check
-	}
-	deadSession := &cursorACPSession{
-		id:     "cursor-cli-dead-proc-test",
-		uuid:   "dead-proc-test",
-		loaded: true,
-		status: proto.StatusIdle,
-		proc:   deadProc,
-	}
-	b.runOnePrompt(context.Background(), deadSession, cursorACPQueuedPrompt{text: "ping"}, true)
+	deadProc := newCursorProcForTest(true, errCursorACPProcUnavailable, make(chan struct{})) // simulates process dying right after ensureLoaded check
+	deadSession := newCursorSessionForTest("cursor-cli-dead-proc-test", "dead-proc-test", proto.StatusIdle, false, deadProc)
+	cursorSessionSetLoaded(deadSession, true)
+	b.RunOnePromptForTest(context.Background(), deadSession, newCursorQueuedPromptForTest("ping"), true)
 
-	deadSession.mu.Lock()
-	if deadSession.status != proto.StatusIdle {
-		t.Fatalf("dead proc session status = %q, want %q", deadSession.status, proto.StatusIdle)
+	deadSession.MuLockForTest()
+	if deadSession.StatusForTest() != proto.StatusIdle {
+		t.Fatalf("dead proc session status = %q, want %q", deadSession.StatusForTest(), proto.StatusIdle)
 	}
-	if deadSession.stopCause == "" || deadSession.stopCause == proto.StopUnknown {
-		t.Fatalf("dead proc session stopCause = %q, want non-empty failure cause", deadSession.stopCause)
+	if deadSession.StopCauseForTest() == "" || deadSession.StopCauseForTest() == proto.StopUnknown {
+		t.Fatalf("dead proc session stopCause = %q, want non-empty failure cause", deadSession.StopCauseForTest())
 	}
-	if deadSession.turnErrorKind == "" || deadSession.turnError == "" {
-		t.Fatalf("dead proc session turnErrorKind=%q turnError=%q, want both non-empty", deadSession.turnErrorKind, deadSession.turnError)
+	if deadSession.TurnErrorKindForTest() == "" || deadSession.TurnErrorForTest() == "" {
+		t.Fatalf("dead proc session turnErrorKind=%q turnError=%q, want both non-empty", deadSession.TurnErrorKindForTest(), deadSession.TurnErrorForTest())
 	}
 	var deadErrCount int
-	for _, it := range deadSession.items {
+	for _, it := range deadSession.ItemsForTest() {
 		if it.IsError && it.Role == "assistant" {
 			deadErrCount++
 		}
@@ -330,5 +310,5 @@ func TestCursorACPNilProcGuardNoPanic(t *testing.T) {
 	if deadErrCount != 1 {
 		t.Fatalf("dead proc session assistant error items = %d, want 1", deadErrCount)
 	}
-	deadSession.mu.Unlock()
+	deadSession.MuUnlockForTest()
 }

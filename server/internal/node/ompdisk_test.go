@@ -56,18 +56,18 @@ func TestOmpDiskScan(t *testing.T) {
 		rows[0].Cwd != "/w/app" || rows[1].ID != "01a10000-0000-7000-8000-000000000002" {
 		t.Fatalf("rows %+v", rows)
 	}
-	reads := n.omps().reads
+	reads := n.omps().Reads
 	_ = n.ompSessions()
-	if n.omps().reads != reads {
+	if n.omps().Reads != reads {
 		t.Fatalf("the files were read again within the cache window")
 	}
 
 	// A changed file is read again; an unchanged one is not.
 	p := writeOmpSession(t, sessions, "-w-app", "01a10000-0000-7000-8000-000000000001", "fix the parser", "/w/app", now)
-	n.omps().at = time.Time{}
+	n.omps().At = time.Time{}
 	_ = n.ompSessions()
-	if n.omps().reads != reads+1 {
-		t.Fatalf("one changed file read %d times", n.omps().reads-reads)
+	if n.omps().Reads != reads+1 {
+		t.Fatalf("one changed file read %d times", n.omps().Reads-reads)
 	}
 	_ = p
 }
@@ -88,7 +88,7 @@ func TestOmpDiskToleratesBadLines(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(d, "t_"+id+".jsonl"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.omps().at = time.Time{}
+	n.omps().At = time.Time{}
 	rows := n.ompSessions()
 	if len(rows) != 1 || rows[0].ID != id || rows[0].Cwd != "/w/x" {
 		t.Fatalf("rows %+v", rows)
@@ -102,7 +102,7 @@ func TestOmpDiskCapAndMissingDir(t *testing.T) {
 	if rows := n.ompSessions(); len(rows) != 0 {
 		t.Fatalf("no directory: %+v", rows)
 	}
-	n.omps().at = time.Time{} // the directory appears: the next list scans it
+	n.omps().At = time.Time{} // the directory appears: the next list scans it
 	sessions := ompSessionsDir(home)
 	now := time.Now()
 	for i := range ompDiskMax + 5 {
@@ -236,13 +236,13 @@ func TestOmpDiskSlowScanGoesOn(t *testing.T) {
 	}
 	var rows []ompDiskSession
 	for scan := 0; scan < 3 && len(rows) == 0; scan++ {
-		n.omps().at = time.Time{}
+		n.omps().At = time.Time{}
 		rows = n.ompSessions()
 	}
 	if len(rows) != 3 {
 		t.Fatalf("three scans of a slow disk listed %d sessions, want 3", len(rows))
 	}
-	if r := n.omps().reads; r != 3 {
+	if r := n.omps().Reads; r != 3 {
 		t.Fatalf("read %d heads for 3 files", r)
 	}
 }

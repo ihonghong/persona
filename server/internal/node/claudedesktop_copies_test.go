@@ -91,27 +91,27 @@ func TestADesktopSessionWithStaleCopiesIsListedOnce(t *testing.T) {
 	writeDesktopCopy(t, third, "account2", "org", other, other, false, nil, "", time.Hour)
 
 	x := readClaudeDesktopIndex(home)
-	if !x.listed(now) || x.listed(last) || x.listed(oldest) || !x.listed(other) {
-		t.Fatalf("listed: now %v, last %v, oldest %v, other %v", x.listed(now), x.listed(last), x.listed(oldest), x.listed(other))
+	if !x.Listed(now) || x.Listed(last) || x.Listed(oldest) || !x.Listed(other) {
+		t.Fatalf("listed: now %v, last %v, oldest %v, other %v", x.Listed(now), x.Listed(last), x.Listed(oldest), x.Listed(other))
 	}
-	for t2, a := range x.about {
-		if a.local == "local_"+local && t2 != now {
+	for t2, a := range x.About {
+		if a.Local == "local_"+local && t2 != now {
 			t.Errorf("the session's entry is read for %s too", t2)
 		}
 	}
-	if x.about[now].local != "local_"+local {
-		t.Errorf("about = %+v", x.about[now])
+	if x.About[now].Local != "local_"+local {
+		t.Errorf("about = %+v", x.About[now])
 	}
 	for _, id := range []string{last, oldest} {
-		if got := x.earlier[id]; len(got) != 1 || got[0] != (claudeDesktopNow{now, false}) {
+		if got := x.Earlier[id]; len(got) != 1 || got[0] != (claudeDesktopNow{Transcript: now}) {
 			t.Errorf("earlier[%s] = %v", id, got)
 		}
 	}
-	if got := x.before[now]; !slices.Equal(got, []string{last, oldest}) {
+	if got := x.Before[now]; !slices.Equal(got, []string{last, oldest}) {
 		t.Errorf("before = %v, want the last one first", got)
 	}
-	if len(x.before[other]) != 0 || len(x.earlier[other]) != 0 {
-		t.Errorf("a session whose copies agree went on from %v", x.before[other])
+	if len(x.Before[other]) != 0 || len(x.Earlier[other]) != 0 {
+		t.Errorf("a session whose copies agree went on from %v", x.Before[other])
 	}
 
 	rows := listedRows(t, n)
@@ -146,8 +146,8 @@ func TestADesktopSessionWithStaleCopiesIsListedOnce(t *testing.T) {
 	writeDesktopCopy(t, first, "account4", "org", local, now, false, []string{oldest}, "", 40*time.Minute)
 	writeDesktopCopy(t, third, "account", "org", local, now, true, []string{oldest}, `,"lastAssistantCliSessionId":"`+last+`"`, 0)
 	x = readClaudeDesktopIndex(home)
-	if x.listed(now) || !x.hidden(now, nil) || !x.hidden(last, nil) || !x.hidden(oldest, nil) {
-		t.Fatalf("archived: listed %v, earlier %v", x.listed(now), x.earlier)
+	if x.Listed(now) || !x.Hidden(now, nil) || !x.Hidden(last, nil) || !x.Hidden(oldest, nil) {
+		t.Fatalf("archived: listed %v, earlier %v", x.Listed(now), x.Earlier)
 	}
 	rows = listedRows(t, n)
 	for _, id := range []string{now, last, oldest} {
@@ -169,7 +169,7 @@ func TestDesktopSessionsTakeTheNewestCopyWithoutOtherWord(t *testing.T) {
 	)
 	at := time.Now()
 	entry := func(transcript string, age time.Duration, prior ...string) desktopEntryFile {
-		return desktopEntryFile{entry: claudeDesktopEntry{transcript: transcript, local: "local_s", prior: prior}, mtime: at.Add(-age)}
+		return desktopEntryFile{Entry: claudeDesktopEntry{Transcript: transcript, Local: "local_s", Prior: prior}, Mtime: at.Add(-age)}
 	}
 	for _, tc := range []struct {
 		name string
@@ -189,12 +189,12 @@ func TestDesktopSessionsTakeTheNewestCopyWithoutOtherWord(t *testing.T) {
 		if tc.head == a {
 			other = b
 		}
-		if s[0].head.entry.transcript != tc.head || !slices.Equal(s[0].earlier, []string{other}) {
-			t.Errorf("%s: head %s, earlier %v", tc.name, s[0].head.entry.transcript, s[0].earlier)
+		if s[0].Head.Entry.Transcript != tc.head || !slices.Equal(s[0].Earlier, []string{other}) {
+			t.Errorf("%s: head %s, earlier %v", tc.name, s[0].Head.Entry.Transcript, s[0].Earlier)
 		}
 	}
 	// Entries with no id of the app's are sessions of their own.
-	s := desktopSessions([]desktopEntryFile{{entry: claudeDesktopEntry{transcript: a}, path: "x"}, {entry: claudeDesktopEntry{transcript: b}, path: "y"}})
+	s := desktopSessions([]desktopEntryFile{{Entry: claudeDesktopEntry{Transcript: a}, Path: "x"}, {Entry: claudeDesktopEntry{Transcript: b}, Path: "y"}})
 	if len(s) != 2 {
 		t.Fatalf("entries without an id: %d sessions", len(s))
 	}
@@ -262,7 +262,7 @@ func TestFoldDesktopEarlierKeepsWhatItDoesNotOwn(t *testing.T) {
 		missing       = "0d0d0d0d-0000-4000-8000-000000000005"
 	)
 	folds := desktopFolds{
-		earlier: map[string][]claudeDesktopNow{old: {{now, false}}, gap: {{missing, false}}, archivedOld: {{missing, true}}},
+		earlier: map[string][]claudeDesktopNow{old: {{Transcript: now}}, gap: {{Transcript: missing}}, archivedOld: {{Transcript: missing, Archived: true}}},
 		before:  map[string][]string{now: {old}},
 	}
 	rest := func(id string) proto.Session {

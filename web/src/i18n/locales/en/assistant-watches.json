@@ -37,6 +37,7 @@
   "match_from": "From {value}",
   "match_keywords": "Keywords: {value}",
   "match_mentions": "Mentions {value}",
+  "match_kinds": "Event types: {value}",
   "match_any": "Any new update",
   "source_mail": "Mail",
   "source_lark": "Lark",

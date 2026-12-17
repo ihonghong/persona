@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -833,6 +834,21 @@ func TestFoldCallRejections(t *testing.T) {
 			t.Fatal("unknown name must not reach the node")
 		}
 	})
+	t.Run("page outside the permitted set is refused before the node", func(t *testing.T) {
+		rec := installFoldRecorder(t, body, nil)
+		res, rerr := handle(context.Background(), "test", foldCallRequest(t, foldCallTool,
+			map[string]any{"name": "page", "arguments": map[string]any{"action": "get", "id": "pg_0000000000000001"}}))
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		text, isError := foldResultText(t, res)
+		if !isError || !strings.Contains(text, "Unknown folded tool page") {
+			t.Fatalf("missing page must be an Unknown folded tool error, got isError=%v text=%q", isError, text)
+		}
+		if len(rec.callRequests()) != 0 {
+			t.Fatal("page outside the permitted set must not reach the node")
+		}
+	})
 	t.Run("meta recursion is rejected", func(t *testing.T) {
 		for _, inner := range []string{foldSearchTool, foldCallTool, workSearchName, legacyAgyCallName} {
 			rec := installFoldRecorder(t, body, nil)
@@ -1366,5 +1382,24 @@ func TestFoldingMainFixtureByteReduction(t *testing.T) {
 	const minReduction = 0.8818
 	if cut < minReduction {
 		t.Fatalf("Main fixture byte reduction %.2f%% is below the required %.2f%% (OFF=%d ON=%d)", cut*100, minReduction*100, offBytes, onBytes)
+	}
+}
+
+func TestFoldUngrantableReadHint(t *testing.T) {
+	body := foldReplyBody(t, "r", true, foldMainLikeTools())
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		t.Fatal(err)
+	}
+	obj["read_hints"] = []string{assistantwire.ReadHint("docs_find")}
+	body, _ = json.Marshal(obj)
+	rec := installFoldRecorder(t, body, nil)
+	res, rerr := handle(t.Context(), "test", foldCallRequest(t, foldCallTool, map[string]any{"name": "docs_find"}))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	text, failed := foldResultText(t, res)
+	if !failed || !strings.Contains(text, "read_scopes") || len(rec.callRequests()) != 0 {
+		t.Fatalf("hint: %s", text)
 	}
 }

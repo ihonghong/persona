@@ -201,15 +201,17 @@ const receipt = process.argv[2] === "--receipt" ? process.argv[3] : undefined;
 // name without receiving this proxy's late list replies or exit notification.
 let receiptFd;
 if (receipt) {
-  try {
-    const path = isAbsolute(receipt) ? receipt : join(process.env.PERSONA_AGY_RECEIPT_DIR, receipt);
-    receiptFd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
-    // agy reuses live proxies with identical configurations. Retire this one on
-    // invalidation so the next preload performs discovery again.
-    watch(path, () => {
-      if (!fstatSync(receiptFd).nlink) shutdown();
-    }).on("error", () => shutdown());
-  } catch {}
+  // Neither step is caught. When the receipt is missing, or goes before the watch begins, agy started this proxy for a
+  // load the companion already gave up on after its ACP timeout, and removed the receipt. agy would reuse such a proxy
+  // for every later preload of the session, and none could be confirmed (#34063). The throw ends this process before
+  // its server starts, as a retired proxy ends, and agy starts a fresh one on the next preload.
+  const path = isAbsolute(receipt) ? receipt : join(process.env.PERSONA_AGY_RECEIPT_DIR, receipt);
+  receiptFd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
+  // agy reuses live proxies with identical configurations. Retire this one on
+  // invalidation so the next preload performs discovery again.
+  watch(path, () => {
+    if (!fstatSync(receiptFd).nlink) shutdown();
+  }).on("error", () => shutdown());
 }
 const offset = receipt ? 4 : 2;
 const AGENT_MODE = process.argv[offset] === "--agent";

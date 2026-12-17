@@ -249,16 +249,26 @@ func applyTree(ctx context.Context, git func(context.Context, string, []string, 
 	for _, p := range splitNul(treeOut) {
 		inTree[p] = true
 	}
-	diffOut, err := git(ctx, root, nil, "diff", "--name-only", "-z", hash, "--")
+	diffOut, err := git(ctx, root, env, "diff", "--no-renames", "--name-only", "-z", hash, "--")
 	if err != nil {
 		return 0, 0, nil, err
 	}
 	changed := splitNul(diffOut)
-	othersOut, err := git(ctx, root, nil, "ls-files", "-z", "--others", "--exclude-standard")
+	othersOut, err := git(ctx, root, env, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	changed = unique(append(changed, splitNul(othersOut)...))
+	changed = append(changed, splitNul(othersOut)...)
+	cachedOut, err := git(ctx, root, nil, "ls-files", "-z", "--cached")
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	for _, p := range splitNul(cachedOut) {
+		if !inTree[p] {
+			changed = append(changed, p)
+		}
+	}
+	changed = unique(changed)
 	var write []string
 	for _, p := range changed {
 		if inTree[p] {
@@ -266,7 +276,20 @@ func applyTree(ctx context.Context, git func(context.Context, string, []string, 
 			continue
 		}
 		full := filepath.Join(root, filepath.FromSlash(p))
-		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
+		st, err := os.Lstat(full)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || !parentsAreDirs(root, p) {
+				continue
+			}
+			return restored, removed, files, fmt.Errorf("remove %s: %w", p, err)
+		}
+		if st.IsDir() {
+			continue
+		}
+		if err := os.Remove(full); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			return restored, removed, files, fmt.Errorf("remove %s: %w", p, err)
 		}
 		removeEmptyParents(root, filepath.Dir(full))
@@ -285,6 +308,22 @@ func applyTree(ctx context.Context, git func(context.Context, string, []string, 
 		files = append(files, "+"+p)
 	}
 	return restored, removed, files, nil
+}
+
+func parentsAreDirs(root, rel string) bool {
+	parts := strings.Split(rel, "/")
+	cur := root
+	for _, seg := range parts[:len(parts)-1] {
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			return !errors.Is(err, os.ErrNotExist)
+		}
+		if !st.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 func removeEmptyParents(root, dir string) {

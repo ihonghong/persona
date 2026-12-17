@@ -12,6 +12,7 @@ import { useAssistantTitle } from "../ManagerParts";
 import { setRoster, resetRoster } from "../../lib/managers";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { getLayout, setSidebarCollapsed, toggleMaximized } from "../../lib/layout";
+import { setPhoneNavMode } from "../../lib/phone-nav";
 import { t } from "../../i18n";
 import type { Session } from "../../lib/types";
 import "../../test/agent-menu";
@@ -21,7 +22,7 @@ const session: Session = { machine_id: "demo", session_id: "main", title: "Perso
 let root: Root;
 let host: HTMLDivElement;
 function ChatHeader() {
-  return <Header session={session} title={useAssistantTitle()} machineName="Example computer" assistant main siblings={[]} onInterrupt={() => {}} />;
+  return <Header session={session} title={useAssistantTitle()} machineName="Example computer" assistant main topCenter={<nav />} siblings={[]} onInterrupt={() => {}} />;
 }
 const draw = () => act(() => root.render(<ChatHeader />));
 beforeEach(() => {
@@ -34,19 +35,30 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount()); host.remove(); resetRoster(); resetManagerChoice();
+  setPhoneNavMode("switch");
   setSidebarCollapsed(false); if (getLayout().maximized) toggleMaximized();
 });
 describe("the main conversation header identity", () => {
-  it("has a name pill alone beside the expanded assistant head, and opens the same menu", async () => {
+  it("shows a static name beside the expanded assistant head and opens the menu from More", async () => {
     draw();
     expect(host.querySelector("[data-chat-face]")).toBeNull();
-    const pill = host.querySelector<HTMLButtonElement>("[data-assistant-name-menu]")!;
-    expect(pill.textContent).toBe("Example assistant");
-    expect(pill.getAttribute("aria-haspopup")).toBe("menu");
-    await act(async () => pill.click());
+    const title = host.querySelector("h1[data-chat-title]")!;
+    expect(title.textContent).toBe("Example assistant");
+    expect(title.querySelector("button")).toBeNull();
+    const more = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-chatview.more_actions")}"]`)!;
+    expect(more.getAttribute("aria-haspopup")).toBe("menu");
+    await act(async () => more.click());
     expect(document.querySelector('[role="menu"]')?.textContent).toContain(t("assistant-assistantchat.details"));
     expect(document.querySelector('[role="menu"]')?.textContent).toContain(t("assistant-assistantchat.knowledge"));
-    expect(pill.getAttribute("aria-expanded")).toBe("true");
+  });
+  it("keeps one title when the phone switches to bottom tabs", () => {
+    viewport.narrow = true;
+    draw();
+    expect(host.querySelector("nav")).not.toBeNull();
+    act(() => setPhoneNavMode("tabs"));
+    expect(host.querySelector("nav")).toBeNull();
+    expect(host.querySelectorAll("h1")).toHaveLength(1);
+    expect(host.querySelector("h1[data-chat-title]")?.textContent).toBe("Example assistant");
   });
   it("restores the face in the rail and full-screen layouts and removes it on expanding", () => {
     draw();
@@ -65,6 +77,6 @@ describe("the main conversation header identity", () => {
     viewport.narrow = false;
     act(() => setRoster({ default: "assistant", managers: [] })); draw();
     expect(host.querySelector("[data-test-face]")).not.toBeNull();
-    expect(host.querySelector("[data-assistant-name-menu]")?.textContent).toBe("Chosen look");
+    expect(host.querySelector("h1[data-chat-title]")?.textContent).toBe("Chosen look");
   });
 });

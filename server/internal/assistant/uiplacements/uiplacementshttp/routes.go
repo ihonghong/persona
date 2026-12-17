@@ -190,13 +190,17 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request, st Store, owner a
 	case result.Rejection != nil:
 		reject(w, *result.Rejection)
 	default:
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
-		defer cancel()
-		h.publish(ctx, assistantwire.UIPlacementInvalidation{
+		notify(r.Context(), h.publish, assistantwire.UIPlacementInvalidation{
 			Owner: owner, Revision: result.Receipt.Layout.Revision, Scopes: changedScopes(req.Operations),
 		})
 		apierr.WriteJSON(w, result.Receipt)
 	}
+}
+
+func notify(ctx context.Context, publish func(context.Context, assistantwire.UIPlacementInvalidation), event assistantwire.UIPlacementInvalidation) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	publish(ctx, event)
 }
 
 func validBatchSize(operations []assistantwire.UIPlacementOp) bool {

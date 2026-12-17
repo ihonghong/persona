@@ -82,5 +82,9 @@
   "receipt_declined_body": "你拒绝了该批准，因此该外部操作没有执行。",
   "receipt_ended_title": "批准结束但未执行",
   "receipt_ended_body": "该批准已结束，且没有确认的外部发送。",
-  "invalid_edit_reason": "修改原因无效；仅在编辑正文或拒绝草稿时可填写修改原因。"
+  "invalid_edit_reason": "修改原因无效；仅在编辑正文或拒绝草稿时可填写修改原因。",
+  "compose_original_draft": "原始草稿：{draft}",
+  "group_review_missing_decision": "未说明需要对方判断什么",
+  "compose_dialect_residual": "包含内部简称，对方可能不易理解",
+  "doc_stale_local_hint": "引用的文档已超过 7 天未更新，请确认内容是否仍有效"
 }

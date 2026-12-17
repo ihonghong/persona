@@ -88,8 +88,11 @@ func (f feishuSink) progress(ctx context.Context, r *channel.Run, took time.Dura
 		s.readWorking(ctx, r, took)
 		return
 	}
+	v := s.h.RunProgress(r)
 	scope := s.cotScope(r)
 	switch {
+	case v.Waiting == "checking":
+		// This notice must also reach a chat using an agent message for progress.
 	case f.cotWorked(ctx, r, scope):
 		// Queued as this returns, after the card: the worker's persistence takes the channels' lock, which a
 		// progress tick holds across this call, so queuing first would keep that tick, and the next one's card,
@@ -101,7 +104,10 @@ func (f feishuSink) progress(ctx context.Context, r *channel.Run, took time.Dura
 	case f.cotProgressNow(ctx, r):
 		return
 	}
-	c := progressCard(s.botLang(ctx), r.Label, took, steps, live, s.h.RunProgress(r))
+	c := progressCard(s.botLang(ctx), r.Label, took, steps, live, v)
+	if v.Waiting == "checking" {
+		c.AppendToLinks(s.openButton(ctx, r.MachineID, r.SessionID))
+	}
 	prog := s.live(r.ID)
 	if prog == nil {
 		prog = &runLive{} // a run not followed any more: nothing to remember
@@ -511,7 +517,7 @@ func (f feishuSink) holdRead(ctx context.Context, r *channel.Run, cards []botAns
 	return nil
 }
 
-// Remove the working reaction, but never mark a pending owner decision DONE.
+// Only a successful final answer earns a completion reaction.
 func (f feishuSink) finishReactions(ctx context.Context, r *channel.Run, final bool, end channel.End, waiting bool) {
 	s := f.s
 	if !final {
@@ -524,7 +530,7 @@ func (f feishuSink) finishReactions(ctx context.Context, r *channel.Run, final b
 		if rx := m.Ext["reaction"]; rx != "" {
 			s.botUnreact(ctx, m.ReplyTo, rx)
 		}
-		if end == channel.EndRecalled || waiting {
+		if end != channel.EndDone || waiting {
 			continue
 		}
 		if _, err := s.botReact(ctx, m.ReplyTo, "DONE"); err != nil {

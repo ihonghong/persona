@@ -58,6 +58,14 @@ data class PhoneControlRuntimeInfo(
     val deviceLocked: Boolean = false,
     val overlayActive: Boolean = false,
     val residentConnection: Boolean = false,
+    // The extension's doctor/state model decodes these exact keys; they were
+    // dropped during the DeviceControlSnapshot refactor and always rendered
+    // false even when wireless ADB/Shizuku was connected on the phone.
+    val virtualDisplayActive: Boolean = false,
+    val virtualDisplayBackend: String = "none",
+    val virtualDisplayReady: Boolean = false,
+    val wirelessAdbPaired: Boolean = false,
+    val shizukuReady: Boolean = false,
 ) {
     fun toWire(): JsonObject = buildJsonObject {
         put("interactive", interactive)
@@ -65,6 +73,11 @@ data class PhoneControlRuntimeInfo(
         put("device_locked", deviceLocked)
         put("overlay_active", overlayActive)
         put("resident_connection", residentConnection)
+        put("virtual_display_active", virtualDisplayActive)
+        put("virtual_display_backend", virtualDisplayBackend)
+        put("virtual_display_ready", virtualDisplayReady)
+        put("wireless_adb_paired", wirelessAdbPaired)
+        put("shizuku_ready", shizukuReady)
     }
 }
 
@@ -249,6 +262,11 @@ data class DeviceControlSnapshot(
     val residentConnection: Boolean = false,
     val permissions: PhoneControlPermissions = PhoneControlPermissions(),
     val safetyPolicy: SafetyGateConfig = SafetyGateConfig(),
+    val virtualDisplayActive: Boolean = false,
+    val virtualDisplayBackend: String = "none",
+    val virtualDisplayReady: Boolean = false,
+    val wirelessAdbPaired: Boolean = false,
+    val shizukuReady: Boolean = false,
 ) {
     val ready: Boolean
         get() = masterEnabled && permissions.accessibility && helperAvailable && userUnlocked && !deviceLocked && !keyguardShowing
@@ -275,6 +293,11 @@ data class DeviceControlSnapshot(
         deviceLocked = deviceLocked,
         overlayActive = overlayActive,
         residentConnection = residentConnection,
+        virtualDisplayActive = virtualDisplayActive,
+        virtualDisplayBackend = virtualDisplayBackend,
+        virtualDisplayReady = virtualDisplayReady,
+        wirelessAdbPaired = wirelessAdbPaired,
+        shizukuReady = shizukuReady,
     )
 
     fun toDeviceJson(): JsonObject = buildJsonObject {
@@ -285,6 +308,11 @@ data class DeviceControlSnapshot(
         put("helper_available", helperAvailable)
         put("user_unlocked", userUnlocked)
         put("ready", ready)
+        put("virtual_display_active", virtualDisplayActive)
+        put("virtual_display_backend", virtualDisplayBackend)
+        put("virtual_display_ready", virtualDisplayReady)
+        put("wireless_adb_paired", wirelessAdbPaired)
+        put("shizuku_ready", shizukuReady)
         put("overlay_active", overlayActive)
         put("resident_connection", residentConnection)
     }

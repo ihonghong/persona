@@ -817,9 +817,8 @@ func (s *Service) originWorkChanged() bool {
 	return !fleetinventory.SameOriginWork(old, next)
 }
 
-// quietSessionsLocked are the agents (machine, session) of quiet tasks (#1731), done ones too (for quietKeep): a quiet
-// task's agent stays out of pushes and badges after the task is closed, unless it now works for another todo that is
-// not quiet. s.todos.mu is held (read).
+// quietSessionsLocked are quiet tasks' agents (#1731, done ones within quietKeep) kept out of pushes and badges,
+// spared when working for a non-quiet todo; the main conversation is never quiet. s.todos.mu is held (read).
 func (s *Service) quietSessionsLocked(now time.Time) map[[2]string]bool {
 	out := map[[2]string]bool{}
 	for _, t := range s.todos.todos {
@@ -840,6 +839,9 @@ func (s *Service) quietSessionsLocked(now time.Time) map[[2]string]bool {
 	for key := range s.reviewerSessionsLocked() { // a review's reviewer never pushes (supervise_autoreview.go)
 		out[key] = true
 	}
+	if cfg, ok := s.cachedSettingsRead(); ok && cfg.Main != "" { // never quiet: owner cards there must push (#33115)
+		delete(out, [2]string{s.canonical(cfg.mainRouteMachine()), cfg.Main})
+	}
 	return out
 }
 
@@ -851,12 +853,10 @@ type botmuxSeen struct {
 	at         time.Time
 }
 
-// botmuxChatStale: a machine whose last list is older votes no more in its chats. The assistant is not told a machine
-// went away; one with live agents sends a list every 10 s at least (its sessions' updated_at, listKey).
+// botmuxChatStale: a machine whose last list is older votes no more in its chats (live agents list every 10 s at least).
 const botmuxChatStale = 10 * time.Minute
 
-// seeBotmux keeps machine's botmux sessions from its list (b.mu held). Offline ones dispatch still: a child follows
-// its parent's todo while the parent is parked.
+// seeBotmux keeps machine's botmux sessions from its list (b.mu held); offline ones dispatch still.
 func (b *todoBook) seeBotmux(machine string, sessions []proto.Session, now time.Time) {
 	seen := botmuxSeen{chats: map[string]string{}, dispatched: map[string]string{}, at: now}
 	for _, c := range sessions {

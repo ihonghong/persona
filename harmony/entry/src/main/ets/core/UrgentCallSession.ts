@@ -15,6 +15,93 @@ export const URGENT_CALL_MAX_SECONDS: number = 14400;
 export const URGENT_CALL_MAX_OUTCOME_RUNES: number = 500;
 export const URGENT_CALL_MAX_TRANSCRIPT_RUNES: number = 20000;
 export const URGENT_CALL_RING_TIMEOUT_MS: number = 45000;
+export const DEFAULT_REALTIME_FALLBACK_MS: number = 2000;
+
+export type OutboundCallPurpose = 'urgent' | 'oncall' | 'report';
+export type OutboundCallMode = 'realtime' | 'walkie_talkie';
+export type CallFeedbackVerdict = 'worth_it' | 'push_enough';
+export type UrgentCallApprovalTier = 'low' | 'medium' | 'high';
+
+export interface OutboundCallContextPacket {
+  readonly call_id: string;
+  readonly kind?: string;
+  readonly purpose?: string;
+  readonly rule_id?: string;
+  readonly rule_text?: string;
+  readonly title: string;
+  readonly opening_line: string;
+  readonly reason?: string;
+  readonly body?: string;
+  readonly severity?: string;
+  readonly source_ref?: string;
+  readonly conversation_id?: string;
+  readonly machine_id?: string;
+  readonly interaction_id?: string;
+  readonly fallback_after_ms?: number;
+}
+
+export interface UrgentCallFeedbackTightenSummary {
+  readonly id: string;
+  readonly rule_id: string;
+  readonly change: string;
+  readonly applied_at: string;
+}
+
+export interface UrgentCallFeedbackResponse {
+  readonly call_id: string;
+  readonly feedback: CallFeedbackVerdict;
+  readonly auto_tightened?: UrgentCallFeedbackTightenSummary;
+}
+
+/**
+ * ArkTS-strict cancellation handle for outbound realtime calls so a fallback
+ * decision aborts any slow realtime setup without relying on DOM AbortController.
+ */
+export class OutboundCallAbortHandle {
+  aborted: boolean = false;
+  private listeners: Array<() => void> = [];
+
+  abort(): void {
+    if (this.aborted) return;
+    this.aborted = true;
+    const snapshot = this.listeners.slice();
+    this.listeners = [];
+    for (const cb of snapshot) {
+      try { cb(); } catch (_) {}
+    }
+  }
+
+  onAbort(cb: () => void): () => void {
+    if (this.aborted) {
+      try { cb(); } catch (_) {}
+      return () => {};
+    }
+    this.listeners.push(cb);
+    return () => {
+      const idx = this.listeners.indexOf(cb);
+      if (idx >= 0) this.listeners.splice(idx, 1);
+    };
+  }
+}
+
+export interface OutboundVoiceStartRequest {
+  readonly callId: string;
+  readonly contextPacket?: OutboundCallContextPacket;
+  readonly fallbackAfterMs: number;
+  readonly abortHandle: OutboundCallAbortHandle;
+  readonly onOutcome: (outcome: 'ready' | 'fallback') => void;
+}
+
+export interface OutboundCallLaunchOptions {
+  readonly callId: string;
+  readonly machineId: string;
+  readonly conversationId: string;
+  readonly contextPacket?: OutboundCallContextPacket;
+  readonly timeoutMs?: number;
+  readonly requestRealtime: (mid: string, sid: string, outbound: OutboundVoiceStartRequest) => void;
+  readonly setTimer?: (fn: () => void, ms: number) => number;
+  readonly clearTimer?: (handle: number) => void;
+}
 
 export type UrgentCallServerState =
   | 'ringing'
@@ -63,6 +150,9 @@ export interface UrgentCallInfo {
   readonly rang_at: string;
   readonly answered_at: string;
   readonly ended_at: string;
+  readonly context_packet?: OutboundCallContextPacket;
+  readonly feedback?: CallFeedbackVerdict;
+  readonly feedback_prompted?: boolean;
 }
 
 export interface UrgentCallWsEvent {
@@ -130,7 +220,7 @@ export interface UrgentCallStateBody {
 }
 
 export interface UrgentCallTurnOutcome {
-  readonly kind: 'confirm_needed' | 'resolved' | 'cancelled' | 'forward_text' | 'hang_up' | 'noop';
+  readonly kind: 'confirm_needed' | 'resolved' | 'cancelled' | 'forward_text' | 'hang_up' | 'screen_only' | 'noop';
   readonly prompt: string;
   readonly forwardedText: string;
   readonly resolvedCardId: string;
@@ -196,6 +286,57 @@ export function isValidUrgentCallReportState(state: string): boolean {
   return VALID_REPORT_STATES.includes(state);
 }
 
+/** Parses an optional `OutboundCallContextPacket` returned inside call views. */
+export function parseOutboundCallContextPacket(raw: Object | undefined | null): OutboundCallContextPacket | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, Object>;
+  const callId = strField(r, 'call_id').trim();
+  const title = strField(r, 'title');
+  const openingLine = strField(r, 'opening_line');
+  if (!callId && !title && !openingLine) return undefined;
+  const rawFallback = r['fallback_after_ms'];
+  const fallbackAfterMs = typeof rawFallback === 'number' && Number.isFinite(rawFallback as number) && (rawFallback as number) > 0
+    ? Math.trunc(rawFallback as number)
+    : undefined;
+  return {
+    call_id: callId,
+    kind: strField(r, 'kind') || undefined,
+    purpose: strField(r, 'purpose') || undefined,
+    rule_id: strField(r, 'rule_id') || undefined,
+    rule_text: strField(r, 'rule_text') || undefined,
+    title: title,
+    opening_line: openingLine,
+    reason: strField(r, 'reason') || undefined,
+    body: strField(r, 'body') || undefined,
+    severity: strField(r, 'severity') || undefined,
+    source_ref: strField(r, 'source_ref') || undefined,
+    conversation_id: strField(r, 'conversation_id') || undefined,
+    machine_id: strField(r, 'machine_id') || undefined,
+    interaction_id: strField(r, 'interaction_id') || undefined,
+    fallback_after_ms: fallbackAfterMs
+  };
+}
+
+export function serializeOutboundCallContextPacket(packet: OutboundCallContextPacket): Record<string, Object> {
+  const out: Record<string, Object> = {};
+  if (packet.call_id) out['call_id'] = packet.call_id;
+  if (packet.kind) out['kind'] = packet.kind;
+  if (packet.purpose) out['purpose'] = packet.purpose;
+  if (packet.rule_id) out['rule_id'] = packet.rule_id;
+  if (packet.rule_text) out['rule_text'] = packet.rule_text;
+  out['title'] = packet.title;
+  out['opening_line'] = packet.opening_line;
+  if (packet.reason) out['reason'] = packet.reason;
+  if (packet.body) out['body'] = packet.body;
+  if (packet.severity) out['severity'] = packet.severity;
+  if (packet.source_ref) out['source_ref'] = packet.source_ref;
+  if (packet.conversation_id) out['conversation_id'] = packet.conversation_id;
+  if (packet.machine_id) out['machine_id'] = packet.machine_id;
+  if (packet.interaction_id) out['interaction_id'] = packet.interaction_id;
+  if (packet.fallback_after_ms !== undefined) out['fallback_after_ms'] = packet.fallback_after_ms;
+  return out;
+}
+
 export function parseUrgentCallInfo(raw: Record<string, Object>): UrgentCallInfo | undefined {
   const id = strField(raw, 'id').trim();
   if (!id) return undefined;
@@ -207,6 +348,11 @@ export function parseUrgentCallInfo(raw: Record<string, Object>): UrgentCallInfo
     const rtext = strField(r, 'text').trim();
     if (rid || rtext) rule = { id: rid, text: rtext };
   }
+  const contextPacket = parseOutboundCallContextPacket(raw['context_packet']);
+  const rawFeedback = strField(raw, 'feedback').trim();
+  const feedback: CallFeedbackVerdict | undefined =
+    rawFeedback === 'worth_it' || rawFeedback === 'push_enough' ? (rawFeedback as CallFeedbackVerdict) : undefined;
+  const feedbackPrompted = raw['feedback_prompted'] === true ? true : undefined;
   return {
     id: id,
     title: strField(raw, 'title'),
@@ -228,8 +374,107 @@ export function parseUrgentCallInfo(raw: Record<string, Object>): UrgentCallInfo
     max_seconds: Math.max(0, intField(raw, 'max_seconds', 0)),
     rang_at: strField(raw, 'rang_at'),
     answered_at: strField(raw, 'answered_at'),
-    ended_at: strField(raw, 'ended_at')
+    ended_at: strField(raw, 'ended_at'),
+    context_packet: contextPacket,
+    feedback: feedback,
+    feedback_prompted: feedbackPrompted
   };
+}
+
+export function buildOutboundVoiceStartFields(
+  callId: string,
+  packet?: OutboundCallContextPacket
+): Record<string, Object> {
+  const fields: Record<string, Object> = {};
+  const cleanId = (callId || '').trim();
+  if (!cleanId) return fields;
+  fields['mode'] = 'call';
+  fields['call_id'] = cleanId;
+  if (packet) {
+    fields['context_packet'] = serializeOutboundCallContextPacket(packet);
+  }
+  return fields;
+}
+
+export function urgentCallFeedbackPath(callId: string): string {
+  return '/api/v1/assistant/calls/' + encodeURIComponent((callId || '').trim()) + '/feedback';
+}
+
+export function buildUrgentCallFeedbackBody(verdict: CallFeedbackVerdict): Record<string, Object> {
+  const body: Record<string, Object> = {};
+  body['verdict'] = verdict;
+  return body;
+}
+
+export function parseUrgentCallFeedbackResponse(raw: Record<string, Object>): UrgentCallFeedbackResponse | undefined {
+  const callId = strField(raw, 'call_id').trim();
+  const verdict = strField(raw, 'feedback').trim();
+  if (!callId || (verdict !== 'worth_it' && verdict !== 'push_enough')) return undefined;
+  let tighten: UrgentCallFeedbackTightenSummary | undefined = undefined;
+  const rawTight = raw['auto_tightened'];
+  if (rawTight && typeof rawTight === 'object' && !Array.isArray(rawTight)) {
+    const t = rawTight as Record<string, Object>;
+    const ruleId = strField(t, 'rule_id').trim();
+    const change = strField(t, 'change').trim();
+    if (ruleId || change) {
+      tighten = {
+        id: strField(t, 'id').trim(),
+        rule_id: ruleId,
+        change: change,
+        applied_at: strField(t, 'applied_at').trim()
+      };
+    }
+  }
+  return {
+    call_id: callId,
+    feedback: verdict as CallFeedbackVerdict,
+    auto_tightened: tighten
+  };
+}
+
+/**
+ * Reusable outbound-call-into-realtime-duplex coordinator (`#33495` M6).
+ * Resolves `'realtime'` if ready before `timeoutMs` (default 2000 ms), or `'walkie_talkie'`
+ * while aborting `abortHandle` so any late-connecting realtime session terminates cleanly.
+ */
+export function launchOutboundCall(opts: OutboundCallLaunchOptions): Promise<OutboundCallMode> {
+  const fallbackMs = Math.max(
+    1,
+    opts.timeoutMs ?? opts.contextPacket?.fallback_after_ms ?? DEFAULT_REALTIME_FALLBACK_MS
+  );
+  const schedule = opts.setTimer ?? ((fn: () => void, ms: number): number => setTimeout(fn, ms) as number);
+  const cancel = opts.clearTimer ?? ((handle: number): void => {
+    if (handle >= 0) clearTimeout(handle);
+  });
+
+  return new Promise<OutboundCallMode>((resolve) => {
+    let settled = false;
+    const abortHandle = new OutboundCallAbortHandle();
+    let timer = -1;
+    const finish = (mode: OutboundCallMode): void => {
+      if (settled) return;
+      settled = true;
+      cancel(timer);
+      if (mode === 'walkie_talkie') {
+        abortHandle.abort();
+      }
+      resolve(mode);
+    };
+    timer = schedule(() => finish('walkie_talkie'), fallbackMs);
+    try {
+      opts.requestRealtime(opts.machineId, opts.conversationId, {
+        callId: opts.callId,
+        contextPacket: opts.contextPacket,
+        fallbackAfterMs: fallbackMs,
+        abortHandle: abortHandle,
+        onOutcome: (outcome: 'ready' | 'fallback'): void => {
+          finish(outcome === 'ready' ? 'realtime' : 'walkie_talkie');
+        }
+      });
+    } catch (_) {
+      finish('walkie_talkie');
+    }
+  });
 }
 
 export function parseUrgentCallList(raw: Record<string, Object>): UrgentCallInfo[] {
@@ -415,6 +660,82 @@ export function classifyUrgentCallAnswer(
   return { kind: 'words', value: trimmed };
 }
 
+const STRICT_CONFIRM_WORDS: readonly string[] = ['confirm', '确认', '確認']; // i18n-ignore
+const SAFE_GO_TEST_BOOL_FLAGS: readonly string[] = ['-v', '-race', '-short', '-cover'];
+const SAFE_GO_TEST_VALUE_FLAGS: readonly string[] = ['-run', '-count', '-timeout'];
+
+/**
+ * Exact whole-utterance check for medium-risk spoken confirmations (EN/ZH/JA strict confirm tokens).
+ */
+export function isStrictConfirmUtterance(said: string): boolean {
+  const cleaned = (said || '')
+    .trim()
+    .replace(/^[.,!?;:，。！？；：\s]+|[.,!?;:，。！？；：\s]+$/gu, '')
+    .toLowerCase();
+  if (!cleaned) return false;
+  return STRICT_CONFIRM_WORDS.includes(cleaned);
+}
+
+/**
+ * Validates whether a permission summary describes a whitelisted read/local-test command eligible
+ * for medium-risk voice confirmation (mirrors `server/internal/modules/voice/call_approval.go`):
+ * zero-arg `npm test`, `make test`, `cargo test`, or in-workspace `go test` with safe flags only.
+ */
+export function isWhitelistedLocalTestCommand(summary: string): boolean {
+  const trimmed = (summary || '').trim();
+  if (!trimmed || trimmed.length > 260) return false;
+  if (/[;|&$`><\r\n\\]/.test(trimmed)) return false;
+  const normalized = trimmed.replace(/\s+/g, ' ');
+  if (normalized === 'npm test' || normalized === 'make test' || normalized === 'cargo test') {
+    return true;
+  }
+  const tokens = normalized.split(' ');
+  if (tokens.length < 2 || tokens[0] !== 'go' || tokens[1] !== 'test') return false;
+  for (let i = 2; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok || /(^|[\\/])\.\.([\\/]|$)/.test(tok) || tok.startsWith('/') || tok.startsWith('~')) return false;
+    if (tok.startsWith('-')) {
+      const eqIdx = tok.indexOf('=');
+      const flagName = eqIdx >= 0 ? tok.slice(0, eqIdx) : tok;
+      if (SAFE_GO_TEST_BOOL_FLAGS.includes(flagName)) {
+        if (eqIdx >= 0) {
+          const val = tok.slice(eqIdx + 1);
+          if (val !== 'true' && val !== 'false') return false;
+        }
+        continue;
+      }
+      if (SAFE_GO_TEST_VALUE_FLAGS.includes(flagName)) {
+        let val = '';
+        if (eqIdx >= 0) {
+          val = tok.slice(eqIdx + 1);
+        } else {
+          if (i + 1 >= tokens.length) return false;
+          val = tokens[++i];
+        }
+        if (!val || val.includes('/') || /(^|[\\/])\.\.([\\/]|$)/.test(val)) return false;
+        continue;
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Classifies an interaction card under the 3-tier outbound call spoken approval policy (`#33495`):
+ * - `'low'`: questions
+ * - `'medium'`: permission requests running whitelisted local test commands (strict confirm word required)
+ * - `'high'`: plans, file writes, deletes, sends, deploys, arbitrary commands (strictly on-screen only)
+ */
+export function classifyUrgentApprovalTier(card: UrgentCallCardInput | undefined): UrgentCallApprovalTier {
+  if (!card) return 'high';
+  if (card.kind === 'question') return 'low';
+  if (card.kind === 'permission' && isWhitelistedLocalTestCommand(card.summary)) {
+    return 'medium';
+  }
+  return 'high';
+}
+
 export function classifyUrgentCallReadBack(said: string): 'confirm' | 'cancel' {
   if (urgentSpeechMatchesAny(said, CANCEL_WORDS)) return 'cancel';
   if (urgentSpeechMatchesAny(said, CONFIRM_WORDS)) return 'confirm';
@@ -456,7 +777,12 @@ export class UrgentCallStateMachine {
   held: boolean = false;
   answeredAtMs: number = 0;
   outcome: string = '';
+  threeTierPolicy: boolean = false;
   private nextLineId: number = 1;
+
+  setThreeTierPolicy(enabled: boolean): void {
+    this.threeTierPolicy = enabled;
+  }
 
   startRinging(info: UrgentCallInfo): void {
     this.info = info;
@@ -467,6 +793,7 @@ export class UrgentCallStateMachine {
     this.held = false;
     this.answeredAtMs = 0;
     this.outcome = '';
+    this.threeTierPolicy = !!info.context_packet;
     this.nextLineId = 1;
   }
 
@@ -517,11 +844,16 @@ export class UrgentCallStateMachine {
    * Builds a pending decision and transitions into mandatory `confirming` phase.
    * Never resolves immediately — requires an explicit `confirm` read-back step.
    */
-  offerDecision(reply: UrgentCallReply): UrgentCallTurnOutcome {
+  offerDecision(reply: UrgentCallReply, fromTap: boolean = false): UrgentCallTurnOutcome {
     const card = this.card;
     if (!card || !card.answerableHere) {
       this.pending = undefined;
       return { kind: 'noop', prompt: '', forwardedText: '', resolvedCardId: '', resolvedSaid: '' };
+    }
+    if (this.threeTierPolicy && !fromTap && classifyUrgentApprovalTier(card) === 'high' &&
+      (reply.kind === 'allow' || reply.kind === 'deny' || reply.kind === 'option')) {
+      this.pending = undefined;
+      return { kind: 'screen_only', prompt: card.summary || card.question, forwardedText: '', resolvedCardId: '', resolvedSaid: '' };
     }
     let pending: UrgentCallPendingDecision | undefined = undefined;
     if (reply.kind === 'option' && card.kind === 'question') {
@@ -594,11 +926,15 @@ export class UrgentCallStateMachine {
       this.phase = 'listening';
       return { kind: 'noop', prompt: '', forwardedText: '', resolvedCardId: '', resolvedSaid: '' };
     }
+    const strictMedium = this.threeTierPolicy && explicitConfirm === undefined &&
+      classifyUrgentApprovalTier(card) === 'medium';
     const decision = explicitConfirm === true
       ? 'confirm'
       : explicitConfirm === false
         ? 'cancel'
-        : classifyUrgentCallReadBack(said);
+        : strictMedium
+          ? (isStrictConfirmUtterance(said) ? 'confirm' : 'cancel')
+          : classifyUrgentCallReadBack(said);
     this.pending = undefined;
     if (decision !== 'confirm') {
       this.phase = 'listening';
@@ -643,8 +979,8 @@ export class UrgentCallStateMachine {
     if (reply.kind === 'hang_up') {
       return { kind: 'hang_up', prompt: '', forwardedText: '', resolvedCardId: '', resolvedSaid: '' };
     }
-    const offered = this.offerDecision(reply);
-    if (offered.kind === 'confirm_needed') {
+    const offered = this.offerDecision(reply, false);
+    if (offered.kind === 'confirm_needed' || offered.kind === 'screen_only') {
       return offered;
     }
     if (!this.outcome) this.outcome = trimmed;

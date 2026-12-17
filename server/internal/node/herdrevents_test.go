@@ -188,7 +188,7 @@ func TestHerdrStatusEventsAreUrgent(t *testing.T) {
 			status("pane_agent_status_changed", "w1:p2", "blocked") +
 			`{"event":"pane.updated","data":{"pane_id":"w1:p1"}}` + "\n"))
 	}()
-	h := &herdrHost{c: &herdr.Client{Socket: sock}}
+	h := newTestHerdrHost(&herdr.Client{Socket: sock}, nil)
 	var got []bool
 	_ = h.Watch(context.Background(), []host.PaneRef{{ID: "w1:p1"}, {ID: "w1:p2"}}, func(urgent bool) { got = append(got, urgent) })
 	want := []bool{false, true, true, true, false, true, false} // started, first status, into, out of, idle, older name, lifecycle

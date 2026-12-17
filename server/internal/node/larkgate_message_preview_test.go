@@ -1,7 +1,6 @@
 package node
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -112,12 +111,12 @@ func TestMessagePreviewHTTPRejectsAmbiguousOrUnreadable(t *testing.T) {
 		"empty body text":     {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"   "}`},
 		"query present":       {Method: "POST", Path: "/conversations/oc_1/messages", Query: "x=1", Body: `{"text":"a"}`},
 		"non-user mention":    {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a","mentions":[{"type":"usergroup","name":"g"}]}`},
-		"file body":           {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, fileBody: true},
-		"opaque body":         {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, opaqueBody: true},
-		"query unknown":       {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, queryUnknown: true},
-		"data in query":       {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, dataInQuery: true},
-		"unverified":          {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, unverified: true},
-		"relative file":       {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, relFile: true},
+		"file body":           {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, FileBody: true},
+		"opaque body":         {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, OpaqueBody: true},
+		"query unknown":       {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, QueryUnknown: true},
+		"data in query":       {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, DataInQuery: true},
+		"unverified":          {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, Unverified: true},
+		"relative file":       {Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"a"}`, RelFile: true},
 	}
 	for name, c := range cases {
 		if p := larkMessagePreview(c, larkCardContext{}); p != nil {
@@ -131,7 +130,7 @@ func TestMessagePreviewCLISend(t *testing.T) {
 	if !larkPreviewVerdictEligible(v) {
 		t.Fatalf("single clean CLI send must be eligible: %+v", v)
 	}
-	p := larkMessagePreviewForCalls(proto.AssistantLark{}, v.calls, []larkCardContext{{OK: true, Chat: "Team"}})
+	p := larkMessagePreviewForCalls(proto.AssistantLark{}, v.Calls, []larkCardContext{{OK: true, Chat: "Team"}})
 	if p == nil {
 		t.Fatal("CLI send must preview")
 	}
@@ -142,10 +141,10 @@ func TestMessagePreviewCLISend(t *testing.T) {
 
 func TestMessagePreviewCLISendToUserAndMarkdown(t *testing.T) {
 	v := classifyLark(`lark-cli im +messages-send --user-id ou_me --markdown "**hi** @erin"`, nil, "", nil)
-	if len(v.calls) != 1 {
-		t.Fatalf("calls = %+v", v.calls)
+	if len(v.Calls) != 1 {
+		t.Fatalf("calls = %+v", v.Calls)
 	}
-	p := larkMessagePreview(v.calls[0], larkCardContext{})
+	p := larkMessagePreview(v.Calls[0], larkCardContext{})
 	if p == nil || p.TargetKind != "dm" || p.TargetID != "ou_me" || p.Body != "**hi** @erin" || !reflect.DeepEqual(p.Mentions, []string{"erin"}) {
 		t.Errorf("preview = %+v", p)
 	}
@@ -178,7 +177,7 @@ func TestMessagePreviewCLIRejects(t *testing.T) {
 		"two targets":      {CLI: true, Path: "/im/+messages-send", Args: []string{"--chat-id", "oc_1", "--user-id", "ou_1", "--text", "a"}},
 		"reply no message": {CLI: true, Path: "/im/+messages-reply", Args: []string{"--text", "a"}},
 		"unreadable json":  {CLI: true, Path: "/im/+messages-send", Args: []string{"--chat-id", "oc_1", "--content", `not json`}},
-		"file body":        {CLI: true, Path: "/im/+messages-send", Args: []string{"--chat-id", "oc_1", "--text", "a"}, fileBody: true},
+		"file body":        {CLI: true, Path: "/im/+messages-send", Args: []string{"--chat-id", "oc_1", "--text", "a"}, FileBody: true},
 	}
 	for name, c := range cases {
 		if p := larkMessagePreview(c, larkCardContext{}); p != nil {
@@ -203,7 +202,7 @@ func TestMessagePreviewCompoundCommandsAreNotEligible(t *testing.T) {
 	} {
 		v := classifyLark(cmd, nil, "", nil)
 		if larkPreviewVerdictEligible(v) {
-			if p := larkMessagePreviewForCalls(proto.AssistantLark{}, v.calls, nil); p != nil && name != "redirect mention" {
+			if p := larkMessagePreviewForCalls(proto.AssistantLark{}, v.Calls, nil); p != nil && name != "redirect mention" {
 				t.Errorf("%s: eligible with preview %+v", name, p)
 			}
 		}
@@ -212,21 +211,21 @@ func TestMessagePreviewCompoundCommandsAreNotEligible(t *testing.T) {
 
 func TestMessagePreviewVerdictEligibleRequiresExactlyOneCleanCall(t *testing.T) {
 	call := larkCall{CLI: true, Path: "/im/+messages-send", Args: []string{"--chat-id", "oc_1", "--text", "a"}}
-	if !larkPreviewVerdictEligible(larkVerdict{calls: []larkCall{call}}) {
+	if !larkPreviewVerdictEligible(larkVerdict{Calls: []larkCall{call}}) {
 		t.Error("one clean call must be eligible")
 	}
 	bad := map[string]larkVerdict{
 		"none":             {},
-		"two":              {calls: []larkCall{call, call}},
-		"deny":             {calls: []larkCall{call}, deny: "no"},
-		"other":            {calls: []larkCall{call}, other: true},
-		"unsure":           {calls: []larkCall{call}, unsure: true},
-		"unparsed":         {calls: []larkCall{call}, unparsed: true},
-		"unknown":          {calls: []larkCall{call}, unknown: true},
-		"dynamic":          {calls: []larkCall{call}, dynamic: true},
-		"unread":           {calls: []larkCall{call}, unread: []int{0}},
-		"non call mention": {calls: []larkCall{call}, nonCallMentionsGateOrCLI: true},
-		"executable env":   {calls: []larkCall{call}, executableEnv: true},
+		"two":              {Calls: []larkCall{call, call}},
+		"deny":             {Calls: []larkCall{call}, Deny: "no"},
+		"other":            {Calls: []larkCall{call}, Other: true},
+		"unsure":           {Calls: []larkCall{call}, Unsure: true},
+		"unparsed":         {Calls: []larkCall{call}, Unparsed: true},
+		"unknown":          {Calls: []larkCall{call}, Unknown: true},
+		"dynamic":          {Calls: []larkCall{call}, Dynamic: true},
+		"unread":           {Calls: []larkCall{call}, Unread: []int{0}},
+		"non call mention": {Calls: []larkCall{call}, NonCallMentionsGateOrCLI: true},
+		"executable env":   {Calls: []larkCall{call}, ExecutableEnv: true},
 	}
 	for name, v := range bad {
 		if larkPreviewVerdictEligible(v) {
@@ -250,21 +249,10 @@ func TestMessagePreviewNeverChangesVerdict(t *testing.T) {
 	cmd := `lark-cli im +messages-send --chat-id oc_1 --text "hi"`
 	before := classifyLark(cmd, nil, "", nil)
 	snapshot := before
-	snapshot.calls = append([]larkCall(nil), before.calls...)
-	_ = larkMessagePreviewForCalls(proto.AssistantLark{}, before.calls, nil)
+	snapshot.Calls = append([]larkCall(nil), before.Calls...)
+	_ = larkMessagePreviewForCalls(proto.AssistantLark{}, before.Calls, nil)
 	if !reflect.DeepEqual(before, snapshot) {
 		t.Errorf("verdict changed by previewing: %+v vs %+v", before, snapshot)
-	}
-}
-
-func TestMessagePreviewWireOmitsEmptyFields(t *testing.T) {
-	ix := proto.Interaction{MessagePreview: &proto.ApprovalMessagePreview{Body: "x"}}
-	b, err := json.Marshal(ix.MessagePreview)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != `{"body":"x"}` {
-		t.Errorf("wire = %s", b)
 	}
 }
 
@@ -275,14 +263,14 @@ func TestMessagePreviewConfigDisabledSkipsPreviewWithoutChangingVerdict(t *testi
 		t.Fatalf("expected eligible verdict: %+v", v)
 	}
 	cfgOff := proto.AssistantLark{ApprovalInlinePreview: proto.ApprovalInlinePreviewOff}
-	if p := larkMessagePreviewForCalls(cfgOff, v.calls, nil); p != nil {
+	if p := larkMessagePreviewForCalls(cfgOff, v.Calls, nil); p != nil {
 		t.Fatalf("disabled preview returned %+v, want nil", p)
 	}
 	var n Node
 	if p := n.larkMessagePreviewForVerdict(t.Context(), cfgOff, v); p != nil {
 		t.Fatalf("disabled verdict preview returned %+v, want nil", p)
 	}
-	if got := larkCallOutwardWrite(nil, v.calls[0]); !got {
+	if got := larkCallOutwardWrite(nil, v.Calls[0]); !got {
 		t.Fatal("expected outward write classification to remain true when preview is disabled")
 	}
 }

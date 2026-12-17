@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,10 +27,24 @@ const (
 	// A lesson learned from an accepted task, and the tombstone of one the owner deleted (project_lessons.go).
 	ProjectMemoryLesson        = "lesson"
 	ProjectMemoryLessonRetired = "lesson_retired"
+	// A generic tombstone for an outcome, decision or pitfall the owner or a bound direction lead retired
+	// (#33599). It hides the record its supersedes_id names through the same generic supersedes filter.
+	ProjectMemoryRetired = "memory_retired"
 	// Verification of a lesson: learned when the supervisor accepted its task, or written by the owner.
 	ProjectMemoryAccepted = "accepted"
 	ProjectMemoryOwner    = "owner"
+	// Origin tags whether a KB record or summary was authored by an automated agent or manually by a human.
+	OriginAgent = "agent"
+	OriginHuman = "human"
+	// ProjectMemoryLeader marks a memory_retired tombstone written by a direction lead for its bound project.
+	ProjectMemoryLeader = "leader"
 )
+
+// ErrMemoryRecordGone says the record a retire request names is absent from memory.jsonl.
+var ErrMemoryRecordGone = errors.New("project memory record not found")
+
+// ErrMemoryRetireLesson says the named record is a lesson, which has its own owner-only retirement route.
+var ErrMemoryRetireLesson = errors.New("lessons are retired through the project lessons API, not memory retire")
 
 // ProjectMemoryRecord is one worker outcome, decision or pitfall in a project's memory.jsonl. Turn is the transcript
 // sequence that opens the turn and ItemIndex the outcome item's offset in it; together with the todo and agent they
@@ -49,6 +65,7 @@ type ProjectMemoryRecord struct {
 	Decision     string   `json:"decision"`
 	Reason       string   `json:"reason"`
 	Verification string   `json:"verification,omitempty"`
+	Origin       string   `json:"origin,omitempty"`
 	RecordedAt   string   `json:"recorded_at,omitempty"`
 	SupersedesID string   `json:"supersedes_id,omitempty"`
 	Kind         string   `json:"kind,omitempty"`
@@ -84,6 +101,7 @@ func (e *Engine) AppendProjectMemoryBatch(slug string, records []ProjectMemoryRe
 	if s.readOnly {
 		return ErrReadOnly
 	}
+	defer s.invalidatePrompt()
 	raw := make([][]byte, len(records))
 	ids := map[string]bool{}
 	for i, record := range records {
@@ -413,6 +431,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 	}
 	recordedAt := recorded.UTC().Format(time.RFC3339Nano)
 
+	defer s.invalidatePrompt()
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
 	if err := s.checkProjectDetailWrite(slug, "project memory"); err != nil {
@@ -495,6 +514,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 			Decision:     orig.Decision,
 			Reason:       orig.Reason,
 			Verification: ProjectMemoryAccepted,
+			Origin:       cmp.Or(orig.Origin, OriginAgent),
 			RecordedAt:   recordedAt,
 			SupersedesID: orig.ID,
 		})
@@ -513,6 +533,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 				Decision:     strings.TrimSpace(d.choice),
 				Reason:       strings.TrimSpace(d.reason),
 				Verification: ProjectMemoryAccepted,
+				Origin:       OriginAgent,
 				RecordedAt:   recordedAt,
 			})
 		}
@@ -527,6 +548,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 			Type:         ProjectMemoryPitfall,
 			Conclusion:   orig.Conclusion,
 			Verification: ProjectMemoryAccepted,
+			Origin:       cmp.Or(orig.Origin, OriginAgent),
 			RecordedAt:   recordedAt,
 			SupersedesID: orig.ID,
 		})
@@ -544,6 +566,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 				Type:         ProjectMemoryPitfall,
 				Conclusion:   p,
 				Verification: ProjectMemoryAccepted,
+				Origin:       OriginAgent,
 				RecordedAt:   recordedAt,
 			})
 		}
@@ -558,6 +581,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 		Conclusion:   outcomeText,
 		Links:        mergeUniqueMemoryLinks(in.links, nil),
 		Verification: ProjectMemoryAccepted,
+		Origin:       OriginAgent,
 		RecordedAt:   recordedAt,
 	}
 	if n := len(promoteOutcomes); n > 0 {
@@ -573,6 +597,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 				Conclusion:   orig.Conclusion,
 				Links:        slices.Clone(orig.Links),
 				Verification: ProjectMemoryAccepted,
+				Origin:       cmp.Or(orig.Origin, OriginAgent),
 				RecordedAt:   recordedAt,
 				SupersedesID: orig.ID,
 			})
@@ -583,6 +608,7 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 		seal.ItemIndex = last.ItemIndex
 		seal.Conclusion = cmp.Or(outcomeText, last.Conclusion)
 		seal.Links = mergeUniqueMemoryLinks(in.links, last.Links)
+		seal.Origin = cmp.Or(last.Origin, OriginAgent)
 		seal.SupersedesID = last.ID
 	}
 	batch = append(batch, seal)
@@ -604,6 +630,188 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 		return nil
 	}
 	return appendProjectMemoryFile(s.path(KindProject, slug, "memory.jsonl"), payload.Bytes())
+}
+
+// RetireProjectMemory appends a memory_retired tombstone for one effective outcome, decision or pitfall of slug. The
+// tombstone names the target through SupersedesID, so every read that already honors supersedes_id stops showing it
+// without a read-path change. Retiring the M1 inline decision uses its synthesized "<outcome id>:legacy-decision" id.
+//
+// A second retire of the same id returns the existing tombstone without writing another line (idempotent). A missing
+// id fails with ErrMemoryRecordGone and writes nothing; a lesson id fails with ErrMemoryRetireLesson because lessons
+// have their own owner-only route. by is ProjectMemoryOwner or ProjectMemoryLeader and is stored as Verification.
+func (e *Engine) RetireProjectMemory(slug, id, reason, by string, now time.Time) (ProjectMemoryRecord, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ProjectMemoryRecord{}, fmt.Errorf("%w: empty id", ErrMemoryRecordGone)
+	}
+	if by != ProjectMemoryLeader {
+		by = ProjectMemoryOwner
+	}
+	s := e.Store
+	if s.readOnly {
+		return ProjectMemoryRecord{}, ErrReadOnly
+	}
+	s.metaMu.Lock()
+	defer s.metaMu.Unlock()
+	if err := s.checkProjectDetailWrite(slug, "project memory"); err != nil {
+		return ProjectMemoryRecord{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, _, err := s.projectMemoryRecordsLocked(slug)
+	if err != nil {
+		return ProjectMemoryRecord{}, err
+	}
+	for _, r := range all { // idempotent: the first tombstone for the id wins
+		if r.Type == ProjectMemoryRetired && r.SupersedesID == id {
+			return r, nil
+		}
+	}
+	target, snapshot, err := findMemoryRetireTarget(all, id)
+	if err != nil {
+		return ProjectMemoryRecord{}, err
+	}
+	if target.Type == ProjectMemoryLesson || target.Type == ProjectMemoryLessonRetired {
+		return ProjectMemoryRecord{}, ErrMemoryRetireLesson
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var idBytes [4]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		return ProjectMemoryRecord{}, err
+	}
+	tomb := ProjectMemoryRecord{
+		ID:           "memory-retired-" + hex.EncodeToString(idBytes[:]),
+		Type:         ProjectMemoryRetired,
+		SupersedesID: id,
+		Conclusion:   snapshot,
+		Reason:       strings.TrimSpace(reason),
+		Verification: by,
+		RecordedAt:   now.UTC().Format(time.RFC3339Nano),
+	}
+	encoded, err := json.Marshal(tomb)
+	if err != nil {
+		return ProjectMemoryRecord{}, err
+	}
+	if err := appendProjectMemoryFile(s.path(KindProject, slug, "memory.jsonl"), append(encoded, '\n')); err != nil {
+		return ProjectMemoryRecord{}, err
+	}
+	return tomb, nil
+}
+
+// legacyDecisionIDSuffix marks the synthesized id of an M1 outcome row's inline decision.
+const legacyDecisionIDSuffix = ":legacy-decision"
+
+// findMemoryRetireTarget resolves a retire id against the durable records. Direct record ids match first; the
+// synthesized "<outcome id>:legacy-decision" id resolves to its M1 outcome row. It returns the record to snapshot and
+// the text to keep in the tombstone.
+func findMemoryRetireTarget(all []ProjectMemoryRecord, id string) (ProjectMemoryRecord, string, error) {
+	for _, r := range all {
+		if r.ID == id {
+			return r, projectMemorySnapshotText(r), nil
+		}
+	}
+	if base, ok := strings.CutSuffix(id, legacyDecisionIDSuffix); ok && base != "" {
+		for _, r := range all {
+			if r.ID == base && strings.TrimSpace(r.Decision) != "" {
+				return r, projectMemoryDecisionText(r), nil
+			}
+		}
+	}
+	return ProjectMemoryRecord{}, "", fmt.Errorf("%w: %s", ErrMemoryRecordGone, id)
+}
+
+// projectMemorySnapshotText is the one-line original text a tombstone keeps for audit and the retire receipt.
+func projectMemorySnapshotText(r ProjectMemoryRecord) string {
+	if r.Type == ProjectMemoryDecision {
+		return projectMemoryDecisionText(r)
+	}
+	if text := collapseMemoryLine(r.Conclusion); text != "" {
+		return text
+	}
+	return projectMemoryDecisionText(r)
+}
+
+// projectMemoryDecisionText renders a decision record (or an M1 outcome's inline decision) as question -> choice
+// with its reason, matching the leader snapshot's decision line body.
+func projectMemoryDecisionText(r ProjectMemoryRecord) string {
+	q, c, reason := collapseMemoryLine(r.Question), collapseMemoryLine(r.Decision), collapseMemoryLine(r.Reason)
+	body := c
+	switch {
+	case q != "" && c != "":
+		body = q + " -> " + c
+	case q != "":
+		body = q
+	}
+	if reason != "" {
+		body += " (reason: " + reason + ")"
+	}
+	return body
+}
+
+// projectMemoryEntry is one effective, retirable memory line for kb_get section=memory: an outcome, decision or
+// pitfall with the exact id the model passes back to retire_memory. A legacy inline decision keeps its synthesized
+// ":legacy-decision" id.
+type projectMemoryEntry struct {
+	ID         string
+	Kind       string
+	Text       string
+	RecordedAt string
+}
+
+// ProjectMemoryEffective reads memory.jsonl and returns the outcome/decision/pitfall records that currently reach
+// dispatches and snapshots: records no supersedes link hides, newest first. Tombstones and lessons are excluded;
+// M1 inline decisions are exposed with their synthesized id beside their outcome row.
+func (e *Engine) ProjectMemoryEffective(slug string) []projectMemoryEntry {
+	s := e.Store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, _, err := s.projectMemoryRecordsLocked(slug)
+	if err != nil {
+		return nil
+	}
+	superseded := map[string]bool{}
+	for _, r := range all {
+		if r.SupersedesID != "" {
+			superseded[r.SupersedesID] = true
+		}
+	}
+	var out []projectMemoryEntry
+	for i := len(all) - 1; i >= 0; i-- {
+		r := all[i]
+		switch r.Type {
+		case "", ProjectMemoryOutcome:
+			if superseded[r.ID] {
+				continue
+			}
+			if text := collapseMemoryLine(r.Conclusion); text != "" {
+				out = append(out, projectMemoryEntry{ID: r.ID, Kind: ProjectMemoryOutcome, Text: text, RecordedAt: r.RecordedAt})
+			}
+			if r.Decision != "" {
+				legacyID := r.ID + legacyDecisionIDSuffix
+				if !superseded[legacyID] {
+					out = append(out, projectMemoryEntry{ID: legacyID, Kind: ProjectMemoryDecision,
+						Text: projectMemoryDecisionText(r), RecordedAt: r.RecordedAt})
+				}
+			}
+		case ProjectMemoryDecision:
+			if superseded[r.ID] {
+				continue
+			}
+			if text := projectMemoryDecisionText(r); text != "" {
+				out = append(out, projectMemoryEntry{ID: r.ID, Kind: ProjectMemoryDecision, Text: text, RecordedAt: r.RecordedAt})
+			}
+		case ProjectMemoryPitfall:
+			if superseded[r.ID] {
+				continue
+			}
+			if text := collapseMemoryLine(r.Conclusion); text != "" {
+				out = append(out, projectMemoryEntry{ID: r.ID, Kind: ProjectMemoryPitfall, Text: text, RecordedAt: r.RecordedAt})
+			}
+		}
+	}
+	return out
 }
 
 // projectMemoryRecordsLocked reads every valid JSONL record in chronological order along with the set of IDs.

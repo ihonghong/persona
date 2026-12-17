@@ -285,7 +285,7 @@ describe("TaskAttentionSettingsCard and Settings integration", () => {
       }),
     );
 
-    act(() => patchAssistant({ manager: "assistant", todos_v2: true, tasks_kernel: true }));
+    act(() => patchAssistant({ manager: "assistant", tasks_kernel: true }));
 
     history.replaceState(null, "", "/settings?tab=integrations&integration=builtin_module%3Apersonal-todos");
     await act(async () => {

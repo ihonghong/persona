@@ -353,18 +353,6 @@ func (s *Service) changeInTurnReport(ctx context.Context, st a2aStore, n inTurnN
 	return false, errA2AConflict
 }
 
-func (e a2aEvent) supersededBy(later a2aEvent) bool {
-	return e.Kind != "message" && relaypriority.A2ATerminal(later.State) ||
-		e.Kind == "status" && (later.Kind == "message" && e.State == a2aInput ||
-			(later.State == a2aInput || later.Kind == "message") && (e.State == a2aAuth || e.State == a2aWorking))
-}
-
 func a2aReportSuperseded(t *a2aTask, idx int) bool {
-	e := t.Events[idx]
-	for _, later := range t.Events[idx+1:] {
-		if e.supersededBy(later) {
-			return true
-		}
-	}
-	return false
+	return relaypriority.Superseded(t.Events, idx)
 }

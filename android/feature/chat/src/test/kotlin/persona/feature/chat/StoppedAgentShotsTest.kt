@@ -25,6 +25,7 @@ import persona.core.contracts.*
 import persona.core.contracts.api.*
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
+import persona.core.moduleapi.LocalUIPlacementState
 import java.io.File
 
 /** The real stopped chat: retained transcript, no composer, and the existing terminal/resume callbacks in every look. */
@@ -105,6 +106,22 @@ class StoppedAgentShotsTest {
         }
         rule.onNodeWithTag("chat-stopped").assertDoesNotExist()
         rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText), useUnmergedTree = true).assertIsNotEnabled()
+    }
+
+    @Test fun hidingEveryPlacementKeepsTheTranscriptAndResumeAction() {
+        val placements = MutableStateFlow(hiddenConversationLayout())
+        var resumes = 0
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                CompositionLocalProvider(LocalUIPlacementState provides placements) {
+                    ChatScreen(key, chats, sender, interactions, sessions, onBack = {}, onTerminal = {},
+                        onResumeInTerminal = { resumes++ })
+                }
+            }
+        }
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("Review the release notes.").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasText("Resume") and hasAnyAncestor(hasTestTag("chat-stopped"))).assertIsEnabled().performClick()
+        assertEquals(1, resumes)
     }
 
     @Test fun stoppedChatEveryStyleAndAppearance() {

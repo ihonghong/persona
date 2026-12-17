@@ -550,6 +550,7 @@ func TestDeliveryGateChecksLinkedRepositoryIssuesAndPRs(t *testing.T) {
 		st.mu.Lock()
 		st.sets[roTodo.ID].Repositories[0].Links[0].Role = repository.LinkRoleReference
 		st.mu.Unlock()
+		reportCleanFindings(t, s, roTodo)
 		if _, err := acceptReview(s, roTodo.ID, map[string]any{"checks": []ReviewCheck{}, "user_check": true}); err != nil {
 			t.Fatalf("read-only task was blocked under default merged: %v", err)
 		}

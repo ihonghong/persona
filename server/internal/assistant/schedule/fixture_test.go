@@ -1,18 +1,16 @@
 package schedule
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule/scheduletest"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // The root's test helpers the moved tests use (#23799). The root keeps its own copies for its integration tests.
@@ -27,8 +25,10 @@ func mustZone(t *testing.T, name string) *time.Location {
 }
 
 // turnDurationItem is the item the transcript reader makes of Claude Code's system/turn_duration line: the turn it closes ended.
+var testTurnDurationID atomic.Uint64
+
 func turnDurationItem() proto.Item {
-	return proto.Item{Role: "system", Kind: "turn_duration",
+	return proto.Item{ID: fmt.Sprintf("turn-duration-%d", testTurnDurationID.Add(1)), Role: "system", Kind: "turn_duration",
 		TurnDuration: &proto.TurnDuration{DurationMS: 4100, Source: "claude_turn_duration", ParentUUID: "p1"}}
 }
 
@@ -56,79 +56,24 @@ func runLineOf(prompt string) string {
 
 // typedRunKey is the marker's words around key, typed by hand (#9043's reproduction).
 func typedRunKey(key string) string {
+	return "call schedule_state_set with run_key " + key + " and text set to the updated state"
+}
+
+// typedRunKeyLegacy is the previous marker wording, kept for rolling-upgrade parsing cases (#33593).
+func typedRunKeyLegacy(key string) string {
 	return "call schedule_state_set with run_key " + key + " and the updated state text"
 }
 
-// runChat is a conversation's transcript as Claude Code (codex false) or Codex writes it, paged by the real
-// transcript.File as the node pages it for the run key checks (taskStateItems).
-type runChat struct {
-	codex bool
-	lines []string
-}
+// runChat keeps existing component fixtures small while sharing the real transcript implementation with root tests.
+type runChat struct{ *scheduletest.RunChat }
 
-func newRunChat(codex bool) *runChat {
-	c := &runChat{codex: codex}
-	if codex {
-		c.lines = append(c.lines, `{"timestamp":"2026-11-16T08:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"session_id":"01a1","id":"01a1","cwd":"/r/fake","originator":"traex-tui","cli_version":"0.210.1"}}`)
-	}
-	return c
-}
-
-func (c *runChat) quote(text string) string {
-	b, _ := json.Marshal(text)
-	return string(b)
-}
-
-// user is a message that opens a turn, with the node's live snapshot in front of it as a block of its own when snapshot.
-func (c *runChat) user(text string, snapshot bool) {
-	n := len(c.lines) + 1
-	var blocks []string
-	if snapshot {
-		blocks = append(blocks, "<persona-context>\nThe owner's day so far.\n</persona-context>")
-	}
-	blocks = append(blocks, text)
-	if c.codex {
-		var content []string
-		for _, b := range blocks {
-			content = append(content, fmt.Sprintf(`{"type":"text","text":%s,"text_elements":[]}`, c.quote(b)))
-		}
-		c.lines = append(c.lines, fmt.Sprintf(`{"timestamp":"2026-11-16T08:00:%02d.000Z","ordinal":%d,"type":"history_mutation","payload":{"display_completions":[{"turn_id":"t%d","item":{"type":"UserMessage","id":"u%d","content":[%s]}}],"version":1,"operation":"append","items":[]}}`, n, n, n, n, strings.Join(content, ",")))
-		return
-	}
-	var content []string
-	for _, b := range blocks {
-		content = append(content, fmt.Sprintf(`{"type":"text","text":%s}`, c.quote(b)))
-	}
-	c.lines = append(c.lines, fmt.Sprintf(`{"type":"user","uuid":"u%d","message":{"role":"user","content":[%s]}}`, n, strings.Join(content, ",")))
-}
-
-func (c *runChat) reply(text string) {
-	n := len(c.lines) + 1
-	if c.codex {
-		c.lines = append(c.lines, fmt.Sprintf(`{"timestamp":"2026-11-16T08:00:%02d.000Z","ordinal":%d,"type":"history_mutation","payload":{"display_completions":[{"turn_id":"t%d","item":{"type":"AgentMessage","id":"a%d","content":[{"type":"Text","text":%s}],"phase":"final_answer"}}]}}`, n, n, n, n, c.quote(text)))
-		return
-	}
-	c.lines = append(c.lines, fmt.Sprintf(`{"type":"assistant","uuid":"a%d","message":{"role":"assistant","content":[{"type":"text","text":%s}]}}`, n, c.quote(text)))
-}
-
-// queued is a message that came while the agent worked (Claude Code's queued_command; Codex logs none).
-func (c *runChat) queued(text string) {
-	c.lines = append(c.lines, fmt.Sprintf(`{"type":"attachment","uuid":"q%d","attachment":{"type":"queued_command","prompt":%s,"commandMode":"prompt","origin":{"kind":"human"}}}`, len(c.lines)+1, c.quote(text)))
-}
-
-// page is what the node answers taskStateItems with: the last taskStateTurns turns of the transcript.
+func newRunChat(codex bool) *runChat               { return &runChat{RunChat: scheduletest.NewRunChat(codex)} }
+func (c *runChat) user(text string, snapshot bool) { c.User(text, snapshot) }
+func (c *runChat) reply(text string)               { c.Reply(text) }
+func (c *runChat) queued(text string)              { c.Queued(text) }
 func (c *runChat) page(t *testing.T) []proto.Item {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "chat.jsonl")
-	if err := os.WriteFile(p, []byte(strings.Join(c.lines, "\n")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := transcript.NewFile(p)
-	if _, err := f.Refresh(); err != nil {
-		t.Fatal(err)
-	}
-	items, _, _ := f.PageTurns(0, TaskStateTurns, 2000)
-	return items
+	return c.Page(t, TaskStateTurns)
 }
 
 func chatFormats() map[string]bool { return map[string]bool{"claude": false, "codex": true} }

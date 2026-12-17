@@ -632,11 +632,12 @@ func (h *Hub) fleetClientsChanged() {
 		Elicitation:     h.hasElicitationClient(),
 		ElicitationPush: h.push.pushesElicitation(h.desktopOnline()),
 		AppOnline:       h.hasFullAppOnline(),
+		DesktopActive:   h.desktopOnline() || h.anyLinkDesktopOnline(),
 		Viewing:         h.viewedSessions(),
 	}
 	f.mu.Lock()
 	same := f.clients.Elicitation == c.Elicitation && f.clients.ElicitationPush == c.ElicitationPush &&
-		f.clients.AppOnline == c.AppOnline && slices.Equal(f.clients.Viewing, c.Viewing)
+		f.clients.AppOnline == c.AppOnline && f.clients.DesktopActive == c.DesktopActive && slices.Equal(f.clients.Viewing, c.Viewing)
 	delivered := f.clientsSent
 	f.clients = c
 	f.mu.Unlock()
@@ -696,6 +697,7 @@ func (h *Hub) viewedSessions() []assistantwire.SessionRef {
 
 func (h *Hub) clientsForManager(c assistantwire.Clients, manager string) assistantwire.Clients {
 	out := c
+	out.DesktopActive = h.desktopOnline() || h.linkDesktopOnline(manager)
 	out.Viewing = nil
 	for _, ref := range c.Viewing {
 		if h.sessionOwner(ref.MachineID, ref.SessionID) == manager {

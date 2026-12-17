@@ -259,5 +259,14 @@
   ],
   "link-tray.ssh_error_target_unreachable": [
     "经 SSH 连不上 {target} 上的 hub，请检查 hub 在不在运行、目标端口对不对。"
+  ],
+  "assistant-reports.verdict_take_to_agent": [
+    "用户选了推荐的做法：\n{option}\n\n照这个接着做。"
+  ],
+  "assistant-reports.verdict_default_to_agent": [
+    "截止前用户没有回复，按推荐的做法执行（可撤回，用户之后可能改主意）：\n{option}\n\n照这个接着做。"
+  ],
+  "assistant-reports.verdict_decided_to_agent": [
+    "用户的决定（从飞书回的）：\n{decision}\n\n照这个接着做。"
   ]
 }

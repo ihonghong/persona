@@ -548,12 +548,15 @@ sealed interface RunStopReason {
     data object TimeoutGuardrail : RunStopReason { override val raw: String = "timeout_guardrail" }
     data object OwnerTakeover : RunStopReason { override val raw: String = "owner_takeover" }
     data object WaitingOwnerDecision : RunStopReason { override val raw: String = "waiting_owner_decision" }
+    data object DispatchFailed : RunStopReason { override val raw: String = "dispatch_failed" }
+    data object DispatchDenied : RunStopReason { override val raw: String = "dispatch_denied" }
+    data object DispatchInterrupted : RunStopReason { override val raw: String = "dispatch_interrupted" }
 
     /** A value this app does not know, kept as it came. */
     data class Unknown(override val raw: String) : RunStopReason
 
     companion object {
-        val ALL: List<RunStopReason> = listOf(RunStopReason.Completed, RunStopReason.Converged, RunStopReason.MaxRoundsReached, RunStopReason.NoNewEvidence, RunStopReason.CausalBudgetExhausted, RunStopReason.PingPongGuardrail, RunStopReason.TimeoutGuardrail, RunStopReason.OwnerTakeover, RunStopReason.WaitingOwnerDecision)
+        val ALL: List<RunStopReason> = listOf(RunStopReason.Completed, RunStopReason.Converged, RunStopReason.MaxRoundsReached, RunStopReason.NoNewEvidence, RunStopReason.CausalBudgetExhausted, RunStopReason.PingPongGuardrail, RunStopReason.TimeoutGuardrail, RunStopReason.OwnerTakeover, RunStopReason.WaitingOwnerDecision, RunStopReason.DispatchFailed, RunStopReason.DispatchDenied, RunStopReason.DispatchInterrupted)
 
         fun of(raw: String): RunStopReason = when (raw) {
             "completed" -> RunStopReason.Completed
@@ -565,6 +568,9 @@ sealed interface RunStopReason {
             "timeout_guardrail" -> RunStopReason.TimeoutGuardrail
             "owner_takeover" -> RunStopReason.OwnerTakeover
             "waiting_owner_decision" -> RunStopReason.WaitingOwnerDecision
+            "dispatch_failed" -> RunStopReason.DispatchFailed
+            "dispatch_denied" -> RunStopReason.DispatchDenied
+            "dispatch_interrupted" -> RunStopReason.DispatchInterrupted
             else -> RunStopReason.Unknown(raw)
         }
     }

@@ -465,7 +465,7 @@ func moveCount(t connector.InboxThing) int {
 func fillConnectorItem(it *InboxItem, t connector.InboxThing) {
 	it.Kind, it.Title, it.Sender, it.Preview, it.Context = t.Kind, t.Title, t.Sender, t.Preview, t.Context
 	it.UpdatedAt, it.Last, it.LastAlias, it.Rules = t.At, t.Last, "", t.Rules
-	it.lastText, it.lastTextOf = cleanExternalText(t.LastText, inboxLastTextMax), t.Last
+	it.lastText, it.lastTextOf, it.lastMentioned = cleanExternalText(t.LastText, inboxLastTextMax), t.Last, t.Mentioned
 	// A connector may use the existing document block while it is still a
 	// generic connector source (lark-cli does this for read-only comments). The
 	// generic connector block remains present for source/thread bookkeeping, but
@@ -483,7 +483,7 @@ func fillConnectorItem(it *InboxItem, t connector.InboxThing) {
 		release = it.Connector.ReleaseEntity // a stable source thread cannot be reassigned to another release
 	}
 	it.Connector = &InboxConnector{ReleaseEntity: release, Thread: t.Thread, Label: t.Label, URL: t.URL, ThreadState: t.ThreadState, HeadOID: t.HeadOID, OpenURL: t.OpenURL, ReplyTo: t.ReplyTo, CanReply: t.CanReply,
-		PreviewMedia: t.PreviewMedia, Avatar: thingAvatar(t), RuleTier: string(rule), OwnerAssigned: t.OwnerAssigned, Tags: t.Tags, OwnerPromise: t.OwnerPromise}
+		PreviewMedia: t.PreviewMedia, Avatar: thingAvatar(t), RuleTier: string(rule), OwnerAssigned: t.OwnerAssigned, Oncall: t.Oncall, OncallCandidate: t.OncallCandidate, Tags: t.Tags, OwnerPromise: t.OwnerPromise}
 	if ch, ok := t.Channel.Usable(); ok {
 		it.Connector.Channel = &ch
 	}

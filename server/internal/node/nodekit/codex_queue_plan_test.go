@@ -71,6 +71,24 @@ func TestPlanCodexQueuedNow(t *testing.T) {
 	}
 }
 
+func TestPlanCodexQueuedStart(t *testing.T) {
+	if _, err := PlanCodexQueuedStart("anything", []submission(nil)); err == nil || err.Code != "nothing_queued" {
+		t.Fatalf("empty queue = %v, want nothing_queued", err)
+	}
+	mixed := []submission{{id: "q-img", text: "caption", attachment: true}}
+	if got, err := PlanCodexQueuedStart("caption", mixed); err != nil || got.id != "q-img" {
+		t.Fatalf("attachment start = (%+v, %v), want q-img", got, err)
+	}
+	imageOnly := []submission{{id: "q-only", text: "", attachment: true}}
+	if got, err := PlanCodexQueuedStart("", imageOnly); err != nil || got.id != "q-only" {
+		t.Fatalf("single image-only start = (%+v, %v), want q-only", got, err)
+	}
+	dup := []submission{{id: "a", text: "same"}, {id: "b", text: "same"}}
+	if _, err := PlanCodexQueuedStart("same", dup); err == nil || err.Code != "send_now_unrecognized" {
+		t.Fatalf("duplicate start = %v, want send_now_unrecognized", err)
+	}
+}
+
 func TestCodexQueueTextMatches(t *testing.T) {
 	cases := []struct {
 		name string

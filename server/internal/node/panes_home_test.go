@@ -368,7 +368,7 @@ func TestHerdrsOwnTildeWorkspaceStaysOrdinary(t *testing.T) {
 	if ws, err := n.workspaceFor(ctx, launch, tilde); err != nil || ws != "w1" {
 		t.Errorf("workspaceFor(a folder named ~) = %q, %v; want w1", ws, err)
 	}
-	if s, err := spaceHoldingDirectory(ctx, n.hosts.Get(host.Herdr), sub); err != nil || s.workspace != "w1" {
+	if s, err := spaceHoldingDirectory(ctx, n.hosts.Get(host.Herdr), sub); err != nil || s.Workspace != "w1" {
 		t.Errorf("the space holding %s = %+v, %v; want w1", sub, s, err)
 	}
 

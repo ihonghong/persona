@@ -20,6 +20,7 @@ ENABLED = bool(os.environ.get("MOCK_SWITCH_ALL"))
 def sources_payload():
     return {
         "balanced": True,
+        "background_opt_in": True,
         "sources": [
             {
                 "provider": "launcher.claude",

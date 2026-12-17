@@ -42,6 +42,9 @@ func (s *Service) noteLoginLocked(id string, err error) bool {
 	if s.accts[id] == nil {
 		return false
 	}
+	if loginRefused(err) {
+		delete(s.intake, id)
+	}
 	if s.loginErr == nil {
 		s.loginErr = make(map[string]string)
 	}

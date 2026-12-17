@@ -118,15 +118,3 @@ func FirewallCommand(port string) string {
 	return "New-NetFirewallRule -DisplayName 'Persona Link' -Direction Inbound -Protocol TCP -LocalPort " + port +
 		" -RemoteAddress <hub-address> -Action Allow"
 }
-
-// MenuLabels are the right-click menu's words (the panel's actions plus opening the panel).
-func MenuLabels(l i18n.Lang) map[string]string {
-	return map[string]string{
-		ActPanel:     i18n.T(l, "link-tray.action_panel"),
-		ActReconnect: i18n.T(l, "link-tray.action_reconnect"),
-		ActPair:      i18n.T(l, "link-tray.action_pair_change"),
-		ActRename:    i18n.T(l, "link-tray.action_rename"),
-		ActAutostart: i18n.T(l, "link-tray.action_autostart"),
-		ActQuit:      i18n.T(l, "link-tray.action_quit"),
-	}
-}

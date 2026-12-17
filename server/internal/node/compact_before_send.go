@@ -225,20 +225,20 @@ func (n *Node) sendAfterTurn(id, text string, images []proto.Image, opts sendOpt
 		n.logf("session %s: the message held for a compaction did not go in: %v", short(id), err)
 		n.lostFirst.set(id, fmt.Sprintf(lostCompact, err), time.Now())
 	}
-	if err := n.waitTurnEnd(ctx, id); err != nil {
-		fail(err)
-		return
-	}
-	unlock, err := n.inputTurn(ctx, id)
-	if err != nil {
-		fail(err)
-		return
-	}
-	defer unlock()
-	// A goal continuation can start another turn between waitTurnEnd and the collision re-check. Wait for that turn
-	// instead of spawning another holder or failing the held message; the outer deadline bounds the whole loop.
+	// A goal continuation can start between the wait and the collision check. Reserve input for one
+	// attempt so goal wakes and stale-turn reconciliation can still write during the next wait.
 	for {
+		if err := n.waitTurnEnd(ctx, id); err != nil {
+			fail(err)
+			return
+		}
+		unlock, err := n.inputTurn(ctx, id)
+		if err != nil {
+			fail(err)
+			return
+		}
 		err = n.compactThenSendLockedOnce(ctx, id, text, images, opts)
+		unlock()
 		if !errors.Is(err, errCompactTurnActive) {
 			if err != nil {
 				fail(err)
@@ -246,10 +246,6 @@ func (n *Node) sendAfterTurn(id, text string, images []proto.Image, opts sendOpt
 			return
 		}
 		n.logf("session %s: another turn started before the held compaction; waiting for it to end", short(id))
-		if werr := n.waitTurnEnd(ctx, id); werr != nil {
-			fail(werr)
-			return
-		}
 	}
 }
 
@@ -271,7 +267,7 @@ func (n *Node) waitTurnEnd(ctx context.Context, id string) error {
 			}
 		} else {
 			goneTicks = 0
-			if !busy {
+			if !busy && !n.compactTurnCollisionNow(ctx, id, "") {
 				return nil
 			}
 		}
@@ -402,6 +398,10 @@ func (n *Node) compactTurnCollisionNow(ctx context.Context, id, pane string) boo
 	defer cancel()
 	if pane == "" {
 		pane = n.paneOf(id)
+		if pane == "" {
+			a, _ := n.agent(id)
+			pane = a.PaneID
+		}
 	}
 	if pane != "" {
 		if sc, err := n.codexScreen(pctx, pane); err == nil {
@@ -460,7 +460,7 @@ func (n *Node) codexComposerReady(ctx context.Context, id string) error {
 			// rollout before declaring the resumed Codex gone.
 			obs := n.compactLivenessObservation(wait, id, a.PaneID, false)
 			if gone.Observe(obs) {
-				return n.agentExited(ctx, a.PaneID, "after it was resumed, before it showed its input box")
+				return &compactConfirmedQuitError{cause: n.agentExited(ctx, a.PaneID, "after it was resumed, before it showed its input box")}
 			}
 			select {
 			case <-wait.Done():

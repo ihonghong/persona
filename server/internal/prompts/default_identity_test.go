@@ -85,7 +85,7 @@ var identityAdded = []string{
 	"AssistantClaudeMD.SOTAToolSurface", "AssistantClaudeMD.WriteBoundary",
 	"InboxAgent.RichContext",
 	"InboxAgent.ResponseTier", "InboxAgent.ReusedFromChat", "InboxAgent.PreviousTitle", "InboxAgent.RecentChatMatters",
-	"VoiceInstructions.Avatar",
+	"VoiceInstructions.Avatar", "VoiceInstructions.OutboundCall",
 	// The direct prompt profile renders its own templates (assistant_direct_test.go); off, these render as before.
 	"AssistantClaudeMD.Direct", "AssistantContext.Direct",
 	// assistant.auto_memory: false (#31570) swaps the memory line; on, the instructions render as before.

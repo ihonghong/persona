@@ -665,7 +665,7 @@ func (d *historyDriver) stepLocalAnchors(ctx context.Context, search *historyAnc
 		Cursor: cursor,
 	}
 	var ans history.HistoryAnchors
-	details := callDetails{record: func(line *logLine) {
+	details := callDetails{anchors: &ans, record: func(line *logLine) {
 		if ans.Fill == "local" {
 			search.recordPage(ans, nil, 0, line)
 		}
@@ -716,10 +716,7 @@ func (d *historyDriver) stepLocalAnchors(ctx context.Context, search *historyAnc
 	case ans.Pace != nil && ans.Pace.Stop:
 		return historySourceStop(ans.Pace)
 	case ans.Pace != nil:
-		if c.stop != nil {
-			return c.stop
-		}
-		return d.pause(ctx, d.pauseWait(paceText(ans.Pace)), pauseFor(paceText(ans.Pace)))
+		return d.anchorPaced(ctx, c, &ans)
 	case ans.Fill != "local":
 		// Contract violation: call() already charged observe() to remotePacer and disabled local seeding for
 		// this run. Do not mark LocalSeed.Done or advance LocalSeed.Cursor.
@@ -818,7 +815,7 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 		q := history.HistoryAnchorsQuery{Since: p.Since, Until: p.Until, Cursor: p.Cursor}
 		var ans history.HistoryAnchors
 		var callErr error
-		details := callDetails{record: func(line *logLine) {
+		details := callDetails{anchors: &ans, record: func(line *logLine) {
 			search.recordPage(ans, y, idx, line)
 		}}
 		c, callErr = d.callWithDetails(ctx, d.remotePacer, "history_anchors", d.source, "", false, details, func(cctx context.Context) (int, string, string, error) {
@@ -866,10 +863,7 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 		case ans.Pace != nil && ans.Pace.Stop:
 			return historySourceStop(ans.Pace)
 		case ans.Pace != nil:
-			if c.stop != nil {
-				return c.stop
-			}
-			return d.pause(ctx, d.pauseWait(paceText(ans.Pace)), pauseFor(paceText(ans.Pace)))
+			return d.anchorPaced(ctx, c, &ans)
 		default:
 			switch {
 			case ans.More && len(ans.Next) > maxAnchorCursorBytes && canSplitHistoryAnchorWindow(*p):
@@ -1561,6 +1555,14 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 		_, done, err := d.outcome(ctx, e, w, st, c, historyDeferred, reason, nil)
 		return done, err
 	}
+	// A window page that went through in its direction and made progress, and that reached the start of the
+	// conversation, says where it began, as the start probe would: that probe is then not sent. Only an earlier
+	// time ever replaces a recorded start.
+	if inDirection {
+		if at, ok := conversationStart(q, page, parsed); ok && (ps.Start.IsZero() || at.Before(ps.Start)) {
+			ps.Start = at
+		}
+	}
 	edges := map[int64]bool{}
 	for _, x := range eligible {
 		r := historySpan(x, mineSpan, mentionSpan)
@@ -1757,7 +1759,7 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 	}
 	q := history.HistoryAnchorsQuery{Chat: w.chat.ID, Since: first, Until: last.Add(time.Second)}
 	var fresh history.HistoryAnchors
-	c, err := d.call(ctx, d.remotePacer, "history_anchors", w.chat.FiledAs, w.chat.ID, false, func(ctx context.Context) (int, string, string, error) {
+	c, err := d.callWithDetails(ctx, d.remotePacer, "history_anchors", w.chat.FiledAs, w.chat.ID, false, callDetails{anchors: &fresh}, func(ctx context.Context) (int, string, string, error) {
 		q.Limit = d.remotePacer.pace.PageLimit
 		a, err := d.src.Anchors(ctx, d.source, q)
 		fresh = a
@@ -1820,6 +1822,22 @@ func (d *historyDriver) writeAnchorHits(ctx context.Context, e Assets, w history
 		st.Written += added
 	}
 	return err
+}
+
+// conversationStart is the start of the conversation an at-start window page proves: the oldest message time of a
+// page that has nothing older (HistoryPage.AtStart). A page read forward (after) and a one-message probe of any
+// position but 0 prove nothing about what lies before them, whatever their older flags say.
+func conversationStart(q history.HistoryQuery, page history.HistoryPage, parsed []history.SourceMessage) (time.Time, bool) {
+	if q.After != "" || (q.Limit == 1 && q.Around != "0") || !page.AtStart() {
+		return time.Time{}, false
+	}
+	var oldest time.Time
+	for _, m := range parsed {
+		if !m.At.IsZero() && (oldest.IsZero() || m.At.Before(oldest)) {
+			oldest = m.At
+		}
+	}
+	return oldest, !oldest.IsZero()
 }
 
 // probeStart asks for the start of the conversation (one page around position 0) before any uncovered year is read

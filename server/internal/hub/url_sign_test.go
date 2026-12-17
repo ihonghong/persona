@@ -38,8 +38,7 @@ func TestURLSignRoundTripAndScoping(t *testing.T) {
 		body, _ := json.Marshal(map[string]any{"urls": urls})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/url-sign", bytes.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:41001"
-		req.Header.Set("Authorization", "Bearer "+bearer)
-		req.Header.Set("X-Persona-Client", "web/1")
+		req.Header = http.Header{"Authorization": {"Bearer " + bearer}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Client": {"web/1"}}
 		req.Header.Set("X-Persona-Client-Protocol", "2")
 		req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 		req.Header.Set("Content-Type", "application/json")
@@ -202,8 +201,7 @@ func TestURLSignExpiryAndReadOnlyEnforcement(t *testing.T) {
 		body, _ := json.Marshal(map[string]any{"urls": targets})
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/url-sign", bytes.NewReader(body))
 		r.RemoteAddr = "127.0.0.1:41002"
-		r.Header.Set("Authorization", "Bearer "+tok)
-		r.Header.Set("Content-Type", "application/json")
+		r.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		w := httptest.NewRecorder()
 		routes.ServeHTTP(w, r)
 		return w
@@ -250,7 +248,7 @@ func TestWSSubprotocolAuthDoesNotLeakTokenInURLOrResponse(t *testing.T) {
 	srv := httptest.NewServer(h.routes())
 	defer srv.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?features=sessions_list"
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/ws?features=sessions_list&client_protocol=2&min_hub_protocol=1"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -435,13 +433,15 @@ func TestURLSignCacheControlPrivateNoStore(t *testing.T) {
 
 	do := func(target string, bearer string, extraHeaders map[string]string) *httptest.ResponseRecorder {
 		headers := make(http.Header)
+		headers.Set("X-Persona-Client-Protocol", "2")
+		headers.Set("X-Persona-Min-Hub-Protocol", "1")
 		for k, v := range extraHeaders {
 			headers.Set(k, v)
 		}
 		return admissionRequest(routes, http.MethodGet, target, bearer, headers)
 	}
 
-	signedDL, _, err := h.signURLForPrincipal(p, requestClient{}, "/api/v1/machines/m1/file/download?path=photo.png&cwd=/work&inline=1", time.Now().UTC())
+	signedDL, _, err := h.signURLForPrincipal(p, requestClient{ClientProtocol: 2, MinHubProtocol: 1}, "/api/v1/machines/m1/file/download?path=photo.png&cwd=/work&inline=1", time.Now().UTC())
 	if err != nil {
 		t.Fatalf("sign download: %v", err)
 	}
@@ -459,7 +459,7 @@ func TestURLSignCacheControlPrivateNoStore(t *testing.T) {
 	}
 
 	thumbTarget := "/api/v1/machines/m1/file/thumb?path=photo.png&cwd=/work&size=256"
-	signedThumb, _, err := h.signURLForPrincipal(p, requestClient{}, thumbTarget, time.Now().UTC())
+	signedThumb, _, err := h.signURLForPrincipal(p, requestClient{ClientProtocol: 2, MinHubProtocol: 1}, thumbTarget, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("sign thumb: %v", err)
 	}
@@ -480,7 +480,7 @@ func TestURLSignCacheControlPrivateNoStore(t *testing.T) {
 	hImg.byID = map[string]*Machine{imgNode.cfg.ID: imgNode}
 	imgRoutes := hImg.routes()
 	imgTarget := "/api/v1/sessions/m1/s1/items/i1/image"
-	signedImg, _, err := hImg.signURLForPrincipal(p, requestClient{}, imgTarget, time.Now().UTC())
+	signedImg, _, err := hImg.signURLForPrincipal(p, requestClient{ClientProtocol: 2, MinHubProtocol: 1}, imgTarget, time.Now().UTC())
 	if err != nil {
 		t.Fatalf("sign session image: %v", err)
 	}
@@ -488,7 +488,7 @@ func TestURLSignCacheControlPrivateNoStore(t *testing.T) {
 	if signedImgRec.Code != http.StatusOK || signedImgRec.Header().Get("Cache-Control") != signedNoStoreHeader {
 		t.Fatalf("signed session image: status=%d Cache-Control=%q, want 200 %q", signedImgRec.Code, signedImgRec.Header().Get("Cache-Control"), signedNoStoreHeader)
 	}
-	bearerImgRec := admissionRequest(imgRoutes, http.MethodGet, imgTarget, hImg.cfg.Token, nil)
+	bearerImgRec := admissionRequest(imgRoutes, http.MethodGet, imgTarget, hImg.cfg.Token, http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}})
 	if bearerImgRec.Code != http.StatusOK || bearerImgRec.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
 		t.Fatalf("bearer session image: status=%d Cache-Control=%q, want 200 immutable", bearerImgRec.Code, bearerImgRec.Header().Get("Cache-Control"))
 	}
@@ -515,7 +515,7 @@ func TestURLSignCacheControlPrivateNoStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		remoteTarget := "/api/v1/remote-image?size=512&url=" + url.QueryEscape("https://example.com/pic.png")
-		signedRemote, _, err := hb.signURLForPrincipal(p, requestClient{}, remoteTarget, time.Now().UTC())
+		signedRemote, _, err := hb.signURLForPrincipal(p, requestClient{ClientProtocol: 2, MinHubProtocol: 1}, remoteTarget, time.Now().UTC())
 		if err != nil {
 			t.Fatalf("sign remote-image: %v", err)
 		}
@@ -529,7 +529,7 @@ func TestURLSignCacheControlPrivateNoStore(t *testing.T) {
 		}
 
 		bearerRemoteReq, _ := http.NewRequest(http.MethodGet, srv.URL+remoteTarget, nil)
-		bearerRemoteReq.Header.Set("Authorization", "Bearer "+hb.cfg.Token)
+		bearerRemoteReq.Header = http.Header{"Authorization": {"Bearer " + hb.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		bearerRemoteResp, err := srv.Client().Do(bearerRemoteReq)
 		if err != nil {
 			t.Fatal(err)

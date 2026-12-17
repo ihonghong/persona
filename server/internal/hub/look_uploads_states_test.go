@@ -610,9 +610,7 @@ func TestLookUploadsNewRefusalsLocalized(t *testing.T) {
 			t.Run(tc.name+"/"+lang, func(t *testing.T) {
 				req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(uploadBody(t, tc.body)))
 				req.RemoteAddr = "127.0.0.1:1234"
-				req.Header.Set("Authorization", "Bearer "+master)
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Accept-Language", lang)
+				req.Header = map[string][]string{"Authorization": {"Bearer " + master}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Language": {lang}}
 				rec := httptest.NewRecorder()
 				mux.ServeHTTP(rec, req)
 				var resp map[string]any
@@ -748,7 +746,7 @@ func TestAtomicEditNeverDropsLookAndFailedEditChangesNothing(t *testing.T) {
 			for !stop.Load() {
 				req := httptest.NewRequest("GET", "/api/v1/looks", nil)
 				req.RemoteAddr = "127.0.0.1:1234"
-				req.Header.Set("Authorization", "Bearer "+master)
+				req.Header = map[string][]string{"Authorization": {"Bearer " + master}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 				rec := httptest.NewRecorder()
 				mux.ServeHTTP(rec, req)
 				if rec.Code != 200 {

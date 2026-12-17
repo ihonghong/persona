@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
+	"github.com/nwverse/persona/server/internal/meetingwire"
 )
 
 type fakeMeetingService struct {
@@ -30,6 +31,8 @@ type fakeMeetingService struct {
 	upcoming      func(context.Context) (larkmeetingwire.LarkUpcomingMeetings, error)
 	calendarGrant func(context.Context) (larkmeetingwire.LarkCalendarGrant, error)
 	forgotOwner   int
+	stoppedWaits  int
+	provider      meetingwire.Provider // the bot as a meeting provider (meetings_api_test.go)
 }
 
 func (f *fakeMeetingService) ForgetOwner(context.Context) {
@@ -37,6 +40,14 @@ func (f *fakeMeetingService) ForgetOwner(context.Context) {
 	f.forgotOwner++
 	f.mu.Unlock()
 }
+
+func (f *fakeMeetingService) StopWaits(context.Context) {
+	f.mu.Lock()
+	f.stoppedWaits++
+	f.mu.Unlock()
+}
+
+func (f *fakeMeetingService) MeetingProvider() meetingwire.Provider { return f.provider }
 
 func (f *fakeMeetingService) Start(context.Context) {}
 
@@ -46,6 +57,12 @@ func (f *fakeMeetingService) JoinByNumber(ctx context.Context, req larkmeetingwi
 	}
 	return larkmeetingwire.LarkMeetingJoin{}, larkmeetingwire.ErrJoinOff
 }
+
+func (f *fakeMeetingService) JoinByNumberFor(ctx context.Context, req larkmeetingwire.LarkMeetingJoinRequest, _ meetingwire.JoinOrder) (larkmeetingwire.LarkMeetingJoin, error) {
+	return f.JoinByNumber(ctx, req)
+}
+
+func (f *fakeMeetingService) WaitRestored(context.Context) bool { return true }
 
 func (f *fakeMeetingService) JoinStatus(ctx context.Context, id larkmeetingwire.LarkJoinRecordingID) (larkmeetingwire.LarkMeetingJoin, bool) {
 	if f.joinStatus != nil {

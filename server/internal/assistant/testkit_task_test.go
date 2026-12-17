@@ -380,12 +380,10 @@ func sideReviewFixture(t *testing.T) (*Service, *fakeHub, Todo) {
 	f.known["side1"] = true
 	listSide(f, proto.StatusIdle)
 	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app", "readonly": true,
+		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app",
 		"why": "这个仓库最近在 box 上", "done_when": []string{"PR 合并到 main"}, "expect_minutes": 30,
 	}}})
-	if _, err := s.toolTaskPlan(context.Background(), "side1", raw); err != nil {
-		t.Fatal(err)
-	}
+	planAndStart(t, s, "side1", raw)
 	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	return s, f, deliverPendingReview(t, s, f, onlyTodo(s), "side1")
 }

@@ -1,10 +1,12 @@
 package persona.android.ui
 
 import androidx.compose.runtime.State
+import androidx.navigation3.runtime.NavKey
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.TerminalPanes
 import persona.core.contracts.api.TerminalTransport
 import persona.core.designsystem.AppFeedback
+import persona.core.designsystem.NavItem
 import persona.core.moduleapi.AudioBroker
 
 /** App-owned services around the shell; navigation and page state remain in PersonaShell. */
@@ -28,3 +30,6 @@ internal class AppShellHost(private val app: AppServices) : ShellHost {
     override fun groupTerminal(key: SessionKey) = app.groupTerminal(key)
     override fun exitDemo() = app.exitDemo()
 }
+
+/** A sidebar entry and its destination travel together from the shell to the drawer and organizer. */
+internal data class ShellSidebarPage(val item: NavItem, val destination: NavKey)

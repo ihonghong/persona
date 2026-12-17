@@ -303,6 +303,18 @@ class PhoneControlExecutor(
             ) return actionFailed("Text target expired; hand to user", lastApp)
             rememberStep(body.int("step") ?: lastKnownStep)
             markActive()
+        } else if (action == "paste") {
+            // Paste is a write into a specific field: require the exact fresh
+            // observation the planner acted on, the active task and no attention.
+            val expectedHash = params.string("expected_sha256").orEmpty()
+            if (taskId == null || taskId != ctrl.taskId || attention != null ||
+                snapshotId.isBlank() || snapshotId != lastSnapshot?.snapshotId ||
+                !SafePaste.validHash(expectedHash) || "x" in params || "y" in params ||
+                params.rawString("text") != null
+            ) return actionFailed("Paste target expired or proof invalid; hand to user", lastApp)
+            rememberStep(body.int("step") ?: lastKnownStep)
+            markActive()
+            body.string("narration")?.let { if (attention == null) publish(status = "running", summary = it) }
         } else {
             body.string("narration")?.let { if (attention == null) publish(status = "running", summary = it) }
         }
@@ -389,6 +401,23 @@ class PhoneControlExecutor(
                     state.helperAvailable && state.permissions.accessibility && state.masterEnabled &&
                     masterEnabledProvider() && _controlState.value === observedOwner && attention == null &&
                     lastSnapshot === snap && risk.currentPackage == app && gate.evaluate(risk) == GateDecision.Allow
+            }
+            "paste" -> {
+                val expectedHash = params.string("expected_sha256")
+                    ?: return actionFailed("paste requires params.expected_sha256", app)
+                val expectedNonce = params.string("clip_nonce")
+                port.pasteVerified(
+                    ref,
+                    sid.ifBlank { null },
+                    expectedHash,
+                    expectedNonce,
+                ) { risk ->
+                    val state = deviceStateProvider.snapshot()
+                    state.interactive && state.userUnlocked && !state.keyguardShowing && !state.deviceLocked &&
+                        state.helperAvailable && state.permissions.accessibility && state.masterEnabled &&
+                        masterEnabledProvider() && attention == null &&
+                        lastSnapshot === snap && risk.currentPackage == app && gate.evaluate(risk) == GateDecision.Allow
+                }
             }
             "press_back" -> port.pressBack()
             "press_home" -> port.pressHome()

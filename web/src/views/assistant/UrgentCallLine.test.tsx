@@ -46,4 +46,16 @@ describe("urgent call rows", () => {
     expect(has({ ...missed, why: "review" })).toBe(false);
     expect(has({ ...missed, machine_id: undefined })).toBe(false);
   });
+
+  it("asks once after an ended call whether it was worth ringing, and hides once rated", () => {
+    const unrated: UrgentCall = { ...ended, feedback_prompted: true };
+    const htmlPrompt = renderToStaticMarkup(<UrgentCallLine item={callItems("conv", [unrated])[0]} />);
+    expect(htmlPrompt).toContain('data-testid="urgent-call-feedback"');
+    expect(htmlPrompt).toContain('data-testid="urgent-call-feedback-worth"');
+    expect(htmlPrompt).toContain('data-testid="urgent-call-feedback-push"');
+
+    const rated: UrgentCall = { ...ended, feedback_prompted: true, feedback: "worth_it" };
+    const htmlRated = renderToStaticMarkup(<UrgentCallLine item={callItems("conv", [rated])[0]} />);
+    expect(htmlRated).not.toContain('data-testid="urgent-call-feedback"');
+  });
 });

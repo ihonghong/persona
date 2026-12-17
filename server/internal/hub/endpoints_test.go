@@ -298,7 +298,7 @@ func TestEndpointsAuthenticatedRoute(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/v1/endpoints", nil)
 		req.RemoteAddr = "127.0.0.1:1234" // from the LAN: plaintext from the internet stops at the gate first
 		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		rec := httptest.NewRecorder()
 		h.routes().ServeHTTP(rec, req)

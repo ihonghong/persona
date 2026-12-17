@@ -4,6 +4,7 @@
 // nothing live draws nothing and fetches nothing. A module's part that throws is left out, never the shell. A module
 // switched off while its part is in still draws it (#22594): what it keeps live stays in reach until it ends.
 import { Component, type ReactNode } from "react";
+import type { LiveSlot } from "./ui-contracts";
 import { shellSlotFillers, useModuleStates, type ShellLivePlace } from "./module-host";
 
 class ShellSlotBoundary extends Component<{ id: string; children: ReactNode }, { failed: boolean }> {
@@ -24,7 +25,7 @@ export function ShellLive({ place }: { place: ShellLivePlace }) {
   useModuleStates();
   return (
     <>
-      {shellSlotFillers("shell.live").map(({ id, Component: Part }) => (
+      {shellSlotFillers("shell.live" satisfies keyof LiveSlot).map(({ id, Component: Part }) => (
         <ShellSlotBoundary key={id} id={id}>
           <Part place={place} />
         </ShellSlotBoundary>

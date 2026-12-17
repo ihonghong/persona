@@ -166,7 +166,7 @@ func TestPublicTLSListenerAndRoutes(t *testing.T) {
 	for _, token := range []string{"", "test-token"} {
 		req, _ := http.NewRequest("GET", base+"/api/v1/machines", nil)
 		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		resp, err := client.Do(req)
 		if err != nil {

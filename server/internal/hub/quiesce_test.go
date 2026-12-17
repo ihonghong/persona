@@ -276,7 +276,7 @@ func TestDevelopmentPauseSkipsAndWaitsForDeviceTokenTouch(t *testing.T) {
 	}
 	// Authenticated GET -> 200, no TouchDeviceToken write.
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/example", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -288,7 +288,7 @@ func TestDevelopmentPauseSkipsAndWaitsForDeviceTokenTouch(t *testing.T) {
 	}
 	// Authenticated POST -> 503, still no TouchDeviceToken write.
 	reqPost := httptest.NewRequest(http.MethodPost, "/api/v1/example", nil)
-	reqPost.Header.Set("Authorization", "Bearer "+tok)
+	reqPost.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, reqPost)
 	if w.Code != http.StatusServiceUnavailable {
@@ -309,7 +309,7 @@ func TestDevelopmentPauseSkipsAndWaitsForDeviceTokenTouch(t *testing.T) {
 		<-release
 	}
 	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/example", nil)
-	req2.Header.Set("Authorization", "Bearer "+tok)
+	req2.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, req2)
 	if w.Code != http.StatusOK {

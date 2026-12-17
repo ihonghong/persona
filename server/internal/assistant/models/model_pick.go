@@ -537,6 +537,9 @@ func (c *Component) PickModelWithSource(ctx context.Context, sid, machine string
 		}
 		return ModelPick{}, RefusePick(http.StatusBadRequest, err)
 	}
+	if err := c.privateProfilePickRefusal(ctx, machine, sid, in); err != nil {
+		return ModelPick{}, err // explicit_switch_required with its non-delivery receipt, as on a switched conversation
+	}
 	if in.Model != "" && !external {
 		model := in.Model // the launcher lists the upstream's ids: a spec's canonical model is checked as it goes out
 		if out, ok := c.ExecDecl(WithLauncherPurpose(ctx, "assistant")).ExecTurnOn(proto.ExecutionSpec{Runtime: in.Runtime, Channel: in.Channel, Model: in.Model, Effort: in.Effort}, launcherMachine); ok && out.Turn.WireModel != "" {
@@ -582,8 +585,8 @@ func (c *Component) ResetLogicalPick(ctx context.Context, purpose string, follow
 			return fallback
 		}
 		eng, err := checkEngine(defLauncher)
-		if err != nil || eng != curEngine {
-			return fallback
+		if err != nil || eng != curEngine || c.LeavesPrivateProfile(ctx, fallback, ModelPick{Launcher: defLauncher}) {
+			return fallback // another engine, or a profile the current transcript cannot be resumed out of
 		}
 	}
 	out := ModelPick{MachineID: machine, Launcher: defLauncher}
@@ -1273,13 +1276,17 @@ func (c *Component) CheckPickedStartModel(ctx context.Context, machine, launcher
 	return RefusePick(http.StatusBadRequest, err)
 }
 
-// CheckAskedSendLauncher verifies an explicit launcher picked on a message send exists on machine and matches the
-// conversation's agent kind.
+// CheckAskedSendLauncher verifies an explicit launcher picked on a message send exists on machine, matches the
+// conversation's agent kind and keeps it in the managed private profile it runs in (privateProfilePickRefusal): the
+// node refuses one that leaves it, and KeepSendPick would keep it as the conversation's pick.
 func (c *Component) CheckAskedSendLauncher(ctx context.Context, machine, sid, launcher string) error {
 	if err := c.ExplicitLauncherRefusal(ctx, machine, launcher); err != nil {
 		return err
 	}
-	return c.OtherKindPick(ctx, machine, sid, launcher)
+	if err := c.OtherKindPick(ctx, machine, sid, launcher); err != nil {
+		return err
+	}
+	return c.privateProfilePickRefusal(ctx, machine, sid, proto.ModelPick{Launcher: launcher})
 }
 
 // FinishAndCheckSendModel finalizes a conversation message's launcher/model parameters and validates an explicit model
@@ -1300,6 +1307,9 @@ func (c *Component) FinishAndCheckSendModel(ctx context.Context, machine, purpos
 // ResolveAgentLaunch resolves a direct-session start via ResolveLaunch, mapping fixed-channel model refusals and
 // missing explicit launchers to structured model_not_offered / launcher_missing rpc.Errors.
 func (c *Component) ResolveAgentLaunch(ctx context.Context, req LaunchResolveReq, own StartPick) (assistantwire.ResolvedLaunchWire, error) {
+	if own.Launcher != "" && req.Draft.Channel == "" && req.Draft.Runtime == "" {
+		req.DeferUnhealthyKinds = []string{ErrKindNotInTerminal, ErrKindOther}
+	}
 	resolved, _, err := c.ResolveLaunch(WithPersonStart(ctx), req)
 	if err != nil {
 		var re *rpc.Error

@@ -7,11 +7,16 @@ import { stepsToItems, transcriptStateEvidence } from '../lib/map.js'
 import {
   MAX_PROMPT_NOTICES,
   PROMPT_NOTICES,
+  PROMPT_RETRIES,
   parsePromptNotices,
+  parsePromptRetries,
   promptTextDigest,
   readPromptNotices,
+  readPromptRetries,
   serializePromptNotices,
+  serializePromptRetries,
   writePromptNotices,
+  writePromptRetries,
 } from '../lib/prompt-notice.js'
 
 const AT = '2026-01-01T00:00:00Z'
@@ -166,6 +171,39 @@ test('prompt notice receipts persist atomically, bound their size and never foll
       startedAt: 2000, textHash: promptTextDigest('p'), notice: { text: 'API Error: replaced', ts: AT },
     }]])), false)
     assert.match(readFileSync(target, 'utf8'), /API Error: target/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('prompt retry markers persist atomically and bound their size without accepting symlinks', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-prompt-retry-'))
+  try {
+    const markers = [{
+      base: 4, inputCount: 2, text: 'Retry me.', startedAt: 1000, retriedAt: 2000, endedAt: 3000,
+    }]
+    assert.equal(writePromptRetries(dir, markers), true)
+    const path = join(dir, PROMPT_RETRIES)
+    assert.equal(lstatSync(path).mode & 0o777, 0o600)
+    assert.deepEqual(readPromptRetries(dir), markers)
+    const raw = readFileSync(path, 'utf8')
+    assert.deepEqual(parsePromptRetries(raw), markers)
+    assert.deepEqual(parsePromptRetries(serializePromptRetries([...markers, { ...markers[0], endedAt: Number.POSITIVE_INFINITY }])).at(-1)?.endedAt, Number.POSITIVE_INFINITY)
+
+    const many = Array.from({ length: 70 }, (_, i) => ({
+      base: i, inputCount: i + 1, text: `Prompt ${i} ${'x'.repeat(200)}`, startedAt: i * 1000, retriedAt: i * 1000 + 500, endedAt: i * 1000 + 900,
+    }))
+    assert.equal(writePromptRetries(dir, many), true)
+    const boundedRaw = readFileSync(path, 'utf8')
+    assert.ok(Buffer.byteLength(boundedRaw) <= 64 * 1024)
+    assert.ok(parsePromptRetries(boundedRaw).length <= 64)
+    assert.ok(parsePromptRetries(boundedRaw).at(-1)?.inputCount === 70)
+
+    const linkDir = join(dir, 'linked')
+    mkdirSync(linkDir)
+    symlinkSync(path, join(linkDir, PROMPT_RETRIES))
+    assert.deepEqual(readPromptRetries(linkDir), [])
+    assert.equal(writePromptRetries(linkDir, markers), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

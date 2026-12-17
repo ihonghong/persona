@@ -11,6 +11,26 @@ import (
 // DefaultSTTModel is sent as "model" to the STT endpoint when stt_model is empty.
 const DefaultSTTModel = "whisper-1"
 
+// Speech API formats of the pipeline's STT and streaming TTS endpoints (stt_format, tts_format): "openai" (the
+// default, also when empty) is the OpenAI-compatible contract; "deepseek" is DeepSeek's fixed /v1/tools/asr and
+// /v1/tools/tts contract (no /audio paths appended, no voices list, voice_id, fixed 24 kHz PCM).
+const (
+	SpeechFormatOpenAI   = "openai"
+	SpeechFormatDeepSeek = "deepseek"
+)
+
+// normalizeSpeechFormat maps empty or "openai" to SpeechFormatOpenAI and "deepseek" to SpeechFormatDeepSeek.
+// ok is false for any other value: the caller warns and treats the format as OpenAI.
+func normalizeSpeechFormat(raw string) (format string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", SpeechFormatOpenAI:
+		return SpeechFormatOpenAI, true
+	case SpeechFormatDeepSeek:
+		return SpeechFormatDeepSeek, true
+	}
+	return SpeechFormatOpenAI, false
+}
+
 const (
 	pipelineChatSuffix   = "/chat/completions"
 	pipelineModelsSuffix = "/models"
@@ -21,15 +41,16 @@ const (
 // STTEndpoint is the resolved OpenAI-compatible speech-to-text endpoint for DialectPipeline (#32085).
 // The zero value means STT is not configured (Configured returns false).
 type STTEndpoint struct {
-	url   string
-	model string
-	key   string
+	url    string
+	model  string
+	key    string
+	format string
 }
 
 // Configured reports whether a valid STT endpoint is configured.
 func (e STTEndpoint) Configured() bool { return e.url != "" }
 
-// URL is the POST .../v1/audio/transcriptions endpoint URL.
+// URL is the POST transcription endpoint URL (…/v1/audio/transcriptions, or the DeepSeek URL as configured).
 func (e STTEndpoint) URL() string { return e.url }
 
 // Model is the model sent in transcription requests ("whisper-1" when stt_model is empty).
@@ -37,6 +58,9 @@ func (e STTEndpoint) Model() string { return e.model }
 
 // Key is the optional Bearer token sent to the STT endpoint (empty when unset).
 func (e STTEndpoint) Key() string { return e.key }
+
+// Format is the speech API format ("openai" or "deepseek").
+func (e STTEndpoint) Format() string { return e.format }
 
 // HasSTT reports whether a valid STT endpoint is configured.
 func (c *Config) HasSTT() bool { return c != nil && c.STT().Configured() }
@@ -52,7 +76,7 @@ func (c *Config) STT() STTEndpoint {
 	if strings.TrimSpace(c.STTURL) == "" {
 		return STTEndpoint{}
 	}
-	ep, _ := resolveSTT(c.STTURL, c.STTModel, c.STTKey)
+	ep, _ := resolveSTT(c.STTURL, c.STTModel, c.STTKey, c.STTFormat)
 	return ep
 }
 
@@ -125,12 +149,30 @@ func DeriveSTTURL(raw string) (string, bool) {
 	return scheme + "://" + u.Host + sttPath, true
 }
 
-func resolveSTT(rawURL, rawModel, key string) (STTEndpoint, []string) {
+// deriveSTTURL resolves raw for format: OpenAI-compatible URLs go through DeriveSTTURL, while DeepSeek's URL is
+// used as is (just an http/https check: its endpoint is /v1/tools/asr, not /v1/audio/transcriptions).
+func deriveSTTURL(raw, rawFormat string) (string, bool) {
+	format, _ := normalizeSpeechFormat(rawFormat)
+	if format == SpeechFormatDeepSeek {
+		raw = strings.TrimSpace(raw)
+		if _, _, ok := parseHTTPURL(raw); !ok {
+			return "", false
+		}
+		return raw, true
+	}
+	return DeriveSTTURL(raw)
+}
+
+func resolveSTT(rawURL, rawModel, key, rawFormat string) (STTEndpoint, []string) {
 	rawURL = strings.TrimSpace(rawURL)
 	rawModel = strings.TrimSpace(rawModel)
 	key = strings.TrimSpace(key)
 
 	var warnings []string
+	format, formatOK := normalizeSpeechFormat(rawFormat)
+	if !formatOK {
+		warnings = append(warnings, WarnSTTFormat)
+	}
 	if rawModel != "" && !validTTSModel(rawModel) {
 		warnings = append(warnings, WarnSTTModel)
 		rawModel = ""
@@ -138,7 +180,7 @@ func resolveSTT(rawURL, rawModel, key string) (STTEndpoint, []string) {
 	if rawURL == "" {
 		return STTEndpoint{}, warnings
 	}
-	sttURL, ok := DeriveSTTURL(rawURL)
+	sttURL, ok := deriveSTTURL(rawURL, format)
 	if !ok {
 		warnings = append(warnings, WarnSTTURL)
 		return STTEndpoint{}, warnings
@@ -148,9 +190,10 @@ func resolveSTT(rawURL, rawModel, key string) (STTEndpoint, []string) {
 		model = DefaultSTTModel
 	}
 	return STTEndpoint{
-		url:   sttURL,
-		model: model,
-		key:   key,
+		url:    sttURL,
+		model:  model,
+		key:    key,
+		format: format,
 	}, warnings
 }
 
@@ -161,7 +204,13 @@ func (c *Config) validateSTT() {
 	c.STTModel = strings.TrimSpace(c.STTModel)
 	c.STTKey = strings.TrimSpace(c.STTKey)
 
-	ep, warnings := resolveSTT(c.STTURL, c.STTModel, c.STTKey)
+	format, formatOK := normalizeSpeechFormat(c.STTFormat)
+	if !formatOK {
+		c.Warnings = append(c.Warnings, WarnSTTFormat)
+	}
+	c.STTFormat = format
+
+	ep, warnings := resolveSTT(c.STTURL, c.STTModel, c.STTKey, c.STTFormat)
 	c.Warnings = append(c.Warnings, warnings...)
 	if slices.Contains(warnings, WarnSTTModel) {
 		c.STTModel = ""

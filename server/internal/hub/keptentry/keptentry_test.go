@@ -57,6 +57,11 @@ func TestSameIsByValueNotByText(t *testing.T) {
 		{"a key more", a, json.RawMessage(`{"id":"box","kind":"ssh","future":{"b":2,"a":1},"name":"Box"}`), false},
 		{"no entry is never the same", nil, nil, false},
 		{"an entry against none", a, nil, false},
+		{"whitespace against none", json.RawMessage("   "), nil, false},
+		{"malformed JSON against none", json.RawMessage("{"), nil, false},
+		{"malformed JSON against empty", json.RawMessage("{"), json.RawMessage(""), false},
+		{"two malformed entries", json.RawMessage("{"), json.RawMessage("}"), false},
+		{"identical malformed JSON", json.RawMessage(`{"id":`), json.RawMessage(`{"id":`), false},
 	} {
 		if got := Same(tc.a, tc.b); got != tc.want {
 			t.Errorf("%s: Same(%s, %s) = %v, want %v", tc.name, tc.a, tc.b, got, tc.want)

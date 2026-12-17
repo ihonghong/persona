@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
+	"github.com/nwverse/persona/server/internal/assistant/parkwaitguard"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -51,59 +53,54 @@ func parkEvidenceHasExternalObject(e *ParkEvidence) bool {
 	return e != nil && parkwatch.ExternalObject(e.Kind, e.URL, bound)
 }
 
-// prepareInternalDateEvidence fills only the fields an internal-delay consent needs before ordinary validation.
-// A named external date window keeps its original strict evidence contract. Owner decisions keep needs_user.
+// prepareInternalDateEvidence fills the internal-delay consent defaults; the pure rule is parkwaitguard.PrepareDateEvidence.
 func prepareInternalDateEvidence(reason, waitingOn string, input *ParkEvidence) *ParkEvidence {
-	if waitingOn != parkDate || input != nil && input.Kind != "" && input.Kind != "date" {
-		return input
-	}
-	if input != nil && strings.EqualFold(strings.TrimSpace(input.NextActor), "owner") {
-		return input
-	}
-	actor := ""
+	k, a, t, w := "", "", "", ""
 	if input != nil {
-		actor = strings.TrimSpace(input.NextActor)
+		k, a, t, w = input.Kind, input.NextActor, input.Target, input.Wake
 	}
-	if input != nil && strings.EqualFold(actor, nextActorExternal) && !parkconsent.UnconditionalInternalDelay(reason) {
-		return input // Explicit external waits still pass the observable-object admission check.
+	k, a, t, w, ok := parkwaitguard.PrepareDateEvidence(waitingOn, reason, k, a, t, w, input != nil)
+	if !ok {
+		return input
 	}
 	e := input
-	if e == nil {
-		e = &ParkEvidence{}
-	} else {
+	if e != nil {
 		e = e.clone()
+	} else {
+		e = &ParkEvidence{}
 	}
-	e.Kind = "date"
-	e.NextActor = nextActorInternal
-	if strings.TrimSpace(e.Target) == "" {
-		e.Target = "the supervisor's own next step"
-	}
-	if strings.TrimSpace(e.Wake) == "" {
-		e.Wake = parkconsent.ConsentWake
-	}
+	e.Kind, e.NextActor, e.Target, e.Wake = k, a, t, w
 	return e
 }
 
 var errParkDelayNotPending = errors.New("this postponement consent is no longer waiting")
 
-// internalParkDelay reports whether a date park is evidently the supervisor's own postponement. An owner decision
-// is never converted into this consent; an explicitly external wait keeps its original behavior even when its
-// target names a queue or batch.
+// internalParkDelay reports whether a date park is evidently the supervisor's own postponement. The pure rule is
+// parkwaitguard.InternalDateDelay; an owner decision is never converted and an explicit external wait stays external.
 func internalParkDelay(p Parked) bool {
-	if p.WaitingOn != parkDate {
-		return false
+	actor := ""
+	if p.Evidence != nil {
+		actor = p.Evidence.NextActor
 	}
-	if p.Evidence != nil && strings.EqualFold(strings.TrimSpace(p.Evidence.NextActor), "owner") {
-		return false
+	return parkwaitguard.InternalDateDelay(p.WaitingOn, actor, p.Reason, parkEvidenceHasExternalObject(p.Evidence))
+}
+
+// taskHasActiveBoundWake reports a durable wake owning the next step (#33716); kept here to avoid wait_until.go conflicts.
+func taskHasActiveBoundWake(t Todo, now time.Time) bool {
+	r := latestAgentWaitReview(t)
+	aw := r != nil && taskapp.AgentWaitActive(r.AgentWait.Outcome, r.AgentWait.WakeSentAt, r.Until, now, r.AgentWait.Fallback, r.WatchStopped)
+	p := t.Supervision.parking()
+	return parkwaitguard.ActiveBoundWake(t.RemindAt != nil && t.RemindAt.After(now), aw, p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" && !p.WatchStopped)
+}
+
+func parkMisrouteRefusal(a taskReviewArgs) string {
+	kind, actor, target, wake := "", "", "", ""
+	bound := false
+	if e := a.Evidence; e != nil {
+		kind, actor, target, wake = e.Kind, e.NextActor, e.Target, e.Wake
+		bound = e.URL != "" || e.Deploy != nil || e.Watch != nil || e.Contact != nil || e.InteractionID != "" || e.PREvent != "" || e.Reply != nil || e.WakeOn != nil
 	}
-	if parkconsent.UnconditionalInternalDelay(p.Reason) {
-		return true
-	}
-	if p.Evidence != nil && strings.EqualFold(strings.TrimSpace(p.Evidence.NextActor), nextActorExternal) {
-		return false
-	}
-	// A named external object with no explicit next actor is the supervisor's own step only when it says so.
-	return !parkEvidenceHasExternalObject(p.Evidence) || strings.EqualFold(strings.TrimSpace(p.Evidence.NextActor), nextActorInternal)
+	return parkwaitguard.MisrouteRefusal(a.WaitingOn, kind, actor, a.Reason, target, wake, bound)
 }
 
 // parkDelayDecisionForLang builds the consent decision. why_owner=priority keeps it out of irreversible/

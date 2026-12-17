@@ -65,7 +65,7 @@ func TestExternalSourcePolicyRelaysToManager(t *testing.T) {
 				t.Fatal(err)
 			}
 			req.URL.RawQuery = tc.query
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)
@@ -142,7 +142,7 @@ func TestExternalWatchesRoutesRequireFullCredentialsAndRelayToSelectedManager(t 
 				t.Fatal(err)
 			}
 			req.URL.RawQuery = tc.query
-			req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatal(err)

@@ -65,8 +65,7 @@ func TestElicitationReachesOnlyCapableApps(t *testing.T) {
 	}{{"", 0}, {"ios/test", 0}, {"android/test", 1}} {
 		r := httptest.NewRequest("GET", "https://example.com/api/v1/interactions", nil)
 		r.RemoteAddr = net.JoinHostPort(netip.AddrFrom4([4]byte{127, 0, 0, 1}).String(), "1234")
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		r.Header.Set("X-Persona-Client", tc.header)
+		r.Header = map[string][]string{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Client": {tc.header}}
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, r)
 		var body struct {

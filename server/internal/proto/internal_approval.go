@@ -35,10 +35,10 @@ func AutonomousApprovalEligible(ix Interaction) bool {
 		ix.OwnerProposal || ix.DecisionClass == DecisionInPerson || ix.HasVoiceLintHardBlocks() {
 		return false
 	}
-	tool := strings.TrimSpace(ix.ToolName)
-	for _, prefix := range []string{"mcp__persona__", "mcp__" + legacyMCPServer + "__"} {
+	tool := strings.ToLower(strings.TrimSpace(ix.ToolName))
+	for _, prefix := range []string{"mcp__persona__", "mcp__" + legacyMCPServer + "__", "persona.", legacyMCPServer + "."} {
 		if rest, ok := strings.CutPrefix(tool, prefix); ok {
-			tool = rest
+			tool = strings.TrimSpace(rest)
 			break
 		}
 	}
@@ -46,6 +46,22 @@ func AutonomousApprovalEligible(ix Interaction) bool {
 	case "", SecretRunTool, SecretHandoffTool, CommandInputTool,
 		"secret_store", "personal_unlock", "auth_relay", "ask_user", "ui_confirm", "urgent_call":
 		return false
+	}
+	if tool == "message_send" || len(ix.SenderOptions) > 0 {
+		if len(ix.SenderOptions) == 0 || strings.TrimSpace(string(ix.DefaultSender)) == "" {
+			return false
+		}
+		matches := 0
+		var matched *SenderOption
+		for i := range ix.SenderOptions {
+			if ix.SenderOptions[i].Key == ix.DefaultSender {
+				matches++
+				matched = &ix.SenderOptions[i]
+			}
+		}
+		if matches != 1 || matched.Disabled || matched.Identity != OutboundIdentityBot {
+			return false
+		}
 	}
 	return true
 }

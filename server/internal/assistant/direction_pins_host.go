@@ -76,7 +76,7 @@ func (s *Service) callerDirection(ctx context.Context, self string) string {
 	return ""
 }
 
-// leadPinPick is a direction lead's pin when it has no model of its own and runs the same kind of agent.
+// leadPinPick is a direction lead's pin when it has no model of its own and runs the same kind of agent in place.
 func (s *Service) leadPinPick(ctx context.Context, machine, sid string) (models.ModelPick, bool) {
 	if !s.isLeader(ctx, sid) {
 		return models.ModelPick{}, false
@@ -93,7 +93,7 @@ func (s *Service) leadPinPick(ctx context.Context, machine, sid string) (models.
 		func(on, name string) string {
 			return s.models().LauncherAgent(models.WithUnhidden(ctx, name), on, name)
 		},
-		func() bool { return s.logicalAdapterPick(ctx, machine, row, l) == nil })
+		func() bool { return s.logicalAdapterPick(ctx, machine, row, l) == nil }, s.models().LauncherLeavesProfile(ctx))
 }
 
 func (s *Service) logicalLeadPinPick(ctx context.Context, machine, sid, execMachine, curLauncher, curEngine, curModel string) (models.ModelPick, bool) {
@@ -111,5 +111,5 @@ func (s *Service) logicalLeadPinPick(ctx context.Context, machine, sid, execMach
 		func(on, name string) (string, error) {
 			t, err := s.logicalTarget(ctx, on, name)
 			return t.Engine, err
-		})
+		}, s.models().LauncherLeavesProfile(ctx))
 }

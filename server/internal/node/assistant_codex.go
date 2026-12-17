@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +57,7 @@ type codexConn struct {
 	refuseAsks          bool                // role-change detach: deny late server asks instead of registering them
 	closed              bool
 	threadID            string
+	title               *nodekit.CodexThreadTitle // only on a native Codex thread/start
 	speedModel          string
 	serviceTier         string
 	serviceTierRevision uint64
@@ -70,12 +70,7 @@ type codexReply struct {
 	Err    *codexError
 }
 
-type codexError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *codexError) Error() string { return fmt.Sprintf("codex: %s (%d)", e.Message, e.Code) }
+type codexError = nodekit.CodexError
 
 // codexMessage is any line from the app-server: a response (id + result / error), a notification (method + params)
 // or a request to us (id + method + params).

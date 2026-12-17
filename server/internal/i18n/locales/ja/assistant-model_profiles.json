@@ -21,6 +21,7 @@
   "err_effort": "{where} の思考強度 {effort} は無効です。選択肢：{levels}。",
   "err_tier_speed": "プリセット {tier} の速度 {speed} は無効です。選択肢：standard、fast、ultrafast。",
   "err_tier_candidate_policy": "プリセット {tier} の候補ポリシー {policy} は無効です。選択肢：pace、ordered。",
+  "err_tier_quota_class": "プリセット {tier} のクォータ区分 {class} は無効です。選択肢：execution、judgment。",
   "err_tier_balanced": "プリセット {tier} はバランスプールで、2 つ以上の候補を配分します。候補ポリシーを pace にして候補を 2 つ以上にするか、バランスをオフにしてください。",
   "err_cannot_run": "{purpose} を実行できません：{error}",
   "err_profiles": "モデルプロファイルは最大 {max} 個です。",

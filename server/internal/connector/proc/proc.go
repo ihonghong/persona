@@ -133,8 +133,10 @@ type Conn struct {
 	// starts when it ends.
 	refreshing, again *round
 	// run is the context of the Run under way (hold), nil outside one: what calls with no caller's context of their
-	// own (MachineOnline, SetOptions) use, so they end with the connector instead of outliving it.
-	run context.Context
+	// own (MachineOnline, SetOptions) use, so they end with the connector instead of outliving it. runDone closes once
+	// that Run finishes tearing down so a rapid re-enable waits for the previous Run before starting.
+	run     context.Context
+	runDone chan struct{}
 	// gen advances on setDown so an in-flight refresh from before the connector went down
 	// cannot overwrite status or tools after setDown.
 	gen uint64
@@ -217,8 +219,13 @@ func sameManifest(declared, said connector.Manifest) bool {
 // Status answers from memory: the program's last status, or why it is not running.
 func (c *Conn) Status(context.Context) connector.Status {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.status
+	st := c.status
+	stopping := c.run != nil && c.run.Err() != nil
+	c.mu.Unlock()
+	if st.State == connector.StateOK && (stopping || (c.cfg.Link != nil && c.cfg.Link.Proc.Generation() == 0)) {
+		return connector.Status{State: connector.StateStarting}
+	}
+	return st
 }
 
 func (c *Conn) setState(state, why string) {
@@ -258,6 +265,9 @@ func (c *Conn) statusPollInterval() time.Duration {
 func (c *Conn) Run(ctx context.Context) {
 	ctx, stop := c.hold(ctx)
 	defer stop()
+	if ctx.Err() != nil {
+		return
+	}
 	if c.cfg.Link != nil {
 		c.runLinked(ctx)
 		return
@@ -301,18 +311,44 @@ func (c *Conn) Run(ctx context.Context) {
 }
 
 // hold makes ctx the connector's run (life) until stop, which ends what was started under it.
+// If a previous Run is still tearing down after a rapid disable/re-enable, wait for it to finish
+// before taking ownership so its teardown cannot clobber the new run's status or linked-process hold.
 func (c *Conn) hold(ctx context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	c.mu.Lock()
-	c.run = ctx
-	c.mu.Unlock()
-	return ctx, func() {
+	for {
 		c.mu.Lock()
-		if c.run == ctx {
-			c.run = nil
+		prev := c.runDone
+		if prev == nil {
+			if ctx.Err() != nil {
+				c.mu.Unlock()
+				return ctx, func() {}
+			}
+			runCtx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			c.run = runCtx
+			c.runDone = done
+			c.mu.Unlock()
+			var once sync.Once
+			return runCtx, func() {
+				once.Do(func() {
+					c.mu.Lock()
+					if c.run == runCtx {
+						c.run = nil
+					}
+					if c.runDone == done {
+						c.runDone = nil
+					}
+					c.mu.Unlock()
+					cancel()
+					close(done)
+				})
+			}
 		}
 		c.mu.Unlock()
-		cancel()
+		select {
+		case <-prev:
+		case <-ctx.Done():
+			return ctx, func() {}
+		}
 	}
 }
 

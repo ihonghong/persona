@@ -54,23 +54,26 @@ type Connector struct {
 	managedInboxVisibilityInvalid  bool
 	// triageRules are the user's triage rules for lark-cli's Inbox items, in their words (options.triage_rules): the
 	// Inbox's triage reads them instead of the global inbox.rules.
-	releaseCardRules  []ReleaseCardRule
-	triageRules       string
-	inboxState        persistedInboxState
-	inboxStateLoaded  bool
-	inboxCollecting   bool
-	inboxPendingMove  bool
-	inboxSavedThings  [sha256.Size]byte
-	inboxSavedState   [sha256.Size]byte
-	inboxLegacyState  *persistedInboxState // fallback until the first separate progress write
-	inboxStore        StateStore
-	inboxPrefer       string
-	gatewayAvailable  func(context.Context) bool
-	inboxPoll         time.Duration
-	inboxPageLimit    int
-	inboxDirectOffset int
-	inboxBotAppID     string
-	inboxBotOpenID    string
+	releaseCardRules []ReleaseCardRule
+	triageRules      string
+	// Explicit trusted oncall bot senders (app_id/open_bot_id) and optional chat IDs; empty means no card triggers oncall.
+	oncallTrustedSenders map[string]struct{}
+	oncallTrustedChats   map[string]struct{}
+	inboxState           persistedInboxState
+	inboxStateLoaded     bool
+	inboxCollecting      bool
+	inboxPendingMove     bool
+	inboxSavedThings     [sha256.Size]byte
+	inboxSavedState      [sha256.Size]byte
+	inboxLegacyState     *persistedInboxState // fallback until the first separate progress write
+	inboxStore           StateStore
+	inboxPrefer          string
+	gatewayAvailable     func(context.Context) bool
+	inboxPoll            time.Duration
+	inboxPageLimit       int
+	inboxDirectOffset    int
+	inboxBotAppID        string
+	inboxBotOpenID       string
 
 	// chatRecords are the chats' own records a conversation page read (threads.go conversationChat), by chat id.
 	recordsMu   sync.Mutex
@@ -231,13 +234,13 @@ func (c *Connector) chats(ctx context.Context, args json.RawMessage) (string, er
 		// documented L2 fallback for both the old default and recent filter.
 		page, err := c.runner.ListChats(ctx, a.Limit)
 		if err == nil {
-			page = c.filterReplyChats(page)
+			page = c.filterReplyChats(ctx, page)
 		}
 		return marshal(page, err)
 	case "at_me":
 		page, err := c.runner.ListChatsAtMe(ctx, a.Limit)
 		if err == nil {
-			page = c.filterReplyChats(page)
+			page = c.filterReplyChats(ctx, page)
 		}
 		return marshal(page, err)
 	default:
@@ -259,7 +262,7 @@ func (c *Connector) messages(ctx context.Context, args json.RawMessage) (string,
 	if a.ChatID == "" && a.Thread == "" {
 		return "", fmt.Errorf("chat_id is required")
 	}
-	if a.Thread != "" && c.replyVisibilityEnabled() {
+	if a.Thread != "" && (c.replyVisibilityEnabled() || connectorwire.GroupRead(ctx)) {
 		// The CLI reads a thread instead of chat_id whenever both are present. A chat_id therefore cannot authorize
 		// a mixed request, and the thread's own chat cannot be verified before its bodies are returned.
 		return "", errReplyVisibilityDenied
@@ -268,6 +271,19 @@ func (c *Connector) messages(ctx context.Context, args json.RawMessage) (string,
 		return "", err
 	}
 	page, err := c.runner.ListMessages(ctx, a.ChatID, a.Thread, a.Before, a.Limit)
+	if err == nil && connectorwire.GroupRead(ctx) {
+		// checkReplyChat positively verified the exact group. History pages can omit
+		// redundant chat fields. Never overwrite conflicting provider metadata.
+		for i := range page.Messages {
+			m := &page.Messages[i]
+			if m.ChatID == "" {
+				m.ChatID = a.ChatID
+			}
+			if m.ChatID == a.ChatID && m.ChatType == "" && m.ChatMode == "" && m.IsGroup == adapter.ChatGroupUnspecified {
+				m.ChatType = "group"
+			}
+		}
+	}
 	return marshal(page, err)
 }
 
@@ -282,11 +298,14 @@ func (c *Connector) search(ctx context.Context, args json.RawMessage) (string, e
 	if strings.TrimSpace(a.Query) == "" {
 		return "", fmt.Errorf("query is required")
 	}
+	if connectorwire.GroupRead(ctx) && a.Kind != "" && a.Kind != "messages" && a.Kind != "chats" {
+		return "", errReplyVisibilityDenied
+	}
 	raw, err := c.runner.Search(ctx, a.Kind, a.Query)
 	if err != nil {
 		return "", err
 	}
-	return c.filterReplySearch(a.Kind, raw)
+	return c.filterReplySearch(ctx, a.Kind, raw)
 }
 
 func marshal(value any, err error) (string, error) {

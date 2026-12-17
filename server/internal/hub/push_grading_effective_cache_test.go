@@ -26,7 +26,7 @@ func newGradingCacheStore() *gradingCacheStore {
 	return &gradingCacheStore{settingsStore: settingsStore{vals: map[string][]byte{}}}
 }
 
-func (s *gradingCacheStore) Settings(ctx context.Context, keys ...string) (map[string]json.RawMessage, error) {
+func (s *gradingCacheStore) Settings(ctx context.Context, keys []string) (map[string]json.RawMessage, error) {
 	s.callsMu.Lock()
 	s.calls++
 	err := s.err
@@ -44,7 +44,7 @@ func (s *gradingCacheStore) Settings(ctx context.Context, keys ...string) (map[s
 	if err != nil {
 		return nil, err
 	}
-	return s.settingsStore.Settings(ctx, keys...)
+	return s.settingsStore.Settings(ctx, keys)
 }
 
 func (s *gradingCacheStore) stats() (int, error) {
@@ -307,19 +307,19 @@ type staleFirstGradingStore struct {
 	releaseFirst chan struct{}
 }
 
-func (s *staleFirstGradingStore) Settings(ctx context.Context, keys ...string) (map[string]json.RawMessage, error) {
+func (s *staleFirstGradingStore) Settings(ctx context.Context, keys []string) (map[string]json.RawMessage, error) {
 	s.mu.Lock()
 	s.calls++
 	call := s.calls
 	s.mu.Unlock()
 	if call == 1 {
 		// Read v1 before invalidate() writes v2, then stall before returning v1.
-		vals, err := s.settingsStore.Settings(ctx, keys...)
+		vals, err := s.settingsStore.Settings(ctx, keys)
 		close(s.firstStarted)
 		<-s.releaseFirst
 		return vals, err
 	}
-	return s.settingsStore.Settings(ctx, keys...)
+	return s.settingsStore.Settings(ctx, keys)
 }
 
 func TestPushGradingEffectiveCacheInvalidateDuringInFlightLoad(t *testing.T) {
@@ -735,7 +735,7 @@ type panickingGradingStore struct {
 	panicVal any
 }
 
-func (s *panickingGradingStore) Settings(context.Context, ...string) (map[string]json.RawMessage, error) {
+func (s *panickingGradingStore) Settings(context.Context, []string) (map[string]json.RawMessage, error) {
 	panic(s.panicVal)
 }
 

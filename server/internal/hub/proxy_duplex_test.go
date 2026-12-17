@@ -129,7 +129,7 @@ func TestHubRelayedBodyOutlivesTheAnswer(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			for i := range 2 {
 				req, _ := http.NewRequest(http.MethodPost, c.base+c.path, bytes.NewReader(bytes.Repeat([]byte{'x'}, c.body)))
-				req.Header.Set("Authorization", "Bearer "+c.token)
+				req.Header = http.Header{"Authorization": {"Bearer " + c.token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 				for k, v := range c.header {
 					req.Header.Set(k, v)
 				}

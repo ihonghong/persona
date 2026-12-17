@@ -217,6 +217,12 @@ object VoiceOrbVisuals {
     private const val DISPATCH_SPIN_DPS = 90f
 
     /** Per axis; with two axes the light is about 2.1 shell radii out, past the largest breath (about 1.15). */
+    /** Strips continuous GPU spin and tween tracks while preserving static state colors for Reduce Motion. */
+    fun withoutMotion(visual: OrbVisual): OrbVisual = visual.copy(
+        spinDegreesPerSecond = 0f,
+        tweens = emptyList(),
+    )
+
     private const val LIGHT_OFFSET_FACTOR = 1.5f
 
     private fun breathe(low: Float, high: Float, seconds: Float) = OrbTween(

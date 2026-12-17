@@ -60,6 +60,26 @@ import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.WindowLayout
 import persona.core.moduleapi.LocalUIPlacementState
 import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryPlacementRegion
+import persona.core.moduleapi.UIPlacementFormFactor
+
+/** Bind and hide every optional conversation action, including the Android secondary surfaces. */
+internal fun hiddenConversationLayout(): UIPlacementEditorState {
+    val regions = listOf(
+        conversationHeader, MessageFooterAction.region, ComposerTool.region,
+        SecondaryPlacementRegion.SidebarConversations.region, SecondaryPlacementRegion.Delivery.region,
+    )
+    val host = UIPlacementBinding(hosts = listOf("android"))
+    val baseline = regions.map { region ->
+        UIPlacementBucket(UIPlacementScope("global"), region.id, entries = region.entries.map {
+            UIPlacementEntry(it, host, UIPlacementVisibility.Hidden)
+        })
+    }
+    return UIPlacementEditorState(
+        UIPlacementSnapshot(UIPlacementLayout(baseline = baseline), UIPlacementRecommendation(baseline = baseline)),
+        UIPlacementAccess.Ready,
+    )
+}
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "en-w400dp-h980dp-xhdpi")
@@ -194,6 +214,31 @@ class ChatPlacementUiTest {
         remove.assertDoesNotExist()
     }
 
+    @Test fun hiddenConversationSurfacesLeaveSendAndInterruptUsable() {
+        source.value = hiddenConversationLayout()
+        for (form in UIPlacementFormFactor.entries) {
+            val shell = ConversationShell(source.value, form)
+            assertTrue(ConversationHeaderAction.entries.all { shell.header.choice(it) == UIPlacementVisibility.Hidden })
+            assertTrue(MessageFooterAction.actions.all { shell.messages.choice(it) == UIPlacementVisibility.Hidden })
+            assertTrue(ComposerTool.entries.all { shell.composer.choice(it) == UIPlacementVisibility.Hidden })
+            assertEquals(UIPlacementVisibility.Hidden, shell.delivery.choice(SecondaryAction.StopBackgroundAndSend))
+            assertEquals(UIPlacementVisibility.Hidden, shell.sidebar.choice(SecondaryAction.ConversationDirectionMark))
+        }
+
+        show()
+        replyAction("copy").assertDoesNotExist()
+        withDescription(R.string.chat_composer_add).assertDoesNotExist()
+        assertSendAndInterrupt()
+    }
+
+    private fun assertSendAndInterrupt() {
+        rule.onNode(hasSetTextAction()).performTextInput("Send this draft")
+        withDescription(persona.core.designsystem.R.string.designsystem_send).performClick()
+        rule.runOnIdle { assertEquals(1, sent); working.value = true }
+        withDescription(persona.core.designsystem.R.string.designsystem_send_stop).performClick()
+        rule.runOnIdle { assertEquals(listOf(session), composer.stopped) }
+    }
+
     @Test fun composerMoreAndPinsRespectWindowScopeAndDoNotControlSendOrStop() {
         source.value = UIPlacementEditorState(snapshot(), UIPlacementAccess.Ready)
         show()
@@ -206,14 +251,8 @@ class ChatPlacementUiTest {
         rule.runOnIdle { assertEquals(1, dictated) }
 
         // Unknown placement IDs for essential controls have no render path, even with a claimed host binding.
-        rule.onNode(hasSetTextAction()).performTextInput("Send this draft")
-        withDescription(persona.core.designsystem.R.string.designsystem_send).performClick()
-        rule.runOnIdle { assertEquals(1, sent); working.value = true }
-        withDescription(persona.core.designsystem.R.string.designsystem_send_stop).performClick()
-        rule.runOnIdle {
-            assertEquals(listOf(session), composer.stopped)
-            regular.value = true
-        }
+        assertSendAndInterrupt()
+        rule.runOnIdle { regular.value = true }
         assertDefault()
     }
 

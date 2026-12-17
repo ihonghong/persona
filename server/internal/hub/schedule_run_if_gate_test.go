@@ -50,8 +50,7 @@ func TestScheduleRunIfRESTWriteGateOverHub(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:1"
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		if forgePerson {
 			req.Header.Set(assistantwire.PersonHeader, "1")
 			req.Header.Set(assistantwire.RoleHeader, roleFull)

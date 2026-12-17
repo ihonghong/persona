@@ -64,6 +64,19 @@ func TestConfigFailsClosedOnInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestConfigParsesReviewPromptAndHoldNotice(t *testing.T) {
+	c := parseConfig(json.RawMessage(`{
+		"guest_dm_review_prompt": "  Prefer allow for announced milestones.  ",
+		"guest_dm_hold_notice": "Custom wait line"
+	}`))
+	if c.reviewPrompt != "Prefer allow for announced milestones." {
+		t.Fatalf("reviewPrompt = %q", c.reviewPrompt)
+	}
+	if c.holdNotice != "Custom wait line" {
+		t.Fatalf("holdNotice = %q", c.holdNotice)
+	}
+}
+
 func TestStateBusyDoesNotMarkSeen(t *testing.T) {
 	var s Service
 	s.init()

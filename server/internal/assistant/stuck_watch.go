@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -249,85 +250,48 @@ func stuckLater(a, b time.Time) time.Time {
 	return a
 }
 
-// stuckOf says whether supervised to-do t is stuck now, and how. agents are its listed sessions (taskAgentsIn),
-// starting means a start of its Agent is queued or on its way. progressAt is the latest dispatch or real Agent
-// progress. The watch calls this for open to-dos with a dispatch or an Agent, and for failed starts.
 func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time.Time) (stuckCase, bool) {
 	v := t.Supervision
 	if v == nil || t.Cancelled() {
 		return stuckCase{}, false
 	}
-	handled := stuckHandledAt(v)
-	if t.failedStart() {
-		failed := *t.DoneAt
-		if now.Sub(failed) > stuckFailedLookback {
-			return stuckCase{}, false
-		}
-		if st := v.state(t); st == reviewAccepted || st == reviewCancelled {
-			return stuckCase{}, false
-		}
-		// A handled failure is history. A later failed attempt has its own failure time.
-		if handled.After(failed) {
-			return stuckCase{}, false
-		}
-		since := failed
-		return stuckCase{cause: stuckFailed, since: since, minutes: int(now.Sub(failed).Minutes()),
-			key: stuckFailed + "@" + failed.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano) + "@" +
-				since.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)}, true
-	}
+	var doneAt, parkUntil, supProgressAt time.Time
 	if t.DoneAt != nil {
-		return stuckCase{}, false
+		doneAt = *t.DoneAt
 	}
-	clock := stuckLater(stuckLater(t.CreatedAt, handled), progressAt)
-	if t.ReopenedAt != nil {
-		clock = stuckLater(clock, *t.ReopenedAt)
-	}
-	state := v.state(t)
-	switch state {
-	case "", reviewRework:
-	case reviewParked:
-		p := v.parked()
-		if p == nil || p.Until.IsZero() || p.Until.After(now) {
-			return stuckCase{}, false // waits on purpose until its time (a legacy park with no time: parked_due's)
-		}
-		// Its time came: parked_due wakes its supervisor then, and the watch is the backstop an hour after.
-		clock = stuckLater(clock, p.Until.Add(stuckAfter))
-	default:
-		return stuckCase{}, false // with the owner, the owner's check, waiting for review, or closing: their own rules
-	}
-	if v.Waits != nil || starting {
-		return stuckCase{}, false
+	if p := v.parked(); p != nil {
+		parkUntil = p.Until
 	}
 	if v.Progress != nil {
-		clock = stuckLater(clock, v.Progress.At)
+		supProgressAt = v.Progress.At
 	}
-	for _, a := range activeTodoAgents(t) {
-		clock = stuckLater(clock, a.LinkedAt)
+	active := activeTodoAgents(t)
+	linked := make([]time.Time, len(active))
+	for i, a := range active {
+		linked[i] = a.LinkedAt
 	}
-	working := false
-	for _, c := range agents {
-		if taskprojection.DefersStuckWatch(c, now, state == reviewParked) || usageLimitWaiting(c, now) {
-			return stuckCase{}, false
-		}
-		clock = stuckLater(clock, taskprojection.LastSessionProgress(c))
-		working = working || c.State == proto.StateWorking
-	}
-	if now.Sub(clock) < stuckAfter {
+	cause, since, key, minutes, ok := taskapp.EvaluateStuckTask(
+		t.failedStart(), t.Cancelled(), t.DoneAt != nil, v.Waits != nil, starting,
+		doneAt, t.CreatedAt, t.ReopenedAt, v.state(t), parkUntil,
+		stuckHandledAt(v), progressAt, supProgressAt, len(t.Agents), linked, agents,
+		now, stuckFailedLookback, stuckAfter,
+	)
+	if !ok {
 		return stuckCase{}, false
 	}
-	cause := stuckNoProgress
-	switch {
-	case len(t.Agents) == 0:
-		cause = stuckNotStarted
-	case !working:
-		cause = stuckStopped
-	}
-	return stuckCase{cause: cause, since: clock, minutes: int(now.Sub(clock).Minutes()),
-		key: cause + "@" + clock.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)}, true
+	return stuckCase{cause: cause, since: since, key: key, minutes: minutes}, true
 }
 
-func stuckDetail(t Todo, c stuckCase, retries *startAutoRetries) string {
-	return supervisequeue.StuckTaskDetail(c.cause, c.minutes, clip(oneLine(t.StartError), proto.CodedStartErrorMax), autoRetrySummary(retries))
+func stuckDetail(t Todo, c stuckCase, retries *startAutoRetries, agents []proto.Session, proven map[[2]string]bool) string {
+	detail := supervisequeue.StuckTaskDetail(c.cause, c.minutes, clip(oneLine(t.StartError), proto.CodedStartErrorMax), autoRetrySummary(retries))
+	if c.cause == stuckStopped {
+		if holders := taskSettleHolders(t, agents, proven, nil); holders != "" {
+			detail += "; settle held by: " + holders
+		} else if t.Supervision != nil && t.Supervision.ResumedAt != nil {
+			detail += "; all agents stopped, awaiting completion judgment for latest round"
+		}
+	}
+	return detail
 }
 
 // realProgressAt is the latest real progress the hub saw of t's listed Agents (supervise_progress.go).
@@ -413,9 +377,10 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 		return t.Supervision != nil && (t.DoneAt == nil || t.failedStart())
 	})
 	type found struct {
-		t   Todo
-		c   stuckCase
-		sup string
+		t      Todo
+		c      stuckCase
+		sup    string
+		agents []proto.Session
 	}
 	var cases []found
 	open := map[string]bool{}
@@ -469,11 +434,11 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 			}
 		}
 		if ok {
-			cases = append(cases, found{t: t, c: c, sup: s.effectiveSupervisor(ctx, cfg, t)})
+			cases = append(cases, found{t: t, c: c, sup: s.effectiveSupervisor(ctx, cfg, t), agents: agents})
 			continue
 		}
 		if wc, wok := s.watchStallCase(ctx, t, now); wok {
-			cases = append(cases, found{t: t, c: wc, sup: s.effectiveSupervisor(ctx, cfg, t)})
+			cases = append(cases, found{t: t, c: wc, sup: s.effectiveSupervisor(ctx, cfg, t), agents: agents})
 		}
 	}
 	retries := map[string]*startAutoRetries{}
@@ -497,7 +462,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 					continue // the next pass takes it
 				}
 				woke++
-				detail := cmp.Or(c.detail, stuckDetail(t, c, retries[t.ID]))
+				detail := cmp.Or(c.detail, stuckDetail(t, c, retries[t.ID], f.agents, s.provenClosedSet(f.agents)))
 				inc = &stuckIncident{Key: c.key, Cause: c.cause, Supervisor: f.sup, WokeAt: now.UTC(), Detail: detail}
 				if watchstall.IsCause(c.cause) {
 					inc.EscalateAfterSeconds = int(watchstall.EscalateDuration(s.settings(ctx).Settings) / time.Second)
@@ -559,7 +524,7 @@ func (s *Service) noteFailedStartWake(ctx context.Context, t Todo, now time.Time
 		return true
 	}
 	sup := s.effectiveSupervisor(ctx, s.settings(ctx), t)
-	detail := stuckDetail(t, c, s.startAutoRetriesOf(ctx, t.ID))
+	detail := stuckDetail(t, c, s.startAutoRetriesOf(ctx, t.ID), nil, nil)
 	fresh := true
 	s.updateStuckLedger(ctx, func(doc *stuckLedger) bool {
 		if inc := doc.Incidents[t.ID]; inc != nil && inc.Key == c.key {

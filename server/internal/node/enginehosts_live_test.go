@@ -40,7 +40,7 @@ func TestEngineHostsLiveLatency(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	hc := herdr.New()
-	hh := &herdrHost{c: hc}
+	hh := newTestHerdrHost(hc, nil)
 	if hh.Version(ctx) == "" {
 		t.Fatal("herdr not running: nothing to measure")
 	}

@@ -29,6 +29,9 @@ func TestCopyTables(t *testing.T) {
 	}
 	defer to.Close()
 	for _, q := range []string{
+		`INSERT INTO assistant_space_docs(slug,content,digest,epoch) VALUES('qa-plain','',repeat('a',64),repeat('b',32))`,
+		`INSERT INTO assistant_space_node_sync(slug,machine_id,digest) VALUES('qa-plain','node-a',repeat('a',64))`,
+		`INSERT INTO assistant_space_doc_history(slug,revision,content,digest) VALUES('qa-plain',1,'',repeat('a',64))`,
 		`INSERT INTO todos (id, title, notes) VALUES ('t1', '早报', 'a line
 and a tab	and a \ backslash')`,
 		`INSERT INTO todo_agents (todo_id, machine_id, session_id) VALUES ('t1', 'm', 's')`,
@@ -44,6 +47,11 @@ and a tab	and a \ backslash')`,
 	rep, err := CopyTables(ctx, from, to, t.Logf)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, table := range []string{"assistant_space_docs", "assistant_space_doc_history", "assistant_space_node_sync"} {
+		if rep.Rows[table] != 1 {
+			t.Fatalf("missing copy of %s", table)
+		}
 	}
 	if rep.Rows["todos"] != 1 || rep.Rows["todo_agents"] != 1 || rep.Rows["settings"] != 1 || rep.Rows["manager_outbox"] != 1 {
 		t.Fatalf("copied %v", rep.Rows)

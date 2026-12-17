@@ -1,9 +1,13 @@
+import { useMemo } from "react";
 import { t } from "../../i18n";
 import { agyBindings } from "../../lib/agy-account-group";
 import type { AgyProfileView } from "../../lib/agy-profiles";
 import type { PanelProvider, PanelRow } from "../../lib/model-panel";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { NARROW_QUERY, useMedia } from "../overlay";
 import { cx } from "../atoms";
 import { AgyProfileBadge } from "./AgyProfileBadge";
+import { AGY_MANAGE_ACCOUNTS, projectAgyAccountPlacements } from "../../views/chat/agy-account-placements";
 
 interface AccountProps {
   accounts: PanelProvider[];
@@ -27,6 +31,12 @@ function usage(profile?: AgyProfileView) {
 
 export function AgyAccountStrip({ accounts, profiles, onRetry, selected, model, frozen, onSelect, onManage, rows }: AccountProps) {
   const bindings = agyBindings(profiles);
+  const publicPlacements = usePublicUIPlacements();
+  const narrow = useMedia(NARROW_QUERY);
+  const agyPlacement = useMemo(
+    () => projectAgyAccountPlacements(publicPlacements, narrow ? "compact" : "regular"),
+    [publicPlacements, narrow],
+  );
   return (
     <div role="group" aria-label={t("agy-profiles.accounts")} data-agy-accounts="" className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 py-2">
       {accounts.map(provider => {
@@ -64,8 +74,10 @@ export function AgyAccountStrip({ accounts, profiles, onRetry, selected, model, 
       })}
       {onRetry && <button type="button" disabled={frozen} onClick={onRetry}
         className="min-h-11 whitespace-nowrap text-meta text-accent-ink hover:underline">{t("agy-profiles.retry")}</button>}
-      {onManage && <button type="button" disabled={frozen} onClick={onManage}
-        className="min-h-11 whitespace-nowrap text-meta text-accent-ink hover:underline">{t("agy-profiles.manage")}</button>}
+      {onManage && agyPlacement.showManageAccounts && (
+        <button type="button" disabled={frozen} data-ui-placement={AGY_MANAGE_ACCOUNTS} onClick={onManage}
+          className="min-h-11 whitespace-nowrap text-meta text-accent-ink hover:underline">{t("agy-profiles.manage")}</button>
+      )}
     </div>
   );
 }

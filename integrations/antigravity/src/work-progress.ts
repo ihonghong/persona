@@ -131,7 +131,8 @@ function waitsForSwarm(steps: readonly Step[], after: number) {
   const last = lastRelevantStep(steps, after);
   if (last?.step_index === undefined) return false;
   if (last.type === "PLANNER_RESPONSE") return last.tool_calls?.some(isSwarmWait);
-  if (last.type !== "GENERIC" || !["PENDING", "RUNNING"].includes(last.status ?? "")) return false;
+  const status = typeof last.status === "string" ? last.status.trim().toUpperCase().replace(/^CORTEX_STEP_STATUS_/, "") : "";
+  if (last.type !== "GENERIC" || (status !== "PENDING" && status !== "RUNNING")) return false;
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i]!;
     if ((step.step_index ?? i) <= after || explicitInput(step)) break;
@@ -141,7 +142,8 @@ function waitsForSwarm(steps: readonly Step[], after: number) {
 }
 
 function isSwarmWait(call: unknown) {
-  return (call as { name?: string } | undefined)?.name === "swarm_wait";
+  const name = (call as { name?: string } | undefined)?.name;
+  return name === "swarm_wait" || name === "default_api:swarm_wait";
 }
 
 type ForegroundDecision =
@@ -150,8 +152,9 @@ type ForegroundDecision =
 
 export function createWorkProgress(dir: string, nativeWorking: (state?: NativeState) => boolean, timing: {
   grace: number; quiet: number; probe: number; limit: number; epoch: number;
-}, log: (line: string) => void) {
+}, log: (line: string) => void, convDirOf: (id: string) => string | undefined = () => dir) {
   const generated = (id: string, ...parts: string[]) => join(dir, "brain", id, ".system_generated", ...parts);
+  const resolveConvDir = (id: string) => convDirOf(id) || dir;
 
   function phase(turn: ForegroundTurn, now: number) {
     const elapsed = now - turn.foregroundAt;
@@ -160,7 +163,7 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
     return "";
   }
 
-  function writtenAt(id: string, requireContent: boolean, convDir = dir) {
+  function writtenAt(id: string, requireContent: boolean, convDir = resolveConvDir(id)) {
     const db = join(convDir, "conversations", `${id}.db`);
     let latest = 0;
     for (const file of [db, `${db}-wal`, generated(id, "logs", "transcript.jsonl"), generated(id, "logs", "transcript_full.jsonl")]) {
@@ -175,7 +178,7 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
     return latest;
   }
 
-  function activityAt(id: string, nativeModifiedMs: number, convDir = dir, quietAfterMs = 0, now = Date.now()) {
+  function activityAt(id: string, nativeModifiedMs: number, convDir = resolveConvDir(id), quietAfterMs = 0, now = Date.now()) {
     const filesAt = writtenAt(id, false, convDir);
     if (filesAt < 0) return 0;
     let latest = Math.max(nativeModifiedMs > 0 ? nativeModifiedMs : 0, filesAt);
@@ -201,8 +204,12 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
 
   function swarmProgress(worker: Worker, id: string, states: ReadonlyMap<string, NativeState>) {
     const since = Math.max(Date.now() - (timing.probe || PROBE_MS), workFloor(worker, id));
-    return swarmWorkers(generated(id, "swarm", "members.json"), id.toLowerCase()).some(child =>
-      nativeWorking(states.get(child)) && writtenAt(child, true) >= since);
+    const coordDir = resolveConvDir(id);
+    return swarmWorkers(generated(id, "swarm", "members.json"), id.toLowerCase()).some(child => {
+      if (!nativeWorking(states.get(child))) return false;
+      const childDir = resolveConvDir(child);
+      return writtenAt(child, true, childDir !== dir ? childDir : coordDir) >= since;
+    });
   }
 
   // The worker can own tasks left by another turn, including one in a different loaded session.
@@ -257,9 +264,11 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
 
   return {
     protectsWorker, foreground, phase, activityAt,
-    quiet(id: string) {
+    quiet(id: string, knownFileMtimeMs = 0) {
+      const now = Date.now();
+      if (knownFileMtimeMs > 0 && now - knownFileMtimeMs < 60_000) return false;
       const at = writtenAt(id, false);
-      return at > 0 && Date.now() - at >= 60_000;
+      return at > 0 && now - at >= 60_000;
     },
   };
 }

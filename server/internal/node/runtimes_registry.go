@@ -3013,7 +3013,7 @@ func (b *runtimeRegistry) markClosed(h *runtimeConn, id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	h.mu.Lock()
-	h.sessions = slices.DeleteFunc(h.sessions, func(s proto.Session) bool { return s.SessionID == id })
+	h.sessions = slices.DeleteFunc(slices.Clone(h.sessions), func(s proto.Session) bool { return s.SessionID == id })
 	if h.closed == nil {
 		h.closed = map[string]bool{}
 	}

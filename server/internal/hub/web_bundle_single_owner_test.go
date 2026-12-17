@@ -58,7 +58,7 @@ func TestWebBundleSingleOwnerAPI(t *testing.T) {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		request.RemoteAddr = "127.0.0.1:12345"
-		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		response := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(response, request)
 		var status extwire.WebBundleStatus
@@ -147,7 +147,7 @@ func TestWebBundleSingleOwnerAPI(t *testing.T) {
 		center := h.mesh.centerAPI.Load().(http.Handler)
 		req := httptest.NewRequest(http.MethodGet, ownerPath, nil)
 		req = req.WithContext(context.WithValue(req.Context(), forwardedKey{}, forwardedSource{src: sourceLAN}))
-		req.Header.Set("Authorization", "Bearer "+deviceToken)
+		req.Header = http.Header{"Authorization": {"Bearer " + deviceToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp := httptest.NewRecorder()
 		center.ServeHTTP(resp, req)
 		if resp.Code != http.StatusForbidden || !strings.Contains(resp.Body.String(), extwire.CodeWebBundleOwner) {

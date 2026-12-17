@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,7 @@ func withProcs(t *testing.T, n *Node, procs map[int]proc) {
 	if !ok {
 		t.Fatal("no herdr host")
 	}
-	hh.listProcs = func(context.Context) (map[int]proc, error) { return procs, nil }
+	hh.SetProcLister(hostProcListerFrom(procs))
 }
 
 func TestHerdrPaneShellAtRest(t *testing.T) {
@@ -72,12 +73,12 @@ func TestHerdrPaneShellAtRest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeHerdr(t)
 			f.reply("pane.process_info", map[string]any{"process_info": tc.info})
-			h := &herdrHost{c: &herdr.Client{Socket: f.sock}, listProcs: func(context.Context) (map[int]proc, error) {
+			h := newTestHerdrHost(&herdr.Client{Socket: f.sock}, func(context.Context) (map[int]hostproc.Proc, error) {
 				if tc.procs == nil {
 					t.Error("read the process table without a shell pid")
 				}
-				return tc.procs, nil
-			}}
+				return hostProcListerFrom(tc.procs)(context.Background())
+			})
 			got, err := h.PaneShellAtRest(t.Context(), host.ParsePane("w1:p1"))
 			if err != nil || got != tc.want {
 				t.Fatalf("PaneShellAtRest = %v, %v; want %v", got, err, tc.want)
@@ -90,9 +91,9 @@ func TestHerdrPaneShellAtRest(t *testing.T) {
 func TestHerdrPaneShellAtRestProcessTableError(t *testing.T) {
 	f := newFakeHerdr(t)
 	zshWithShellPID(f, 4100)
-	h := &herdrHost{c: &herdr.Client{Socket: f.sock}, listProcs: func(context.Context) (map[int]proc, error) {
+	h := newTestHerdrHost(&herdr.Client{Socket: f.sock}, func(context.Context) (map[int]hostproc.Proc, error) {
 		return nil, errors.New("no process table")
-	}}
+	})
 	if got, err := h.PaneShellAtRest(t.Context(), host.ParsePane("w1:p1")); err == nil || got {
 		t.Fatalf("PaneShellAtRest = %v, %v; want an error", got, err)
 	}
@@ -154,7 +155,7 @@ func TestFinishedTerminalHerdrTabMarkFallback(t *testing.T) {
 		f.setScreen("w1:p1", "% ")
 		hh := n.hosts.Get(host.Herdr).(*herdrHost)
 		n.mu.Lock()
-		n.herdrTabMarks = map[string]herdrTabMark{"w1:p1": {server: hh.c.ServerID(), id: sidA}}
+		n.herdrTabMarks = map[string]herdrTabMark{"w1:p1": {server: hh.Client().ServerID(), id: sidA}}
 		n.mu.Unlock()
 		if got := rounds(t, n, time.Now(), 0, testGrace); !slices.Equal(got[1], []string{"w1:p1"}) {
 			t.Fatalf("closed %q", got)

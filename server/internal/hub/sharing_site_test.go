@@ -39,8 +39,7 @@ func shareSiteCall(t *testing.T, h *Hub, method, path, token, lang string, body 
 		raw, _ = json.Marshal(body)
 	}
 	r := httptest.NewRequest(method, "https://app.example.test"+path, bytes.NewReader(raw))
-	r.Header.Set("Authorization", "Bearer "+token)
-	r.Header.Set("Content-Type", "application/json")
+	r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	r.Header.Set(ManagerHeader, devicesOwner)
 	if lang != "" {
 		r.Header.Set("Accept-Language", lang)
@@ -243,7 +242,7 @@ func TestSharingSiteSetInApp(t *testing.T) {
 		t.Fatalf("sharing site in private network mode = %q, want site_private_network", code)
 	}
 	r := httptest.NewRequest(http.MethodGet, "https://app.example.test/api/v1/sharing/site", nil)
-	r.Header.Set("Authorization", "Bearer "+tok)
+	r.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if ok, reason := h.sharingSiteEditor(ctx, r, false); ok || reason != "private_network" {
 		t.Fatalf("editor in private network mode = %v %q", ok, reason)
 	}
@@ -270,7 +269,7 @@ func TestSharingSitePrivateNetworkHubAndOneClickFix(t *testing.T) {
 
 	r := httptest.NewRequest(http.MethodGet, lanURL+"/api/v1/sharing/site", nil)
 	r.RemoteAddr = netip.AddrFrom4([4]byte{192, 168, 1, 20}).String() + ":12345"
-	r.Header.Set("Authorization", "Bearer "+tok)
+	r.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, r)
 	var view map[string]any
@@ -281,9 +280,7 @@ func TestSharingSitePrivateNetworkHubAndOneClickFix(t *testing.T) {
 
 	// Saving the owner's public reverse-proxy address succeeds and stays same-origin (also after restart).
 	putReq := httptest.NewRequest(http.MethodPut, "https://proxy.example.test/api/v1/sharing/site", bytes.NewReader([]byte(`{"origin":"https://proxy.example.test"}`)))
-	putReq.Header.Set("Authorization", "Bearer "+tok)
-	putReq.Header.Set("Origin", "https://proxy.example.test")
-	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Origin": {"https://proxy.example.test"}, "Content-Type": {"application/json"}}
 	pw := httptest.NewRecorder()
 	h.routes().ServeHTTP(pw, putReq)
 	var out map[string]any

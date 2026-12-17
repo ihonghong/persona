@@ -299,7 +299,8 @@ type relayMsg struct {
 	Urgent bool `json:"urgent,omitempty"`
 	// Interject: this supervision message contains a validated decision_reply for a pending round; the node may bring
 	// it into a running assistant turn and move foreground work to the background. It is never persisted in the relay queue.
-	Interject bool `json:"interject,omitempty"`
+	Interject          bool `json:"interject,omitempty"`
+	InterruptAttempted bool `json:"interrupt_attempted,omitempty"` // steer_timeout: retry must not press Esc twice (#33624 R2-Q6)
 	// QueuedAt and Depth are when it was first queued and how long the queue was with it then (the queue wait,
 	// availability/availability.go): kept by a message that takes its place (queuedAs).
 	QueuedAt time.Time `json:"queued_at,omitzero"`
@@ -430,12 +431,10 @@ type relayBook struct {
 	// drainActive counts drainRelays goroutines still running for each conversation, including post-unlock
 	// callbacks (such as reportSupervisionUnconfirmed) after draining[id] is cleared. In memory.
 	drainActive map[string]int
-	// drainingPhase records a working -> non-working turn transition observed while draining[id] is active so a fast
-	// turn finishing before the drain goroutine completes still triggers the next queued message. In memory.
-	drainingPhase map[string]uint8
-	doubted       map[string]time.Time   // by relayMsgID: when a try that ended in doubt began, its line not found then (relay_once.go)
-	holds         map[string]*time.Timer // by conversation: drains its queue again when the hold for the owner ends
-	stuck         map[string]relayMsg    // by conversation: the message that could not go in at the last drain (pickLocked)
+	drainTurns  supervisequeue.DrainTurns
+	doubted     map[string]time.Time   // by relayMsgID: when a try that ended in doubt began, its line not found then (relay_once.go)
+	holds       map[string]*time.Timer // by conversation: drains its queue again when the hold for the owner ends
+	stuck       map[string]relayMsg    // by conversation: the message that could not go in at the last drain (pickLocked)
 	// failedAt: by conversation, when a delivery into it last failed because it did not take the message (it did not
 	// start, its computer was away): that message, when nothing else may go, waits relayRetryGap for its next try. A
 	// role-change refusal instead holds every message (roleChange below): passing over the last failed message must not
@@ -444,7 +443,8 @@ type relayBook struct {
 	// msgFailedAt: by conversation and relayMsgID, when each queued message last failed with a retryable error. Keeps
 	// multi-message queues from ping-ponging past relayRetryGap once every eligible message has tried and failed (#17592),
 	// while still letting a never-failed message try once without waiting on an earlier failed head (#10194). In memory.
-	msgFailedAt map[string]map[string]time.Time
+	msgFailedAt        map[string]map[string]time.Time
+	deliveredSupervise supervisequeue.DeliveredTracker // guards retirement forwarding against concurrent delivery
 	// msgBackoff: by conversation and relayMsgID, exponential retry backoff overriding relayRetryGap for repeated
 	// permanent RPC errors before relayPermanentMaxRetries retires the message. In memory.
 	msgBackoff map[string]map[string]time.Duration
@@ -590,7 +590,6 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 	// Reloading after an uncertain answer commit must not forget another message's in-flight drain or owner turn.
 	if b.draining == nil {
 		b.sent, b.draining, b.replacing, b.holds = map[[2]string][]time.Time{}, map[string]bool{}, map[string]bool{}, map[string]*time.Timer{}
-		b.drainingPhase = map[string]uint8{}
 		b.doubted = map[string]time.Time{}
 		b.woke = map[string]time.Time{}
 		b.quoted, b.roundsFrom = map[string]time.Time{}, map[string]time.Time{}
@@ -1143,9 +1142,8 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	hold := s.shouldHoldSupervisionPushes(ctx, to, msg)
 	params := map[string]any{"session_id": to, "text": text, "message_source": source, "resume_only": true, holdPushesParam: hold,
 		"once_id": onceID} // every try of it under one id: the node sends it once (relay_once.go)
-	if msg.Interject {
-		params["interject_background"] = true
-	}
+	relaypriority.ApplyRelayInterject(params, msg.Interject, msg.Owner, relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(to, time.Now()),
+		msg.InterruptAttempted || relaypriority.DigestSignalsInterruptAttempted(msg.Signals))
 	pick, kept, err := s.models().ReadModelPick(ctx, machine, to)
 	if err != nil {
 		return superviseRoundReply{}, false, err // unknown is not permission to use a process that still has an older ordinary connection
@@ -1219,7 +1217,11 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	} else {
 		s.clearDeliveryFollowupTurn(to)
 	}
+	steerIssuedAt := time.Now().UTC()
 	if err := s.call(ctx, machine, DeviceAssistantSend, params, &res); err != nil {
+		if supervisequeue.IsSteerTimeout(err) {
+			go s.missingReply().WatchSteerTimeout(s.runCtx(), machine, to, steerIssuedAt)
+		}
 		if !relayInDoubt(err) {
 			rollbackFollowup()
 		}
@@ -2056,7 +2058,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	interject := effectiveInterject && c.Status == proto.StatusWorking && !c.Starting &&
 		!s.relayReplacing(c.SessionID) && !s.relayHasUnresolvedSupervision(c.SessionID) &&
 		!s.directionClearInProgress(ctx, c.MachineID, c.SessionID) &&
-		(!s.a2aOwnerTurnActive(c.SessionID, time.Now()) || relaypriority.CanPreemptOwnerTurn(quote != nil))
+		relaypriority.OwnerTurnPreemptAllowed(relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(c.SessionID, time.Now()), quote != nil)
 	running := c.Status == proto.StatusWorking || c.Starting
 	if !interject && (running || s.relayWaitsWith(c.SessionID, msg, cfg.UrgentRelay) || s.directionClearInProgress(ctx, c.MachineID, c.SessionID)) {
 		n := s.queueRelay(c.SessionID, msg)
@@ -2090,6 +2092,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		return fmt.Sprintf("Sent to 「%s」 (%s).%s", name, c.SessionID, back), nil
 	}
 	f := relayFailureOf(err)
+	msg.InterruptAttempted = msg.InterruptAttempted || supervisequeue.IsSteerTimeout(err) // persisted for retry; watcher armed in sendRelay (#33624 Q5/Q6)
 	if !msg.DeliveryQueued && f != relayFailedInDoubt && f != relayFailedNotNow && !(interject && f == relayFailedBusy) {
 		return "", err
 	}

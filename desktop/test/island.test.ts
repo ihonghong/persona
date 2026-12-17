@@ -232,7 +232,8 @@ export const screen = s.screen;`,
 
   const opened: string[] = [];
   const mod = await import(`../src/island.js?case=${caseId}`) as typeof import("../src/island.js");
-  const island = new mod.NotchIsland(route => { opened.push(route); });
+  const actions: [string, string | undefined][] = [];
+  const island = new mod.NotchIsland(route => { opened.push(route); }, (action, id) => actions.push([action, id]));
 
   t.after(() => {
     island.applyPreference(islandChoice(false));
@@ -242,7 +243,7 @@ export const screen = s.screen;`,
   });
 
   const ownEvent = (w: StubIslandWindow) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
-  return { island, screen, ipcMain, windows, opened, ownEvent };
+  return { island, screen, ipcMain, windows, opened, actions, ownEvent };
 }
 
 test("NotchIsland cleans up screen/IPC listeners and open state when its window closes externally", async (t) => {
@@ -434,4 +435,20 @@ test("a ringing call cannot open the island without opt-in and the existing choi
   island.setRings([ringing]);
   assert.equal(windows.length, 1);
   assert.equal(ipcMain.listenerCount("island:live"), 0);
+});
+
+test("island clicks use current session controls even with every shortcut off", async t => {
+  const { island, windows, ipcMain, ownEvent, actions } = await createIslandHarness(t);
+  island.setLiveWords(liveWords);
+  island.setRings([ringing]);
+  island.setLive({ offers: { call: true, meeting: true }, recording: { name: "Meeting", paused: false } });
+  island.applyPreference(islandChoice(true));
+  const event = ownEvent(windows[0]!);
+  const click = (id: string) => ipcMain.emit("island:live", event, id);
+  for (const id of ["call", "start-meeting", "unknown", "resume-recording", "hang-up"]) click(id);
+  assert.deepEqual(actions, []);
+  for (const id of ["answer", "open", "pause-recording", "stop-recording"]) click(id);
+  assert.deepEqual(actions, [["answer", ringing.id], ["open", undefined], ["pause-recording", undefined], ["stop-recording", undefined]]);
+  island.applyPreference(islandChoice(false));
+  assert.equal(click("open"), false);
 });

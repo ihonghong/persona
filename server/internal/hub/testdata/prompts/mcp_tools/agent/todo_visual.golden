@@ -12,12 +12,12 @@
     "properties": {
       "todo_id": {
         "type": "string",
-        "description": "Optional assertion of your currently assigned todo; any other todo is refused."
+        "description": "Optional check for your assigned todo (others refused)."
       },
       "expected_hash": {
         "type": "string",
         "minLength": 1,
-        "description": "The exact material_revision of the todo_decisions read behind this view; a stale one is rejected."
+        "description": "Exact material_revision from todo_decisions (stale rejected)."
       },
       "view": {
         "type": "object",
@@ -51,7 +51,7 @@
                           "string",
                           "object"
                         ],
-                        "description": "Required for type=text: non-empty text or a BindableString $expr object."
+                        "description": "Required for type=text: non-empty text or BindableString $expr."
                       }
                     }
                   }
@@ -64,7 +64,7 @@
       "summary": {
         "type": "string",
         "minLength": 1,
-        "description": "Current plain-text conclusion and next step; text_only shows it."
+        "description": "Plain-text conclusion and next step (shown in text_only)."
       }
     }
   }

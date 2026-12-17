@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -142,6 +143,7 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 	uses := make(map[string]proto.Item)
 	results := make(map[string]proto.Item)
 	phase := phaseOwner
+	inOwnerOpening := true
 	continuationPrompts := 0
 	ownerAnswered := false
 	continuationAnswered := false
@@ -156,6 +158,7 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 			injected := prompts.ParseInjected(it.Text)
 			if injected != nil && injected.State == "answer_again" && it.Seq > checkpointSeq &&
 				it.ClientMsgID == "" && !it.Queued {
+				inOwnerOpening = false
 				if !settled {
 					// A continuation prompt already exists but this is the pre-dispatch
 					// assessment: the budget must not send a second one.
@@ -174,6 +177,11 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 			if it.ClientMsgID != "" && it.ClientMsgID != ownerID {
 				return out, TurnResumeNewInput
 			}
+			if phase == phaseOwner && inOwnerOpening && isSameOwnerPromptPart(owner, it) {
+				out.lastSeq, out.lastItemID = it.Seq, it.ID
+				continue
+			}
+			inOwnerOpening = false
 			// Any other user line (supervisor report, system notice, context snapshot,
 			// wake or unattested text) is Persona/automation, not the owner: it starts an
 			// inserted round that must not move the owner checkpoint or count as the
@@ -183,6 +191,7 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 			}
 			continue
 		}
+		inOwnerOpening = false
 		switch phase {
 		case phaseOwner:
 			switch it.Kind {
@@ -204,8 +213,7 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 				results[it.ToolUseID] = it
 			}
 			out.lastSeq, out.lastItemID = it.Seq, it.ID
-			if it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration &&
-				strings.TrimSpace(it.Text) != "" && it.FullSize == 0 && !isPlaceholderText(it.Text) {
+			if isFinalResumeAnswer(it) {
 				ownerAnswered = true
 			}
 		case phaseContinuation:
@@ -214,8 +222,7 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 				// the checkpoint means the fence was bypassed.
 				return out, TurnResumeUnsafeTool
 			}
-			if it.Role == "assistant" && it.Kind == proto.KindText && !it.Narration &&
-				strings.TrimSpace(it.Text) != "" && it.FullSize == 0 && !isPlaceholderText(it.Text) {
+			if isFinalResumeAnswer(it) {
 				continuationAnswered = true
 			}
 		}
@@ -236,10 +243,45 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 			})
 		}
 	}
-	sort.Slice(dangling, func(i, j int) bool { return dangling[i].name < dangling[j].name })
+	sort.Slice(dangling, func(i, j int) bool {
+		if dangling[i].name != dangling[j].name {
+			return dangling[i].name < dangling[j].name
+		}
+		return dangling[i].summary < dangling[j].summary
+	})
 	out.toolCalls = len(uses)
 	out.dangling = dangling
 	return out, TurnResumeEligible
+}
+
+func isSameOwnerPromptPart(owner, it proto.Item) bool {
+	if it.Queued || it.Withdrawn || it.Wake || it.From != "" || it.Injected != nil ||
+		prompts.ItemSource(it) != nil || prompts.ParseInjected(it.Text) != nil {
+		return false
+	}
+	if owner.ClientMsgID != "" && it.ClientMsgID != owner.ClientMsgID &&
+		!(it.Kind == proto.KindImage && it.ClientMsgID == "") {
+		return false
+	}
+	pp, cp := settledInputPrefix(owner.ID), settledInputPrefix(it.ID)
+	if pp != "" && cp != "" && pp != cp {
+		return false
+	}
+	if owner.Seq > 0 || it.Seq > 0 {
+		return it.Seq > 0 && it.Seq == owner.Seq
+	}
+	return pp != "" && pp == cp && it.ID != owner.ID
+}
+
+func isFinalResumeAnswer(it proto.Item) bool {
+	if it.Role != "assistant" || it.Kind != proto.KindText || it.Narration ||
+		it.IsError || it.ModelRefusal != nil || it.CodexHeartbeatQuiet || assistantwire.CutOff(it.Text) {
+		return false
+	}
+	if it.FullSize > 0 {
+		return true
+	}
+	return strings.TrimSpace(it.Text) != "" && !isPlaceholderText(it.Text)
 }
 
 func summarizeToolInput(raw json.RawMessage) string {

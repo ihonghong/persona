@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -386,12 +387,8 @@ func (n *Node) recordRuntimeStart(h *runtimeConn, s *proto.Session, p runtimeSta
 	})
 }
 
-// listStarted lists a session h just started right away, before the runtime's next runtime.sessions, so the chat
-// that opens next finds it. Who answers for it is decided as for any list (recomputeOwners): a runtime that starts
-// sessions elsewhere (pi's companion starts them in pi-web) reports them offline, and the one running it, if it has
-// listed it already, keeps it. transcript: the Claude transcript the started row names as its conversation (a session
-// taken over keeps its own, runtimetranscript.go), taken as a list naming it would be: a watch right after the start
-// is the transcript's, and the next list naming it moves nothing (transcriptMoved).
+// listStarted records a newly started session immediately (before runtime.sessions) and runs recomputeOwners;
+// transcript is the Claude transcript the started row names (runtimetranscript.go, transcriptMoved).
 func (n *Node) listStarted(h *runtimeConn, started proto.Session, transcript string) (*proto.Session, error) {
 	list := n.normalizeRuntimeSessionsWithForkDenied(h, []proto.Session{started}, nil)
 	if len(list) == 0 {
@@ -402,15 +399,17 @@ func (n *Node) listStarted(h *runtimeConn, started proto.Session, transcript str
 	b := n.runtimes
 	b.mu.Lock()
 	h.mu.Lock()
+	sessions := slices.Clone(h.sessions)
 	found := false
-	for i := range h.sessions {
-		if h.sessions[i].SessionID == s.SessionID {
-			h.sessions[i], found = s, true
+	for i := range sessions {
+		if sessions[i].SessionID == s.SessionID {
+			sessions[i], found = s, true
 		}
 	}
 	if !found {
-		h.sessions = append(h.sessions, s)
+		sessions = append(sessions, s)
 	}
+	h.sessions = sessions
 	delete(h.stopCauses, s.SessionID)
 	delete(h.closed, s.SessionID)
 	if known {
@@ -471,8 +470,9 @@ func (n *Node) noteRuntimeWorking(h *runtimeConn, id string, before *proto.Sessi
 		if before != nil && (row.Status != before.Status || row.Rev != before.Rev || row.TurnError != before.TurnError || !row.UpdatedAt.Equal(before.UpdatedAt)) {
 			return
 		}
-		row.Status = proto.StatusWorking
-		row.UpdatedAt = time.Now().UTC()
+		next := slices.Clone(h.sessions)
+		next[index].Status, next[index].UpdatedAt = proto.StatusWorking, time.Now().UTC()
+		h.sessions = next
 		return
 	}
 }

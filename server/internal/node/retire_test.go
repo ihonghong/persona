@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
 	"os"
 	"path/filepath"
 	"slices"
@@ -437,9 +438,9 @@ func TestHerdrRetireGuardedActivityVersion(t *testing.T) {
 }
 
 func TestHerdrRetireGuardedNamedSessionRefusesCachedFallback(t *testing.T) {
-	oldWait := namedWait
-	namedWait = 80 * time.Millisecond
-	t.Cleanup(func() { namedWait = oldWait })
+	oldWait := classic.NamedWait
+	classic.NamedWait = 80 * time.Millisecond
+	t.Cleanup(func() { classic.NamedWait = oldWait })
 
 	n, f, home := herdrNode(t)
 	h, fs := namedHerdr(t, f)
@@ -494,7 +495,7 @@ func TestHerdrRetireGuardedNamedSessionRefusesCachedFallback(t *testing.T) {
 		t.Fatalf("named session error touched terminal: %v", got)
 	}
 
-	// 2. Named session hangs past namedWait (timeout) while default server succeeds: must refuse without falling back to lastLayout.
+	// 2. Named session hangs past classic.NamedWait (timeout) while default server succeeds: must refuse without falling back to lastLayout.
 	blocked, release := context.WithCancel(context.Background())
 	var hungWG sync.WaitGroup
 	hungWG.Add(1)
@@ -518,15 +519,15 @@ func TestHerdrRetireGuardedNamedSessionRefusesCachedFallback(t *testing.T) {
 		t.Fatalf("named session timeout touched terminal: %v", got)
 	}
 
-	// 3. Named session busy (in-flight query already holds ns.busy) while default server succeeds: must refuse without falling back to lastLayout.
+	// 3. Named session busy (in-flight query already holds ns.Busy) while default server succeeds: must refuse without falling back to lastLayout.
 	fs.build.reply("session.snapshot", namedSnap(proto.StatusDone))
-	ns := h.named.lookup(context.Background(), "build")
+	ns := h.NamedSessions().Lookup(context.Background(), "build")
 	if ns == nil {
 		t.Fatal("expected named session build in registry")
 	}
-	ns.busy.Store(true)
+	ns.Busy.Store(true)
 	_, err := request(t, n, "session.retire_guarded", guardReq)
-	ns.busy.Store(false)
+	ns.Busy.Store(false)
 	if code, _ := refusalOf(t, err); code != notRetirable {
 		t.Fatalf("named session busy: got %v, want not_retirable", err)
 	}

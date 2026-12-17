@@ -81,6 +81,10 @@ struct NewChatView: View {
     var nameHint: String? = nil
     var onlyGroup: String? = nil
     var exhaustedAccount: AgyAccountChoice? = nil
+    #if os(iOS)
+    /// A hand-off follows the item's assistant even if another one is in front.
+    var inboxMachine: (@MainActor (Machine) -> Bool)? = nil
+    #endif
     /// An inbox hand-off follows the ordinary first message's outbox delivery. The message is nil when the local send
     /// rejected it; Codex keeps its existing start-accepted path and does not use this callback.
     var onFirstMessage: ((Session, PendingMessage?) -> Void)? = nil
@@ -181,7 +185,13 @@ struct NewChatView: View {
 
     /// `machineID` is what is remembered: the machine id, "group|id" for another group of hubs (`MachineRef.path`).
     private var ref: MachineRef { MachineRef(path: machineID) }
-    private var machine: Machine? { model.machine(ref) }
+    private var machine: Machine? {
+        let selected = model.machine(ref)
+        #if os(iOS)
+        if let inboxMachine, let selected, !inboxMachine(selected) { return nil }
+        #endif
+        return selected
+    }
     private var targetPreset: SpacePreset? { SpacePreset.destination(preset: preset, workspace: pickedWorkspace) }
 
     /// The launcher that will run: the one picked, or Model Settings'.
@@ -999,7 +1009,12 @@ struct NewChatView: View {
 
     /// The machines offered: the current assistant's (`AppModel.scopedMachines`), and of them this hub's when a todo is
     /// handed over (`onlyGroup`).
-    private var machinesShown: [Machine] { Self.offered(model.scopedMachines(), onlyGroup: onlyGroup) }
+    private var machinesShown: [Machine] {
+        #if os(iOS)
+        if let inboxMachine { return Self.offered(model.machines.filter { inboxMachine($0) }, onlyGroup: onlyGroup) }
+        #endif
+        return Self.offered(model.scopedMachines(), onlyGroup: onlyGroup)
+    }
 
     /// Not one waiting to be confirmed (the hub refuses it, 409 machine_pending): it is not the user's yet.
     static func offered(_ machines: [Machine], onlyGroup: String?) -> [Machine] {
@@ -1010,7 +1025,12 @@ struct NewChatView: View {
     private var machineOutsideGroup: Bool { onlyGroup.map { machine?.group != $0 } ?? false }
 
     /// The remembered machine is another assistant's than the one whose computers are offered.
-    private var machineOutsideScope: Bool { machine.map { !model.assistantScope.has($0.manager, group: $0.group) } ?? false }
+    private var machineOutsideScope: Bool {
+        #if os(iOS)
+        if inboxMachine != nil { return machine == nil }
+        #endif
+        return machine.map { !model.assistantScope.has($0.manager, group: $0.group) } ?? false
+    }
 
     /// The setups that started an Agent here before (#2134), one store for the app.
     private var recents: RecentSetupsStore { .shared }
@@ -1400,6 +1420,12 @@ struct NewChatView: View {
     }
 
     private func start() async {
+        #if os(iOS)
+        if inboxMachine != nil, machine == nil {
+            error = InboxHandOffRoute.unavailable.message
+            return
+        }
+        #endif
         guard ready, defaultsFor == machineID else { return }
         guard let api = model.api(ref.group) else {
             error = String(localized: "Can't reach this computer's hub. Try again later.")

@@ -151,7 +151,7 @@ func TestPutNodeSessionSQLParameterConsistency(t *testing.T) {
 		t.Fatalf("PutNodeSession Exec passes %d SQL arguments, but putNodeSessionSQL references $1..$%d", execArgs, maxParam)
 	}
 
-	// 4. Every ON CONFLICT jsonb_build_object key must reference only parameters belonging to that key in INSERT.
+	// 4. Match updated values to their INSERT parameters. Check cross-field guards separately.
 	parts := strings.SplitN(putNodeSessionSQL, "ON CONFLICT (key)", 2)
 	if len(parts) != 2 {
 		t.Fatal("putNodeSessionSQL missing ON CONFLICT (key) clause")
@@ -190,12 +190,25 @@ func TestPutNodeSessionSQLParameterConsistency(t *testing.T) {
 	for _, required := range []string{
 		"segment_operation", "segment_retired", "automatic_compacts", "fresh_fork", "inherited_title",
 		"segment_inputs", "recovery_pending", "recovery_hook_pending", "stop_cause", "stop_cause_at",
+		"discussion_ledger", "discussion_revision",
 	} {
 		if _, ok := insertFields[required]; !ok {
 			t.Fatalf("INSERT jsonb_build_object missing expected key %q", required)
 		}
 	}
 
+	singleParam := func(key string) string {
+		params := insertFields[key]
+		if len(params) != 1 {
+			t.Fatalf("expected single param for %q, got %v", key, params)
+		}
+		for num := range params {
+			return "$" + strconv.Itoa(num)
+		}
+		return ""
+	}
+
+	sawLedger := false
 	updateCalls, err := extractJSONBBuildObjectArgs(parts[1])
 	if err != nil || len(updateCalls) == 0 {
 		t.Fatalf("expected ON CONFLICT jsonb_build_object calls, got %d (err=%v)", len(updateCalls), err)
@@ -210,6 +223,20 @@ func TestPutNodeSessionSQLParameterConsistency(t *testing.T) {
 		for i := 0; i < len(args); i += 2 {
 			key := strings.Trim(args[i], "'")
 			valExpr := args[i+1]
+			if key == "discussion_ledger" {
+				// The CASE compares revisions to preserve newer discussion state.
+				// Exempt only this comparison, never another value using the revision.
+				sawLedger = true
+				revision := singleParam("discussion_revision") + "::bigint"
+				ledger := singleParam(key) + "::text"
+				guard := "COALESCE((settings.value->>'discussion_revision')::bigint, 0) >= GREATEST(1, " + revision + ")"
+				valExpr = strings.Join(strings.Fields(valExpr), " ")
+				when, branch, ok := strings.Cut(valExpr, " THEN ")
+				if !ok || !strings.HasSuffix(when, guard) || !strings.HasSuffix(branch, " ELSE "+ledger+" END") {
+					t.Fatalf("unexpected discussion ledger revision guard or value binding: %s", valExpr)
+				}
+				valExpr = strings.TrimSuffix(when, guard) + " THEN " + branch
+			}
 			refs := optCastRe.FindAllStringSubmatch(valExpr, -1)
 			if key == "started_at_unknown" {
 				// started_at_unknown checks $6::timestamptz (started_at) to preserve legacy unknown starts.
@@ -235,17 +262,11 @@ func TestPutNodeSessionSQLParameterConsistency(t *testing.T) {
 		}
 	}
 
-	// Verify stop_cause / stop_cause_at tie-breaker in the CASE header references the right params.
-	singleParam := func(key string) string {
-		params := insertFields[key]
-		if len(params) != 1 {
-			t.Fatalf("expected single param for %q, got %v", key, params)
-		}
-		for num := range params {
-			return "$" + strconv.Itoa(num)
-		}
-		return ""
+	if !sawLedger {
+		t.Fatal("ON CONFLICT is missing the discussion ledger update")
 	}
+
+	// Verify stop_cause / stop_cause_at tie-breaker in the CASE header references the right params.
 	stopAtRef := singleParam("stop_cause_at")
 	stopCauseRef := singleParam("stop_cause")
 	if !strings.Contains(parts[1], "stop_cause_at')::bigint, 0) > "+stopAtRef) {

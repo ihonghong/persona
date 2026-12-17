@@ -19,6 +19,8 @@
   "match_from": "送信元: {value}",
   "match_keywords": "キーワード: {value}",
   "match_mentions": "メンション: {value}",
+  "match_kinds": "イベント種別: {value}",
+  "mention_direct_messages": "ダイレクトメッセージ",
   "space_health": "ヘルスケア",
   "from": "送信元: {sender}",
   "create_watch": "{source} にウォッチルール「{title}」を作成します。",
@@ -32,5 +34,6 @@
   "filter_senders": "送信元: {value}。",
   "filter_keywords": "キーワード: {value}。",
   "filter_mentions": "メンション: {value}。",
+  "filter_kinds": "イベント種別: {value}。",
   "declined": "ウォッチルールの変更を拒否しました。"
 }

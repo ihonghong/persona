@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composerModes, mockComposerPlacements } from "../../test/composer-placements";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -70,7 +71,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("replaces the disabled composer with a reason and carries the current to-do and source into New Agent", async () => {
+it.each(composerModes)("carries the current to-do into New Agent (%s)", async (mode) => {
+  mockComposerPlacements(mode);
   const opened = vi.fn<(preset: NewAgentPreset) => void>();
   const off = onOpenNewAgent(opened);
   try {
@@ -110,9 +112,32 @@ it("uses an active membership on the same computer as a fallback, without using 
   } finally { off(); }
 });
 
+it.each(composerModes)("can request a fresh chat and retry an unconfirmed start (%s)", async (mode) => {
+  mockComposerPlacements(mode);
+  await open({ ...source, status: "idle", state: "idle", read_only_reason: undefined,
+    capabilities: { read: true, send: true }, context_restart_recommended: true });
+  const continueChat = () => [...host.querySelectorAll<HTMLButtonElement>("[data-context-restart-notice] button")]
+    .find((b) => b.textContent === t("chat-contextrestart.continue"));
+  await act(async () => continueChat()!.click());
+  expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/continue-in-new-chat$/), expect.objectContaining({ method: "POST" }));
+  expect(continueChat()?.disabled).toBe(false);
+});
+
 const resumable = { ...source, capabilities: { read: true, terminal: true } };
 
-it("resumes the same session from a work view without a terminal, with shared busy and error states", async () => {
+it.each(composerModes)("keeps Terminal and Resume when stopped while respecting hidden setup controls (%s)", async (mode) => {
+  mockComposerPlacements(mode);
+  await open({ ...resumable, permission_mode: "default" });
+  const stopped = host.querySelector("[data-stopped-agent]")!;
+  expect(Boolean(stopped.querySelector("[data-stopped-modes]"))).toBe(mode !== "hidden");
+  const buttons = [...stopped.querySelectorAll("button")];
+  for (const key of ["lib-terminals.terminal", "chat-closed.resume"]) {
+    expect(buttons.find((b) => b.textContent === t(key))?.disabled).toBe(false);
+  }
+});
+
+it.each(composerModes)("keeps recovery usable after a failed resume without a terminal (%s)", async (mode) => {
+  mockComposerPlacements(mode);
   let rejectResume!: (response: Response) => void;
   resumeResponse = new Promise((resolve) => { rejectResume = resolve; });
   await open(resumable, { terminalAvailable: false });
@@ -128,7 +153,8 @@ it("resumes the same session from a work view without a terminal, with shared bu
   expect(button("chat-readonly-agent.start_new")?.disabled).toBe(false);
 });
 
-it("keeps the new-Agent entry usable when the original computer is offline", async () => {
+it.each(composerModes)("keeps the new-Agent entry usable when the original computer is offline (%s)", async (mode) => {
+  mockComposerPlacements(mode);
   online = false;
   await open(resumable, { terminalAvailable: false });
   expect(line()?.textContent).toContain(t("chat-readonly-agent.computer_offline"));

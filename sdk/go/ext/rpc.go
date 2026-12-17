@@ -41,15 +41,18 @@ type frame struct {
 	Error  *Error          `json:"error,omitempty"`
 }
 
+type inflightCall struct{ cancel context.CancelFunc }
+
 // peer is one side of the JSON-lines protocol: requests both ways, answers, one-way events.
 type peer struct {
-	w       io.Writer
-	wmu     sync.Mutex
-	next    atomic.Int64
-	mu      sync.Mutex
-	pending map[string]chan frame
-	closed  chan struct{}
-	once    sync.Once
+	w        io.Writer
+	wmu      sync.Mutex
+	next     atomic.Int64
+	mu       sync.Mutex
+	pending  map[string]chan frame
+	inflight sync.Map // incoming request ID to *inflightCall
+	closed   chan struct{}
+	once     sync.Once
 
 	// onRead, if set, sees each request in the order requests are read, before it is handled (each in its own
 	// goroutine), and gives the context it is handled with.
@@ -63,6 +66,8 @@ func newPeer(w io.Writer) *peer {
 }
 
 func (p *peer) serve(ctx context.Context, r io.Reader) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 64*1024*1024)
 	for sc.Scan() {
@@ -75,11 +80,32 @@ func (p *peer) serve(ctx context.Context, r io.Reader) error {
 			if f.ID == "" {
 				continue
 			}
-			rctx := ctx
-			if p.onRead != nil {
-				rctx = p.onRead(ctx, f.Method)
+			// Register before reading another frame, including an immediate cancellation.
+			rctx, cancel := context.WithCancel(ctx)
+			entry := &inflightCall{cancel: cancel}
+			if _, duplicate := p.inflight.LoadOrStore(f.ID, entry); duplicate {
+				// IDs are unique until a response. A second reply under the
+				// same ID could complete the original call with the wrong result.
+				cancel()
+				continue
 			}
-			go p.handle(rctx, f)
+			if p.onRead != nil {
+				rctx = p.onRead(rctx, f.Method)
+			}
+			go func() {
+				defer cancel()
+				defer p.inflight.CompareAndDelete(f.ID, entry)
+				p.handle(rctx, f)
+			}()
+		case f.Event == "rpc.cancel":
+			var target struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(f.Params, &target) == nil {
+				if call, ok := p.inflight.Load(target.ID); ok {
+					call.(*inflightCall).cancel()
+				}
+			}
 		case f.Event != "":
 			if p.onEvent != nil {
 				p.onEvent(f.Event, f.Params)
@@ -103,7 +129,11 @@ func (p *peer) serve(ctx context.Context, r io.Reader) error {
 }
 
 func (p *peer) handle(ctx context.Context, f frame) {
+	entry, _ := p.inflight.Load(f.ID)
 	res, err := p.onRequest(ctx, f.Method, f.Params)
+	// A peer can reuse the ID as soon as it sees the reply, even before
+	// our write returns. Retire the handler before publishing any bytes.
+	p.inflight.CompareAndDelete(f.ID, entry)
 	out := frame{ID: f.ID}
 	if err != nil {
 		out.Error = wireError(err)

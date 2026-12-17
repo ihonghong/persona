@@ -24,6 +24,7 @@ Hand part of your own task to workers. Only delegated leaders have this tool. Ea
         ],
         "additionalProperties": false,
         "properties": {
+          "read_scopes": {{template "shared/read_scopes_schema" .}},
           "title": {
             "type": "string",
             "description": "the worker's task in a short line"

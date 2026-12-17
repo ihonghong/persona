@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,12 +73,15 @@ func TestStopRPCPersistsItsProvenance(t *testing.T) {
 
 func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 	for _, tc := range []struct {
-		name              string
-		failWrite, resume bool
+		name, method, failure string
 	}{
-		{"saved user close", false, false},
-		{"user close store failed", true, false},
-		{"resume consume store failed", true, true},
+		{"saved user close", "session.close", ""},
+		{"user close store failed", "session.close", "stale"},
+		{"resume consume store failed", "session.start", "stale"},
+		{"missing row", "session.stop", "missing"},
+		{"same cause older timestamp", "session.stop", "timestamp"},
+		{"concurrent running observation", "session.stop", "running"},
+		{"read failed", "session.stop", "error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, f, home := herdrNode(t)
@@ -88,60 +91,52 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 			initial := sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle, StopCauseAt: 1}
 			n.state.put(sidA, initial)
 			n.agents[sidA] = host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1"}
-			left, right := net.Pipe()
-			n.peer = rpc.New("node", left)
-			manager := rpc.New("manager", right)
+			var logs strings.Builder
+			n.logger = log.New(&logs, "", 0)
 			var mu sync.Mutex
 			saved := initial
-			manager.OnEvent = func(event string, data json.RawMessage) {
-				if event != "state.put" || tc.failWrite {
-					return
-				}
-				var put struct {
-					State sessionState `json:"state"`
-				}
-				_ = json.Unmarshal(data, &put)
+			n.peer = cursorACPTestPeerPair(t, func(_ context.Context, method string, params json.RawMessage) (any, error) {
+				var q map[string]string
+				_ = json.Unmarshal(params, &q)
 				mu.Lock()
-				saved = put.State
+				row := saved
 				mu.Unlock()
-			}
-			manager.OnRequest = func(context.Context, string, json.RawMessage) (any, error) {
-				mu.Lock()
-				defer mu.Unlock()
-				return map[string]any{"sessions": map[string]sessionState{sidA: saved}}, nil
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			done := make(chan struct{}, 2)
-			go func() { _ = n.peer.Serve(ctx, left); done <- struct{}{} }()
-			go func() { _ = manager.Serve(ctx, right); done <- struct{}{} }()
-			t.Cleanup(func() {
-				cancel()
-				_ = left.Close()
-				_ = right.Close()
-				for range 2 {
-					select {
-					case <-done:
-					case <-time.After(time.Second):
-						t.Error("state peer did not stop")
+				if method != "state.load" || q["stop_session_id"] != sidA || tc.failure == "missing" {
+					return nil, nil // old start outside the bulk window
+				}
+				switch tc.failure {
+				case "timestamp":
+					row.StopCauseAt--
+				case "running":
+					n.recordRunning(sidA)
+				case "error":
+					return nil, errors.New("store unavailable")
+				}
+				return map[string]any{"sessions": map[string]sessionState{sidA: row}}, nil
+			}, func(event string, data json.RawMessage) {
+				if event == "state.put" && tc.failure != "stale" {
+					var put struct {
+						State sessionState `json:"state"`
 					}
+					if err := json.Unmarshal(data, &put); err != nil {
+						t.Error(err)
+					}
+					mu.Lock()
+					saved = put.State
+					mu.Unlock()
 				}
 			})
-			n.state.persist = func(id string, st sessionState) {
-				_ = n.peer.Notify("state.put", map[string]any{"session_id": id, "state": st})
-			}
+			n.state.persist = n.persistState
 			f.reset()
-			var err error
-			if tc.resume {
+			params := map[string]any{"session_id": sidA}
+			if tc.method == "session.start" {
 				delete(n.agents, sidA)
-				_, err = request(t, n, "session.start", map[string]any{
-					"resume_session_id": sidA, "resume_automatic": true,
-				})
-			} else {
-				err = n.close(t.Context(), sidA)
+				params = map[string]any{"resume_session_id": sidA, "resume_automatic": true}
 			}
-			if tc.failWrite {
-				if err == nil {
-					t.Fatal("started/closed after a failed provenance write")
+			_, err := request(t, n, tc.method, params)
+			if tc.failure != "" {
+				if !strings.Contains(logs.String(), "stop_not_saved err=") || !strings.Contains(logs.String(), "want=") {
+					t.Errorf("missing stop diagnostic: %s", logs.String())
 				}
 				if code, _ := refusalOf(t, err); code != "stop_not_saved" {
 					t.Fatalf("unexpected persistence failure: %v", err)

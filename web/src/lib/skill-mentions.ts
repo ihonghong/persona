@@ -28,6 +28,35 @@ export interface SkillSource {
   catalog?: (signal: AbortSignal) => Promise<SkillCatalog>;
 }
 
+/** What the composer's mention picker can reference: files, sessions, workspaces, directions, repos, roles and skills.
+ *  Kept here, with SkillSource, so task editors can build a mention source without importing the composer panel host. */
+export interface MentionSource {
+  /** The session's folder: relative paths and the first listing start here. */
+  cwd?: string;
+  /** This chat's draft key ("mid/sid"), left out of the sessions. */
+  self?: string;
+  /** Restrict directory browsing to inputs supported by a scoped file source. */
+  allowsFileQuery?: (query: string) => boolean;
+  /** Scheduled prompts have no live session to quote. */
+  sessions?: boolean;
+  /** Stable file references use the same execution context as the task. */
+  referenceFiles?: { machine: string; cwd: string; launcher: string; runtime: string };
+  /** The manager that resolved the task's file selection scope. */
+  fileManager?: string;
+  /** Absolute paths the chat's tools read or wrote, newest first (read when the panel opens). */
+  files: () => string[];
+  /** Offer the hub's workspaces (GET /workspaces): the Persona assistant, which works on any computer. */
+  workspaces?: boolean;
+  /** Offer directions from this chat's Assistant, or the current Assistant when true. */
+  directions?: string | true;
+  /** Offer the assistant's bound repositories (GET /assistant/repositories); string names the manager for X-Persona-Manager. */
+  repositories?: string | boolean;
+  /** Collaboration roles from the conversation's assistant manager. */
+  roles?: string | true;
+  /** Execution catalog. Ordinary Agents use session-owned facts; environment changes invalidate visible rows. */
+  skills?: SkillSource;
+}
+
 export function matchingSkills(skills: MentionSkill[], query: string): MentionSkill[] {
   const q = query.toLocaleLowerCase();
   return skills.filter((s) => `${s.name}\n${s.description ?? ""}`.toLocaleLowerCase().includes(q));

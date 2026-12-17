@@ -1,7 +1,8 @@
 {
   "no_text": "(No text answer this turn)",
   "no_text_stopped": "This turn stopped without a text answer: {reason}",
-  "not_delivered": "I couldn't confirm that the message was delivered. Please send it again.",
+  "checking": "Persona received your request but could not confirm whether it ran. It may still run. Please do not resend it. I’ll keep checking the original request.",
+  "not_delivered": "Persona received your request. I stopped checking without confirming whether it ran. Check the conversation and the task before trying again to avoid repeating the work.",
   "feishu": "Feishu",
   "no_answer": "No answer came out of this turn. Why: {reason}",
   "reason_placeholder": "the assistant only wrote a placeholder (“{text}”)",

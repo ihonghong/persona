@@ -61,17 +61,17 @@ func (n *Node) traexCurrentPane(ctx context.Context, pane string) *host.Agent {
 	if !ok {
 		return nil
 	}
-	t, err := h.target(ctx, ref.ID)
+	t, err := h.Target(ctx, ref.ID)
 	if err != nil {
 		return nil
 	}
-	snap, err := t.c.Snapshot(ctx)
+	snap, err := t.Client().Snapshot(ctx)
 	if err != nil {
 		return nil
 	}
 	for _, raw := range snap.Panes {
-		if raw.PaneID == t.id && raw.RestoreError == "" {
-			p := fromHerdrAgent(t.session, raw)
+		if raw.PaneID == t.PaneID() && raw.RestoreError == "" {
+			p := fromHerdrAgent(t.SessionName(), raw)
 			return &p
 		}
 	}
@@ -124,11 +124,11 @@ func traexLogStart(pid int) (time.Time, bool) {
 	if runtime.GOOS == "windows" {
 		return procinfo.WindowsStartMarkTime(procinfo.StartMark(pid))
 	}
-	t, ok := agyProcessStart(pid)
+	t, ok := procinfo.StartTime(pid)
 	if ok && runtime.GOOS == "linux" {
 		// procfs rounds btime down to seconds and the process start to ticks.
 		// Only times beyond the upper bound distinguish a recycled PID.
-		t = t.Add(time.Second + time.Second/agyUserHZ)
+		t = t.Add(time.Second + time.Second/procinfo.UserHZ)
 	}
 	return t, ok
 }
@@ -350,7 +350,7 @@ func (n *Node) traexStillForeground(ctx context.Context, c traexFreshClient) (bo
 		if !ok {
 			return false, nil
 		}
-		t, err := h.c.Get(ctx, ref.ID)
+		t, err := h.RawTerminal(ctx, ref.ID)
 		if err != nil {
 			return false, err
 		}

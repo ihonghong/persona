@@ -94,9 +94,7 @@ func TestSessionModesErrorsCarryMachineUserMessage(t *testing.T) {
 
 				req := httptest.NewRequest("POST", "/api/v1/sessions/box/s1/modes", strings.NewReader(`{"permission_mode":"bypassPermissions"}`))
 				req.RemoteAddr = "127.0.0.1:12345"
-				req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("Accept-Language", string(lang))
+				req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}, "Accept-Language": {string(lang)}}
 				rec := httptest.NewRecorder()
 				h.routes().ServeHTTP(rec, req)
 

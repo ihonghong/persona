@@ -33,7 +33,5 @@
   "terminal_close": "Close session",
   "terminal_closed": "Session closed",
   "terminal_reconnect": "Reconnect",
-  "terminal_error": "Error",
-  "terminal_full_device_only": "Interactive terminal requires a full-access device.",
-  "no_panes": "No open terminal panes on this machine."
+  "terminal_error": "Error"
 }

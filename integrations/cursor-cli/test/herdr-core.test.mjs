@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -27,7 +28,9 @@ const readyScreen = {
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'pcc-'))
-  const path = join(root, 'h.sock')
+  const path = process.platform === 'win32'
+    ? `\\\\.\\pipe\\pcc-${randomBytes(6).toString('hex')}`
+    : join(root, 'h.sock')
   const current = structuredClone(cursor)
   const terminals = [current]
   const sends = []

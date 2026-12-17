@@ -90,11 +90,11 @@ func (n *Node) editableLarkCall(cfg proto.AssistantLark, command, cwd string) (l
 		return larkCall{}, larkBodySpan{}, "", false
 	}
 	v := classifyLarkWith(command, cfg.Gates, cwd, n.larkCLIRisk(cfg), n.larkTrustedPATH(cfg))
-	if v.deny != "" || v.other || v.unparsed || v.unknown || v.unsure || len(v.calls) != 1 {
+	if v.Deny != "" || v.Other || v.Unparsed || v.Unknown || v.Unsure || len(v.Calls) != 1 {
 		return larkCall{}, larkBodySpan{}, "", false
 	}
-	c := v.calls[0]
-	if c.CLI || c.Gate < 0 || c.Gate >= len(cfg.Gates) || cfg.Gates[c.Gate].Auth == nil || c.relFile || c.fileBody || c.dataInQuery || c.queryUnknown {
+	c := v.Calls[0]
+	if c.CLI || c.Gate < 0 || c.Gate >= len(cfg.Gates) || cfg.Gates[c.Gate].Auth == nil || c.RelFile || c.FileBody || c.DataInQuery || c.QueryUnknown {
 		return larkCall{}, larkBodySpan{}, "", false
 	}
 	if kind, _, _ := larkMessageTarget(c); kind == "" {
@@ -187,11 +187,11 @@ func (n *Node) applyLarkEdit(ctx context.Context, oldCfg proto.AssistantLark, se
 		return "", fmt.Errorf("the edited command has no authenticated gate")
 	}
 	v := classifyLarkWith(command, freshCfg.Gates, cwd, n.larkCLIRisk(freshCfg), n.larkTrustedPATH(freshCfg))
-	if v.deny != "" || v.other || v.unparsed || v.unknown || v.unsure || len(v.calls) != 1 {
+	if v.Deny != "" || v.Other || v.Unparsed || v.Unknown || v.Unsure || len(v.Calls) != 1 {
 		return "", fmt.Errorf("the edited command is no longer one standalone gated call")
 	}
-	c := v.calls[0]
-	if c.Gate != freshGate || c.Method != old.Method || c.Path != old.Path || c.Query != old.Query || c.CLI || c.relFile {
+	c := v.Calls[0]
+	if c.Gate != freshGate || c.Method != old.Method || c.Path != old.Path || c.Query != old.Query || c.CLI || c.RelFile {
 		return "", fmt.Errorf("the edited command changed its tool, method, path or query")
 	}
 	if kind, _, _ := larkMessageTarget(c); larkDecision(freshCfg, c) == "deny" || kind == "" {

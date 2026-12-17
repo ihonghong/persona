@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "launcher_health_all_blocked_title",
+      "value": "Default launcher \"{launcher}\" is blocked"
+    },
+    {
+      "name": "launcher_health_partial_blocked_title",
+      "value": "Default launcher \"{launcher}\" is blocked on some computers"
+    },
+    {
+      "name": "launcher_health_affected_purposes",
+      "value": "Affected: {purposes}"
+    },
+    {
+      "name": "launcher_health_recommended_fallback",
+      "value": "Healthy alternative available: {fallback}. Tap a purpose below or Manage providers to switch."
+    },
+    {
+      "name": "model_switch_include_background",
+      "value": "Also switch background processing models"
+    },
+    {
+      "name": "model_switch_include_background_hint",
+      "value": "Off by default. Frequent background calls can trigger rate limits or risk controls on subscription launchers."
+    },
+    {
+      "name": "model_switch_kept_by_default",
+      "value": "Kept by default"
+    },
+    {
+      "name": "model_switch_legacy_background_confirm",
+      "value": "This Hub version also switches background processing models. Continue?"
+    },
+    {
+      "name": "cursor_default_permission_mode_title",
+      "value": "Cursor default permission mode"
+    },
+    {
+      "name": "cursor_default_permission_mode_hint",
+      "value": "Applied to new Cursor ACP sessions when no per-conversation mode is chosen."
+    }
+  ]
+}

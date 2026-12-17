@@ -92,10 +92,15 @@ internal fun CollabMessages(
     }
 }
 
-/** A stopped run can carry the "completed" reason on dispatch failure. Only describe the loaded window. */
+/** Older managers used "completed" for failed dispatches. Only describe the loaded window. */
 internal fun CollabDetail.stoppedWithoutVisibleReply(): Set<GroupRunID> {
     val unanswered = runs.asSequence()
-        .filter { it.status == GroupRunStatus.Stopped && it.stopReason == RunStopReason.Completed }
+        .filter {
+            it.status == GroupRunStatus.Stopped && when (it.stopReason) {
+                RunStopReason.Completed, RunStopReason.DispatchFailed, RunStopReason.DispatchInterrupted -> true
+                else -> false
+            }
+        }
         .mapTo(mutableSetOf()) { it.id }
     if (unanswered.isNotEmpty()) messages.forEach { message ->
         val reply = message.kind == GroupMessageKind.Statement || message.kind == GroupMessageKind.Handoff

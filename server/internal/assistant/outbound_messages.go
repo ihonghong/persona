@@ -1,36 +1,185 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/ai"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
 const (
-	outboundIdentityKey  = "assistant.outbound_identity"
-	outboundVoiceGateKey = "assistant.outbound_voice_gate"
+	outboundIdentityKey     = "assistant.outbound_identity"
+	outboundVoiceGateKey    = "assistant.outbound_voice_gate"
+	outboundComposeModeKey  = "assistant.outbound_compose_mode"
+	outboundDocBriefModeKey = "assistant.outbound_doc_brief_mode"
 )
 
 func outboundVoiceGateMode(s *Service, ctx context.Context) proto.OutboundVoiceGateMode {
 	return outboundvoice.ResolveGateMode(s.settings(ctx).OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate)
+}
+
+func outboundComposeMode(s *Service, ctx context.Context) outboundcompose.Mode {
+	return outboundcompose.ResolveMode(s.settings(ctx).OutboundComposeMode, s.hello(ctx).Assistant.OutboundComposeMode)
+}
+
+func outboundDocBriefMode(s *Service, ctx context.Context) outboundcompose.Mode {
+	return outboundcompose.ResolveMode(s.settings(ctx).OutboundDocBriefMode, s.hello(ctx).Assistant.OutboundDocBriefMode)
+}
+
+type outboundComposeHost struct {
+	platform.Base
+	s *Service
+}
+
+var _ outboundcomposeadapt.Host = outboundComposeHost{}
+
+func (h outboundComposeHost) ComposeModel(ctx context.Context) *ai.Client {
+	c, _, _ := h.s.models().ResolveDirectPurposeClientFailFast(ctx, models.PurposeOutboundCompose, "outbound_compose")
+	return c
+}
+func (h outboundComposeHost) ComposeMode(ctx context.Context) outboundcompose.Mode {
+	return outboundComposeMode(h.s, ctx)
+}
+func (h outboundComposeHost) DocBriefMode(ctx context.Context) outboundcompose.Mode {
+	return outboundDocBriefMode(h.s, ctx)
+}
+func (h outboundComposeHost) Knowledge() (*kb.Engine, string) {
+	if h.s.knowledge == nil {
+		return nil, ""
+	}
+	return h.s.knowledge.Current(), h.s.knowledge.Dir()
+}
+func (h outboundComposeHost) ActiveTodoContext(ctx context.Context, machine, session, explicitTodoID string) (outboundcomposeadapt.TodoContext, bool) {
+	t, ok := h.s.openTodoOfAgent(machine, session)
+	if !ok && explicitTodoID != "" {
+		t, ok = h.s.todoNow(explicitTodoID)
+	}
+	if !ok {
+		return outboundcomposeadapt.TodoContext{}, false
+	}
+	return outboundcomposeadapt.NewTodoContext(t.ID, t.Title, t.Notes, t.Project, h.s.todoRestrictedForOutbound(ctx, machine, t)), true
+}
+
+func (s *Service) todoRestrictedForOutbound(ctx context.Context, machine string, t Todo) bool {
+	if s.ownerStyleTodoBlocked(ctx, t) || s.todoPolicyBlocked(ctx, machine, t) || s.todoPolicy(ctx, t).strictness() > 0 || (t.Origin != "" && s.selfPolicy(ctx, t.Origin).strictness() > 0) {
+		return true
+	}
+	for _, sp := range t.Spaces {
+		if s.trackPolicy(ctx, sp.Space).strictness() > 0 || (identity.SpaceAt(sp.Space) != "" && s.trackPolicy(ctx, identity.SpaceAt(sp.Space)).strictness() > 0) {
+			return true
+		}
+	}
+	for _, ag := range t.Agents {
+		if (ag.Cwd != "" && identity.SpaceAt(ag.Cwd) != "" && s.trackPolicy(ctx, identity.SpaceAt(ag.Cwd)).strictness() > 0) || (ag.SessionID != "" && s.selfPolicy(ctx, ag.SessionID).strictness() > 0) || (ag.MachineID != "" && ag.SessionID != "" && s.justMeNow(ag.MachineID, ag.SessionID)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) outboundComposers() *outboundcomposeadapt.Component {
+	if c := s.backgroundComponents.outboundCompose.Load(); c != nil {
+		return c
+	}
+	c := outboundcomposeadapt.New(outboundComposeHost{Base: s, s: s})
+	if s.backgroundComponents.outboundCompose.CompareAndSwap(nil, c) {
+		return c
+	}
+	return s.backgroundComponents.outboundCompose.Load()
+}
+
+func (s *Service) outboundShadowPrivacyBlocked(ctx context.Context, text string) bool {
+	privMode, err := s.outboundPrivacyMode(ctx)
+	return err != nil || privMode == privacyModel || outboundtext.PrivacySignal(text)
+}
+
+func (s *Service) recordNodeDocWrite(ctx context.Context, machine string, params json.RawMessage) {
+	if outboundDocBriefMode(s, ctx) == outboundcompose.ModeOff {
+		return
+	}
+	sessionID, _, _ := outboundvoice.ParseNodeSentMeta(params)
+	if sessionID != "" {
+		if s.justMeNow(machine, sessionID) || s.selfPolicy(ctx, sessionID).strictness() > 0 || s.outboundSendBlocked(ctx, machine, sessionID) {
+			return
+		}
+		if c, ok := s.session(ctx, machine, sessionID); ok && s.trackPolicy(ctx, runSpace(c)).strictness() > 0 {
+			return
+		}
+		if t, open := s.openTodoOfAgent(machine, sessionID); open && s.todoRestrictedForOutbound(ctx, machine, t) {
+			return
+		}
+	}
+	s.outboundComposers().RecordNodeDocWrite(params)
+}
+
+func (s *Service) snapshotInboxShadowLocked(it *InboxItem, owner string, from *SessionRef, version int, draft, ask string) outboundcomposeadapt.InboxShadowSnapshot {
+	if it == nil || strings.TrimSpace(draft) == "" ||
+		it.Kind == KindBot || it.Source == inboxPostSource || it.VisibilityExcluded || isSelfAuthoredInboxItem(it, owner, nil) {
+		return outboundcomposeadapt.InboxShadowSnapshot{}
+	}
+	var machine, session, todoID, feedID, connThread, mailThread, mailFrom, fromMachine, fromSession string
+	var larkGroup bool
+	if it.Agent != nil {
+		machine, session, todoID = it.Agent.MachineID, it.Agent.SessionID, it.Agent.TodoID
+	}
+	if it.Lark != nil {
+		feedID, larkGroup = it.Lark.FeedID, it.Lark.IsGroup
+	}
+	if it.Connector != nil {
+		connThread = it.Connector.Thread
+	}
+	if it.Mail != nil {
+		mailThread, mailFrom = it.Mail.Thread, it.Mail.From.Email
+	}
+	if from != nil {
+		fromMachine, fromSession = from.MachineID, from.SessionID
+	}
+	return outboundcomposeadapt.NewInboxShadowSnapshot(it.ID, it.Source, it.Account, it.Title, it.Context, machine, session, todoID, feedID, larkGroup, connThread, mailThread, mailFrom, fromMachine, fromSession, version, draft, ask)
+}
+
+func (s *Service) enforceComposeInboxReply(ctx context.Context, snap outboundcomposeadapt.InboxShadowSnapshot) (outboundcomposeadapt.FrozenPublishResult, bool) {
+	if !snap.Valid() ||
+		(snap.Session() != "" && s.outboundSendBlocked(ctx, snap.Machine(), snap.Session())) ||
+		(snap.FromSession() != "" && s.outboundSendBlocked(ctx, snap.FromMachine(), snap.FromSession())) ||
+		s.outboundShadowPrivacyBlocked(ctx, snap.Draft()) {
+		return outboundcomposeadapt.FrozenPublishResult{}, false
+	}
+	return s.outboundComposers().ComposeInboxReply(ctx, snap), true
+}
+
+func (s *Service) shadowComposeInboxReply(ctx context.Context, snap outboundcomposeadapt.InboxShadowSnapshot) {
+	mode := outboundComposeMode(s, ctx)
+	if !snap.Valid() || mode != outboundcompose.ModeShadow ||
+		(snap.Session() != "" && s.outboundSendBlocked(ctx, snap.Machine(), snap.Session())) ||
+		(snap.FromSession() != "" && s.outboundSendBlocked(ctx, snap.FromMachine(), snap.FromSession())) ||
+		s.outboundShadowPrivacyBlocked(ctx, snap.Draft()) {
+		return
+	}
+	s.outboundComposers().RunShadowInboxReply(ctx, mode, snap)
 }
 
 // outboundChatTitleTimeout bounds the best-effort read-only chat title lookup
@@ -65,15 +214,7 @@ func messageScopeText(l i18n.Lang, scope MessageAuthorization) string {
 	if d := scope.Delegation; d != nil {
 		return i18n.T(l, "assistant-agent_communication.scope", i18n.Args{"agent": d.MachineID + "/" + d.SessionID, "task": d.TodoID, "recipients": strings.Join(d.Recipients, ", "), "topic": d.Topic, "deadline": d.ExpiresAt.UTC().Format(time.RFC3339), "identity": scope.Identity, "groups": fmt.Sprint(d.AllowGroups), "everyone": fmt.Sprint(d.AllowEveryone)})
 	}
-	target := scope.Target
-	if target == "" {
-		target = i18n.T(l, "assistant-outbound.all_chats")
-	}
-	return i18n.T(l, "assistant-outbound.scope_confirm", i18n.Args{
-		"channel": scope.Channel, "target": target,
-		"scenario": i18n.T(l, "assistant-outbound."+scope.Scenario),
-		"identity": i18n.T(l, "assistant-outbound."+scope.Identity),
-	})
+	return outboundvoice.FormatMessageScopeText(l, scope.Channel, scope.Target, scope.Scenario, scope.Identity)
 }
 
 func checkMessageAuthorization(g StandingAuthorization) error {
@@ -81,25 +222,11 @@ func checkMessageAuthorization(g StandingAuthorization) error {
 	if m.Delegation != nil {
 		return checkAgentCommunicationAuthorization(g)
 	}
-	if m.Channel != "larkcli" || !validMessageIdentity(m.Identity) ||
-		!slices.Contains([]string{"inbox_reply", "assistant_message"}, m.Scenario) ||
-		(m.Target != "" && !validMessageChat(m.Target)) {
-		return errors.New("message scope needs channel larkcli, an exact oc_ chat (or empty for all chats), scenario inbox_reply or assistant_message, and identity bot or user")
-	}
-	if g.MachineID != "" || g.Directory != "" || len(g.Actions) != 1 || g.Actions[0] != "send" ||
-		len(g.Conditions) != 0 || !g.Reversible {
-		return errors.New("message grants must be reversible, contain only send, and have no computer, directory or unverified conditions")
-	}
-	return nil
+	return outboundvoice.CheckBasicMessageAuthorization(m.Channel, m.Target, m.Scenario, m.Identity, g.MachineID, g.Directory, g.Actions, g.Conditions, g.Reversible)
 }
 
-func validMessageChat(target string) bool      { return outboundvoice.ValidMessageChat(target) }
-func validOutboundChannel(channel string) bool { return outboundvoice.ValidOutboundChannel(channel) }
-func validOutboundToken(raw string, maxBytes int) bool {
-	return outboundvoice.ValidOutboundToken(raw, maxBytes)
-}
-func validOutboundTarget(target string) bool { return outboundvoice.ValidOutboundTarget(target) }
-func messageTarget(thread string) string     { return outboundvoice.MessageTarget(thread) }
+func validMessageChat(target string) bool { return outboundvoice.ValidMessageChat(target) }
+func messageTarget(thread string) string  { return outboundvoice.MessageTarget(thread) }
 
 // larkChatFeed is the chat a Lark thread names: "chat:<feed>", "chat:<account>:<feed>" (migratedThread).
 func larkChatFeed(thread string) (string, bool) { return outboundvoice.LarkChatFeed(thread) }
@@ -468,22 +595,6 @@ func (s *Service) outboundSendBlocked(ctx context.Context, machine, session stri
 	return false
 }
 
-func outboundVisibilityApplies(cfg *assistantwire.InboxVisibilityConfig, channel, connectorID string) bool {
-	return outboundvoice.VisibilityApplies(cfg, channel, connectorID)
-}
-func outboundAnyAliasExcludedByChats(cfg *assistantwire.InboxVisibilityConfig, channel, rawTarget string, canonicalTargets []string, options []assistantwire.InboxOutboundOption) bool {
-	return outboundvoice.AnyAliasExcludedByChats(cfg, channel, rawTarget, canonicalTargets, options)
-}
-func outboundAnyOptionReportsDM(cfg *assistantwire.InboxVisibilityConfig, channel string, options []assistantwire.InboxOutboundOption) bool {
-	return outboundvoice.AnyOptionReportsDM(cfg, channel, options)
-}
-func outboundTargetExcludedByVisibility(cfg *assistantwire.InboxVisibilityConfig, channel, connectorID, rawTarget, dispatchTarget, resolvedTarget string, scope connectorwire.OutboundChatScope) bool {
-	return outboundvoice.TargetExcludedByVisibility(cfg, channel, connectorID, rawTarget, dispatchTarget, resolvedTarget, scope)
-}
-func hasEnabledOutboundOption(options []assistantwire.InboxOutboundOption) bool {
-	return outboundvoice.HasEnabledOption(options)
-}
-
 func isOutboundScopeChanged(err error) bool {
 	var msg *i18n.Message
 	return errors.As(err, &msg) && msg.Key == "assistant-outbound.scope_changed"
@@ -522,10 +633,6 @@ func (s *Service) prepareOutboundOptions(ctx context.Context, channel, target st
 		return nil
 	}
 	return res.Options
-}
-
-func chooseMessageSendDefaultSender(options []assistantwire.InboxOutboundOption, channel, target, replyTo, sourceAccount, preferredIdentity string) proto.SenderKey {
-	return outboundvoice.ChooseMessageSendDefaultSender(options, channel, target, replyTo, sourceAccount, preferredIdentity)
 }
 
 func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwire.InboxOutboundOption, channel, dispatchTarget, sendText, auditText, sendID string, mentions []connectorwire.OutboundMention, replyTo string, replyInThread bool, sendApproval outboundApproval) (bool, error) {
@@ -574,18 +681,17 @@ func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwir
 
 func (s *Service) toolMessageSend(ctx context.Context, machine, session string, raw json.RawMessage) (string, error) {
 	var in messageSendInput
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&in); err != nil {
+	if err := outboundvoice.DecodeStrictJSON(raw, &in, "message_send arguments must contain a single JSON object"); err != nil {
 		return "", err
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return "", errors.New("message_send arguments must contain a single JSON object")
 	}
 	if err := outboundvoice.ValidateMessageSendBasics(in.Channel, in.Target, in.Text, in.Key, in.ReplyTo, in.ReplyInThread, in.SourceAccount); err != nil {
 		return "", err
 	}
 	normMsgType, normSingleAsk, normFacts, normPriorRef, err := outboundvoice.ValidateAndNormalizeBrief(in.MsgType, in.SingleAsk, in.SourceFacts, in.PriorThreadRef)
+	if err != nil {
+		return "", err
+	}
+	purpose, err := outboundvoice.ValidateMessageSendPurpose(in.Purpose)
 	if err != nil {
 		return "", err
 	}
@@ -643,13 +749,16 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 
 	gateMode := outboundVoiceGateMode(s, ctx)
 	hasVoiceHardBlocks := outboundvoice.HasHardBlocksWithSource(gateMode, prepared.EditableText, lintSource)
-	needsPrivacyReview := (grant != nil || s.autonomousOrchestration(ctx)) && s.outboundPrivacyNeedsOwner(ctx, prepared.WireText)
+	needsPrivacyReview, privacyScreenedText := false, ""
+	if grant != nil {
+		needsPrivacyReview, privacyScreenedText = s.outboundPrivacyNeedsOwner(ctx, prepared.WireText), prepared.WireText
+	}
 	if grant != nil && !needsPrivacyReview && !hasVoiceHardBlocks {
 		visCfg, vErr := loadFreshCfg(ctx)
 		if vErr != nil {
 			return "", i18n.Err("assistant-outbound.prepare_failed")
 		}
-		if outboundTargetExcludedByVisibility(visCfg, in.Channel, "larkcli", in.Target, in.Target, "", connectorwire.OutboundChatScopeGroup) {
+		if outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, "larkcli", in.Target, in.Target, "", connectorwire.OutboundChatScopeGroup) {
 			return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 		}
 		// Probe only larkcli (never external plugins) so CapOutboundSend-capable
@@ -695,9 +804,9 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			return `{"sent":true}`, nil
 		case len(botPrep.Options) > 0:
 			if chosenBot, scopeOK := compositeBotOption(botPrep.Options, in.Target); chosenBot != nil && scopeOK {
-				if outboundAnyAliasExcludedByChats(visCfg, in.Channel, in.Target, botPrep.CanonicalTargets, botPrep.Options) ||
-					outboundAnyOptionReportsDM(visCfg, in.Channel, botPrep.Options) ||
-					outboundTargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
+				if outboundvoice.AnyAliasExcludedByChats(visCfg, in.Channel, in.Target, botPrep.CanonicalTargets, botPrep.Options) ||
+					outboundvoice.AnyOptionReportsDM(visCfg, in.Channel, botPrep.Options) ||
+					outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
 					return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 				}
 				if in.ReplyTo != "" {
@@ -789,17 +898,17 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 				if vErr != nil {
 					return "", i18n.Err("assistant-outbound.prepare_failed")
 				}
-				if outboundAnyAliasExcludedByChats(visCfg, in.Channel, in.Target, prepCanonicalTargets, prepOptions) ||
-					outboundAnyOptionReportsDM(visCfg, in.Channel, prepOptions) ||
-					outboundTargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
+				if outboundvoice.AnyAliasExcludedByChats(visCfg, in.Channel, in.Target, prepCanonicalTargets, prepOptions) ||
+					outboundvoice.AnyOptionReportsDM(visCfg, in.Channel, prepOptions) ||
+					outboundvoice.TargetExcludedByVisibility(visCfg, in.Channel, chosenBot.Connector, in.Target, chosenBot.DispatchTarget, chosenBot.ResolvedTarget, chosenBot.ChatScope) {
 					return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
 				}
-				needsPrivacyReview = s.outboundPrivacyNeedsOwner(ctx, prepared.WireText)
+				if privacyScreenedText != prepared.WireText {
+					needsPrivacyReview, privacyScreenedText = s.outboundPrivacyNeedsOwner(ctx, prepared.WireText), prepared.WireText
+				}
 				if !needsPrivacyReview && !hasVoiceHardBlocks {
-					var (
-						consumed    compositeOneShotGrant
-						hasConsumed bool
-					)
+					var consumed compositeOneShotGrant
+					var hasConsumed bool
 					s.standingMu.Lock()
 					if s.outboundSendBlocked(ctx, machine, session) {
 						s.standingMu.Unlock()
@@ -860,15 +969,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		return "", i18n.Err("assistant-outbound.prepare_failed")
 	}
 	lang := s.lang(ctx)
-	if outboundAnyAliasExcludedByChats(visCfg, in.Channel, in.Target, prepCanonicalTargets, prepOptions) {
-		return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
-	}
-	if len(prepOptions) == 0 {
-		if outboundTargetExcludedByVisibility(visCfg, in.Channel, in.Channel, in.Target, in.Target, "", connectorwire.OutboundChatScopeUnknown) {
-			return "", i18n.Err("assistant-outbound.larkcli_chat_excluded")
-		}
-	}
-	suppressReplyPreview, filterErr := outboundvoice.FilterMessageSendOptions(visCfg, in.Channel, in.Target, in.ReplyTo, in.ReplyInThread, lang, prepOptions)
+	suppressReplyPreview, filterErr := outboundvoice.FilterAndCheckMessageSendOptions(visCfg, in.Channel, in.Target, in.ReplyTo, in.ReplyInThread, lang, plainBotGroupRequest, prepCanonicalTargets, prepOptions)
 	if filterErr != nil {
 		return "", filterErr
 	}
@@ -876,17 +977,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		replyPreview = ""
 	}
 
-	if !plainBotGroupRequest && len(prepOptions) == 0 {
-		return "", i18n.Err("assistant-outbound.no_sender_available")
-	}
-	if len(prepOptions) > 0 && !hasEnabledOutboundOption(prepOptions) {
-		if reason := outboundvoice.FirstDisabledReason(prepOptions, in.Channel, outboundtext.SanitizeDisplay); reason != "" {
-			return "", errors.New(reason)
-		}
-		return "", i18n.Err("assistant-outbound.no_sender_available")
-	}
-
-	defaultSender := chooseMessageSendDefaultSender(prepOptions, in.Channel, in.Target, in.ReplyTo, in.SourceAccount, identity)
+	defaultSender := outboundvoice.ChooseMessageSendDefaultSender(prepOptions, in.Channel, in.Target, in.ReplyTo, in.SourceAccount, identity)
 	protoOpts := outboundvoice.ToProtoSenderOptions(prepOptions, outboundtext.SanitizeDisplay)
 	var autoFixes []proto.VoiceAutoFixCode
 	if fixedRaw, fixes := outboundvoice.AutoFixMessageSendRaw(gateMode, in.Text, identity, protoOpts); fixedRaw != in.Text && len(fixes) > 0 {
@@ -896,7 +987,6 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 			in.Text, prepared, autoFixes = fixedRaw, reprepared, fixes
 		}
 	}
-	lintReport, rawLintReport, draftSHA := outboundvoice.LintMessageSendBrief(gateMode, prepared.EditableText, lintSource, in.MsgType, in.AllowLong, identity, protoOpts, autoFixes)
 	chatTitle := outboundvoice.ChatTitle(prepOptions, defaultSender, outboundtext.SanitizeDisplay)
 	if chatTitle == "" && validMessageChat(in.Target) {
 		chatTitle = s.lookupOutboundChatTitle(ctx, in.Channel, in.Target)
@@ -904,114 +994,153 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	if in.ReplyTo != "" && replyPreview == "" && !suppressReplyPreview {
 		replyPreview = s.lookupInboxReplyPreview(in.Channel, in.Target, in.ReplyTo, visCfg)
 	}
-	targetDisplay := outboundtext.FormatTarget(lang, in.Target, chatTitle)
-	scopeDisplay := outboundvoice.ScopeDisplay(lang, prepOptions, defaultSender, chatTitle, outboundtext.SanitizeDisplay)
-	senderDisplay := outboundvoice.SenderDisplay(lang, prepOptions, defaultSender, identity, outboundtext.SanitizeDisplay)
-	boundMentions, plainMentions := outboundtext.EffectivePreviewMentions(in.Channel, prepOptions, defaultSender, prepared.Bindings)
-	summary := outboundvoice.FormatOutboundSendSummary(lang, in.Channel, targetDisplay, scopeDisplay, senderDisplay, in.ReplyTo, in.ReplyInThread, replyPreview, boundMentions, plainMentions, prepared)
-	if needsPrivacyReview {
-		summary = i18n.T(lang, "assistant-outbound.privacy_review") + "\n\n" + summary
+	autoSendEligible := autonomy.MessageSendSenderAllowsAutonomous(identity, protoOpts, defaultSender) && s.autonomousCaller(ctx, machine, session).Allowed()
+	if !needsPrivacyReview && autoSendEligible && privacyScreenedText != prepared.WireText {
+		needsPrivacyReview, privacyScreenedText = s.outboundPrivacyNeedsOwner(ctx, prepared.WireText), prepared.WireText
 	}
-	summary = outboundvoice.PrependHardBlockSummary(lang, summary, lintReport)
-	now := time.Now().UTC()
 	a.ID, a.Kind = "ix_"+randomHex(6), "card"
-
-	var (
-		applyMu      sync.Mutex
-		appliedOK    bool
-		applyFailure error
-		declineOnce  sync.Once
-	)
-	recordFailure := func(err error) {
-		applyMu.Lock()
-		applyFailure = err
-		applyMu.Unlock()
-	}
-	envPrep := outboundvoice.PrepareMessageSendEnvelope(in.Channel, in.Target, in.ReplyTo, in.ReplyInThread, string(defaultSender), in.SourceAccount, prepared.EditableText, outboundtext.PreparedMentions(prepared.Bindings), nil, nil)
-	durableMeta := messageSendDurableMeta{
-		SendID:                sendID,
-		Identity:              identity,
-		Scenario:              a.Scenario,
-		PlainBotGroupRequest:  plainBotGroupRequest,
-		NeedsPrivacyReview:    needsPrivacyReview,
-		PrepHasCapOutbound:    prepHasCapOutbound,
-		PrepErr:               prepErr != nil,
-		DefaultSender:         defaultSender,
-		PrepOptions:           prepOptions,
-		PrepCanonicalTargets:  prepCanonicalTargets,
-		LintReport:            lintReport,
-		TelemetryLintReport:   rawLintReport,
-		DraftSHA256:           draftSHA,
-		PayloadHashVersion:    1,
-		DraftRendererVersion:  envPrep.RendererVersion(),
-		FrozenEditableText:    prepared.EditableText,
-		FrozenDraftMentions:   outboundtext.PreparedMentions(prepared.Bindings),
-		DraftPayloadHash:      envPrep.DraftPayloadHash(),
-		ApprovedPayloadHash:   envPrep.DraftPayloadHash(),
-		ApprovedOptions:       outboundvoice.FreezeMessageSendOptionPayloads(in.Channel, in.Target, in.ReplyTo, in.ReplyInThread, identity, in.SourceAccount, prepOptions, prepared),
-		UnresolvedEntityCount: envPrep.UnresolvedEntityCount(),
-		SourceFacts:           lintSource,
-		ToneCard:              s.tonecards().Spoken(session),
-	}
-	recordDecline := func(declineCtx context.Context) {
-		declineOnce.Do(func() {
-			s.recordMessageSendDecline(declineCtx, machine, session, a.ID, in, durableMeta)
-		})
-	}
-
-	var suggestion *proto.RuleSuggestion
-	hasHardBlocks := lintReport != nil && len(lintReport.HardBlocks) > 0
-	if !hasHardBlocks && plainBotGroupRequest && prepErr == nil && grant == nil && !needsPrivacyReview && ruleMessageSendEligible(in.Channel, in.Target, a.Scenario, identity) {
-		if outboundvoice.IsBotGroupRuleDefault(prepHasCapOutbound, prepOptions, defaultSender, in.Target) {
-			suggestion = s.messageSendRuleSuggestion(ctx, in.Channel, in.Target, a.Scenario, identity, lang)
-		}
-	}
-
-	ix := proto.Interaction{
-		ID:            a.ID,
-		MachineID:     machine,
-		SessionID:     session,
-		Kind:          proto.IxPermission,
-		ToolName:      "message_send",
-		SessionTitle:  "Persona",
-		OutwardWrite:  true,
-		Private:       needsPrivacyReview,
-		DecisionClass: proto.DecisionOutward,
-		Summary:       summary,
-		EditableText:  prepared.EditableText,
-		SenderOptions: protoOpts,
-		DefaultSender: defaultSender,
-		LintReport:    lintReport,
-		DraftSHA256:   draftSHA,
-		Suggestion:    suggestion,
-		CreatedAt:     now,
-		ExpiresAt:     now.Add(settingCardWait),
-	}
+	spokenTone := s.tonecards().Spoken(session)
 	replacement := outboundvoice.MessageSendReplacementScope(machine, session, in.Channel, in.Target, in.Key, in.ReplyTo, in.ReplyInThread, in.SourceAccount)
 	deniedText := "the owner did not approve: nothing was sent."
 	unansweredText := "the approval was closed or unanswered before the owner decided: nothing was sent. Do not assume the owner declined and do not retry automatically."
-	op := approvalops.Operation{
-		Replacement: replacement,
-		Denied:      deniedText,
-		Unanswered:  unansweredText,
-		Durable:     buildMessageSendDurable(machine, session, in, durableMeta, ix, replacement, deniedText, unansweredText),
-		Discard: func(discardCtx context.Context, status string) {
-			if status == "denied" {
-				recordDecline(discardCtx)
+	buildCard := func(
+		cardCtx context.Context, inCard messageSendInput, prepCard outboundtext.Message,
+		composed bool, baselineText string, missingDecision, dialectResidual bool,
+		createdAt time.Time, onFailure func(error), onApplied func(),
+	) (proto.Interaction, approvalops.Operation, func(context.Context)) {
+		lintReport, rawLintReport, draftSHA, summary, envPrep, approvedOpts, composeAnnotated := outboundvoice.BuildMessageSendCardArtifacts(
+			lang, gateMode, inCard.Channel, inCard.Target, chatTitle, inCard.ReplyTo, inCard.ReplyInThread, replyPreview,
+			inCard.SourceAccount, identity, defaultSender, prepOptions, protoOpts, prepCard,
+			lintSource, inCard.MsgType, inCard.AllowLong, needsPrivacyReview, autoFixes,
+			composed, baselineText, missingDecision, dialectResidual,
+		)
+		if docBriefMode := outboundDocBriefMode(s, cardCtx); docBriefMode != outboundcompose.ModeOff {
+			if _, docHint := s.outboundComposers().CheckLocalDocLinks(cardCtx, docBriefMode, prepCard.EditableText, inCard.SourceAccount, visiblewrite.PrivacyExternalShared, lang); docHint != "" {
+				summary = outboundvoice.PrependSummaryHint(lang, summary, docHint)
 			}
-		},
-		Apply: func(applyCtx context.Context, res proto.Resolution) (string, error) {
-			out, applyErr := s.applyPreparedMessageSend(applyCtx, machine, session, ix.ID, in, durableMeta, prepared, res, true, recordFailure)
-			if applyErr != nil {
-				return "", applyErr
+		}
+		durableMeta := messageSendDurableMeta{
+			SendID: sendID, Identity: identity, Scenario: a.Scenario, PlainBotGroupRequest: plainBotGroupRequest,
+			NeedsPrivacyReview: needsPrivacyReview, PrepHasCapOutbound: prepHasCapOutbound, PrepErr: prepErr != nil,
+			DefaultSender: defaultSender, PrepOptions: prepOptions, PrepCanonicalTargets: prepCanonicalTargets,
+			LintReport: lintReport, TelemetryLintReport: rawLintReport, ComposeAnnotated: composeAnnotated, DraftSHA256: draftSHA, PayloadHashVersion: 1,
+			DraftRendererVersion: envPrep.RendererVersion(), FrozenEditableText: prepCard.EditableText,
+			FrozenDraftMentions: outboundtext.PreparedMentions(prepCard.Bindings), DraftPayloadHash: envPrep.DraftPayloadHash(),
+			ApprovedPayloadHash: envPrep.DraftPayloadHash(), ApprovedOptions: approvedOpts,
+			UnresolvedEntityCount: envPrep.UnresolvedEntityCount(), SourceFacts: lintSource, ToneCard: spokenTone,
+		}
+		var declineOnce sync.Once
+		recordDecline := func(declineCtx context.Context) {
+			declineOnce.Do(func() { s.recordMessageSendDecline(declineCtx, machine, session, a.ID, inCard, durableMeta) })
+		}
+		var suggestion *proto.RuleSuggestion
+		hasHardBlocks := lintReport != nil && len(lintReport.HardBlocks) > 0
+		if !hasHardBlocks && plainBotGroupRequest && prepErr == nil && grant == nil && !needsPrivacyReview && ruleMessageSendEligible(inCard.Channel, inCard.Target, a.Scenario, identity) {
+			if outboundvoice.IsBotGroupRuleDefault(prepHasCapOutbound, prepOptions, defaultSender, inCard.Target) {
+				suggestion = s.messageSendRuleSuggestion(cardCtx, inCard.Channel, inCard.Target, a.Scenario, identity, lang)
 			}
-			applyMu.Lock()
-			appliedOK = true
-			applyMu.Unlock()
-			return out, nil
-		},
+		}
+		ix := outboundvoice.BuildMessageSendInteraction(a.ID, machine, session, summary, prepCard.EditableText, draftSHA, needsPrivacyReview, protoOpts, defaultSender, lintReport, suggestion, createdAt, createdAt.Add(settingCardWait))
+		op := approvalops.Operation{
+			Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, OwnerOnly: !autoSendEligible || needsPrivacyReview,
+			Durable: buildMessageSendDurable(machine, session, inCard, durableMeta, ix, replacement, deniedText, unansweredText),
+			Discard: func(discardCtx context.Context, status string) {
+				if status == "denied" {
+					recordDecline(discardCtx)
+				}
+			},
+			Apply: func(applyCtx context.Context, res proto.Resolution) (string, error) {
+				out, applyErr := s.applyPreparedMessageSend(applyCtx, machine, session, ix.ID, inCard, durableMeta, prepCard, res, true, onFailure)
+				if applyErr != nil {
+					return "", applyErr
+				}
+				if onApplied != nil {
+					onApplied()
+				}
+				return out, nil
+			},
+		}
+		return ix, op, recordDecline
 	}
 
+	composeMode := outboundComposeMode(s, ctx)
+	ownerName := s.hello(ctx).Owner
+	if composeMode == outboundcompose.ModeShadow && strings.TrimSpace(prepared.EditableText) != "" {
+		shadowPrivacyBlocked := needsPrivacyReview || s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText)
+		s.outboundComposers().RunShadowMessageSend(ctx, composeMode, machine, session, a.ID, in.Channel, in.Target, in.SourceAccount, chatTitle, prepared.EditableText, in.SingleAsk, identity, protoOpts, prepOptions, defaultSender, shadowPrivacyBlocked, outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, ownerName)
+	}
+	composedApplied, missingDecision, dialectResidual, baselineForCard := false, false, false, prepared.EditableText
+	if composeMode == outboundcompose.ModeEnforce && !needsPrivacyReview && !autoSendEligible && !s.outboundShadowPrivacyBlocked(ctx, prepared.EditableText) {
+		eligible, _ := s.outboundComposers().MessageSendComposeEligible(identity, protoOpts, prepOptions, defaultSender, needsPrivacyReview, in.Channel, in.Target, chatTitle, ownerName)
+		if eligible {
+			asyncReq := outboundcomposeadapt.BuildMessageSendAsyncRequest(
+				machine, session, sendID, a.ID, replacement, in.Channel, in.Target, in.SourceAccount, chatTitle,
+				prepared.EditableText, in.SingleAsk, purpose, in.Verbatim, in.PriorThreadRef,
+				outboundtext.PreparedMentions(prepared.Bindings), in.ReplyTo, in.ReplyInThread, string(defaultSender), composeMode,
+			)
+			if envEligible, _ := outboundcompose.CheckEligibility(asyncReq.Envelope(), in.Verbatim, false); envEligible {
+				if s.preparedCardHasLiveOrigin(ctx, machine, session) {
+					fixedCreatedAt := time.Now().UTC()
+					placeholderIx := proto.Interaction{
+						ID: a.ID, MachineID: machine, SessionID: session, Kind: proto.IxPermission, ToolName: "message_send",
+						Summary: outboundtext.FormatTarget(lang, in.Target, chatTitle), Private: needsPrivacyReview || s.justMeNow(machine, session), CreatedAt: fixedCreatedAt, Resumable: true,
+					}
+					cancelPlaceholder := func(cctx context.Context, msg string) {
+						ixCancel := placeholderIx
+						ixCancel.Private = needsPrivacyReview || s.justMeNow(machine, session)
+						s.approvalJournalFinished(cctx, ixCancel, "cancelled", msg, true)
+					}
+					pendingID, _, asyncErr := s.outboundComposers().RunAsyncDetachedDeduplicated(
+						asyncReq.WithOnAbort(func(abortCtx context.Context) {
+							if abortCtx.Err() == nil {
+								cancelPlaceholder(abortCtx, "Could not publish approval card.")
+							}
+						}),
+						func(string) error { return s.approvalJournalStarted(ctx, placeholderIx) },
+						func(baseCtx context.Context, frozen outboundcomposeadapt.FrozenPublishResult) {
+							if baseCtx.Err() != nil {
+								return
+							}
+							if s.outboundSendBlocked(baseCtx, machine, session) || s.conversationAvailable(baseCtx, machine, session) != nil {
+								cancelPlaceholder(baseCtx, "This conversation cannot send outward messages; nothing was sent.")
+								return
+							}
+							inCard, prepCard, applied := in, prepared, false
+							if frozen.Composed() && frozen.FinalText() != prepared.EditableText {
+								if updatedPrep, wire, ok := outboundvoice.ApplyComposedMessageSendText(prepared, in.Mentions, frozen.FinalText()); ok {
+									inCard.Text, prepCard, applied = wire, updatedPrep, true
+								}
+							}
+							missingDec, dialectRes := frozen.EffectiveAnnotations(applied)
+							ix, op, _ := buildCard(baseCtx, inCard, prepCard, applied, prepared.EditableText, missingDec, dialectRes, fixedCreatedAt, nil, nil)
+							if pubErr := s.publishDetachedPreparedCard(baseCtx, ix, op, fixedCreatedAt); pubErr != nil {
+								cancelPlaceholder(baseCtx, "Could not publish approval card: "+pubErr.Error())
+							}
+						},
+					)
+					if asyncErr == nil {
+						return outboundvoice.FormatAsyncPendingMessageSendJSON(pendingID), nil
+					}
+				} else {
+					frozen := s.outboundComposers().ComposeSync(ctx, asyncReq)
+					if frozen.Composed() && frozen.FinalText() != prepared.EditableText {
+						if updatedPrep, wire, ok := outboundvoice.ApplyComposedMessageSendText(prepared, in.Mentions, frozen.FinalText()); ok {
+							in.Text, prepared, composedApplied = wire, updatedPrep, true
+						}
+					}
+					missingDecision, dialectResidual = frozen.EffectiveAnnotations(composedApplied)
+				}
+			}
+		}
+	}
+
+	var applyMu sync.Mutex
+	appliedOK, applyFailure := false, error(nil)
+	ix, op, recordDecline := buildCard(
+		ctx, in, prepared, composedApplied, baselineForCard, missingDecision, dialectResidual, time.Now().UTC(),
+		func(err error) { applyMu.Lock(); applyFailure = err; applyMu.Unlock() },
+		func() { applyMu.Lock(); appliedOK = true; applyMu.Unlock() },
+	)
 	outcome, err := s.waitPreparedCard(ctx, ix, op)
 	if outcome.Clarifying {
 		return outcome.Text, nil
@@ -1020,8 +1149,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 		return "", err
 	}
 	applyMu.Lock()
-	ok := appliedOK
-	failure := applyFailure
+	ok, failure := appliedOK, applyFailure
 	applyMu.Unlock()
 	if ok {
 		return outcome.Text, nil

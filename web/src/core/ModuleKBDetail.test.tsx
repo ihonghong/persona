@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getState, reset, subscribe } from "../lib/store";
 import {
   connectModuleHub,
+  loadedModule,
   registerModule,
   resetModulesForTest,
   type ModuleCode,
@@ -128,7 +129,9 @@ describe("ModuleKBDetail", () => {
     expect(host.querySelector("[data-no-parts]")).not.toBeNull();
 
     loadA.resolve({ KBDetail: PartA });
-    await flush();
+    await act(async () => {
+      await vi.waitFor(() => expect(loadedModule("alpha")).toBeDefined());
+    });
     expect(host.querySelector('[data-module-part="alpha"]')?.textContent).toBe("alpha:alpha-kind");
 
     // Switch from loaded alpha-kind to still-loading beta-kind: alpha must NEVER render with beta-kind props

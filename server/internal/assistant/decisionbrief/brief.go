@@ -39,6 +39,17 @@ func CheckAskUser(raw []byte, decisionScope, ownerAction string) error {
 }
 
 func (p Policy) CheckAskUser(raw []byte, decisionScope, ownerAction string) error {
+	if errs := p.CheckAskUserFindings(raw, decisionScope, ownerAction); len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
+}
+
+// CheckAskUserFindings returns every decision-brief problem in one call: the missing prior/new/recommend fields as
+// one grouped error (its text already lists each field) and every recommendation that is not an exact option label
+// as its own error. Each returned error keeps the policy's stale-schema classification. Callers aggregate these with
+// the independent argument-parser checks so the model retries once.
+func (p Policy) CheckAskUserFindings(raw []byte, decisionScope, ownerAction string) []error {
 	if !AskUserRequired(decisionScope, ownerAction) {
 		return nil
 	}
@@ -50,8 +61,11 @@ func (p Policy) CheckAskUser(raw []byte, decisionScope, ownerAction string) erro
 	for i := range a.Questions {
 		recommends[i] = a.Questions[i].Recommend
 	}
-	if err := refuse(p.missing(a.PriorDecision, a.NewContext, recommends, true, true)); err != nil {
-		return p.Required(err)
+	var errs []error
+	if missing := p.missing(a.PriorDecision, a.NewContext, recommends, true, true); len(missing) > 0 {
+		if err := p.Required(refuse(missing)); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	for i, q := range a.Questions {
 		rec := strings.TrimSpace(q.Recommend)
@@ -66,10 +80,12 @@ func (p Policy) CheckAskUser(raw []byte, decisionScope, ownerAction string) erro
 			}
 		}
 		if !matched {
-			return p.Required(fmt.Errorf("questions[%d].recommend must be the exact label of one of its options, so the card can mark it", i))
+			if err := p.Required(fmt.Errorf("questions[%d].recommend must be the exact label of one of its options, so the card can mark it", i)); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
-	return nil
+	return errs
 }
 
 // WithAskUserContext appends the raw call's prior decision and new context to question text.

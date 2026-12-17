@@ -193,6 +193,11 @@ func (roundtablePolicyKernel) Mode() collabwire.RunPolicyMode {
 	return collabwire.RunPolicyModeRoundtable
 }
 
+// CanSpeakAtRoundtable lets an invitation preview use exactly the scheduler's eligibility rules.
+func CanSpeakAtRoundtable(m collabwire.GroupMember) bool {
+	return isAutonomousAgent(m)
+}
+
 func (roundtablePolicyKernel) Eligible(policy collabwire.RunPolicy, members []collabwire.GroupMember) []collabwire.ParticipantID {
 	byID := map[collabwire.ParticipantID]collabwire.GroupMember{}
 	for _, m := range members {
@@ -201,21 +206,20 @@ func (roundtablePolicyKernel) Eligible(policy collabwire.RunPolicy, members []co
 	var out []collabwire.ParticipantID
 	if len(policy.ParticipantOrder) > 0 {
 		for _, id := range policy.ParticipantOrder {
-			if m, ok := byID[id]; ok && m.Role != collabwire.GroupMemberRoleObserver && m.ParticipantID != policy.ChairID && isAutonomousAgent(m) {
+			if m, ok := byID[id]; ok && m.ParticipantID != policy.ChairID && CanSpeakAtRoundtable(m) {
 				if !slices.Contains(out, id) {
 					out = append(out, id)
 				}
 			}
 		}
-		if len(out) > 0 {
-			return out
-		}
+		// An explicit empty intersection never authorizes the rest of the group.
+		return out
 	}
 	for _, m := range members {
 		if m.ParticipantID == policy.ChairID {
 			continue
 		}
-		if isAutonomousAgent(m) {
+		if CanSpeakAtRoundtable(m) {
 			out = append(out, m.ParticipantID)
 		}
 	}
@@ -231,9 +235,7 @@ func (k roundtablePolicyKernel) Schedule(run collabwire.GroupRun, members []coll
 				custom = append(custom, id)
 			}
 		}
-		if len(custom) > 0 {
-			return custom
-		}
+		return custom
 	}
 	return eligible
 }

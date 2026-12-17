@@ -29,6 +29,25 @@ HEADING = "## Why this must change the core"
 LISTED = 20
 PLACEHOLDER = re.compile(r"(|n/?a|none|nothing|no|tbd|todo|to do|-+|\.+|…|x|\?+|<[^>]*>|\[[^\]]*\])[.!]?", re.I)
 
+# Extension-first triage (#34326). The check stays advisory (#17195): these questions guide the human reviewer and the PR author,
+# they are not parsed into a hard gate. They mirror the PR template and docs/extensions/extensions.md "Extension admission".
+TRIAGE_LADDER = (
+    "triage ladder, first fit wins: (1) external extension in nwverse/persona-extensions, the default for every new vertical feature; "
+    "(2) thinnest generic or explicitly experimental Core seam with the business still in the marketplace extension; "
+    "(3) bundled server/extensions/<id>, only for a hard offline-first / startup-before-install / existing-install migration constraint "
+    "with Core approval and a builtin_standard entry; (4) Persona Core change."
+)
+CORE_REASON_QUESTIONS = (
+    "Q1 Why can this not be an external extension in nwverse/persona-extensions using the existing extension points and scopes?",
+    "Q2 Why can it not be split into a minimal generic Core seam (an experimental single-domain seam is allowed) plus the business logic in an extension?",
+    "Q3 Confirm the change does not hardcode one channel, one vendor or one vertical workflow into Core; name the domain-neutral capability.",
+)
+GUIDANCE = "\n".join(
+    ["Extension-first triage (#34326): the `## Why this must change the core` answer should address all three falsifiable questions.",
+     "  " + TRIAGE_LADDER]
+    + ["  " + question for question in CORE_REASON_QUESTIONS]
+)
+
 
 def reason(body):
     """The first real line of the `## Why this must change the core` section, or None.
@@ -79,8 +98,8 @@ def evaluate(files, labels, body):
     if missing:
         return True, ("core-change-check: this PR changes Persona Core (tier core: no UI); it gets strict Core review "
                       "(#17195) and does not need a label to merge. For visibility you may still add: "
-                      + "; ".join(missing) + ".\n" + listing)
-    return True, "core-change-check: core change with label and reason.\n" + listing
+                      + "; ".join(missing) + ".\n" + listing + "\n" + GUIDANCE)
+    return True, "core-change-check: core change with label and reason.\n" + listing + "\n" + GUIDANCE
 
 
 def gh(*args):

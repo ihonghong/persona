@@ -419,4 +419,47 @@ describe("ChatView queue-to-turn handoff continuity", () => {
 
     expect(host.querySelector("[data-message-feedback]")).toBeNull();
   });
+
+  it("drops ghost bubble and Processing feedback when a queued Codex message is deleted externally (#32509)", async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+      if (String(url).endsWith("/messages")) {
+        return new Response(JSON.stringify({ queued: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    captured.session = {
+      machine_id: "hub", session_id: "c1", title: "Codex", cwd: "/code",
+      agent: "codex", state: "working", status: "working",
+      capabilities: { send: true, interrupt: true, queue_edit: true, queue_send_now: true },
+      queued: [],
+    } as Session;
+    const render = () => root.render(<ChatView mid="hub" sid="c1" />);
+    await act(async () => render());
+    await act(async () => { await vi.dynamicImportSettled(); });
+
+    const text = "Queued follow-up deleted in Codex App";
+    await act(async () => { expect(await captured.send!({ text, images: [] })).toBe(true); });
+    const req = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"))!;
+    const msgId = JSON.parse(String(req[1]?.body)).client_msg_id as string;
+
+    // Enters Codex's native queue while the current turn is running.
+    captured.session = { ...captured.session, queued: [text] };
+    await act(async () => render());
+    expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(1);
+    expect(host.querySelectorAll("[data-user-bubble]")).toHaveLength(0);
+
+    // User deletes it inside Codex App: first the queue clears (promoting to handoff briefly),
+    // then node confirms departure via withdrawn_queued_ids (case-insensitive UUID match).
+    captured.session = { ...captured.session, queued: [] };
+    await act(async () => render());
+    expect(host.querySelectorAll("[data-user-bubble]")).toHaveLength(1);
+    expect(host.querySelector('[data-message-feedback="processing"]')).not.toBeNull();
+
+    captured.session = { ...captured.session, queued: [], withdrawn_queued_ids: [msgId.toUpperCase()] };
+    await act(async () => render());
+    expect(host.querySelectorAll("[data-queue-row]")).toHaveLength(0);
+    expect(host.querySelectorAll("[data-user-bubble]")).toHaveLength(0);
+    expect(host.querySelector("[data-message-feedback]")).toBeNull();
+  });
 });

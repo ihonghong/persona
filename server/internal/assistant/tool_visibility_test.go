@@ -198,7 +198,7 @@ func TestToolVisibilityColdStartFailsClosedAndRecovers(t *testing.T) {
 	}
 	putVisibility(t, s, `{"tool_visibility":{"roles":{"ordinary":{"denylist":["resource_status"]}}}}`, http.StatusOK)
 	failRead.Store(true)
-	s.refreshToolVisibility(ctx, func() bool { return true }, func() {})
+	s.refreshToolVisibility(ctx, true, false, func() {})
 	if res := visibilityDiscovery(t, s, ctx, query); toolListed(res.Tools, "resource_status") || res.ToolVisibility.Mode != assistantwire.ToolVisibilityCheck {
 		t.Fatalf("failed refresh discarded the last good policy: %+v", res)
 	}
@@ -314,8 +314,8 @@ func TestToolVisibilityReconnectOrdersUpdatedAndOmitsExtensionHelloPolicy(t *tes
 	n := d.add("mac", "Mac")
 	s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Devices: d, Logf: testLogf(t)})
 	b.svc, b.ctx = s, ctx
-	firstEvents := b.client.OnConnecting()
-	if err := b.onHello(json.RawMessage(`{"owner":"first"}`)); err != nil {
+	firstEvents, firstHello := b.client.OnConnecting()
+	if err := firstHello(json.RawMessage(`{"owner":"first"}`)); err != nil {
 		t.Fatal(err)
 	}
 	<-ext.payloads
@@ -326,16 +326,13 @@ func TestToolVisibilityReconnectOrdersUpdatedAndOmitsExtensionHelloPolicy(t *tes
 	}); err != nil {
 		t.Fatal(err)
 	}
-	nextEvents := b.client.OnConnecting()
+	nextEvents, nextHello := b.client.OnConnecting()
 	var invalidations atomic.Int32
 	n.call = func(method string, _ json.RawMessage) (any, error) {
 		if method == assistantwire.NodeMCPVisibilityInvalidate {
 			i := invalidations.Add(1)
 			owner := b.helloNow().Owner
 			want := "first"
-			if i == 2 {
-				want = "second"
-			}
 			if owner != want || s.toolVisibilityDecision(ctx, "mac", "chat", false).Mode != assistantwire.ToolVisibilityFailClosed {
 				t.Errorf("during invalidation %d, owner=%q, want %q with discovery closed", i, owner, want)
 			}
@@ -350,10 +347,13 @@ func TestToolVisibilityReconnectOrdersUpdatedAndOmitsExtensionHelloPolicy(t *tes
 	}
 	update := make(chan error, 1)
 	go func() { update <- b.event(ctx, ev) }()
-	if err := b.onHello(json.RawMessage(`{"owner":"second","tool_visibility":{"secret":true}}`)); err != nil {
+	if err := nextHello(json.RawMessage(`{"owner":"second","tool_visibility":{"secret":true}}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-update; err != nil {
+		t.Fatal(err)
+	}
+	if err := firstHello(json.RawMessage(`{"owner":"late hello"}`)); err != nil {
 		t.Fatal(err)
 	}
 	firstEvents(assistantwire.EventUpdated, json.RawMessage(`{"owner":"stale"}`))
@@ -364,7 +364,7 @@ func TestToolVisibilityReconnectOrdersUpdatedAndOmitsExtensionHelloPolicy(t *tes
 	if err := b.event(ctx, stale); err != nil {
 		t.Fatal(err)
 	}
-	if b.helloNow().Owner != "updated" || invalidations.Load() != 2 ||
+	if b.helloNow().Owner != "updated" || invalidations.Load() != 1 ||
 		s.toolVisibilityDecision(ctx, "mac", "chat", false).Allows("resource_status") {
 		t.Fatal("reconnect and update did not publish the latest hello and policy in order")
 	}

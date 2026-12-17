@@ -172,7 +172,7 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		params["excludeTurns"] = true
 	}
 	if err := c.openAssistantThread(ctx, method, params, &res); err != nil {
-		if resume && isCodexArchivedError(err) {
+		if resume && nodekit.IsCodexArchivedError(err) {
 			n.logger.Printf("assistant codex %s: thread is archived, unarchiving once and retrying resume", short(id))
 			if unarchiveErr := c.call(ctx, "thread/unarchive", map[string]any{"threadId": rawID}, nil); unarchiveErr != nil {
 				return fmt.Errorf("codex thread %s is archived and could not be unarchived: %w", short(id), unarchiveErr)
@@ -240,6 +240,9 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	}
 	c.mu.Lock()
 	c.threadID = res.Thread.ID
+	if !resume && c.p.agent == "codex" {
+		c.title = nodekit.NewCodexThreadTitle(c.threadID, c.call)
+	}
 	// A new mode needs thread/start or thread/resume to confirm it. Turn replies do not echo policy.
 	c.policy = nodekit.CodexPolicy{}
 	if !resume || rawID == res.Thread.ID {
@@ -277,41 +280,9 @@ func (c *codexConn) openAssistantThread(ctx context.Context, method string, para
 	if method != "thread/resume" || c.p.agent != "codex" {
 		return err
 	}
-	busy := codexWriterConflict(err)
-	if busy == nil {
-		return err
-	}
-	retry, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	for _, delay := range [...]time.Duration{100 * time.Millisecond, 200 * time.Millisecond} {
-		select {
-		case <-retry.Done():
-			return busy
-		case <-time.After(delay):
-		}
-		err = c.call(retry, method, params, out)
-		if busy = codexWriterConflict(err); busy == nil {
-			return err
-		}
-	}
-	return busy
-}
-
-// isCodexArchivedError reports whether err is a Codex app-server JSON-RPC error indicating that the target thread
-// is archived and must be unarchived before thread/resume can succeed.
-func isCodexArchivedError(err error) bool {
-	var ce *codexError
-	if !errors.As(err, &ce) {
-		return false
-	}
-	msg := strings.ToLower(ce.Message)
-	if !strings.Contains(msg, "archived") || strings.Contains(msg, "not archived") {
-		return false
-	}
-	return ce.Code == -32600 ||
-		strings.Contains(msg, "is archived") ||
-		strings.Contains(msg, "thread archived") ||
-		strings.Contains(msg, "session archived")
+	return nodekit.RetryCodexResume(ctx, err, codexWriterConflict, func(retry context.Context) error {
+		return c.call(retry, method, params, out)
+	})
 }
 
 // codexPermissionMode returns only a mode selected for this conversation, including a manager default.
@@ -578,4 +549,17 @@ func (p *assistantProc) refreshIdleCodexTasks(ctx context.Context, requireObserv
 			p.cx.syncTasks(ctx)
 		}
 	}
+}
+
+// Only the creating connection of an adopted Codex thread owns its raw ID and last acknowledged name.
+func (n *Node) codexAssistantTitle(id string) *nodekit.CodexThreadTitle {
+	n.mu.Lock()
+	p := n.processes.Session(id)
+	n.mu.Unlock()
+	if p == nil || p.cx == nil || p.stopped.Load() {
+		return nil
+	}
+	p.cx.mu.Lock()
+	defer p.cx.mu.Unlock()
+	return p.cx.title
 }

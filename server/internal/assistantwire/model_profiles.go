@@ -21,6 +21,39 @@ const (
 	DelegationModeAlways = "always"
 )
 
+// Quota classes of a tier (ModelTier.QuotaClass).
+const (
+	QuotaClassExecution = "execution"
+	QuotaClassJudgment  = "judgment"
+)
+
+// deepTierNames are the tier names and aliases that have always meant the deepest preset.
+var deepTierNames = []string{"core", "strong", "deep", "heavy", "max"}
+
+// CanonicalQuotaClass is the stored spelling of a quota class: "" (derive it), execution or judgment.
+func CanonicalQuotaClass(v string) (string, bool) {
+	switch v = strings.TrimSpace(v); v {
+	case "", QuotaClassExecution, QuotaClassJudgment:
+		return v, true
+	}
+	return "", false
+}
+
+// QuotaClassFor is the quota class of the tier stored under name: the one it states, else judgment for a review
+// stage, a read-only role, the supervision role and a tier whose name or alias is one of the deep presets, and
+// execution for every other.
+func (t ModelTier) QuotaClassFor(name string) string {
+	if class, ok := CanonicalQuotaClass(t.QuotaClass); ok && class != "" {
+		return class
+	}
+	name = strings.TrimPrefix(strings.TrimSpace(name), "@")
+	if t.PipelineKind == RolePipelineStageKindReview || t.Readonly || name == SuperviseRole || slices.Contains(deepTierNames, name) ||
+		slices.ContainsFunc(t.Aliases, func(a string) bool { return slices.Contains(deepTierNames, strings.TrimSpace(a)) }) {
+		return QuotaClassJudgment
+	}
+	return QuotaClassExecution
+}
+
 // CollaborationRoleHandle names a collaboration role. Owners can define new handles.
 type CollaborationRoleHandle string
 
@@ -94,7 +127,11 @@ type ModelTier struct {
 	// headroom alone (no replacement order, no Codex-as-fallback rule), and a candidate without a quota window acts as
 	// overflow. When the profile in use has one, an Agent start that names no preset, launcher or model joins it
 	// (models.DefaultBalancedTier). false, the default, changes nothing.
-	Balanced    bool            `json:"balanced,omitempty"`
+	Balanced bool `json:"balanced,omitempty"`
+	// QuotaClass says how the tier's work draws on quota (docs/assistant/model-profiles.md "Quota routing"):
+	// "execution" for work that may spread over whatever has room, "judgment" for work that stays on the candidates
+	// the owner listed. Empty derives it from the role (QuotaClassFor).
+	QuotaClass  string          `json:"quota_class,omitempty"`
 	Host        *string         `json:"host,omitempty"` // tier-wide start host. A profile edit can omit it to keep it or send "" to clear it.
 	Description string          `json:"description,omitempty"`
 	DisplayName string          `json:"display_name,omitempty"`
@@ -147,7 +184,7 @@ func (t ModelTier) List() []TierCandidate {
 // so the code after the pick sees the one-candidate tier it always did.
 func (t ModelTier) On(c TierCandidate) ModelTier {
 	return ModelTier{Launcher: c.Launcher, Model: c.Model, Effort: c.Effort, Speed: c.Speed, PermissionMode: c.PermissionMode, Host: t.Host, Description: t.Description,
-		DisplayName: t.DisplayName, Prompt: t.Prompt, Readonly: t.Readonly, DelegationMode: t.DelegationMode,
+		DisplayName: t.DisplayName, Prompt: t.Prompt, Readonly: t.Readonly, DelegationMode: t.DelegationMode, QuotaClass: t.QuotaClass,
 		Runtime: c.Runtime, Channel: c.Channel, Orchestrator: c.Orchestrator,
 		PipelineKind: t.PipelineKind, PipelineWorktree: t.PipelineWorktree, PipelineContract: t.PipelineContract}
 }
@@ -171,6 +208,9 @@ func (t *ModelTier) Normalize() {
 	}
 	if mode, ok := CanonicalDelegationMode(t.DelegationMode); ok {
 		t.DelegationMode = mode
+	}
+	if class, ok := CanonicalQuotaClass(t.QuotaClass); ok {
+		t.QuotaClass = class
 	}
 	t.PipelineKind = RolePipelineStageKind(strings.TrimSpace(string(t.PipelineKind)))
 	if t.PipelineWorktree != nil && bool(*t.PipelineWorktree) &&
@@ -215,7 +255,7 @@ func (t *ModelTier) Normalize() {
 func (t ModelTier) Equal(o ModelTier) bool {
 	return t.First() == o.First() && t.StartHost() == o.StartHost() && t.Description == o.Description && slices.Equal(t.Candidates, o.Candidates) &&
 		slices.Equal(t.Aliases, o.Aliases) && t.CandidatePolicy == o.CandidatePolicy && t.Balanced == o.Balanced && t.DisplayName == o.DisplayName && t.Prompt == o.Prompt &&
-		t.DelegationMode == o.DelegationMode && t.Readonly == o.Readonly && t.PipelineKind == o.PipelineKind &&
+		t.DelegationMode == o.DelegationMode && t.Readonly == o.Readonly && t.PipelineKind == o.PipelineKind && t.QuotaClass == o.QuotaClass &&
 		equalOptionalBool(t.PipelineWorktree, o.PipelineWorktree) && equalPipelineContract(t.PipelineContract, o.PipelineContract)
 }
 

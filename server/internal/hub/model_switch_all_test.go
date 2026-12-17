@@ -41,8 +41,7 @@ func TestModelSwitchAllRelaysToTheExplicitCapableManager(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+assistantwire.ModelSwitchAllPath+tc.query, strings.NewReader(`{}`))
 			requireNoError(t, err)
-			req.Header.Set("Authorization", "Bearer "+tc.token)
-			req.Header.Set("Content-Type", "application/json")
+			req.Header = http.Header{"Authorization": {"Bearer " + tc.token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 			if tc.manager != "" {
 				req.Header.Set(ManagerHeader, tc.manager)
 			}

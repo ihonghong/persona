@@ -37,7 +37,10 @@ fun startCause(raw: String): StartCause? {
     if (has(listOf("permission denied", "unauthorized", "unauthorised", "forbidden", "access denied", "publickey", "authentication failed"))) {
         return StartCause.NotAllowed
     }
-    if (has(listOf("unknown method", "version mismatch", "protocol version", "incompatible"))) return StartCause.NeedsUpdate
+    // A bare "incompatible" also names a runtime/channel or launcher/model pair the resolver refuses
+    // ("launch refused (channel_unavailable: incompatible)", "launcher_incompatible"); that is not an old
+    // Persona and must not say the computer needs an update. Only protocol/version wording is the node's age.
+    if (has(listOf("unknown method", "version mismatch", "protocol version", "protocol incompatible"))) return StartCause.NeedsUpdate
     if (has(listOf("offline", "not connected", "no route", "unreachable", "connection refused", "no such host", "could not resolve",
             "离线", "不在线", "オフライン"))) return StartCause.Offline // i18n-ignore: matches the hub's own sentences
     return null

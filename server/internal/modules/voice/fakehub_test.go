@@ -54,8 +54,9 @@ type fakeHub struct {
 	onPageSent     func(string, []proto.Item) // observes the after_seq response snapshot; called with mu held
 
 	cards      []proto.Interaction // GET /api/v1/interactions
-	interrupts []string            // the sessions POST …/interrupt stopped
-	offline    bool                // the machine is not connected
+	calls      map[string]map[string]any
+	interrupts []string // the sessions POST …/interrupt stopped
+	offline    bool     // the machine is not connected
 	// resolved are the cards POST /api/v1/interactions/{id}/resolve answered; onResolve answers one instead (status
 	// 0: take it; below 0: the connection drops with no answer).
 	resolved  []resolvedCard
@@ -184,6 +185,17 @@ func (h *fakeHub) server(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("GET /api/v1/kb-search", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"hits": []map[string]string{{"path": "people/x.md", "line": "x likes " + r.URL.Query().Get("q")}}})
+	})
+	mux.HandleFunc("GET /api/v1/assistant/calls/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		h.mu.Lock()
+		call, ok := h.calls[id]
+		h.mu.Unlock()
+		if !ok {
+			http.Error(w, `{"error":"not found"}`, http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(call)
 	})
 	mux.HandleFunc("GET /api/v1/assistant", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()

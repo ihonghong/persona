@@ -118,6 +118,8 @@ func (f *groupDeliveryFixture) request(ctx context.Context, method, path, op, bo
 	r.RemoteAddr = "127.0.0.1:12345"
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+f.Owner)
+	r.Header.Set("X-Persona-Client-Protocol", "2")
+	r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	r.Header.Set("X-Persona-Op-Id", op)
 	w := httptest.NewRecorder()
 	f.Handler.ServeHTTP(w, r)

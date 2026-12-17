@@ -14,7 +14,9 @@ import (
 
 func (a *app) openPair(prefill, tab string) {
 	if !webViewInstalled() {
-		showMessage(a.hwnd, "Persona Link", i18n.T(a.lang, "link-tray.no_webview"))
+		// The pairing window is the one surface that needs WebView2. The entry stays in the native menu and this says
+		// why rather than failing silently; pairing itself remains available from the command line.
+		showMessage(a.hwnd, "Persona Link", webViewFallbackText(a.lang))
 		return
 	}
 	a.refresh(false)
@@ -39,12 +41,14 @@ func (a *app) openPair(prefill, tab string) {
 	html, err := Page("pair", a.lang, boot)
 	if err != nil {
 		log.Printf("tray: pair: %v", err)
+		showMessage(a.hwnd, "Persona Link", webViewOpenFailedText(a.lang))
 		return
 	}
 	title := Labels(a.lang)["pair_window_title"]
 	w, err := newWebWindow(a.class, 0, false, title, pairWidth, pairHeight, html, a.fromPage(a.pairMessage))
 	if err != nil {
 		log.Printf("tray: pair: %v", err)
+		showMessage(a.hwnd, "Persona Link", webViewOpenFailedText(a.lang))
 		return
 	}
 	a.pair = w

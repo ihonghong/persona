@@ -64,7 +64,7 @@ func TestHealthCatalogMediaUsesDefaultManagerAndFullDevice(t *testing.T) {
 		r := httptest.NewRequest("GET", tc.target, nil)
 		r.RemoteAddr = "127.0.0.1:12345"
 		if tc.token != "" {
-			r.Header.Set("Authorization", "Bearer "+tc.token)
+			r.Header = map[string][]string{"Authorization": {"Bearer " + tc.token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		r.Header.Set(assistantwire.HealthCatalogHeader, "forged")
 		r.Header.Set(assistantwire.RoleHeader, "full")
@@ -95,7 +95,7 @@ func TestHealthCatalogMediaUsesDefaultManagerAndFullDevice(t *testing.T) {
 	}
 	r := httptest.NewRequest("POST", "/api/v1/assistant/health/intake/ui", strings.NewReader("{}"))
 	r.RemoteAddr = "127.0.0.1:12345"
-	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header = map[string][]string{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	r.Header.Set(ManagerHeader, other.id)
 	r.Header.Set(assistantwire.HealthCatalogHeader, "1")
 	w = httptest.NewRecorder()

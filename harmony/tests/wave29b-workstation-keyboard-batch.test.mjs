@@ -416,19 +416,22 @@ test('Wave 29B UI components wire splitter, hover approvals, keyboard HUD, palet
   assert.doesNotMatch(batchBar, /#[0-9A-Fa-f]{6,8}\b/);
 
   const index = readEts('pages/Index.ets');
+  const indexSheetHosts = readEts('pages/IndexSheetHosts.ets');
+  const indexRouteHelpers = readEts('pages/IndexRouteHelpers.ets');
   const overlayHost = readEts('components/ShellOverlayHost.ets');
   const hoverDeck = readEts('components/ShellHoverDeck.ets');
   assert.match(index, /ShellOverlayHost\(/);
   assert.match(index, /ShellHoverDeck\(/);
   assert.match(overlayHost, /ShortcutCheatSheetHud\(/);
   assert.match(index, /WORKSTATION_LAYOUT_STORAGE_KEY/);
-  assert.match(index, /id\('workstation\.code\.detached_pane'\)/);
+  assert.match(indexSheetHosts, /id\('workstation\.code\.detached_pane'\)/);
+  assert.match(index, /IndexDetachedCodePane\(/);
   assert.match(hoverDeck, /id\('fold\.hover\.approval\.approve'\)/);
   assert.match(hoverDeck, /id\('fold\.hover\.approval\.deny'\)/);
   assert.match(hoverDeck, /id\('fold\.hover\.approval\.jump'\)/);
   assert.match(index, /resolveGlobalShortcut\(/);
-  assert.match(index, /KEYCODE_F6/);
-  assert.match(index, /KEYCODE_SLASH/);
+  assert.match(indexRouteHelpers, /KEYCODE_F6/);
+  assert.match(index + '\n' + indexRouteHelpers, /KEYCODE_SLASH/);
   assert.match(index, /handleDropPayloadOnAgent\(/);
 
   // Cross-pane drag sources & drop targets
@@ -438,8 +441,9 @@ test('Wave 29B UI components wire splitter, hover approvals, keyboard HUD, palet
   assert.match(tools, /\.onDragStart\(/);
 
   const conv = readEts('components/Conversation.ets');
-  assert.match(conv, /extractCrossPanePayloads\(/);
-  assert.match(conv, /formatCrossPaneComposerSnippet\(/);
+  const convControllers = readEts('components/ConversationControllers.ets');
+  assert.match(conv + '\n' + convControllers, /extractCrossPanePayloads\(/);
+  assert.match(conv + '\n' + convControllers, /formatCrossPaneComposerSnippet\(/);
   assert.match(conv, /id\('chat\.composer\.drop_chips'\)/);
   assert.match(conv, /id\('chat\.composer\.drop_hint'\)/);
 
@@ -566,9 +570,10 @@ test('Wave 29B review regressions B1-B7 & P1-P8: text focus guard, hover safety,
   assert.match(listCtxFn, /if \(this\.wide\(\)\)[\s\S]*this\.focusedPane === 'master'/);
 
   const conv = readEts('components/Conversation.ets');
+  const convControllers = readEts('components/ConversationControllers.ets');
   assert.match(conv, /this\.environment\.enterTextInput\(\)/);
   assert.match(conv, /this\.environment\.leaveTextInput\(\)/);
-  assert.match(conv, /split\.rejectedCount \+ payload\.rejectedCount/);
+  assert.match(convControllers, /split\.rejectedCount \+ payload\.rejectedCount/);
   assert.match(conv, /droppedChipsTargetKey/);
 
   // B2: ShellHoverDeck ownerApprovalPhrase / secret guard + unified target + TOCTOU re-verify
@@ -651,6 +656,7 @@ test('Wave 29B review regressions B1-B7 & P1-P8: text focus guard, hover safety,
     readEts('components/ShortcutCheatSheetHud.ets'),
     readEts('components/BatchSelectionBar.ets'),
     readEts('components/Conversation.ets'),
+    readEts('components/ConversationControllers.ets'),
     readEts('components/InboxWorkspacePage.ets'),
     readEts('components/TodoWorkspacePage.ets'),
     readEts('components/AgentListPage.ets'),

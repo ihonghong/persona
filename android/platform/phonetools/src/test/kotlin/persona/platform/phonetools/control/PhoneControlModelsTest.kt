@@ -98,6 +98,40 @@ class PhoneControlModelsTest {
     }
 
     @Test
+    fun runtimeWireCarriesAdbAndVirtualDisplayStateTheExtensionReads() {
+        val runtime = PhoneControlRuntimeInfo(
+            interactive = true,
+            virtualDisplayActive = false,
+            virtualDisplayBackend = "builtin_wireless_adb",
+            virtualDisplayReady = true,
+            wirelessAdbPaired = true,
+            shizukuReady = false,
+        )
+        val wire = runtime.toWire()
+        assertTrue(wire["wireless_adb_paired"]!!.jsonPrimitive.boolean)
+        assertFalse(wire["shizuku_ready"]!!.jsonPrimitive.boolean)
+        assertTrue(wire["virtual_display_ready"]!!.jsonPrimitive.boolean)
+        assertEquals("builtin_wireless_adb", wire["virtual_display_backend"]!!.jsonPrimitive.content)
+
+        val deviceJson = DeviceControlSnapshot(
+            masterEnabled = true,
+            interactive = true,
+            keyguardShowing = false,
+            deviceLocked = false,
+            secure = true,
+            helperAvailable = true,
+            userUnlocked = true,
+            wirelessAdbPaired = true,
+            shizukuReady = true,
+            virtualDisplayBackend = "shizuku",
+            virtualDisplayReady = true,
+        ).toDeviceJson()
+        assertTrue(deviceJson["wireless_adb_paired"]!!.jsonPrimitive.boolean)
+        assertTrue(deviceJson["shizuku_ready"]!!.jsonPrimitive.boolean)
+        assertEquals("shizuku", deviceJson["virtual_display_backend"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun snapshotStatusFollowsSwitchThenAccessibilityThenLock() {
         val base = DeviceControlSnapshot(
             masterEnabled = true,

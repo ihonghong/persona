@@ -1045,7 +1045,8 @@ test('Review regressions (Blocking #1-#6 & Hygiene #7-#9): logical switch runtim
   assert.ok(agentListSrc.includes('this.unreadSideSpoken(binding.bound.value)'));
   const modelSheetSrc = readFileSync(new URL('../entry/src/main/ets/components/AssistantModelSheet.ets', import.meta.url), 'utf8');
   assert.ok(modelSheetSrc.includes("unavail.displayName + ':' + unavail.unavailableReason"));
-  assert.ok(convSrc.includes("if (trimmed === '/switch' && !canSwitch) return false;"));
+  const convControllersSrc = readFileSync(new URL('../entry/src/main/ets/components/ConversationControllers.ets', import.meta.url), 'utf8');
+  assert.ok((convSrc + '\n' + convControllersSrc).includes("if (trimmed === '/switch' && !canSwitch) return false;"));
 });
 
 test('HubRepository sends apply_switch with 510s timeout, SessionComposerModes stages launcher switch, and SideSessions folds both aside and agent sides', async () => {

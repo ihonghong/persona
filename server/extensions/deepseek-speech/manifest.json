@@ -1,0 +1,136 @@
+{
+  "manifest_version": 1,
+  "id": "deepseek-speech",
+  "name": "DeepSeek Speech",
+  "description": "Transcribe meetings, take dictation, and read answers aloud with your DeepSeek API key. The same key adds a DeepSeek voice-call model (chat plus DeepSeek speech) to the call model list.",
+  "version": "1.0.0",
+  "categories": [
+    "voice_media"
+  ],
+  "engines": {
+    "extension_protocol": 1
+  },
+  "runtime": {
+    "command": "deepseek-speech",
+    "rpc": "stdio",
+    "http": true
+  },
+  "activation_events": [
+    "on_startup"
+  ],
+  "permissions": {
+    "network": [
+      "api.deepseek.com"
+    ]
+  },
+  "contributes": {
+    "transcription": [
+      {
+        "id": "deepseek",
+        "name": "DeepSeek"
+      }
+    ],
+    "speech": [
+      {
+        "id": "deepseek",
+        "name": "DeepSeek"
+      }
+    ],
+    "ui": [
+      {
+        "id": "status",
+        "title": "Connection and Test",
+        "placement": "extension_page"
+      }
+    ]
+  },
+  "settings_check": true,
+  "secrets": [
+    {
+      "name": "key",
+      "title": "API Key",
+      "description": "DeepSeek API Key from https://platform.deepseek.com/api_keys. Used for transcription, read-aloud and calls; saving tests it once.",
+      "hint": "last4"
+    },
+    {
+      "name": "chat_key",
+      "title": "Chat API Key",
+      "description": "Optional separate DeepSeek API Key for the call's chat model. Leave empty to reuse the API Key above.",
+      "hint": "last4",
+      "section": "advanced"
+    }
+  ],
+  "configuration": {
+    "type": "object",
+    "properties": {
+      "voice": {
+        "type": "string",
+        "title": "Read-Aloud Voice",
+        "description": "Voice used when Persona reads meeting answers aloud and for the call's speech synthesis.",
+        "oneOf": [
+          {
+            "const": "stella",
+            "title": "Stella (female)"
+          },
+          {
+            "const": "tide",
+            "title": "Tide (male)"
+          }
+        ],
+        "default": "stella"
+      },
+      "chat_model": {
+        "type": "string",
+        "title": "Call Chat Model",
+        "description": "Model name for the chat step of a voice call's DeepSeek pipeline.",
+        "default": "deepseek-flash",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+        "maxLength": 128
+      },
+      "advanced": {
+        "type": "object",
+        "title": "Advanced",
+        "description": "For OpenCode Go, set Chat Server URL to https://opencode.ai/zen/go, the model to deepseek-v4.1-flash, add the request header x-opencode-session (JSON, for example {\"x-opencode-session\":\"voice-call\"}), and extra parameters to {\"reasoning_effort\":\"none\"}.",
+        "properties": {
+          "chat_url": {
+            "type": "string",
+            "title": "Chat Server URL",
+            "description": "Base URL of the OpenAI-compatible chat completions service used for voice calls. Defaults to https://api.deepseek.com.",
+            "default": "https://api.deepseek.com",
+            "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$"
+          },
+          "chat_headers": {
+            "type": "string",
+            "title": "Request Headers (JSON)",
+            "description": "Optional JSON object of extra HTTP headers for the call's chat requests, for example {\"x-opencode-session\":\"voice-call\"}. Leave empty for none.",
+            "default": "",
+            "maxLength": 4096
+          },
+          "chat_extra": {
+            "type": "string",
+            "title": "Extra Request Parameters (JSON)",
+            "description": "Optional JSON object merged into the call's chat request body, for example {\"reasoning_effort\":\"none\"}. Empty leaves it empty; the default turns thinking off.",
+            "default": "{\"thinking\":{\"type\":\"disabled\"}}",
+            "maxLength": 4096
+          },
+          "vad_silence_ms": {
+            "type": "integer",
+            "title": "Pause Split (ms)",
+            "description": "Silence duration used to split live speech into sentences.",
+            "minimum": 200,
+            "maximum": 3000,
+            "default": 700
+          },
+          "live_window_s": {
+            "type": "integer",
+            "title": "Max Utterance Window (s)",
+            "description": "Maximum live audio length sent in one transcription request before splitting. DeepSeek accepts up to 120 seconds per request.",
+            "minimum": 3,
+            "maximum": 110,
+            "default": 15
+          }
+        }
+      }
+    }
+  }
+}

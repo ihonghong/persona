@@ -1,0 +1,23 @@
+{
+  "forbidden": "Only your own signed-in devices can send Persona into a meeting.",
+  "err_off": "Persona can't join online meetings on this server now. Connect a meeting service and turn on joining meetings in its settings.",
+  "err_input": "That isn't a meeting link or number Persona can join, or the booking isn't complete. Check it and try again.",
+  "err_not_found": "That meeting or booking isn't there any more. Refresh and try again.",
+  "err_calendar": "Couldn't read your calendar. Try again in a moment, or paste the meeting link.",
+  "err_grant_unavailable": "Reading your calendar can't be set up on this server. Paste the meeting link instead.",
+  "meeting_titled": "“{title}”",
+  "meeting_number": "the meeting {number}",
+  "booking_skipped_overlap": "Persona skipped {meeting}: it overlaps {other}, which starts first, and Persona can be in only one meeting at a time.",
+  "booking_skipped_rule": "Persona won’t join {meeting}, which one of your auto-join rules picked: it overlaps {other}, which you booked yourself, and Persona can be in only one meeting at a time.",
+  "booking_series_ended": "{meeting} no longer repeats in your calendar (it ended, was deleted, or you left it), so Persona removed that booking.",
+  "booking_event_gone": "{meeting} is no longer in your calendar, so Persona removed that booking and won't join it.",
+  "err_unavailable": "The Persona server can’t read or keep your bookings right now, or the meeting account is changing. Nothing was changed. Try again in a moment.",
+  "err_changed": "This booking has changed since it was shown. Look at it again before cancelling it.",
+  "err_limit": "Too many bookings, or skipped meetings of one series, are kept. Cancel some first.",
+  "join_busy": "Persona is already waiting for or in another meeting, and can be in only one at a time. Stop that one first.",
+  "booking_skipped_busy": "Persona skipped {meeting}: it was already in {other} then, and can be in only one meeting at a time.",
+  "booking_passcode_unreadable": "Persona didn’t join {meeting}: the passcode saved for it can no longer be read. Book it again with its passcode.",
+  "booking_not_joinable": "Persona didn’t join {meeting}: its meeting link or number is not one Persona can join.",
+  "booking_no_answer": "Persona didn’t join {meeting}: the meeting service did not answer before the meeting ended.",
+  "meeting_unnamed": "your meeting"
+}

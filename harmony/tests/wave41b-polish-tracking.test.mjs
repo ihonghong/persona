@@ -397,5 +397,5 @@ test('7. cross-client-tracking.yaml reflects promoted Wave 40 shipped entries, C
   assert.match(tasksBlock, /#25612/);
 
   const labeledBlock = extractHarmonyBlock('labeled-task-deliverables');
-  assert.match(labeledBlock, /status:\s*gap/);
+  assert.match(labeledBlock, /status:\s*(experiment|shipped)/);
 });

@@ -175,11 +175,11 @@ func TestOmpEndToEndRefusesResumeOutsideAgentSessions(t *testing.T) {
 	const id = "01d10000-0000-7000-8000-000000000003"
 	outside := writeOmpSession(t, t.TempDir(), "-w-outside", id, "outside the trusted root", cwd, time.Now())
 	d := n.omps()
-	d.mu.Lock()
-	d.dir = filepath.Join(ompAgentDir(home), "sessions")
-	d.at = time.Now()
-	d.order = []ompDiskSession{{ID: id, Path: outside, Cwd: cwd, Title: "outside the trusted root", Modified: time.Now()}}
-	d.mu.Unlock()
+	d.Lock()
+	d.Dir = filepath.Join(ompAgentDir(home), "sessions")
+	d.At = time.Now()
+	d.Order = []ompDiskSession{{ID: id, Path: outside, Cwd: cwd, Title: "outside the trusted root", Modified: time.Now()}}
+	d.Unlock()
 
 	// If the path guard were bypassed, the fixture could open this tab; the bounded context keeps that mutant finite.
 	f.reply("workspace.list", map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": filepath.Base(cwd)}}})

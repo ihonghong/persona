@@ -81,6 +81,7 @@
   "notice_pair_switched_readonly": "Switched from {skipped} (cannot enforce read-only) to {runtime} / {channel}.",
   "notice_pair_switched_signed_out": "You’re not signed in to {skipped}. Switched to {runtime} / {channel}.",
   "notice_pair_switched_unhealthy": "Skipped unhealthy {skipped} and routed to {runtime} / {channel}.",
+  "notice_pair_used_unhealthy": "Starting on {runtime} / {channel} despite a recent health warning.",
   "notice_default_model_replaced": "Default model {original} is unavailable here; using {replacement}.",
   "notice_default_effort_dropped": "Dropped default thinking level {effort} (unsupported on {runtime}).",
   "notice_default_speed_downgraded": "Downgraded default speed to standard on {runtime}.",

@@ -1,5 +1,6 @@
-import { compactWorkspacePlacementID, secondaryAction, secondaryActionKey, secondaryActions, secondaryPlacementLayout } from '../core/SecondaryPlacements';
+import { secondaryAction, secondaryActionKey, secondaryActions } from '../core/SecondaryPlacements';
 import type { SecondaryAction } from '../core/SecondaryPlacements';
+import { compactWorkspacePlacementID, ShellPlacements } from '../core/ShellHosts';
 import { nativeActionOrder } from '../core/UIPlacementProjection';
 import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { Colors } from '../design/Colors';
@@ -14,9 +15,9 @@ import { SecondaryMore } from './SecondaryPlacementActions';
 const filesID = 'core/files.workspace-browser';
 const gitID = 'core/files.workspace-git';
 
-export function compactWorkspaceMenu(model: ClientModel, form: UIPlacementFormFactor, items: ChatActionEntry[]): ChatActionEntry[] {
+export function compactWorkspaceMenu(shell: ShellPlacements, items: ChatActionEntry[]): ChatActionEntry[] {
   if (!items.some((item: ChatActionEntry) => !!compactWorkspacePlacementID(item.identity || ''))) return items;
-  const layout = secondaryPlacementLayout(model.publicPlacementRead, form, 'workspaceTabs');
+  const layout = shell.workspaceTabs;
   const visible = items.filter((item: ChatActionEntry) => {
     const id = compactWorkspacePlacementID(item.identity || '');
     return !id || layout.visibility.get(id) === 'more';
@@ -47,7 +48,7 @@ export struct WorkspacePlacementTabs {
   private tabFor(id: string): number { return id === filesID ? 0 : id === gitID ? 1 : 2; }
 
   private fileTabs(position: 'pinned' | 'more'): SecondaryAction[] {
-    const layout = secondaryPlacementLayout(this.model.publicPlacementRead, this.formFactor, 'workspaceTabs');
+    const layout = new ShellPlacements(this.model.publicPlacementRead, this.formFactor).workspaceTabs;
     return secondaryActions(layout, position, [
       secondaryAction(filesID, tr('files'), true, this.target, this.selectedTab === 0),
       secondaryAction(gitID, tr('git'), true, this.target, this.selectedTab === 1),

@@ -506,13 +506,17 @@ func (s *BackfillState) ScanSlice(
 				}
 				return true
 			}
-			lastRecTime = rec.Time
+			recTime := time.Time{}
+			if rec.TimeNanos != 0 {
+				recTime = time.Unix(0, rec.TimeNanos).UTC()
+			}
+			lastRecTime = recTime
 			lastRecStashed = false
-			if rec.Time.Before(end) {
+			if recTime.Before(end) {
 				emit(rec)
-			} else if caching && !budgetExceeded && (horizon.IsZero() || rec.Time.Before(horizon)) {
+			} else if caching && !budgetExceeded && (horizon.IsZero() || recTime.Before(horizon)) {
 				if s.budget == nil || s.budget.used < s.budget.limit {
-					stashed = append(stashed, stashedRecord{rec: rec, time: rec.Time})
+					stashed = append(stashed, stashedRecord{rec: rec, time: recTime})
 					if s.budget != nil {
 						s.budget.used++
 					}

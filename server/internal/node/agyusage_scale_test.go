@@ -69,10 +69,10 @@ func TestAgyTranscriptMetaSweepStaysCached(t *testing.T) {
 	first := make([]int, len(ids))
 	for i, id := range ids {
 		meta, ok := n.agyTranscriptMeta(id)
-		if !ok || meta.outputTokens == 0 {
+		if !ok || meta.OutputTokens() == 0 {
 			t.Fatalf("conversation %d unread: %+v", i, meta)
 		}
-		first[i] = int(meta.contextTokens)
+		first[i] = int(meta.ContextTokens())
 	}
 	// Same size, same modification time, different token counts.
 	replaced := strings.ReplaceAll(agyScaleTranscript(6, "A"), `"cache_read_tokens":100,`, `"cache_read_tokens":900,`)
@@ -91,8 +91,8 @@ func TestAgyTranscriptMetaSweepStaysCached(t *testing.T) {
 	}
 	for i, id := range ids {
 		meta, ok := n.agyTranscriptMeta(id)
-		if !ok || int(meta.contextTokens) != first[i] {
-			t.Fatalf("conversation %d of %d was read again on the second sweep (context %d, was %d)", i, len(ids), meta.contextTokens, first[i])
+		if !ok || int(meta.ContextTokens()) != first[i] {
+			t.Fatalf("conversation %d of %d was read again on the second sweep (context %d, was %d)", i, len(ids), meta.ContextTokens(), first[i])
 		}
 	}
 }

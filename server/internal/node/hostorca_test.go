@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/noderunner"
@@ -25,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testhome"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Orca as the machine's engine (hostorca.go, engine.go), driven through the node's requests against a fake Orca
@@ -63,9 +63,14 @@ func isolateNodeTestHome() (string, func()) {
 	for k, v := range pinnedGo {
 		_ = os.Setenv(k, v)
 	}
-	// Clear the state locators here rather than later in nodeTestMain: the whole-package partition run spawns its
-	// children before that later cleanup, and an inherited PERSONA_HOME would point them at the real state.
-	for _, k := range []string{"PERSONA_HOME", legacyEnv("PERSONA_HOME")} {
+	// Clear developer environment locators once in the top-level test process: partition children and re-executed
+	// fake CLI child processes inherit nodeTestHomeMarker and keep whatever the node under test passes them.
+	for _, k := range []string{
+		"PERSONA_HOME", legacyEnv("PERSONA_HOME"), "CLAUDE_CONFIG_DIR", "CODEX_HOME",
+		"ANTHROPIC_BASE_URL", "PERSONA_MANAGED_LAUNCHER_SETTINGS", "PERSONA_MANAGED_LAUNCHER_CONFIG",
+		"PERSONA_CURSOR_HOME", "PERSONA_ASSISTANT", "PERSONA_SKILLS_DIR", "PERSONA_PLUGIN_SKILLS_DIR",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "ZDOTDIR",
+	} {
 		_ = os.Unsetenv(k)
 	}
 	return home, func() { _ = os.RemoveAll(home) }
@@ -212,16 +217,6 @@ func nodeTestMain(m *testing.M) int {
 	// Default both proxy detectors to empty so tests use their own system and login-shell proxy fixtures.
 	detectSystemProxy = func(context.Context) systemProxy { return systemProxy{} }
 	detectShellProxy = func(context.Context) shellProxy { return shellProxy{} }
-	// Nor the user's Claude config directory (claude under a profile, or these tests run from inside a Claude Code
-	// session): the node's own default is then ~/.claude of the test's home (#2140; a test that wants one sets its own).
-	os.Unsetenv("CLAUDE_CONFIG_DIR")
-	// Nor the user's state directory (these tests run from inside a Persona conversation, or a shell that set it): the
-	// state directory of a test's node is the one under its own home. A PERSONA_HOME, or its former name, left in the
-	// environment won over it, and the health uploads' tests wrote their fake reports into the user's real health
-	// space. A test that wants one sets its own.
-	for _, k := range []string{"PERSONA_HOME", legacyEnv("PERSONA_HOME")} {
-		os.Unsetenv(k)
-	}
 	// Nor the user's herdr or herdr-core: their sockets point nowhere, and no session named in the environment picks
 	// another. These tests run from inside a herdr pane, whose HERDR_SOCKET_PATH names the user's running server, and
 	// the tests that build a node's default hosts (engineHostsFor) pinged it, listed its Agents and subscribed to its
@@ -1255,7 +1250,7 @@ func TestOrcaPollingCost(t *testing.T) {
 func TestOrcaHookPaneBinding(t *testing.T) {
 	n, _, _ := herdrNode(t)
 	_, _ = hubPipe(t, n), 0
-	in, _ := json.Marshal(hookInput{SessionID: hookwire.SessionID(sidA), HookEventName: "Notification"})
+	in, _ := json.Marshal(hookInput{SessionID: wireids.SessionID(sidA), HookEventName: "Notification"})
 	_, _ = n.handleHook(context.Background(), sockRequest{Kind: "hook", Input: in, Pane: "orca:tab1:leaf1"})
 	n.mu.Lock()
 	_, bound := n.panes["orca:tab1:leaf1"]

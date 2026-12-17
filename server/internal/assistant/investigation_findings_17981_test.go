@@ -553,20 +553,20 @@ func TestIssue17981DoneEvidenceUsesScopedSupervisorCheck(t *testing.T) {
 		}
 	})
 
-	t.Run("unscoped_is_actionable", func(t *testing.T) {
+	t.Run("unscoped_is_auto_bound", func(t *testing.T) {
 		s, todo := findingTask(t, todoTestDB(t))
 		report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
-		_, err := reviewErr(s, todo.ID, map[string]any{
+		if _, err := reviewErr(s, todo.ID, map[string]any{
 			"verdict": reviewFindings,
 			"findings_review": findingReview{Version: report.Version, Dispositions: []findingDisposition{{
 				ID: investigateLogs.ID, Done: "I checked it.",
 			}}},
-		})
-		if err == nil || !strings.Contains(err.Error(), "task_scope") {
-			t.Fatalf("unscoped done_evidence error = %v", err)
+		}); err != nil {
+			t.Fatalf("unscoped done_evidence is auto-bound to done_when (#33522): %v", err)
 		}
-		if got := todoNow(s, todo.ID).Supervision.Investigation.Items[0].Disposition.Done; got != "" {
-			t.Fatalf("refused disposition was written: %q", got)
+		got := todoNow(s, todo.ID).Supervision
+		if got.Investigation.Items[0].Disposition.Done == "" || !slices.Contains(got.DoneWhen, investigateLogs.Next) || !findingActionMet(got, investigateLogs.Next) {
+			t.Fatalf("done_evidence must append and meet the exact next criterion: %+v", got)
 		}
 	})
 

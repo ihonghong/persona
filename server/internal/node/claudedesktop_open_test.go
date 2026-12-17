@@ -284,7 +284,7 @@ func TestWithoutABackgroundOpenTheIndexIsForTheListAlone(t *testing.T) {
 	shellLaunchers(t)
 	bgTranscript(t, home, home, sidA, "plan")
 	writeDesktopEntry(t, first, desktopLocal, sidA, false, nil, "")
-	if readClaudeDesktopIndex(home).about[sidA].local == "" {
+	if readClaudeDesktopIndex(home).About[sidA].Local == "" {
 		t.Fatal("the index was not read")
 	}
 	links := recordDesktopLinks(t, nil, nil)
@@ -311,10 +311,10 @@ func TestTheIndexKeepsTheAppsOwnID(t *testing.T) {
 	writeDesktopEntry(t, first, desktopLocal, sidA, false, nil, "")
 	writeDesktopEntry(t, third, "ffffffff-0000-4000-8000-000000000002", sidB, false, nil, `,"sessionId":"local_x y"`)
 	x := readClaudeDesktopIndex(home)
-	if got := x.about[sidA].local; got != "local_"+desktopLocal {
+	if got := x.About[sidA].Local; got != "local_"+desktopLocal {
 		t.Errorf("local id %q", got)
 	}
-	if got := x.about[sidB].local; got != "" {
+	if got := x.About[sidB].Local; got != "" {
 		t.Errorf("a malformed id kept: %q", got)
 	}
 }

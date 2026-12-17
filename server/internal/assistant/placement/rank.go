@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/loadadmit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -62,6 +63,7 @@ func NewHit(key string, args i18n.Args) Hit {
 type CandidateScore struct {
 	machineID            string
 	diskTier             int
+	freeSlots            int
 	ratioBucket          int64
 	slotRatio            float64
 	availableMemoryBytes int64
@@ -77,6 +79,16 @@ func (s CandidateScore) SlotRatio() float64 { return s.slotRatio }
 
 // LoadPerCore returns the candidate's 1-minute load per core (0 when unreported).
 func (s CandidateScore) LoadPerCore() float64 { return s.loadPerCore }
+
+// FreeSlots returns how many new starts the dynamic headroom rule estimates for this candidate.
+func (s CandidateScore) FreeSlots() int { return s.freeSlots }
+
+// WithFreeSlots replaces the estimate after the caller has applied the resolved memory floor,
+// swap reading and workload budget.
+func (s CandidateScore) WithFreeSlots(n int) CandidateScore {
+	s.freeSlots = max(n, 0)
+	return s
+}
 
 // EffectiveDiskFree extracts the bottleneck free disk space from a node's sample.
 // When writable per-mount disks are reported (#25916), the disk with the least free space wins;
@@ -123,9 +135,19 @@ func DiskHeadroomTier(diskFree *int64) int {
 	return 0
 }
 
-// ScoreCandidate computes a candidate's memory- and disk-aware placement score.
-// It returns false when available memory is non-positive.
+// ScoreCandidate computes a candidate's score. active is used both for the legacy ratio and as the reservation
+// count; callers that know working sessions and unlinked claims separately should use ScoreCandidateWithClaims.
 func ScoreCandidate(machineID string, availableMemoryBytes int64, diskFreeBytes *int64, active int, load1M *float64, cores int) (CandidateScore, bool) {
+	return scoreCandidate(machineID, availableMemoryBytes, diskFreeBytes, active, active, load1M, cores)
+}
+
+// ScoreCandidateWithClaims keeps working agents in the legacy ratio while reserving memory only for claims that
+// are not yet visible in the node's memory sample. Counting working agents as reservations would deduct them twice.
+func ScoreCandidateWithClaims(machineID string, availableMemoryBytes int64, diskFreeBytes *int64, working, claims int, load1M *float64, cores int) (CandidateScore, bool) {
+	return scoreCandidate(machineID, availableMemoryBytes, diskFreeBytes, working+claims, claims, load1M, cores)
+}
+
+func scoreCandidate(machineID string, availableMemoryBytes int64, diskFreeBytes *int64, active, reservations int, load1M *float64, cores int) (CandidateScore, bool) {
 	memSlots := float64(availableMemoryBytes) / float64(SlotMemoryBytes)
 	if memSlots <= 0 {
 		return CandidateScore{}, false
@@ -147,9 +169,16 @@ func ScoreCandidate(machineID string, availableMemoryBytes int64, diskFreeBytes 
 	if load1M != nil && cores > 0 {
 		loadRate = *load1M / float64(cores)
 	}
+	budget := loadadmit.BudgetFor(loadadmit.WorkloadStandard)
+	slotInput := loadadmit.Input{}.WithCores(cores).WithLoad1(load1M).
+		WithMemory(availableMemoryBytes, 0).WithMemoryFloor(-1).
+		WithReservedMemory(int64(max(reservations, 0)) * budget.MemoryBytes()).
+		WithDiskFree(diskFreeBytes).WithWorkload(loadadmit.WorkloadStandard)
+	freeSlots := loadadmit.Slots(slotInput)
 	return CandidateScore{
 		machineID:            machineID,
 		diskTier:             DiskHeadroomTier(diskFreeBytes),
+		freeSlots:            freeSlots,
 		ratioBucket:          ratioBucket,
 		slotRatio:            slotRatio,
 		availableMemoryBytes: availableMemoryBytes,
@@ -160,12 +189,34 @@ func ScoreCandidate(machineID string, availableMemoryBytes int64, diskFreeBytes 
 
 // CompareScores defines a strict total ordering between two eligible candidates, best first:
 //  1. Disk headroom tier ascending (healthy/unreported before tight/low disk)
-//  2. Effective working-to-slot ratio bucket ascending
+//  2. New slots the dynamic headroom rule supports, descending
 //  3. Available memory descending
-//  4. Free disk GiB descending (unreported = -1, preserving transitivity)
+//  4. Free disk GiB descending (unreported = -1; keeps the existing disk tie-break stable)
 //  5. 1-minute load per core ascending
 //  6. Machine ID ascending
 func CompareScores(a, b CandidateScore) int {
+	if c := cmp.Compare(a.diskTier, b.diskTier); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.freeSlots, a.freeSlots); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.availableMemoryBytes, a.availableMemoryBytes); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.diskFreeGiB, a.diskFreeGiB); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.loadPerCore, b.loadPerCore); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.machineID, b.machineID)
+}
+
+// CompareLegacyScores is the pre-dynamic ordering: disk tier, working-to-slot ratio, available
+// memory, free disk, load and machine id. Shadow/off admission keeps this order so observation
+// cannot move existing placement decisions.
+func CompareLegacyScores(a, b CandidateScore) int {
 	if c := cmp.Compare(a.diskTier, b.diskTier); c != 0 {
 		return c
 	}
@@ -182,6 +233,15 @@ func CompareScores(a, b CandidateScore) int {
 		return c
 	}
 	return cmp.Compare(a.machineID, b.machineID)
+}
+
+// CompareScoresForMode uses slot ordering only when dynamic enforcement is on; shadow and off
+// preserve the legacy ratio ordering.
+func CompareScoresForMode(mode string, a, b CandidateScore) int {
+	if mode == admissionline.DynamicSlotsOn {
+		return CompareScores(a, b)
+	}
+	return CompareLegacyScores(a, b)
 }
 
 func argString(args i18n.Args, key, fallback string) string {
@@ -452,20 +512,36 @@ func BuildHeadroomAndScore(machineID string, availMem, totalMem int64, diskFree,
 		Cores:                &coreCount,
 		Load1M:               load1M,
 	}
-	active := max(claims, 0)
-	if working != nil && *working > 0 {
-		active += *working
+	workingCount := 0
+	if working != nil {
+		workingCount = *working
 	}
-	score, ok := ScoreCandidate(machineID, avail, diskFree, active, load1M, cores)
+	score, ok := ScoreCandidateWithClaims(machineID, avail, diskFree, workingCount, claims, load1M, cores)
 	if !ok {
 		return h, nil
 	}
 	ratio, loadRate := score.slotRatio, score.loadPerCore
 	h.SlotRatio = &ratio
+	freeSlots := score.freeSlots
+	h.FreeSlots = &freeSlots
 	if load1M != nil && cores > 0 {
 		h.LoadPerCore = &loadRate
 	}
 	return h, &score
+}
+
+// ApplyFreeSlots records the resolved dynamic-slot estimate on a recommendation headroom and
+// returns a score carrying the same value for ranking. A nil score stays nil (an ineligible
+// machine), while its headroom can still expose the observation.
+func ApplyFreeSlots(h *assistantwire.MachinePlacementHeadroom, score *CandidateScore, slots int) *CandidateScore {
+	if h != nil {
+		h.FreeSlots = &slots
+	}
+	if score == nil {
+		return nil
+	}
+	updated := score.WithFreeSlots(slots)
+	return &updated
 }
 
 // RecommendationInput holds one machine's facts and admission findings for read-only recommendation ranking.
@@ -525,7 +601,7 @@ func BuildScopedRecommendations(inputs []RecommendationInput, lang i18n.Lang, ex
 		}
 	}
 	slices.SortFunc(eligible, func(a, b eligibleRow) int {
-		return CompareScores(a.score, b.score)
+		return CompareLegacyScores(a.score, b.score)
 	})
 	out := make([]assistantwire.MachinePlacementRecommendation, 0, len(inputs))
 	for i, row := range eligible {
@@ -618,6 +694,10 @@ func cloneHeadroom(h *assistantwire.MachinePlacementHeadroom) *assistantwire.Mac
 	if h.SlotRatio != nil {
 		v := *h.SlotRatio
 		cp.SlotRatio = &v
+	}
+	if h.FreeSlots != nil {
+		v := *h.FreeSlots
+		cp.FreeSlots = &v
 	}
 	return &cp
 }

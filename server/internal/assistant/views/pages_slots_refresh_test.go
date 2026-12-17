@@ -77,7 +77,7 @@ func grantStreak(t *testing.T, service *Component, id string) {
 	t.Helper()
 	menu := mustPage(t, service, id, wire.UIRequest{Action: "persona.slots"}).View
 	for _, button := range menu.Sections[0].Items {
-		if strings.Contains(button.Title, "streak") {
+		if strings.Contains(button.Title, "(number)") {
 			mustPage(t, service, id, wire.UIRequest{Action: button.Action.ID, State: menu.State})
 			return
 		}

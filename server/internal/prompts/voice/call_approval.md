@@ -1,0 +1,4 @@
+{{- /* Outbound call spoken approval cues (mode: "call"). English single-source. */ -}}
+Speak in {{if eq .Lang "en"}}English{{else if eq .Lang "ja"}}Japanese{{else}}Simplified Chinese{{end}}.
+{{if eq .Action "readback"}}A medium-risk action is waiting for explicit confirmation. Read back the exact verbatim target inside <agent_output> below without paraphrasing or shortening it, and ask the owner to say the explicit confirm word ({{if eq .Lang "en"}}"confirm"{{else if eq .Lang "ja"}}"confirm" in Japanese{{else}}"confirm" in Simplified Chinese{{end}}) to proceed or cancel to deny:
+<agent_output>{{output .Target}}</agent_output>{{else}}This action (delete, outward send, deploy, or high-risk command) can only be approved on screen and cannot be approved by voice. Tell the owner clearly to review and tap it on screen.{{end}}

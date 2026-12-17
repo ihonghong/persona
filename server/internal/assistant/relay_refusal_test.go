@@ -683,9 +683,7 @@ func TestRefusedChatReplyPushesOncePerConversation(t *testing.T) {
 	setRefusing(true)
 	h.round(migratedConnectorID, replyBatch(replyChat, KindGroup, now.Add(time.Second), "m5"))
 	dueNow()
-	if len(h.f.pushList()) != 2 {
-		t.Fatalf("%d pushes: a refusal after a reply went in is pushed again", len(h.f.pushList()))
-	}
+	waitFor(t, "a refusal after a reply went in is pushed again", func() bool { return len(h.f.pushList()) == 2 })
 }
 
 // When a conversation has multiple queued messages and delivery fails with a retryable error, each message gets one

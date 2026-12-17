@@ -595,8 +595,8 @@ func (h larkxDMHost) KnowsSession(ctx context.Context, key, requestSession, sess
 func (h larkxDMHost) Audit(ctx context.Context, a, reason string, turn assistantwire.LarkxDMGuestTurn, session string) {
 	_ = h.s.appCall(ctx, AppPlugins, assistantwire.PluginsLarkxDMAudit, larkxdm.AuditPayload(a, reason, turn, session), nil)
 }
-func (h larkxDMHost) SendAnswer(ctx context.Context, chatID, requestID, text string) error {
-	return h.s.appCall(ctx, AppChannels, ChannelsSend, larkxdm.SendPayload(chatID, requestID, text), nil)
+func (h larkxDMHost) SendAnswer(ctx context.Context, chatID, requestID, text, class string) error {
+	return h.s.appCall(ctx, AppChannels, ChannelsSend, larkxdm.SendPayload(chatID, requestID, text, class), nil)
 }
 func (h larkxDMHost) caller() *outsideCaller {
 	key, kind := larkxdm.DecisionCaller()

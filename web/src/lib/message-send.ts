@@ -200,6 +200,34 @@ export function settleMessageEcho(mid: string, sid: string, id: string, queued =
   else { e.feedback = "processing"; wait(e); }
   publish();
 }
+export function settleMessageWithdrawn(mid: string, sid: string, ids: readonly string[]) {
+  if (!ids.length) return;
+  const owner = scope();
+  const wanted = new Set<string>();
+  for (const raw of ids) {
+    const norm = raw.trim().toLowerCase();
+    if (!norm) continue;
+    wanted.add(norm);
+    const k = key(mid, sid, raw);
+    const known = scopedObservation(k, owner);
+    observed.set(k, { scope: owner, mid, sid, seq: known?.seq ?? 0, done: true });
+  }
+  if (!wanted.size) return;
+  let changed = false;
+  const settle = (e: Flight) => {
+    if (e.mid !== mid || e.sid !== sid || !owned(e) || !wanted.has(e.id.toLowerCase())) return;
+    if (e.settled && e.stopped && !e.feedback && !e.handoff) return;
+    e.echoed = true;
+    e.handoff = false;
+    e.stopped = true;
+    e.settled = true;
+    end(e);
+    changed = true;
+  };
+  for (const e of flights.values()) settle(e);
+  for (const e of requests.values()) settle(e);
+  if (changed) publish();
+}
 export function stopMessageFeedback(mid: string, sid: string) {
   for (const e of flights.values()) if (e.mid === mid && e.sid === sid && current(e) && (e.phase === "delivered" || e.echoed || e.handoff)) { e.stopped = true; e.settled = true; end(e); }
   publish();
@@ -265,6 +293,15 @@ function handoffAuthority() {
     if (!e.feedback || !current(e)) continue;
     const row = deps.getSession(e.mid, e.sid);
     if (!row) continue;
+    if (row.withdrawn_queued_ids?.some((id) => id.trim().toLowerCase() === e.id.toLowerCase())) {
+      e.echoed = true;
+      e.handoff = false;
+      e.stopped = true;
+      e.settled = true;
+      end(e);
+      changed = true;
+      continue;
+    }
     const state = activityOf(row);
     const queued = !e.handoff && !e.echoed && e.text && (row.queued ?? []).filter(q => sameMessage(q, e.text!)).length > e.queued.filter(q => sameMessage(q, e.text!)).length;
     if (queued) { end(e); changed = true; continue; }

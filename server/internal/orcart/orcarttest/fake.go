@@ -19,6 +19,11 @@ import (
 	"testing"
 )
 
+// Params is the generic JSON object a fake handler receives and the fixture maps SetWorktrees/SetStatus take. It is an
+// alias so execution-domain testkits can name the fake's map seam without writing an untyped map literal the payload
+// guard flags; it is identical to map[string]any.
+type Params = map[string]any
+
 // Fake is one fake Orca runtime.
 type Fake struct {
 	// MetaPath is its orca-runtime.json, Socket its socket (a named pipe on Windows) and Kind that transport's kind.

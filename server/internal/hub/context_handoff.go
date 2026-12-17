@@ -2,19 +2,17 @@ package hub
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionhandoff"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func (h *Hub) continueInNewChat(w http.ResponseWriter, r *http.Request, m *Machine) {
@@ -22,15 +20,17 @@ func (h *Hub) continueInNewChat(w http.ResponseWriter, r *http.Request, m *Machi
 		writeErr(w, http.StatusForbidden, i18n.Err("hub-context_handoff.full_device"))
 		return
 	}
-	sid := r.PathValue("sid")
+	mid, sid := m.cfg.ID, r.PathValue("sid")
+	owner := h.sessionOwner(mid, sid)
 	source, ok := m.session(sid)
 	if !ok || paneAddress(sid) {
 		writeErr(w, http.StatusNotFound, errDeleteUnknown)
 		return
 	}
-	if h.machineUntrusted(m.cfg.ID) || h.mainOf(m.cfg.ID, sid) || source.Archived ||
-		source.IsSubagent || source.ReadOnlyReason != "" ||
-		source.Compaction != nil && source.Compaction.State == "running" {
+	available := func(row *proto.Session) bool {
+		return !h.machineUntrusted(mid) && !h.mainOf(mid, sid) && m.ownerOrCarrier() == owner && sessionhandoff.Available(row, mid, owner)
+	}
+	if !available(&source) {
 		writeErr(w, http.StatusConflict, i18n.Err("hub-context_handoff.unavailable"))
 		return
 	}
@@ -38,50 +38,46 @@ func (h *Hub) continueInNewChat(w http.ResponseWriter, r *http.Request, m *Machi
 		writeErr(w, http.StatusConflict, i18n.Err("hub-context_handoff.target_missing"))
 		return
 	}
-	// Finish an admitted operation even if the browser loses its connection. The receipt keeps a retry from starting twice.
+	// Finish the admitted operation after a disconnect. Pin the negotiated connection before sending.
 	r = r.Clone(context.WithoutCancel(r.Context()))
+	if source.Assistant {
+		r.URL.Path, r.URL.RawPath, r.URL.RawQuery = "/api/v1/assistant/conversations", "", ""
+		if conn, capable := h.startConnection(owner, assistantwire.CapabilitySessionHandoff); capable {
+			ref := &assistantwire.SessionHandoff{ManagerID: assistantwire.ManagerID(owner), MachineID: wireids.MachineID(mid),
+				SessionID: wireids.SessionID(sid), Space: sessionhandoff.Space(&source)}
+			r.Body, r.ContentLength = http.NoBody, 0
+			r = r.WithContext(assistantwire.WithSessionHandoff(r.Context(), ref))
+			h.forwardSend(w, withManagerHTTPConnection(r, managerHTTPConnection{conn: conn}), owner)
+			return
+		}
+	}
+
+	// Ordinary Agents and older managers need a prepared prompt at the Hub.
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	var old struct {
-		Summary string                `json:"summary"`
-		Recent  []prompts.HandoffTurn `json:"recent"`
-	}
-	if err := m.call(ctx, assistantwire.DeviceAssistantHandoff, map[string]string{"session_id": sid}, &old); err != nil {
+	var old assistantwire.HandoffContext
+	if err := m.call(ctx, assistantwire.DeviceAssistantHandoff, assistantwire.HandoffRead{SessionID: wireids.SessionID(sid)}, &old); err != nil {
 		callErr(w, r, err)
 		return
 	}
-	old.Summary = strings.TrimSpace(strings.Map(handoffCharacter, old.Summary))
-	for i := range old.Recent {
-		old.Recent[i].Text = strings.TrimSpace(strings.Map(handoffCharacter, old.Recent[i].Text))
+	current, found := m.session(sid)
+	if !found || h.sessionOwner(mid, sid) != owner || !available(&current) || !sessionhandoff.SameTarget(&source, &current) {
+		writeErr(w, http.StatusConflict, i18n.Err("hub-context_handoff.unavailable"))
+		return
 	}
-	if old.Summary == "" && !slices.ContainsFunc(old.Recent, func(turn prompts.HandoffTurn) bool { return turn.Text != "" }) {
+	prompt := sessionhandoff.Prompt(old)
+	if prompt == "" {
 		writeErr(w, http.StatusConflict, i18n.Err("hub-context_handoff.empty"))
 		return
 	}
-	prompt := prompts.RenderSessionHandoff(old.Summary, old.Recent)
 	if !source.Assistant {
 		h.startSessionWith(w, r, sessionStartRequest{
-			MachineID: m.cfg.ID, Cwd: source.Cwd, Launcher: source.Launcher,
+			MachineID: mid, Cwd: source.Cwd, Launcher: source.Launcher,
 			AgentType: source.Agent, Host: source.SpaceKind, Prompt: prompt, TabName: source.Title,
 		}, true, true)
 		return
 	}
-	// Use the same conversation start on the source's manager, with generated context excluded from human input.
-	r.URL.Path = "/api/v1/assistant/conversations"
-	r.URL.RawPath, r.URL.RawQuery = "", ""
-	payload := map[string]string{"prompt": prompt, "via": "handoff", "machine_id": m.cfg.ID}
-	if space := cmp.Or(source.Space, identity.SpaceOf(source.Cwd)); space != "" {
-		payload["space"] = space
-	}
-	body, _ := json.Marshal(payload)
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	r.ContentLength = int64(len(body))
-	h.forwardSend(w, r, h.sessionOwner(m.cfg.ID, sid))
-}
-
-func handoffCharacter(r rune) rune {
-	if isTerminalControl(r) {
-		return -1
-	}
-	return r
+	body, _ := json.Marshal(assistantwire.ConversationInput{Prompt: prompt, MachineID: wireids.MachineID(mid), Space: sessionhandoff.Space(&source), Via: "handoff"})
+	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	h.forwardSend(w, r, owner)
 }

@@ -41,12 +41,24 @@ func Read(ctx context.Context, c net.Conn, isHTTP func([]byte) bool, serveHTTP f
 	return r, line, req, true
 }
 
-// Identify translates the claimed agent PID using the kernel's peer identity.
-func Identify(c net.Conn, req *nodeclient.Request, peerPID func(net.Conn) (int, error), translate func(int, int, string) (int, string)) {
-	if req.Kind == "hook" && req.AgentPID > 0 {
-		peer, _ := peerPID(c)
-		req.AgentPID, req.AgentStart = translate(peer, req.AgentPID, req.AgentStart)
+// Identify returns the kernel peer in the node's PID namespace. The
+// translated agent claim is metadata, never a substitute for that peer.
+func Identify(c net.Conn, req *nodeclient.Request, peerPID func(net.Conn) (int, error), translate func(int, int, string) (int, string)) int {
+	if req.Kind != "hook" {
+		return 0
 	}
+	peer, err := peerPID(c)
+	if err != nil || peer <= 0 {
+		req.AgentPID, req.AgentStart = 0, ""
+		return 0
+	}
+	if req.AgentPID > 0 {
+		req.AgentPID, req.AgentStart = translate(peer, req.AgentPID, req.AgentStart)
+		if req.AgentPID <= 0 {
+			return 0
+		}
+	}
+	return peer
 }
 
 type reply struct {

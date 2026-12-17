@@ -153,6 +153,20 @@ internal class MessageSendReceiptState(private val now: () -> Long = System::cur
     @Synchronized fun sessions(sessions: List<Session>) {
         val next = sessions.associate { it.key to RuntimeEvidence(it.status, it.agentState, it.stateSince, it.queued.orEmpty()) }
         for (session in sessions) {
+            val withdrawnIds = session.withdrawnQueuedIds.orEmpty()
+                .mapNotNull { it.trim().lowercase().takeIf(String::isNotEmpty) }
+                .toHashSet()
+            if (withdrawnIds.isNotEmpty()) {
+                for (id in withdrawnIds) completed += session.key to id
+                while (completed.size > Limit) completed.remove(completed.first())
+                records.values.filter { record ->
+                    record.session == session.key &&
+                        (record.clientId.lowercase() in withdrawnIds || record.operationId.lowercase() in withdrawnIds)
+                }.forEach {
+                    it.terminal = true
+                    it.closed = true
+                }
+            }
             val undeliveredIds = session.undelivered.orEmpty().mapTo(HashSet()) { it.id.lowercase() }
             if (undeliveredIds.isNotEmpty()) {
                 records.values.filter { record ->

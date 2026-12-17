@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelretry"
@@ -52,8 +53,8 @@ func (s *Service) pendingIDs(ctx context.Context) map[string]time.Time {
 	return out
 }
 
-// checkChannelRun answers a run whose turn ended (channel.Run.Check and Decide), reporting a completed unrelated end.
-func (s *Service) checkChannelRun(id string) (unrelated bool) {
+// checkChannelRun answers a run whose turn ended (channel.Run.Check and Decide), reporting when the current turn may need a mirror.
+func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 	r, prog := s.channelRunByID(id)
 	if r == nil || prog == nil {
 		return
@@ -96,6 +97,13 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	snap := *r
 	snap.MsgIDs = slices.Clone(r.MsgIDs)
 	c.mu.Unlock()
+	// Another turn can own the session's busy or blocked state, even at
+	// the deadline. Check the original request before closing its watch.
+	named := len(snap.MsgIDs) > 0 && !snap.Head && !snap.Asked() && !snap.Held
+	if snap.ReceiptPending || named && step.Do == channel.Finish && step.End == channel.EndGaveUp {
+		s.checkChannelReceipt(ctx, r, prog, snap, look, step)
+		return true
+	}
 	switch step.Do {
 	case channel.Wait:
 		c.mu.Lock()
@@ -127,15 +135,29 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	}
 	c.mu.Lock()
 	prog.notFound = !rd.Found
+	located := prog.from != 0
 	c.mu.Unlock()
 	if !rd.Found {
-		if snap.Queued(look.Now) {
-			return // the message waits behind the turn that just ended: it starts the next one
+		if snap.Queued(look.Now) && !(located && look.Failed) {
+			return
 		}
-		// The message never reached the conversation even past QueuedMost. Reading the whole tail would answer with
-		// the previous turn's last words, and the run's deletion would leave the real answer (when the message does
-		// start) unclaimed: give up and ask the owner to resend instead (#4455).
-		s.logf("channels: %s: the message never showed in the conversation; asking for a resend", r.ID)
+		if named {
+			// A native worker may still consume an accepted prompt after the live
+			// input disappears. Keep its route and original deadline across restarts.
+			c.mu.Lock()
+			if c.live[id] == prog && !r.Recalled {
+				r.ReceiptPending = true
+				mayMirror = true
+				prog.live, prog.updated = "", time.Time{}
+				s.saveChannelStateLocked()
+			}
+			c.mu.Unlock()
+			if mayMirror {
+				s.channelsChanged()
+			}
+			s.logf("channels: %s: result unconfirmed (input seen=%v, session failed=%v); watching original message IDs", id, located, look.Failed)
+			return
+		}
 		s.finishChannelRun(r, &channel.Result{Note: i18n.T(look.Lang, "assistant-channels_runs.not_delivered"), End: channel.EndGaveUp})
 		return
 	}
@@ -178,12 +200,32 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 			if !snap.Asked() && s.askAgain(ctx, r, prog, rd.Last, rd.History, rd.Rescanned) {
 				return
 			}
-			reason := s.noAnswerReason(look.Lang, res.Answer)
-			s.logf("channels: %s: no answer this turn: %s", r.ID, reason)
-			res.Answer = i18n.T(look.Lang, "assistant-channels_runs.no_answer", i18n.Args{"reason": reason})
+			s.logf("channels: %s: no answer this turn (placeholder=%v)", r.ID, channel.Placeholder(res.Answer))
+			res.MarkNoAnswer(look.Lang)
 		}
 	}
 	return s.finishChannelRun(r, res)
+}
+
+// checkChannelReceipt only reads. It cannot ask for another turn, pick up
+// unrelated background work, or use the latest session error as this turn's.
+func (s *Service) checkChannelReceipt(ctx context.Context, r *channel.Run, prog *chanLive, snap channel.Run, look channel.Look, step channel.Step) {
+	c := &s.chans
+	c.mu.Lock()
+	if step.Do != channel.Finish && look.Now.Sub(prog.checked) < 10*time.Second {
+		c.mu.Unlock()
+		return
+	}
+	prog.checked = look.Now
+	c.mu.Unlock()
+
+	result, err := channel.ReadReceipt(ctx, busTranscript{s: s, machine: snap.MachineID, session: snap.SessionID}, snap, look, step)
+	if err != nil {
+		s.logf("channels: %s: read pending receipt: %v", snap.ID, err)
+	}
+	if result != nil {
+		s.finishChannelRun(r, result)
+	}
 }
 
 // askAgain asks a turn that ended without an answer for one, once; false when not sent (a coding agent's conversation).
@@ -222,14 +264,6 @@ func (s *Service) askAgain(ctx context.Context, r *channel.Run, prog *chanLive, 
 	s.saveChannelStateLocked()
 	c.mu.Unlock()
 	return true
-}
-
-// noAnswerReason is why a turn has no answer, for the owner.
-func (s *Service) noAnswerReason(l i18n.Lang, answer string) string {
-	if channel.Placeholder(answer) {
-		return i18n.T(l, "assistant-channels_runs.reason_placeholder", i18n.Args{"text": strings.TrimSpace(answer)})
-	}
-	return i18n.T(l, "assistant-channels_runs.reason_silent")
 }
 
 // busTranscript is a conversation's transcript as the assistant reads it, over the hub's bus (channel.ReadTurn's source).
@@ -343,8 +377,8 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 			delete(r.Ext, k) // the next turn gets its own agent message (and asks for one again)
 		}
 		prog.steps, prog.live, prog.dirty = nil, "", false
-		prog.from, prog.upTo = 0, 0
-		prog.open, prog.calls, prog.read, prog.edited, prog.subs, prog.subsMore = nil, 0, nil, nil, nil, 0
+		prog.from, prog.upTo, prog.queued = 0, 0, false
+		prog.notes = turnread.Progress{}
 		prog.items = nil
 		if n, ok := prog.sink.(interface{ NextTurn() }); ok {
 			n.NextTurn() // the sink's agent message of the turn goes with it
@@ -361,12 +395,11 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 				delete(c.answered, k)
 			}
 		}
-		// An unrelated end closes an older wait; it did not answer the conversation's new turn.
-		if res.End != channel.EndUnrelated {
+		if r.MarksAnswered(res) {
 			c.answered[[2]string{r.MachineID, r.SessionID}] = now
 		}
 	}
-	others := slices.ContainsFunc(c.st.Runs, func(o *channel.Run) bool { return o.Channel == r.Channel })
+	others := channel.ActiveAnswers(c.st.Runs, r.Channel) > 0
 	s.saveChannelStateLocked()
 	c.mu.Unlock()
 	if res.Held {
@@ -411,7 +444,7 @@ func (s *Service) channelAnswered(ctx context.Context, machine, session string) 
 	defer c.mu.Unlock()
 	s.loadChannelStateLocked(ctx)
 	for _, r := range c.st.Runs {
-		if r.SessionID == session {
+		if !r.ReceiptPending && r.MachineID == machine && r.SessionID == session {
 			return true
 		}
 	}
@@ -437,6 +470,7 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 	c.mu.Lock()
 	s.loadChannelStateLocked(ctx)
 	var ids []string
+	active := false
 	for _, r := range c.st.Runs {
 		if r.MachineID == machine && r.SessionID == session {
 			r.Seen = true
@@ -444,17 +478,16 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 				p.checked = time.Time{} // a turn ended: look now, whatever the last look found
 			}
 			ids = append(ids, r.ID)
+			active = active || !r.ReceiptPending
 		}
 	}
 	c.mu.Unlock()
-	unrelated := false
+	// Poll passive receipts too. Only live runs and confirmed current answers own this turn.
+	mirror := !active
 	for _, id := range ids {
-		if s.checkChannelRun(id) {
-			unrelated = true
-		}
+		mirror = s.checkChannelRun(id) || mirror
 	}
-	// Only a confirmed unrelated end reopens the mirrors: a remaining run or an answer sent still suppresses them (channelAnswered).
-	if (len(ids) == 0 || unrelated) && !s.quietTaskTurn(ctx, machine, session) && !s.channelAnswered(ctx, machine, session) {
+	if mirror && !s.quietTaskTurn(ctx, machine, session) && !s.channelAnswered(ctx, machine, session) {
 		s.feishuMirrorChecked(ctx, machine, session, true)
 		s.extensionMirrorChecked(ctx, machine, session, true)
 	}

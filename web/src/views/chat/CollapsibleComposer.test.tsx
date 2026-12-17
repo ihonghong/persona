@@ -6,7 +6,8 @@ import { ComposerSurfaceContext } from "../../lib/composer-collapse";
 import { fromDraftImage, setComposerImages } from "../../lib/composer-images";
 import { addComposerPasted, getComposerPasted, removeComposerPasted } from "../../lib/composer-pasted";
 import { sendDraft, storeDraft } from "../../lib/drafts";
-import { CollapsibleComposer, EXPAND_COMPOSER_EVENT } from "./CollapsibleComposer";
+import { EXPAND_COMPOSER_EVENT } from "../../core/ui-contracts";
+import { CollapsibleComposer } from "./CollapsibleComposer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -800,7 +800,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
     val hinge = adaptive.windowPosture.hingeList.firstOrNull { !it.isVertical && it.isSeparating }
     val windowLayout = WindowLayout(expanded = expanded, tabletop = adaptive.windowPosture.isTabletop && hinge != null,
         hingeTop = hinge?.bounds?.top ?: 0f, hingeBottom = hinge?.bounds?.bottom ?: 0f, regular = regular)
-    CompositionLocalProvider(persona.core.moduleapi.LocalModuleActions provides moduleActions,
+    CompositionLocalProvider(persona.core.moduleapi.ConversationMenuSlots.provide(moduleActions),
         persona.core.moduleapi.LocalStarterComposerSlot provides starterComposerSlot,
         persona.core.moduleapi.LocalModuleSettingsPages provides moduleSettingsPages,
         persona.core.moduleapi.LocalModulePlaces provides modulePlaces,
@@ -819,15 +819,15 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
         val ambience = shellAmbience(connection, agentNeeds + inboxNeeds, working)
         val demoBadge = if (session.demo != null) stringResource(R.string.app_demo_badge) else null
         val items = navigationItems(badges)
-        val extensionPages = slotsState?.navPages.orEmpty()
-        val sidebarPages = ShellTopNavigationPages(
+        val topPages = ShellTopNavigationPages(
             starredState = persona.feature.chat.LocalStarredMessagesStore.current?.state?.collectAsStateWithLifecycle()?.value,
             showLarkMessages = showLarkMessages,
             merged = merged,
             hasMetrics = session.metrics != null,
-            extensionPages = extensionPages,
+            extensionPages = slotsState?.navPages.orEmpty(),
             showWorkspaceBoard = session.demo == null,
         )
+        val sidebarPages = topPages.map { it.item }
         val publishedPagesEnabled = LocalArtifactsAvailability.current?.state?.collectAsStateWithLifecycle()?.value?.enabled == true
         val organizerPages = shellTasksRouting(currentAssistant, hubFeatures, session).let { r -> shellSidebarOrganizerPages(sidebarPages, todosSupported, !merged || session.demo == null, session.knowledge != null && (KnowledgeRoute::class in modulePlaces), session.demo == null, tasksSplit = true, showPersonalTodos = r.personalTodosAvailable, showHomeTerminal = homeTerminalEnabled, showPublishedPages = publishedPagesEnabled) }
         // Zero size is not compact: the first frame can be unmeasured, and a place route then stays pending.
@@ -1042,15 +1042,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                         inboxCount = inboxUnread, settingsCount = slotBadge.count, settingsDot = slotBadge.dot, settingsBadge = demoBadge,
                         pages = sidebarPages,
                         onPage = { key ->
-                            when {
-                                key == "starred" -> sidebarDestination(persona.core.navigation.StarredMessagesRoute)
-                                key == "messages" && showLarkMessages -> sidebarDestination(LarkMessagesRoute)
-                                key == "machines" -> sidebarDestination(MachinesRoute)
-                                key == "workspace-board" -> sidebarDestination(WorkspaceBoardRoute)
-                                else -> extensionPages.firstOrNull { extensionRailKey(it.extension, it.id) == key }?.let { page ->
-                                    sidebarDestination(ExtensionUiRoute(page.extension, page.id, page.title.ifBlank { page.id }))
-                                }
-                            }
+                            topPages.firstOrNull { it.item.key == key }?.let { sidebarDestination(it.destination) }
                         },
                         onRetired = { key -> sidebar.retired = sidebar.retired + key },
                         onOpenTodo = { id -> sidebarDestination(shellTasksRouting(currentAssistant, hubFeatures, session).detailRouteForTodo(id, todos.firstOrNull { it.id == id })) },
@@ -1611,10 +1603,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
     }
 }
 
-/**
- * A fold where the window's middle is, for captures on emulators whose system image reports no FoldingFeature
- * (debug launches only): "tabletop" is a horizontal half-open hinge, "book" a vertical one.
- */
+/** The drawer and Settings share these entries. A tap resolves only against the pages on offer. */
 @Composable
 internal fun ShellTopNavigationPages(
     starredState: persona.feature.chat.StarredMessagesState?,
@@ -1623,37 +1612,47 @@ internal fun ShellTopNavigationPages(
     hasMetrics: Boolean,
     extensionPages: List<persona.core.contracts.api.ExtensionUiPlace>,
     showWorkspaceBoard: Boolean = false,
-): List<NavItem> {
-    val starredPages = starredState?.count?.let { count ->
-        listOf(
-            NavItem(
-                "starred",
-                stringResource(persona.feature.assistant.R.string.assistant_starred_title),
-                PersonaIcons.pluginStar,
-                badge = count,
-            ),
-        )
-    }.orEmpty()
-    val messagePages = if (showLarkMessages) listOf(
-        NavItem(
-            "messages",
-            stringResource(persona.feature.inbox.R.string.inbox_lark_messages_title),
-            PersonaIcons.messagesApp,
-        ),
-    ) else emptyList()
-    return starredPages + messagePages + listOfNotNull(
-        NavItem("machines", stringResource(R.string.app_machines), PhIcons.Desktop).takeIf { !merged || hasMetrics },
-        NavItem("workspace-board", stringResource(persona.feature.agents.R.string.agents_workspace_board_title), PersonaIcons.space).takeIf { showWorkspaceBoard },
-    ) + extensionPages.map { page ->
-        NavItem(extensionRailKey(page.extension, page.id), page.title.ifBlank { page.id }, extensionNavIcon(page.icon),
-            badge = page.badge?.text?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-            dot = page.badge?.text?.trim()?.let { it.isNotEmpty() && it.toIntOrNull() == null } == true,
-            groupId = page.group?.id?.takeIf(String::isNotBlank),
-            groupTitle = page.group?.title?.takeIf(String::isNotBlank),
-            iconHue = persona.core.designsystem.JHue.of(page.iconColor))
+): List<ShellSidebarPage> = buildList {
+    starredState?.count?.let { count ->
+        add(ShellSidebarPage(
+            NavItem("starred", stringResource(persona.feature.assistant.R.string.assistant_starred_title),
+                PersonaIcons.pluginStar, badge = count),
+            StarredMessagesRoute,
+        ))
+    }
+    if (showLarkMessages) {
+        add(ShellSidebarPage(
+            NavItem("messages", stringResource(persona.feature.inbox.R.string.inbox_lark_messages_title), PersonaIcons.messagesApp),
+            LarkMessagesRoute,
+        ))
+    }
+    if (!merged || hasMetrics) {
+        add(ShellSidebarPage(NavItem("machines", stringResource(R.string.app_machines), PhIcons.Desktop), MachinesRoute))
+    }
+    if (showWorkspaceBoard) {
+        add(ShellSidebarPage(
+            NavItem("workspace-board", stringResource(persona.feature.agents.R.string.agents_workspace_board_title), PersonaIcons.space),
+            WorkspaceBoardRoute,
+        ))
+    }
+    for (page in extensionPages) {
+        val title = page.title.ifBlank { page.id }
+        add(ShellSidebarPage(
+            NavItem(extensionRailKey(page.extension, page.id), title, extensionNavIcon(page.icon),
+                badge = page.badge?.text?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                dot = page.badge?.text?.trim()?.let { it.isNotEmpty() && it.toIntOrNull() == null } == true,
+                groupId = page.group?.id?.takeIf(String::isNotBlank),
+                groupTitle = page.group?.title?.takeIf(String::isNotBlank),
+                iconHue = persona.core.designsystem.JHue.of(page.iconColor)),
+            ExtensionUiRoute(page.extension, page.id, title),
+        ))
     }
 }
 
+/**
+ * A fold where the window's middle is, for captures on emulators whose system image reports no FoldingFeature
+ * (debug launches only): "tabletop" is a horizontal half-open hinge, "book" a vertical one.
+ */
 private fun pretendFold(real: androidx.compose.material3.adaptive.WindowAdaptiveInfo, posture: String, size: androidx.compose.ui.unit.IntSize): androidx.compose.material3.adaptive.WindowAdaptiveInfo {
     val tabletop = posture == "tabletop"
     val bounds = if (tabletop) androidx.compose.ui.geometry.Rect(0f, size.height / 2f - 1f, size.width.toFloat(), size.height / 2f + 1f)

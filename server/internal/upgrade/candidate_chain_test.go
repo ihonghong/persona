@@ -152,7 +152,9 @@ func TestCandidateDirectStartupUsesLiveGeneration(t *testing.T) {
 	}{
 		{1, 1, true}, {1, 2, true}, {2, 2, false}, {3, 3, true}, {3, 2, true},
 	} {
-		payload := fmt.Sprintf(`{"format":1,"policy":{"format":1},"snapshot":{"build":10,"database_generations":{"hub":%d},"database_ledgers":{"hub":{"generation":%d,"latest_migration":419}}}}`, tc.target, tc.live)
+		// The request policy carries the compiled client floor, matching the
+		// release manifest injection; the embedded source argument stays raw.
+		payload := fmt.Sprintf(`{"format":1,"policy":{"format":1,"client":{"min_client_protocol":%d}},"snapshot":{"build":10,"database_generations":{"hub":%d},"database_ledgers":{"hub":{"generation":%d,"latest_migration":419}}}}`, proto.MinClientProtocol, tc.target, tc.live)
 		compat := func(track db.MigrationTrack) db.CompatibilityPolicy {
 			p := bridgeCompatibility(track)
 			p.Write.Min = 2
@@ -257,6 +259,9 @@ func TestCandidateSingleHopChecksUnitMilestone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A release manifest injects the compiled client floors, so the
+		// candidate declaration carries them before the exact-match check.
+		policy = policy.WithClientFloors(proto.MinAppBuild, proto.MinClientProtocol)
 		s := policy.NewSnapshot(10, proto.Protocol)
 		s.RequireDatabaseStartup(db.ManagerMigrationTrack(), 3, facts)
 		raw, err := json.Marshal(candidateRequest{Format: 1, Policy: policy.rules, Snapshot: s.data})

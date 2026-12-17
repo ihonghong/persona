@@ -95,8 +95,7 @@ func TestTasksGAUpgradeOverHTTP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+current.hub.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + current.hub.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		req.Header.Set(ManagerHeader, assistantwire.AssistantID)
 		res, err := current.server.Client().Do(req)
 		if err != nil {
@@ -192,14 +191,15 @@ func TestTasksGAUpgradeOverHTTP(t *testing.T) {
 	}
 
 	type profileReply struct {
-		TodosV2     bool `json:"todos_v2"`
 		TasksKernel bool `json:"tasks_kernel"`
 		assistantwire.TodoReadMetadata
 	}
 	var fresh profileReply
 	do("PUT", "/assistant", `{"machine_id":"box","main":"rollback-owner"}`, http.StatusOK, &fresh)
-	if !fresh.TodosV2 || !fresh.TasksKernel || fresh.SettingsRevision == "" {
-		t.Fatalf("upgraded manager did not report both flags on: %+v", fresh)
+	// The todos_v2 shell is no longer projected on the wire; the GA board/contract
+	// below is its observable signal. tasks_kernel remains a live Labs toggle.
+	if !fresh.TasksKernel || fresh.SettingsRevision == "" {
+		t.Fatalf("upgraded manager did not report the GA kernel flag on: %+v", fresh)
 	}
 	goal := create(`{"title":"Release goal"}`)
 	prerequisite := create(`{"title":"Approve the release"}`)
@@ -304,11 +304,14 @@ func TestTasksGAUpgradeOverHTTP(t *testing.T) {
 		}
 		assertWake()
 	}
-	do("PUT", "/assistant", `{"todos_v2":false,"expected_todos_v2":true}`, http.StatusConflict, nil)
+	// The retired todos_v2 opt-out and its expected_todos_v2 CAS shell are inert
+	// compat input now: the write is accepted, neither rejects nor mutates the
+	// rollback preference (the raw storage assertion below still pins it).
+	do("PUT", "/assistant", `{"todos_v2":false,"expected_todos_v2":true}`, http.StatusOK, nil)
 	var saved profileReply
 	do("PUT", "/assistant", `{"recent_task_chats":true}`, http.StatusOK, &saved)
-	if !saved.TodosV2 || !saved.TasksKernel || saved.SettingsRevision == "" {
-		t.Fatalf("sparse update did not preserve the GA flags: %+v", saved)
+	if !saved.TasksKernel || saved.SettingsRevision == "" {
+		t.Fatalf("sparse update did not preserve the GA kernel flag: %+v", saved)
 	}
 	if got := edit(goal.ID, `{"title":"Release goal reviewed"}`); got.Todo.Title != "Release goal reviewed" ||
 		got.Todo.DoneAt == nil || got.Summary == nil || got.Counts == nil {
@@ -340,7 +343,7 @@ func TestTasksGAUpgradeOverHTTP(t *testing.T) {
 
 	var reloaded profileReply
 	do("GET", "/assistant", "", http.StatusOK, &reloaded)
-	if !reloaded.TodosV2 || !reloaded.TasksKernel || reloaded.SettingsRevision != saved.SettingsRevision {
+	if !reloaded.TasksKernel || reloaded.SettingsRevision != saved.SettingsRevision {
 		t.Fatalf("restarted manager lost the GA settings: %+v", reloaded)
 	}
 	var stored map[string]json.RawMessage

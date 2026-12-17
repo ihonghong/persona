@@ -267,6 +267,7 @@ func (c capturePort) LiveSnapshot(ctx context.Context, id string) (recordingwire
 		if rec.Conv.Capture != nil {
 			snap.CardMessageID = rec.Conv.Capture.CardMessageID
 			snap.CardChatID = rec.Conv.Capture.CardChatID
+			snap.Owner = rec.Conv.Capture.Owner
 		}
 	}
 	if rec.MinutesState == recordingwire.MinutesReady {
@@ -345,8 +346,13 @@ func (s *Recordings) stopWaiting(ctx context.Context, id string) bool {
 	return false
 }
 
-// readCaptureDoc invokes registered read-only document readers (preferring rec's capture kind first) to read rawURL.
+// readCaptureDoc invokes registered read-only document readers (preferring rec's capture kind first) to read rawURL for
+// rec, and for whom rec's capture keeps it was recorded for (none known: only a session going on may say).
 func (s *Recordings) readCaptureDoc(ctx context.Context, rec recordingwire.Recording, rawURL string, allowOwnerFallback bool) (recordingwire.CaptureDoc, bool, error) {
+	in := recordingwire.CaptureDocRead{URL: rawURL, RecordingID: rec.ID, AllowOwnerFallback: allowOwnerFallback}
+	if rec.Conv != nil && rec.Conv.Capture != nil {
+		in.Owner = rec.Conv.Capture.Owner
+	}
 	preferred := captureKindForRecording(rec)
 	s.docReadersMu.RLock()
 	var readers []recordingwire.CaptureDocReader
@@ -362,7 +368,7 @@ func (s *Recordings) readCaptureDoc(ctx context.Context, rec recordingwire.Recor
 	}
 	s.docReadersMu.RUnlock()
 	for _, fn := range readers {
-		doc, ok, err := fn(ctx, rawURL, allowOwnerFallback)
+		doc, ok, err := fn(ctx, in)
 		if ok || err != nil {
 			return doc, ok, err
 		}

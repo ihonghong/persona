@@ -4,7 +4,7 @@
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import { effectiveUIPlacements, orderPlacementGroup } from "../../lib/ui-placements-effective";
 import { webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
-import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
+import type { MessageActionID, MessageActionRegion } from "./message-action-model";
 import { uIPlacementRegionID, type UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
 export type TurnUsageVariant = "summary" | "compact";
@@ -13,31 +13,11 @@ export function normalizeTurnUsageVariant(variant?: string): TurnUsageVariant {
   return variant === "compact" ? "compact" : "summary";
 }
 
-export const MESSAGE_FOOTER_REGION = uIPlacementRegionID("core/message.footer" satisfies WebUIPlacementRegionID);
+export const MESSAGE_FOOTER_REGION = uIPlacementRegionID("core/message.footer" satisfies MessageActionRegion);
 
-export const MESSAGE_FOOTER_ENTRY_IDS = [
-  "core/message.copy",
-  "core/message.fork",
-  "core/message.quote",
-  "core/message.translate",
-  "core/message.turn-usage",
-  "core/message.pin",
-  "core/message.forward",
-  "core/message.share-image",
-  "core/message.star",
-  "core/message.save-as-prompt",
-  "core/message.edit",
-  "core/message.select-text",
-  "core/message.scroll-to-top",
-  "core/message.use-as-context",
-  "core/message.rewind-conversation",
-  "core/message.rewind-code",
-  "core/message.rewind-fork",
-  "core/message.delete",
-] as const satisfies readonly WebUIPlacementEntryID[];
+export type MessageFooterEntryID = MessageActionID<"core/message.footer">;
 
-export type MessageFooterEntryID = (typeof MESSAGE_FOOTER_ENTRY_IDS)[number];
-
+// Declaration order is the shipped order for entries the hub has not adopted.
 export const MESSAGE_FOOTER_DEFAULTS: Readonly<Record<MessageFooterEntryID, UIPlacementVisibility>> = {
   "core/message.copy": "pinned",
   "core/message.fork": "pinned",
@@ -59,22 +39,24 @@ export const MESSAGE_FOOTER_DEFAULTS: Readonly<Record<MessageFooterEntryID, UIPl
   "core/message.delete": "more",
 };
 
+export const MESSAGE_FOOTER_ENTRY_IDS = Object.keys(MESSAGE_FOOTER_DEFAULTS) as readonly MessageFooterEntryID[];
+
 export const messageFooterPlacementBinding = {
-  region: "core/message.footer" satisfies WebUIPlacementRegionID,
+  region: "core/message.footer" satisfies MessageActionRegion,
   entries: MESSAGE_FOOTER_DEFAULTS,
 } as const;
 
 // The recommendation is opt-in. Before adoption, these five released actions keep
 // their existing menu and inline locations independently of footer adoption.
 export const messageMorePlacementBinding = {
-  region: "core/message.more" satisfies WebUIPlacementRegionID,
+  region: "core/message.more" satisfies MessageActionRegion,
   entries: {
     "core/message.read-side-threads": "hidden",
     "core/message.send-to-parent": "hidden",
     "core/message.promote-side-question": "hidden",
     "core/message.publish-review": "hidden",
     "core/message.pick-for-forward": "hidden",
-  } satisfies Partial<Record<WebUIPlacementEntryID, UIPlacementVisibility>>,
+  } satisfies Record<MessageActionID<"core/message.more">, UIPlacementVisibility>,
 } as const;
 
 type MessageMoreID = keyof typeof messageMorePlacementBinding.entries;
@@ -111,7 +93,6 @@ export interface ResolvedMessageFooterPlacements {
   turnUsageVariant: TurnUsageVariant;
 }
 
-const KNOWN_IDS = new Set<string>(MESSAGE_FOOTER_ENTRY_IDS);
 const EMPTY_ADOPTED: ReadonlySet<MessageFooterEntryID> = new Set();
 
 const BUNDLED_FALLBACK: ResolvedMessageFooterPlacements = {
@@ -144,7 +125,7 @@ export function resolveMessageFooterPlacements(
   let turnUsageVariant: TurnUsageVariant = "summary";
   for (const entry of bucket?.entries ?? []) {
     if (!entry.binding?.hosts.includes("web") || !entry.visibility) continue;
-    if (!KNOWN_IDS.has(entry.id)) continue;
+    if (!Object.hasOwn(MESSAGE_FOOTER_DEFAULTS, entry.id)) continue;
     const id = entry.id as MessageFooterEntryID;
     liveById.set(id, entry.visibility);
     if (id === "core/message.turn-usage") turnUsageVariant = normalizeTurnUsageVariant(entry.variant);

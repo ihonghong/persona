@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -12,6 +13,9 @@ import (
 func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	if len(newer.CodexGoalPause) == 0 {
 		newer.CodexGoalPause = older.CodexGoalPause
+	}
+	if old := discussionRevision(older.DiscussionLedger); newer.DiscussionLedger == "" || old > 0 && old >= discussionRevision(newer.DiscussionLedger) {
+		newer.DiscussionLedger = older.DiscussionLedger
 	}
 	if newer.CompactProfile == "" {
 		newer.CompactProfile, newer.CompactInstructions = older.CompactProfile, older.CompactInstructions
@@ -152,4 +156,17 @@ func mergeSegmentInputs(older, newer []string) []string {
 		}
 	}
 	return normalizeSegmentInputs(out)
+}
+
+// The session writer orders only the revision. Section contents remain
+// opaque to storage. Legacy writers omit the revision and retain their
+// original last-nonempty behavior until the first revisioned capture.
+func discussionRevision(raw string) int64 {
+	var header struct {
+		Revision int64 `json:"revision"`
+	}
+	if raw == "" || json.Unmarshal([]byte(raw), &header) != nil {
+		return 0
+	}
+	return max(0, header.Revision)
 }

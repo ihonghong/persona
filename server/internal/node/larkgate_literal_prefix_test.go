@@ -301,7 +301,7 @@ func TestLarkContactSearchIsARead(t *testing.T) {
 	assertAssistantBypassClassification(t, `lark-cli contact +search-user --as user --query example`, 0)
 	// Risk metadata remains authoritative when it says a same-named command writes.
 	v := classifyLark(`lark-cli contact +search-user --as user --query example`, nil, "", func([]string) string { return "write" })
-	if len(v.calls) != 1 || v.calls[0].Risk != "write" || !v.cliWrite {
+	if len(v.Calls) != 1 || v.Calls[0].Risk != "write" || !v.CliWrite {
 		t.Fatalf("reported write risk was lost: %+v", v)
 	}
 }

@@ -99,7 +99,7 @@ func (n *Node) searchClaudeCandidates(ctx context.Context) []searchCandidate {
 			}
 			continue
 		}
-		inDesktop := desktop.listed(id)
+		inDesktop := desktop.Listed(id)
 		base := filepath.Base(filepath.Dir(p))
 		assistant, ok := n.claudeCandidateAllowed(elig, id, base, p, st, inDesktop)
 		title, cwd, eligible := "", "", false

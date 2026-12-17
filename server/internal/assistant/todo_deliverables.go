@@ -121,7 +121,7 @@ func (s *Service) taskDeliverables(ctx context.Context, t Todo, now time.Time) t
 }
 
 func (s *Service) todoDeliverableRoutes() {
-	s.handle("GET /api/v1/todos/{id}/deliverables", func(w http.ResponseWriter, r *http.Request) {
+	s.handleTodoAndTask("GET /api/v1/todos/{id}/deliverables", assistantwire.RouteTaskDeliverables, func(w http.ResponseWriter, r *http.Request) {
 		// Unlike the ordinary scoped summary, final transcript words require the owner's full device role.
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("full device role required"))

@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WsConnection } from '../../runtime-sdk/lib/listen.js'
 import { dialWebSocket, WsClient } from '../lib/ws.js'
@@ -49,10 +50,16 @@ test('a text message each way, over TCP and over a unix socket, and a closure th
   ws.close()
   await closed
 
-  const dir = mkdtempSync('/tmp/pws-')
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const u = await server(t, { socketPath: join(dir, 'd.sock'), on: (c) => c.write('hi over unix') })
-  const ws2 = await dialWebSocket({ socketPath: join(dir, 'd.sock') })
+  let socketPath
+  if (process.platform === 'win32') {
+    socketPath = `\\\\.\\pipe\\pws-${randomBytes(6).toString('hex')}`
+  } else {
+    const dir = mkdtempSync(join(tmpdir(), 'pws-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    socketPath = join(dir, 'd.sock')
+  }
+  const u = await server(t, { socketPath, on: (c) => c.write('hi over unix') })
+  const ws2 = await dialWebSocket({ socketPath })
   assert.equal(await new Promise((r) => ws2.once('message', r)), 'hi over unix')
   assert.equal(u.conns[0].req.headers.host, 'localhost')
   const gone = new Promise((r) => ws2.once('close', (code) => r(code)))

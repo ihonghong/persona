@@ -29,8 +29,31 @@ extension ChatStore {
         if feedback != sendFeedback { sendFeedback = feedback }
     }
 
+    /// Settles local pending bubbles and send feedback for Persona-sent messages removed from a native runtime queue
+    /// before ever reaching the transcript (`withdrawn_queued_ids`, #32509). Does not restore into the composer or hide
+    /// real transcript items. Returns whether any pending bubble was removed.
+    @discardableResult func settleWithdrawnQueued(_ ids: [String]) -> Bool {
+        let wanted = Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        guard !wanted.isEmpty else { return false }
+        let before = pending.count
+        pending.removeAll { wanted.contains($0.id.uuidString.lowercased()) }
+        if var feedback = sendFeedback, feedback.phase != .finished,
+           wanted.contains(feedback.id.uuidString.lowercased()) {
+            feedback.finish(feedback.id)
+            if feedback != sendFeedback { sendFeedback = feedback }
+        }
+        return pending.count != before
+    }
+
     /// Only fresh session changes terminate a local attempt; an old idle/failure snapshot is not its result.
     func updateSendFeedback(_ session: Session, previous: Session?) {
+        if var feedback = sendFeedback, feedback.phase != .finished,
+           let withdrawn = session.withdrawnQueuedIDs,
+           withdrawn.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(feedback.id.uuidString) == .orderedSame }) {
+            feedback.finish(feedback.id)
+            sendFeedback = feedback
+            return
+        }
         // Runtime snapshots do not decide whether an in-flight request was accepted.
         guard var feedback = sendFeedback, feedback.phase == .processing else { return }
         let terminal = (session.status == .blocked || session.status == .offline) && session.status != previous?.status

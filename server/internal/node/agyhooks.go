@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/agypanebind"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 )
@@ -409,11 +409,11 @@ func (n *Node) agyHookKind(req sockRequest) map[string]any {
 		n.agyReports = map[string]agyHookReport{}
 	}
 	prev := n.agyReports[req.Pane]
-	switch act, parent := agypanebind.DecideSubagentHook(probe, identity.Conversation, prev.conversation, prevAtProbe); act {
-	case agypanebind.HookDrop:
+	switch act, parent := panebind.DecideSubagentHook(probe, identity.Conversation, prev.conversation, prevAtProbe); act {
+	case panebind.HookDrop:
 		n.mu.Unlock()
 		return map[string]any{"ok": true}
-	case agypanebind.HookSeedParent:
+	case panebind.HookSeedParent:
 		next := agyHookReport{
 			conversation: parent, event: "PostToolUse", at: time.Now(),
 			loopbackAddr: prev.loopbackAddr, pid: prev.pid,

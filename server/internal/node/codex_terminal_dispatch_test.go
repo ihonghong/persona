@@ -138,10 +138,7 @@ func TestCodexQueueProjectionCache(t *testing.T) {
 	if got := n.codexQueuedTexts("thread-x"); len(got) != 0 {
 		t.Fatalf("empty refresh must clear rows, got %v", got)
 	}
-	n.rememberCodexQueueTexts("thread-old", []string{"stale"})
-	n.codexQueueStore().mu.Lock()
-	n.codexQueueStore().m["thread-old"] = codexQueueCacheEntry{at: time.Now().Add(-codexQueueCacheTTL - time.Second), texts: []string{"stale"}}
-	n.codexQueueStore().mu.Unlock()
+	n.codexQueues.Remember("thread-old", []string{"stale"}, time.Now().Add(-codexQueueCacheTTL-time.Second))
 	if got := n.codexQueuedTexts("thread-old"); got != nil {
 		t.Fatalf("expired projection must be hidden, got %v", got)
 	}

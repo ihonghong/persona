@@ -2,23 +2,20 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -74,80 +71,6 @@ func noteOutboundReadback(ctx context.Context, already bool) {
 	}
 }
 
-var (
-	// i18n-ignore: literal outward message data, not user-interface copy.
-	outboundPromiseZH = lazyre.New(`(?:算完再同步|稍后给结果|补完统一同步|(?:我|我们)(?:会|将)(?:再)?(?:同步|给.{0,8}结果)|(?:^|[。！\n])\s*(?:会同步|稍后同步))`)
-	outboundPromiseEN = lazyre.New(`(?i)\b(?:i|we)(?:'ll| will)\s+(?:send|share|post|provide|give|sync|update|follow up)\b.{0,100}\b(?:later|results?|update|tomorrow|within|in [0-9])\b`)
-	outboundDuration  = lazyre.New(`(?i)\b(?:in|within)\s+([0-9]+)\s*(minutes?|hours?|days?|m|h|d)\b`)
-	// i18n-ignore: literal deadline data.
-	outboundDurationZH = lazyre.New(`([0-9]+)\s*(分钟|小时|天)(?:内|后)`)
-	outboundTimestamp  = lazyre.New(`\b[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})\b`)
-	outboundClock      = lazyre.New(`\b([0-9]{1,2}):([0-9]{2})\b`)
-)
-
-func isOutboundPromise(text string) bool {
-	fenced := false
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		if fenced || strings.HasPrefix(line, ">") || strings.HasPrefix(line, "`") {
-			continue // quoted or fenced examples are not the sender's promise
-		}
-		if outboundPromiseZH.MatchString(line) || outboundPromiseEN.MatchString(line) {
-			return true
-		}
-	}
-	return false
-}
-
-func outboundDeadline(text string, now time.Time, loc *time.Location) time.Time {
-	if raw := outboundTimestamp.FindString(text); raw != "" {
-		if at, err := time.Parse(time.RFC3339, raw); err == nil {
-			return at.UTC()
-		}
-	}
-	for _, re := range []*lazyre.Regexp{outboundDuration, outboundDurationZH} {
-		if m := re.FindStringSubmatch(text); len(m) == 3 {
-			n, err := strconv.Atoi(m[1])
-			if err == nil && n > 0 && n <= 365*24*60 {
-				unit := time.Hour
-				switch strings.ToLower(m[2]) {
-				case "m", "minute", "minutes", "分钟": // i18n-ignore: deadline data
-					unit = time.Minute
-				case "d", "day", "days", "天": // i18n-ignore: deadline data
-					unit = 24 * time.Hour
-				}
-				if time.Duration(n) <= 365*24*time.Hour/unit {
-					return now.Add(time.Duration(n) * unit).UTC()
-				}
-			}
-		}
-	}
-	lower := strings.ToLower(text)
-	tomorrow := strings.Contains(lower, "tomorrow") || strings.Contains(text, "明天") // i18n-ignore: deadline data
-	today := strings.Contains(lower, "today") || strings.Contains(text, "今天")       // i18n-ignore: deadline data
-	if m := outboundClock.FindStringSubmatch(text); (today || tomorrow) && len(m) == 3 {
-		h, _ := strconv.Atoi(m[1])
-		minute, _ := strconv.Atoi(m[2])
-		if h < 24 && minute < 60 {
-			local := now.In(loc)
-			if tomorrow {
-				local = local.AddDate(0, 0, 1)
-			}
-			return time.Date(local.Year(), local.Month(), local.Day(), h, minute, 0, 0, loc).UTC()
-		}
-	}
-	return now.Add(outboundFollowPeriod).UTC()
-}
-
-func outboundID(topic, delivery string) string {
-	sum := sha256.Sum256([]byte(topic + "\n" + delivery))
-	return hex.EncodeToString(sum[:16])
-}
-
 func (s *Service) loadOutboundLocked(ctx context.Context) error {
 	b := &s.commitments
 	if b.loaded {
@@ -184,7 +107,7 @@ func (s *Service) prepareOutbound(ctx context.Context, r outboundReply, now time
 	if err := s.loadOutboundLocked(ctx); err != nil {
 		return time.Time{}, err
 	}
-	promise := isOutboundPromise(r.Text)
+	promise := outboundvoice.IsOutboundPromise(r.Text)
 	if r.Promise != nil {
 		promise = *r.Promise
 	}
@@ -205,19 +128,11 @@ func (s *Service) prepareOutbound(ctx context.Context, r outboundReply, now time
 	return now.UTC(), s.putOutboundLocked(ctx, entries)
 }
 
-// Only the provider's explicit refusal or a known pre-send rejection rules
-// out delivery. An untyped transport failure can still need source readback.
 func outboundDefinitelyRejected(err error) bool {
 	var re *rpc.Error
 	if errors.As(err, &re) {
-		switch re.Code {
-		case assistantwire.CodeInboxCannotReply, assistantwire.CodeInboxSourceUnavailable,
-			assistantwire.CodeInboxSourceSignedOut, assistantwire.CodeInboxSendDenied,
-			assistantwire.CodeInboxSendRateLimited, assistantwire.CodeInboxSendFailed,
-			assistantwire.CodeInboxSendUnrecorded, assistantwire.CodeChatDenied:
-			return true
-		case assistantwire.CodeAssistantInDoubt:
-			return false
+		if rejected, known := outboundvoice.OutboundDefinitelyRejectedRPCCode(re.Code); known {
+			return rejected
 		}
 	}
 	return botcard.Refused(err) || botcard.ChatRefused(err) || botcard.MessageGone(err) || botcard.RateLimited(err)
@@ -232,7 +147,7 @@ func (s *Service) rejectOutbound(ctx context.Context, r outboundReply, prepared 
 	b := &s.commitments
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, confirming := b.confirmed[outboundID(r.Topic, r.ID)]; confirming {
+	if _, confirming := b.confirmed[outboundvoice.OutboundID(r.Topic, r.ID)]; confirming {
 		return
 	}
 	next := slices.DeleteFunc(slices.Clone(b.entries), func(e outboundCommitment) bool {
@@ -260,7 +175,7 @@ func (s *Service) finishOutbound(ctx context.Context, r outboundReply, now time.
 	if b.confirmed == nil {
 		b.confirmed = map[string]outboundConfirmation{}
 	}
-	receiptID := outboundID(r.Topic, r.ID)
+	receiptID := outboundvoice.OutboundID(r.Topic, r.ID)
 	if receipt, ok := b.confirmed[receiptID]; ok {
 		r, now = receipt.reply, receipt.at
 	} else {
@@ -286,7 +201,7 @@ func (s *Service) finishOutbound(ctx context.Context, r outboundReply, now time.
 		}
 		e.SentAt = now.UTC()
 		if e.Promise {
-			e.DueAt = outboundDeadline(e.Reply.Text, now, s.location(ctx))
+			e.DueAt = outboundvoice.OutboundDeadline(e.Reply.Text, now, s.location(ctx))
 			if e.Reply.DueAt != nil {
 				e.DueAt = e.Reply.DueAt.UTC()
 			}
@@ -365,7 +280,7 @@ func (s *Service) attachOutboundTodo(ctx context.Context, e *outboundCommitment)
 		return nil // recording the same receipt cannot reopen its completed task
 	}
 	if !ok || t.DoneAt != nil {
-		id := "todo_" + outboundID(r.Topic, r.ID)
+		id := "todo_" + outboundvoice.OutboundID(r.Topic, r.ID)
 		if existing, found := s.todoNow(id); found {
 			t = existing
 		} else {
@@ -411,11 +326,7 @@ func (s *Service) attachOutboundTodo(ctx context.Context, e *outboundCommitment)
 }
 
 func outboundTopicURL(chat, thread, message string) string {
-	q := url.Values{"open_chat_id": {chat}, "open_thread_id": {thread}}
-	if message != "" {
-		q.Set("message_id", message)
-	}
-	return "https://applink.feishu.cn/client/thread/open?" + q.Encode()
+	return outboundvoice.OutboundTopicURL(chat, thread, message)
 }
 
 // Resolve only the actual source message, never the task's separate work topic.
@@ -449,7 +360,7 @@ func (s *Service) outboundInboxReply(ctx context.Context, it InboxItem, text, de
 	if it.Connector != nil {
 		r.Topic = it.Source + "/" + it.Account + "/" + it.Connector.Thread
 		r.URL = it.Connector.URL
-		if topic := outwardURLTopic(r.URL); topic != "" {
+		if topic := outboundvoice.OutwardURLTopic(r.URL, inboxLinkRef); topic != "" {
 			r.Topic = topic
 		}
 	} else if it.Source == "lark" && it.Lark != nil && it.Doc == nil && it.Moment == nil && it.Lark.FeedID != "" {
@@ -497,49 +408,12 @@ type outwardAnnotation struct {
 	Promise  *bool      `json:"promise,omitempty"`
 }
 
-func outwardURLTopic(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
-		return ""
-	}
-	if u.Host == "github.com" {
-		if strings.Count(strings.Trim(u.EscapedPath(), "/"), "/") != 3 {
-			return ""
-		}
-		ref, kind := inboxLinkRef(raw)
-		if kind == "issue" || kind == "pull_request" {
-			return "github/" + ref
-		}
-		return ""
-	}
-	if (u.Host == "applink.feishu.cn" || u.Host == "applink.larksuite.com") && u.Path == "/client/thread/open" {
-		chat, thread := u.Query().Get("open_chat_id"), u.Query().Get("open_thread_id")
-		if chat != "" && thread != "" {
-			prefix := "lark-bot/"
-			if u.Host == "applink.larksuite.com" {
-				prefix = "lark/"
-			}
-			return prefix + chat + "/" + thread
-		}
-	}
-	u.Fragment = ""
-	return "url/" + u.String()
-}
-
 func (a *outwardAnnotation) reply(t Todo, now time.Time) (outboundReply, error) {
-	topic := outwardURLTopic(a.TopicURL)
-	receiptTopic := outwardURLTopic(a.SentURL)
-	if topic == "" || receiptTopic == "" || strings.TrimSpace(a.Text) == "" ||
-		a.SentAt.IsZero() || a.SentAt.After(now.Add(time.Minute)) {
-		return outboundReply{}, errors.New("outward_reply requires HTTPS topic_url and sent_url, exact text and a non-future RFC3339 sent_at")
+	id, topic, err := outboundvoice.ValidateOutwardAnnotation(a.TopicURL, a.SentURL, a.Text, a.SentAt, a.DueAt, now, inboxLinkRef)
+	if err != nil {
+		return outboundReply{}, err
 	}
-	if topic != receiptTopic {
-		return outboundReply{}, errors.New("outward_reply sent_url must belong to the original topic")
-	}
-	if a.DueAt != nil && a.DueAt.IsZero() {
-		return outboundReply{}, errors.New("outward_reply due_at must be an RFC3339 deadline")
-	}
-	return outboundReply{ID: "receipt:" + outboundID(topic, a.SentURL), Topic: topic, URL: a.TopicURL,
+	return outboundReply{ID: id, Topic: topic, URL: a.TopicURL,
 		Text: a.Text, TodoID: t.ID, Origin: t.Origin, DueAt: a.DueAt, Promise: a.Promise}, nil
 }
 
@@ -677,7 +551,7 @@ func (s *Service) outboundRunReply(ctx context.Context, r *channel.Run, text str
 	if chat == "" || thread == "" {
 		return outboundReply{} // the owner's private bot chat is not an outward topic
 	}
-	out := outboundReply{ID: r.ID + ":" + outboundID("", text), Topic: "lark-bot/" + chat + "/" + thread,
+	out := outboundReply{ID: r.ID + ":" + outboundvoice.OutboundID("", text), Topic: "lark-bot/" + chat + "/" + thread,
 		URL: outboundTopicURL(chat, thread, r.ReplyTo), Text: text, Origin: r.SessionID}
 	if t, ok := s.taskOf(ctx, r.MachineID, r.SessionID); ok {
 		out.TodoID = t.ID
@@ -753,7 +627,7 @@ func (s *Service) outboundCompletionError(ctx context.Context, todo string) erro
 			}
 			continue
 		}
-		if e.Reply.TodoID != todo && todo != "todo_"+outboundID(e.Reply.Topic, e.Reply.ID) {
+		if e.Reply.TodoID != todo && todo != "todo_"+outboundvoice.OutboundID(e.Reply.Topic, e.Reply.ID) {
 			continue
 		}
 		// The task note may have committed before the ledger saved its association.

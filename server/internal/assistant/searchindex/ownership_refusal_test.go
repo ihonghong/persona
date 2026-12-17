@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -54,6 +55,8 @@ type otherManagersMachine struct{}
 func (otherManagersMachine) Error() string {
 	return `session.items on machine "server": another manager's`
 }
+
+func (otherManagersMachine) Unwrap() error { return assistantwire.ErrNoDevice }
 
 func (otherManagersMachine) RefusalCode() string { return devicewire.RefusalOtherManager }
 

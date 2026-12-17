@@ -57,7 +57,41 @@ type VoiceInstructions struct {
 	// ("[smile] …"), which the call cuts from the reply's words, and voice/avatar no longer says the expression cannot
 	// change. Only with Avatar; none adds nothing.
 	Tags []string
+	// OutboundCall carries the context packet when this realtime voice session was opened from an answered
+	// outbound call (mode: "call"); nil for ordinary calls, keeping existing prompt bytes unchanged.
+	OutboundCall *VoiceOutboundCall
 }
+
+// VoiceOutboundCall is the context packet injected into voice/instructions for mode "call".
+type VoiceOutboundCall struct {
+	Lang        string
+	Ref         string
+	Purpose     string
+	Title       string
+	OpeningLine string
+	Reason      string
+	Body        string
+	Severity    string
+}
+
+// VoiceCallOpening renders the immediate opening cue when an outbound call connects (voice/call_opening).
+type VoiceCallOpening struct {
+	Lang        string
+	OpeningLine string
+}
+
+// RenderVoiceCallOpening renders voice/call_opening in English with explicit output language guidance.
+func RenderVoiceCallOpening(d VoiceCallOpening) string { return render("voice/call_opening", d) }
+
+// VoiceCallApproval renders medium-risk verbatim target read-back or high-risk on-screen refusal (voice/call_approval).
+type VoiceCallApproval struct {
+	Lang   string
+	Action string // readback | on_screen
+	Target string
+}
+
+// RenderVoiceCallApproval renders voice/call_approval in English with explicit output language guidance.
+func RenderVoiceCallApproval(d VoiceCallApproval) string { return render("voice/call_approval", d) }
 
 // VoiceTarget is the conversation a call is bound to, as its session starts (voice/target, docs/assistant/voice.md "Context for the
 // fast layer"). Title, Goal, Work, the recent turns, the cards' questions and the agents' titles are other people's words:
@@ -234,6 +268,11 @@ type VoiceReadAloud struct {
 }
 
 func RenderVoiceReadAloud(d VoiceReadAloud) string { return render("voice/read_aloud", d) }
+
+// RenderVoiceListen is the instructions of a hybrid-listening call's listen-only session (voice/listen, #33626): it hears
+// only the user, never speaks or writes, and shows a listening reaction with the avatar_motion tool. The same in every
+// language, as it never speaks.
+func RenderVoiceListen() string { return render("voice/listen", nil) }
 
 // VoiceRefused is what the voice model is told when what it handed over was not sent (voice/refused).
 type VoiceRefused struct {

@@ -4,7 +4,7 @@ import { isActiveAtsSession } from "../../lib/agent-groups";
 import { timeMs } from "../../lib/times";
 import type { Session } from "../../lib/types";
 import { useFolded } from "../../lib/use-folded";
-import { SubHeading } from "../SidebarRows";
+import { useSidebarRows } from "../sidebar-rows-surface";
 
 export function AtsSessionGroup<T>({ foldKey, rows, sessionOf, identity, isOpen, renderRow, machine, partial, children }: {
   foldKey: string;
@@ -17,6 +17,7 @@ export function AtsSessionGroup<T>({ foldKey, rows, sessionOf, identity, isOpen,
   partial?: boolean;
   children?: ReactNode;
 }) {
+  const { SubHeading } = useSidebarRows();
   const active: T[] = [];
   const done: T[] = [];
   for (const row of rows) (isActiveAtsSession(sessionOf(row)) ? active : done).push(row);

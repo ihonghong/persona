@@ -1,7 +1,7 @@
-// Package tokenuse is the one model of an agent's token usage and the parsers of the records agents keep it in
-// (docs/server/machines.md "Token usage"). The node's usage meter and backfill (node/usage.go), the usage on a chat's
-// replies (transcript/item_usage.go) and the subagent summaries (node/agent_usage.go) all read usage through it, so a
-// request counts the same everywhere.
+// Package tokenuse is the one model of an agent's token usage. The parsers of the records agents keep it in live in
+// the tokenuse/usageparse adapter (docs/server/machines.md "Token usage"). The node's usage meter and backfill
+// (node/usage.go), the usage on a chat's replies (transcript/item_usage.go) and the subagent summaries
+// (node/agent_usage.go) all read the model through it, so a request counts the same everywhere.
 //
 // A record is one model request: its time, agent, model, a key that tells a copy of it in another file (a fork) from
 // a new request, and its tokens in four kinds that do not overlap: input not read from the cache, output (reasoning
@@ -9,10 +9,12 @@
 // today's tokens show. The 1-hour cache writes and the reasoning are parts of cache writes and output ("of which"),
 // never added to the sum again.
 //
+// Time is Unix nanoseconds in UTC; 0 is an unknown time. A core names no time.Time; the usageparse adapter reads the
+// wire timestamps into it and the application layer turns TimeNanos back into a time.Time where it compares or
+// buckets.
+//
 //persona:layer core
 package tokenuse
-
-import "time"
 
 // The agents, as proto.Session.Agent names them (Pi, Omp and Opencode too).
 const (
@@ -48,10 +50,17 @@ func (t Tokens) Plus(u Tokens) Tokens {
 		CacheWrite: t.CacheWrite + u.CacheWrite, CacheWrite1h: t.CacheWrite1h + u.CacheWrite1h, Reasoning: t.Reasoning + u.Reasoning}
 }
 
+// NewTokens returns an empty token count; an adapter fills its fields from a wire shape.
+func NewTokens() Tokens { return Tokens{} }
+
+// NewRecord returns an empty record; an adapter fills its fields from a wire line.
+func NewRecord() Record { return Record{} }
+
 // Record is one request's usage, as an agent's record says it.
 type Record struct {
-	Time  time.Time
-	Agent string
+	// TimeNanos is the request's time in Unix nanoseconds UTC; 0 when the record says none.
+	TimeNanos int64
+	Agent     string
 	// Session is the session the request belongs to when the record says it (a database's row); "" for a record in
 	// a session's own file, whose adapter knows it.
 	Session string

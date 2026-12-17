@@ -176,7 +176,7 @@ func TestCapabilityInspectRelaysToolAndSkillContent(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, assistantwire.CapabilityInspectPath+query, nil)
 		r.RemoteAddr = "127.0.0.1:12345"
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		r.Header.Set(assistantwire.ManagerHeader, assistantwire.AssistantID)
 		r.Header.Set("Accept-Language", "ja")
 		w := httptest.NewRecorder()

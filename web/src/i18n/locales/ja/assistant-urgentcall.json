@@ -17,5 +17,15 @@
   "decline": "拒否",
   "answering": "接続中…",
   "answered_elsewhere": "別のデバイスで応答しました",
-  "call_back": "かけ直す"
+  "call_back": "かけ直す",
+  "fallback_badge": "トランシーバー切替",
+  "fallback_reply_placeholder": "短い返信を入力…",
+  "fallback_send": "送信",
+  "fallback_hangup": "切る",
+  "feedback_question": "この通話は電話する価値がありましたか？",
+  "feedback_worth_it": "電話でよかった",
+  "feedback_push_enough": "プッシュ通知で十分",
+  "feedback_saved_worth_it": "記録しました：電話でよかった。",
+  "feedback_saved_push_enough": "記録しました：プッシュ通知で十分。",
+  "feedback_auto_tightened": "ルールを自動で厳しくしました。チャットで Persona に頼めばいつでも元に戻せます。"
 }

@@ -47,7 +47,7 @@ nonisolated enum AddTodoFlow {
     static func add(_ api: APIClient, title: String, notes: String?) async throws -> TodoItem {
         guard let title = TodoIntentText.cleaned(title) else { throw IntentFailureSentence(TodoIntentText.askTitle) }
         do {
-            return try await api.createTodo(title: title, notes: TodoIntentText.cleaned(notes))
+            return try await api.createPersonalTodo(title: title, notes: TodoIntentText.cleaned(notes))
         } catch {
             throw IntentFailureSentence(TodoIntentText.failure(error))
         }

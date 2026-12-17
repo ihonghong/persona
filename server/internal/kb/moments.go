@@ -64,6 +64,7 @@ func (s *Store) PutMomentPost(p *MomentPost, comments []MomentComment) error {
 	if s.readOnly {
 		return ErrReadOnly
 	}
+	defer s.invalidatePrompt()
 	dir := s.momentsDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -132,6 +133,7 @@ func (s *Store) PruneMoments(cutoff time.Time) int {
 		}
 	}
 	if n > 0 {
+		s.invalidatePrompt()
 		s.SearchIndexPurge()
 	}
 	return n

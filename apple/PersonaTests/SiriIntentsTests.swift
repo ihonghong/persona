@@ -87,15 +87,27 @@ struct SiriIntentsTests {
 
     @Test func addTodoPostsTrimmedTitleAndNotes() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/todos", json: #"{"todo":{"id":"todo_1","title":"买牛奶","agents":[]}}"#)
+        hub.taskRouteFeatures = [TaskRouteCapabilities.personalTodosFeature]
+        let path = "/api/v1/modules/personal-todos/items"
+        hub.on("POST", path, json: #"{"item":{"id":"todo_1","title":"买牛奶","notes":""}}"#)
         let todo = try await AddTodoFlow.add(hub.client, title: "  买牛奶 ", notes: " \n ")
-        #expect(todo.id == "todo_1")
-        let sent = hub.sent("POST", "/api/v1/todos")
-        #expect(sent.count == 1)
+        #expect(todo.id == "todo_1" && todo.notes == nil)
+        let sent = hub.sent("POST", path)
+        #expect(sent.count == 1 && hub.sent("POST", "/api/v1/todos").isEmpty)
         let body = try #require(sent.first?.body)
         let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(json["title"] as? String == "买牛奶")
         #expect(json["notes"] == nil)
+    }
+
+    /// Without the advertised personal-todos capability the legacy to-do create is used directly, never replayed.
+    @Test func addTodoWithoutTheModuleCapabilityUsesTheLegacyRoute() async throws {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/todos", json: #"{"todo":{"id":"todo_2","title":"买牛奶","agents":[]}}"#)
+        let todo = try await AddTodoFlow.add(hub.client, title: "买牛奶", notes: nil)
+        #expect(todo.id == "todo_2" && todo.title == "买牛奶")
+        #expect(hub.sent("POST", "/api/v1/todos").count == 1)
+        #expect(hub.sent("POST", "/api/v1/modules/personal-todos/items").isEmpty)
     }
 
     @Test func addTodoNeedsATitleAndExplainsAnOldHub() async throws {

@@ -186,6 +186,22 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 	if a.Machine == "" || a.Cwd == "" || a.Prompt == "" {
 		return "", errors.New("machine, cwd and prompt are required; nothing was started")
 	}
+	if strings.EqualFold(a.Machine, "auto") {
+		from, _ := s.machineByName(ctx, machine)
+		task := PlanTask{Cwd: a.Cwd, Machine: from.ID, Launcher: a.Launcher, Tier: a.Tier}
+		suitable := func(alt Device) bool {
+			return !s.isHubDevice(ctx, alt) && s.admissionRerouteCompatible(ctx, task, from, alt, s.models().StartLauncher(ctx, a.Launcher))
+		}
+		alt, ok := s.recommendMachine(ctx, machine, suitable)
+		if !ok {
+			return "", errors.New("no available computer can take this task with its directory and launcher; nothing was started")
+		}
+		a.Machine = alt.ID
+		a.Cwd = proto.ExpandHome(models.Rehome(a.Cwd, from, alt), alt.Home)
+		if mapped, ok := s.repoMappedCwd(ctx, task, from, alt); ok {
+			a.Cwd = mapped
+		}
+	}
 	am, ok := s.machineByName(ctx, a.Machine)
 	if !ok {
 		return "", fmt.Errorf("unknown computer %q (computers: %s); nothing was started", a.Machine, s.machineIDs(ctx))

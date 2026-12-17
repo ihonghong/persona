@@ -49,6 +49,7 @@ type watchSourceInput struct {
 	WatchID         w.ExternalWatchID     `json:"watch_id,omitempty"`
 	Title           string                `json:"title,omitempty"`
 	Ref             *w.ExternalRef        `json:"external_ref,omitempty"`
+	Kinds           []string              `json:"kinds,omitempty"`
 	Senders         []string              `json:"senders,omitempty"`
 	Keywords        []string              `json:"keywords,omitempty"`
 	Mentions        []string              `json:"mentions,omitempty"`
@@ -83,7 +84,7 @@ func (c *Component) RunWatchTool(ctx context.Context, call w.ToolCall, raw json.
 	}
 	switch in.Action {
 	case "list":
-		if in.WatchID != "" || in.Ref != nil || len(in.Senders) != 0 || len(in.Keywords) != 0 || len(in.Mentions) != 0 || in.OnMatch != "" || in.AckText != "" {
+		if in.WatchID != "" || in.Ref != nil || len(in.Kinds) != 0 || len(in.Senders) != 0 || len(in.Keywords) != 0 || len(in.Mentions) != 0 || in.OnMatch != "" || in.AckText != "" {
 			return proto.TextResult("list accepts only an optional status filter", true)
 		}
 		var status w.ExternalWatchStatus
@@ -160,6 +161,7 @@ func (c *Component) createExternalWatchTool(ctx context.Context, call w.ToolCall
 		Title:       in.Title,
 		ExternalRef: *in.Ref,
 		PreFilter: w.ExternalPreFilter{
+			Kinds:    in.Kinds,
 			Senders:  in.Senders,
 			Keywords: in.Keywords,
 			Mentions: in.Mentions,

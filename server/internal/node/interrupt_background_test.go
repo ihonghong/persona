@@ -27,6 +27,22 @@ func TestInterruptWithOnlyBackgroundWorkSaysSo(t *testing.T) {
 		`{"type":"assistant","uuid":"a3","parentUuid":"u3","timestamp":"` + now + `","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 		`{"type":"system","subtype":"turn_duration","uuid":"d3","parentUuid":"a3","durationMs":1000}`,
 	}
+	t.Run("session list after a large result and final report", func(t *testing.T) {
+		n, f, home := herdrNode(t)
+		notice := strings.Replace(finished[0], "</task-notification>", "<result>"+strings.Repeat("x", 600<<10)+"</result></task-notification>", 1)
+		rows := append(started, notice,
+			`{"type":"assistant","uuid":"r1","parentUuid":"u3","message":{"role":"assistant","content":[{"type":"tool_use","id":"report","name":"Report","input":{}}]}}`,
+			`{"type":"user","uuid":"r2","parentUuid":"r1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"report","content":"Reported"}]}}`,
+			strings.Replace(finished[1], "u3", "r2", 1), finished[2])
+		writeTranscript(t, home, "/tmp/m", sidA, time.Now(), rows...)
+		seedAgents(t, n, f, claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
+		s := sessionRow(t, n, sidA)
+		wantIDs(t, "running", s.Background)
+		wantIDs(t, "ended", s.BackgroundEnded(), "b1")
+		if s.Status != proto.StatusDone || s.BackgroundWaiting {
+			t.Fatalf("status %s, waiting %v", s.Status, s.BackgroundWaiting)
+		}
+	})
 	for _, tc := range []struct {
 		name    string
 		status  string

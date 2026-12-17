@@ -5,7 +5,7 @@
 // Needs you row reads its plan task's code first (lib/start-retry.ts startFailureCodeLine, #10365).
 import { t } from "../i18n";
 
-export type StartFailureCause = "connection_lost" | "offline" | "timed_out" | "not_allowed" | "needs_update";
+export type StartFailureCause = "connection_lost" | "offline" | "timed_out" | "not_allowed" | "incompatible" | "needs_update";
 
 /** The known cause in the raw text, by the words Go, the node and the hub's own sentences use (the hub's
  *  `connectionReason` groups, plus a dropped link); undefined when none is known. */
@@ -14,7 +14,12 @@ export function startFailureCause(raw: string): StartFailureCause | undefined {
   if (/connection (?:closed|reset|lost)|broken pipe|node exited|连接断了|接続が切れ|(?:^|[^a-z])eof(?:[^a-z]|$)/.test(text)) return "connection_lost"; // i18n-ignore: matches the hub's text
   if (/deadline exceeded|timed out|timeout|超时|タイムアウト/.test(text)) return "timed_out"; // i18n-ignore: matches the hub's text
   if (/permission denied|unauthori[sz]ed|forbidden|access denied|publickey|authentication failed/.test(text)) return "not_allowed";
-  if (/unknown method|version mismatch|protocol version|incompatible/.test(text)) return "needs_update";
+  // "incompatible" alone is ambiguous. The launch resolver's channel block
+  // "launch refused (channel_unavailable: incompatible)" means the runtime and channel/launcher pair cannot work
+  // together (a model/launcher mismatch, or the "launcher_incompatible" code): not an outdated Persona, so it must
+  // not say the computer needs an update. Only the protocol/version wording below names an old node or hub.
+  if (/channel_unavailable:\s*incompatible|launch\.channel\.incompatible|launcher_incompatible/.test(text)) return "incompatible"; // i18n-ignore: matches the hub's refusal code
+  if (/unknown method|version mismatch|protocol version|protocol incompatible/.test(text)) return "needs_update";
   if (/offline|not connected|no route|unreachable|connection refused|no such host|could not resolve|its computer is unavailable|离线|不在线|オフライン/.test(text)) return "offline"; // i18n-ignore: matches the hub's text
   return undefined;
 }

@@ -168,7 +168,7 @@ func TestLarkMeetingHostCalendarToken(t *testing.T) {
 	w := newBotWorld(t)
 	w.pair(t)
 	a := larkMeetingHost{w.h}
-	if tok, ok, err := a.OwnerCalendarToken(context.Background(), ""); ok || tok != "" || err != nil {
+	if tok, ok, err := a.OwnerCalendarToken(context.Background(), "ou_me", ""); ok || tok != "" || err != nil {
 		t.Fatalf("no grant: %q %v %v", tok, ok, err)
 	}
 }
@@ -233,7 +233,7 @@ var _ interface {
 	PutSetting(ctx context.Context, key string, v any) error
 	SealSecret(plain string) (string, error)
 	OpenSecret(sealed string) (string, error)
-	OwnerCalendarToken(ctx context.Context, refused string) (string, bool, error)
+	OwnerCalendarToken(ctx context.Context, owner, refused string) (string, bool, error)
 	CanAskOwnerCalendar(ctx context.Context) bool
 	OwnerCalendarGrantLink(ctx context.Context) (string, bool)
 	AskOwnerCalendarGrant(ctx context.Context, done func()) (string, error)

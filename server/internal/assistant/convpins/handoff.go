@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -64,15 +63,64 @@ type HandoffHost interface {
 	ReadContext(ctx context.Context, machine, oldID string) (summary string, recent []prompts.HandoffTurn, err error)
 	ValidateTarget(ctx context.Context, oldID, targetID string) (convID, machine, agent string, err error)
 	StartReplacement(ctx context.Context, machine, text, launcher, model, effort, runtime, channel string) (convID, outMachine, agent string, err error)
-	CommitSwap(ctx context.Context, oldID, oldMachine, newID, newMachine string, now time.Time, archiveOld bool) (name, project string, archived bool, err error)
+	CommitSwap(ctx context.Context, oldID, oldMachine, newID, newMachine string, now time.Time, archiveOld bool, swap Swap) (name, project string, archived bool, err error)
 	TransferSupervision(ctx context.Context, oldID, newID, newMachine string, at time.Time) (int, error)
 	FinishHandoff(ctx context.Context, oldID, newID string)
 }
 
 // DirectionHandoff coordinates first-class direction conversation handoffs and pending context delivery.
 type DirectionHandoff struct {
-	mu      sync.Mutex
-	pending map[string]handoffRecord // fallback when no store is configured
+	mu sync.Mutex
+}
+
+// Swap holds the revisions observed before reading context or starting a
+// replacement. Pending context belongs to the same write as the leader slot.
+type Swap struct {
+	profile, directions int64
+	pending             *handoffRecord
+	book                *DirectionHandoff
+}
+
+func observeSwap(ctx context.Context, st platform.Store) (Swap, error) {
+	var swap Swap
+	rs, ok := st.(settings.RevisionStore)
+	if !ok {
+		return swap, nil
+	}
+	var err error
+	swap.profile, _, err = rs.SettingWithRevision(ctx, settings.ProfileKey, &struct{}{})
+	if err != nil {
+		return swap, err
+	}
+	swap.directions, _, err = rs.SettingWithRevision(ctx, settings.DirectionsKey, &struct{}{})
+	return swap, err
+}
+
+func (s Swap) Guard(w settings.ProfileEdit) error {
+	if s.profile != w.Revision() {
+		return settings.ErrProfileConflict
+	}
+	return w.ExpectRevision(settings.DirectionsKey, s.directions)
+}
+
+type Pending map[string]handoffRecord
+
+// Save serializes the pending book with consumption only during the guarded write.
+func (s Swap) Save(ctx context.Context, w settings.ProfileEdit, id string, commit func(Pending) error) error {
+	if s.pending == nil {
+		return commit(nil)
+	}
+	s.book.mu.Lock()
+	defer s.book.mu.Unlock()
+	all := make(Pending)
+	if err := w.ReadGuarded(ctx, DirectionHandoffsKey, &all); err != nil {
+		return err
+	}
+	if _, exists := all[id]; exists {
+		return ErrHandoffConflict
+	}
+	all[id] = *s.pending
+	return commit(all)
 }
 
 // Run executes an atomic direction handoff from oldID to either req.TargetConversationID or a freshly started
@@ -89,6 +137,10 @@ func (d *DirectionHandoff) Run(ctx context.Context, host HandoffHost, oldID stri
 	}
 	if targetID != "" && strings.TrimSpace(req.Prompt) != "" {
 		return assistantwire.DirectionHandoffResponse{}, fmt.Errorf("%w: prompt cannot be combined with target_conversation_id", ErrHandoffInvalid)
+	}
+	swap, err := observeSwap(ctx, host.Store())
+	if err != nil {
+		return assistantwire.DirectionHandoffResponse{}, err
 	}
 	srcMachine, srcName, _, hasHistory, err := host.ValidateSource(ctx, oldID)
 	if err != nil {
@@ -141,17 +193,15 @@ func (d *DirectionHandoff) Run(ctx context.Context, host HandoffHost, oldID stri
 			return assistantwire.DirectionHandoffResponse{}, err
 		}
 	}
+	if newID == "" || newID == oldID || newMachine == "" || targetID != "" && newID != targetID {
+		return assistantwire.DirectionHandoffResponse{}, ErrHandoffConflict
+	}
 	if deliverLater {
-		if err := d.savePending(ctx, host, newID, handoff); err != nil {
-			host.Logf("assistant: direction handoff %s -> %s: save pending context: %v", oldID, newID, err)
-		}
+		swap.pending, swap.book = &handoff, d
 	}
 	archiveOld := req.OldConversation != assistantwire.DirectionHandoffOldKeep
-	dirName, project, archived, err := host.CommitSwap(ctx, oldID, srcMachine, newID, newMachine, now, archiveOld)
+	dirName, project, archived, err := host.CommitSwap(ctx, oldID, srcMachine, newID, newMachine, now, archiveOld, swap)
 	if err != nil {
-		if deliverLater {
-			_ = d.deletePending(context.WithoutCancel(ctx), host, newID)
-		}
 		return assistantwire.DirectionHandoffResponse{}, err
 	}
 	transferCtx := context.WithoutCancel(ctx)
@@ -173,93 +223,39 @@ func (d *DirectionHandoff) Run(ctx context.Context, host HandoffHost, oldID stri
 	}, nil
 }
 
-func (d *DirectionHandoff) savePending(ctx context.Context, host HandoffHost, targetID string, h handoffRecord) error {
-	if targetID == "" {
-		return nil
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	all, err := d.readAllLocked(ctx, host)
-	if err != nil {
-		return err
-	}
-	next := maps.Clone(all)
-	if next == nil {
-		next = map[string]handoffRecord{}
-	}
-	next[targetID] = h
-	return d.saveAllLocked(ctx, host, next)
-}
-
-func (d *DirectionHandoff) deletePending(ctx context.Context, host HandoffHost, targetID string) error {
-	if targetID == "" {
-		return nil
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	all, err := d.readAllLocked(ctx, host)
-	if err != nil {
-		return err
-	}
-	if _, ok := all[targetID]; !ok {
-		return nil
-	}
-	next := maps.Clone(all)
-	delete(next, targetID)
-	return d.saveAllLocked(ctx, host, next)
-}
-
 // ConsumeForAgent prepends any pending direction handoff context for sid onto text once, then clears it.
 // If the source conversation was deleted in the meantime, its verbatim turns are not replayed.
 func (d *DirectionHandoff) ConsumeForAgent(ctx context.Context, host HandoffHost, sid, agent, text string) string {
 	if sid == "" {
 		return text
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	all, err := d.readAllLocked(ctx, host)
+	h, err := d.take(ctx, host.Store(), sid)
 	if err != nil {
-		return text
-	}
-	h, ok := all[sid]
-	if !ok || h.From == "" {
-		return text
-	}
-	next := maps.Clone(all)
-	delete(next, sid)
-	if err := d.saveAllLocked(ctx, host, next); err != nil {
 		host.Logf("assistant: clear direction handoff for %s: %v", sid, err)
 		return text
 	}
-	if host.ConversationAvailable(ctx, h.MachineID, h.From) != nil {
+	if h.From == "" || host.ConversationAvailable(ctx, h.MachineID, h.From) != nil {
 		return text
 	}
 	return renderHandoffRecord(host.Lang(ctx), host.Location(ctx), h, text, agent)
 }
 
-func (d *DirectionHandoff) readAllLocked(ctx context.Context, host HandoffHost) (map[string]handoffRecord, error) {
-	if st := host.Store(); st != nil {
-		m := map[string]handoffRecord{}
-		if _, err := st.Setting(ctx, DirectionHandoffsKey, &m); err != nil {
-			return nil, err
-		}
-		if m == nil {
-			m = map[string]handoffRecord{}
-		}
-		return m, nil
+func (d *DirectionHandoff) take(ctx context.Context, st platform.Store, sid string) (handoffRecord, error) {
+	if st == nil {
+		return handoffRecord{}, nil
 	}
-	if d.pending == nil {
-		return map[string]handoffRecord{}, nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var all Pending
+	if _, err := st.Setting(ctx, DirectionHandoffsKey, &all); err != nil {
+		return handoffRecord{}, err
 	}
-	return d.pending, nil
-}
-
-func (d *DirectionHandoff) saveAllLocked(ctx context.Context, host HandoffHost, m map[string]handoffRecord) error {
-	if st := host.Store(); st != nil {
-		return st.PutSetting(ctx, DirectionHandoffsKey, m)
+	h := all[sid]
+	if h.From == "" {
+		return handoffRecord{}, nil
 	}
-	d.pending = m
-	return nil
+	delete(all, sid)
+	return h, st.PutSetting(ctx, DirectionHandoffsKey, all)
 }
 
 func renderHandoffRecord(lang i18n.Lang, loc *time.Location, h handoffRecord, text, agent string) string {
@@ -267,10 +263,8 @@ func renderHandoffRecord(lang i18n.Lang, loc *time.Location, h handoffRecord, te
 		loc = time.UTC
 	}
 	local := h.Until.In(loc)
-	until := local.Format("2006-01-02 15:04")
-	if lang == i18n.ZhHans || lang == i18n.Ja {
-		until = fmt.Sprintf("%d月%d日 %02d:%02d", local.Month(), local.Day(), local.Hour(), local.Minute())
-	}
+	// assistant-direction_notes.handoff_until stores a Go time.Time.Format layout (reference time 2006-01-02 15:04).
+	until := local.Format(i18n.T(lang, "assistant-direction_notes.handoff_until"))
 	hp := prompts.DirectionHandoff{
 		Language:      string(lang),
 		FromID:        h.From,
@@ -290,25 +284,6 @@ func renderHandoffRecord(lang i18n.Lang, loc *time.Location, h handoffRecord, te
 		}
 	}
 	return prompts.RenderDirectionHandoff(hp)
-}
-
-// PutUpdates commits multiple profile/sidecar keys atomically when the store supports revisioned or batch writes,
-// falling back to sequential PutSetting only on legacy test stores.
-func PutUpdates(ctx context.Context, w settings.ProfileEdit, updates map[string]any) error {
-	if settings.Conditional(w.Store()) {
-		return w.Put(ctx, updates)
-	}
-	if _, ok := w.Store().(interface {
-		PutSettings(context.Context, map[string]any) error
-	}); ok {
-		return w.Put(ctx, updates)
-	}
-	for k, v := range updates {
-		if err := w.Store().PutSetting(ctx, k, v); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // DirectionHandoffRoute registers POST /api/v1/assistant/directions/{id}/handoff.

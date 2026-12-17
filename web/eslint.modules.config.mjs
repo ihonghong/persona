@@ -100,17 +100,60 @@ function verdict(place, target) {
 // Keep this boundary at the host level so ordinary view helpers and message body renderers remain reusable.
 const HOSTS = new Set([
   "main", "App", "views/MacChrome", "views/side-panel-chunks",
+  "views/assistant/AssistantTrayContents", "views/assistant/IncomingCallHost",
+  "views/NewWorktreeHost", "views/CloseAgentLauncher", "views/CloseSpaceHost", "views/chat/ForwardHost",
+  "views/NodePrompt", "text-lookup/host", "views/ShortcutHelp", "views/SidebarPeek",
   "views/Sidebar", "views/SidebarDerived", "views/SidebarRail", "views/SidebarRows",
   "views/ConversationRowDecorations", "views/assistant/AllChatsPopover",
   "views/PersonaAssistant", "views/PhoneTabBar", "views/SplitStage", "views/SidePanel", "views/Palette",
   "views/chat/ChatView", "views/chat/ConversationFrame", "views/chat/ChatHeaderActions", "views/chat/LeaderTimelineBar", "views/chat/Messages",
+  "views/chat/MessageStream", "views/chat/message-action-model", "views/chat/message-display-mode", "views/chat/SelectionMenu", "views/chat/Picking",
+  "views/chat/share-image", "views/chat/ExportDialog", "views/chat/ExportImage",
   "views/chat/MessageActions", "views/chat/ReplyBar", "views/chat/Composer", "views/chat/ComposerPanel",
-  "views/chat/AgentStatusLine", "views/chat/RunningStatusBar",
+  "views/chat/composer-layout/host", "views/chat/ComposerPinnedTool", "views/chat/CollapsibleComposer",
+  "views/chat/AgentStatusLine", "views/chat/RefinedAgentStatusLine", "views/chat/RunningStatusBar",
+  "views/chat/StoppedAgentLine", "views/chat/ReadOnlyAgentLine", "views/chat/ContextRestartNotice",
+  "views/chat/QueueStrip", "views/chat/QueuePanel",
 ]);
 const CONTRACTS = "core/ui-contracts";
 const SHELL_DIRS = ["core/shell", "views/shell", "shell"];
-const pages = JSON.parse(readFileSync(new URL("../spec/ui-governance/page-exemptions.json", import.meta.url), "utf8")).pages;
-const pageBodies = new Set(pages.filter((p) => p.client === "web").map((p) => p.path));
+
+/** The Web page policy read from page-exemptions.json: exact files plus directory roots with excludes. */
+export function pagePolicyFromDocument(doc) {
+  const exact = new Set((doc?.pages ?? []).filter((p) => p?.client === "web" && typeof p.path === "string").map((p) => p.path));
+  const roots = (doc?.page_roots ?? [])
+    .filter((r) => r?.client === "web" && typeof r.root === "string")
+    .map((r) => ({
+      root: r.root,
+      excludes: (Array.isArray(r.exclude) ? r.exclude : []).map((item) => String(item).replace(/\/+$/u, "")),
+    }));
+  return { exact, roots };
+}
+
+// Mirrors pages.py:protected_source. A concrete shell/conversation/navigation/launcher name can never
+// be auto-covered by a directory root; the manifest must exclude it explicitly.
+const PROTECTED_PAGE_STEMS = new Set(["app", "main", "index"]);
+const PROTECTED_PAGE_PART = /chat|conversation|message|timeline|composer|sidebar|navigation|navigator|tabbar|router|shell|root|spacepro|^nav|^appbar|^mainactivity|^settings(?:home|categor|entries)/u;
+
+/** Whether a repository-relative concrete source path carries a protected shell/launcher name. */
+export function isProtectedPagePath(repoPath) {
+  const parts = repoPath.split("/");
+  const file = parts[parts.length - 1] ?? "";
+  const stem = file.replace(/\.[cm]?[jt]sx?$/u, "").toLowerCase();
+  if (PROTECTED_PAGE_STEMS.has(stem)) return true;
+  return parts.some((part) => PROTECTED_PAGE_PART.test(part.toLowerCase().replace(/[-_.]/gu, "")));
+}
+
+/** Whether a repository-relative path is an audited page body: an exact page or under a root not excluded. */
+export function isPageBodyPath(policy, repoPath) {
+  if (policy.exact.has(repoPath)) return true;
+  if (isProtectedPagePath(repoPath)) return false;
+  return policy.roots.some(({ root, excludes }) =>
+    repoPath.startsWith(root) &&
+    !excludes.some((item) => repoPath === item || repoPath.startsWith(item + "/")));
+}
+
+const pagePolicy = pagePolicyFromDocument(JSON.parse(readFileSync(new URL("../spec/ui-governance/page-exemptions.json", import.meta.url), "utf8")));
 // changed_ratchets.py rejects new list items, including replacements. Audit mode also catches stale edges.
 const debt = new Set(JSON.parse(readFileSync(new URL("./shell-imports.baseline.json", import.meta.url), "utf8")));
 const srcPath = (file) => relative(SRC, file).split(sep).join("/");
@@ -121,15 +164,42 @@ function shellHost(path) {
   return HOSTS.has(path) || SHELL_DIRS.some((dir) => under(path, dir)) || /^core\/[^/]+Slots$/.test(path);
 }
 
-function shellVerdict(file, abs, partial, audit) {
+// Prose, streaming chunks and the plain fallback render content. The transcript supplies any surrounding controls.
+function messageBody(path) {
+  return /^ui\/(?:MessageBody|[Mm]arkdown|stream\/|PathTextOnDemand|ReplyBlocks|reply-images-)/.test(path) ||
+    path === "lib/assistant-card-text" || under(path, "views/chat/message-body");
+}
+
+function shellVerdict(file, abs, partial, audit, page) {
   if (TEST.test(file)) return null;
   const from = srcPath(file);
   const target = stem(srcPath(abs));
+  if (messageBody(stem(from))) {
+    if (partial) return "Use a literal import so the message body boundary can be checked.";
+    if (shellHost(target) || under(target, "core") || under(target, "views/chat") && !messageBody(target) ||
+        under(target, "views/settings-v2") || target.startsWith("lib/ui-placements") ||
+        /^(lib\/(assistant-blocks|assistant-card-actions)|ui\/(AssistantCardBody|context-menu|menu-model|useDeferredMenu))$/.test(target)) {
+      return "Message body renderers cannot assemble the stream, actions, placements or interactive controls.";
+    }
+  }
   if (under(from, CONTRACTS)) {
     if (under(target, CONTRACTS) || target.startsWith("lib/ui-placements-")) return null;
     return "The public shell contracts may only depend on placement readers and other contracts.";
   }
-  const page = pageBodies.has("web/src/" + from);
+  if (["core/module-contributions", "core/module-page-slots"].includes(target) &&
+      !/^core\/(ChatSlots|NewAgentSlots|TasksSlots|SettingsRows)\.tsx$/.test(from) &&
+      !(from === "views/assistant/IncomingCall.tsx" && target === "core/module-page-slots")) {
+    return "Only slot hosts can read module contributions.";
+  }
+  if (target === "core/SettingsRows" && !["views/settings/ModelsSettings.tsx", "views/settings/integrations/LarkGatewaySettings.tsx"].includes(from))
+    return "Only the managed Settings hosts can mount module rows.";
+  if (target === "core/ModuleCard" && from !== "views/chat/Interactions.tsx")
+    return "Only the interaction host can mount module cards.";
+  if (!page && from === "views/assistant/Tasks.tsx" && target === "views/assistant/AssistantTrayContents") return null;
+  if (target === "views/shell/root-overlays") {
+    if (!page && ["App.tsx", "views/side-panel-chunks.ts", "views/UsageBars.tsx", "views/assistant/Tasks.tsx"].includes(from)) return null;
+    return "Only the root overlay hosts may use the registry. Use core/ui-contracts for placement reads.";
+  }
   if (!page) {
     if (from.startsWith("core/") || shellHost(stem(from))) return null;
     // The existing conversation and sidebar implementations are split across sibling files.
@@ -152,12 +222,18 @@ function shellVerdict(file, abs, partial, audit) {
   return edge + ": import the public core/ui-contracts API instead of a shell implementation.";
 }
 
-const boundary = {
-  meta: { type: "problem", schema: [{ enum: ["audit"] }] },
-  create(context) {
-    const file = context.filename ?? context.getFilename();
-    const place = placeOf(file);
-    const check = (node, source) => {
+export function createBoundaryRule(policy) {
+  const isPageBody = (from) => isPageBodyPath(policy, "web/src/" + from);
+  return {
+    meta: { type: "problem", schema: [{ enum: ["audit"] }] },
+    create(context) {
+      const file = context.filename ?? context.getFilename();
+      const place = placeOf(file);
+      const from = srcPath(file);
+      const feature = place.kind === "module" && !TEST.test(file);
+      const page = isPageBody(from);
+      const standalone = !TEST.test(file) && (under(from, "pages") || page);
+      const check = (node, source) => {
       if (!source) return;
       let spec = "", partial = false;
       if (source.type === "Literal" && typeof source.value === "string") spec = source.value;
@@ -173,8 +249,35 @@ const boundary = {
       if (!spec.startsWith(".") && !spec.startsWith("/src/")) return;
       const abs = spec.startsWith("/") ? resolve(SRC, "..", spec.slice(1)) : resolve(dirname(file), spec);
       const incomplete = partial && !spec.endsWith("/") && !spec.endsWith(".");
+      const entry = stem(srcPath(abs));
+      if (feature && entry.endsWith("/test-register")) {
+        context.report({ node, message: "Module registration fixtures are test-only." });
+        return;
+      }
+      if (feature && entry === "core/module-host" && !["modules/mail/test-register.ts", "modules/recording/test-register.ts"].includes(from)) {
+        const readOnly = node.type === "TSImportType" || node.importKind === "type" || node.exportKind === "type" ||
+          node.type === "ImportDeclaration" && node.specifiers.every(s => s.importKind === "type" ||
+            ["moduleOn", "hubServes", "useModuleStates"].includes(s.imported?.name));
+        if (!readOnly) context.report({ node, message: "Modules declare contributions on their descriptor. Only the shell may register or load them." });
+        return;
+      }
+      if (feature && ["lib/palette", "lib/panel"].includes(entry) &&
+          (node.type !== "ImportDeclaration" || node.specifiers.some(s => s.type !== "ImportSpecifier"))) {
+        context.report({ node, message: "Use named imports for shell helpers." });
+        return;
+      }
+      if ((standalone || feature) && ["views/NewAgent", "views/UsagePopover"].includes(entry)) {
+        context.report({ node: source, message: "Use the shell opener instead of mounting a global overlay." });
+        return;
+      }
+      if (!TEST.test(file) && (entry === "lib/palette" || entry === "lib/panel") &&
+          node.specifiers?.some(s => ["registerContextCommands", "registerSidePanelPreloader", "useSidePanelHost"].includes((s.imported ?? s.local)?.name)) &&
+          !["App.tsx", "lib/node-palette.ts"].includes(from)) {
+        context.report({ node: source, message: "Global registrations belong to the shell." });
+        return;
+      }
       const message = verdict(place, landing(abs, partial, incomplete)) ??
-        shellVerdict(file, abs, partial, context.options[0] === "audit");
+        shellVerdict(file, abs, partial, context.options[0] === "audit", page);
       if (message) context.report({ node: source, message });
     };
     return {
@@ -184,10 +287,23 @@ const boundary = {
       TSImportType: (n) => check(n, n.source ?? n.argument?.literal),
       ImportExpression: (n) => check(n, n.source),
       TSExternalModuleReference: (n) => check(n, n.expression),
-      CallExpression: (n) => { if (n.callee.name === "require") check(n, n.arguments[0]); },
+      CallExpression(n) {
+        if (n.callee.name === "require") check(n, n.arguments[0]);
+        if (!standalone && !feature) return;
+        const name = n.callee.name ?? n.callee.property?.name;
+        // The picture-in-picture window owns its own document. A stage portal uses the provided element.
+        if (feature && name === "createRoot" && n.arguments[0]?.object?.property?.name === "document") return;
+        if (["registerContextCommands", "registerSidePanelPreloader", "useSidePanelHost", "registerShellEntry", "registerRootOverlay", "createRoot", "hydrateRoot"].includes(name) ||
+            name === "createPortal" && n.arguments[1]?.object?.name === "document") {
+          context.report({ node: n, message: "Modules and standalone pages cannot register global entries or mount another root." });
+        }
+      },
     };
   },
-};
+  };
+}
+
+const boundary = createBoundaryRule(pagePolicy);
 
 // react-hooks only so the code's own disable comments for its rules resolve; none of its rules is on here
 const base = {

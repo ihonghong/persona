@@ -250,6 +250,8 @@
   "switch_all_keep_effort": "それぞれのレベルを保つ",
   "switch_all_include_background": "バックグラウンド処理モデルも切り替える",
   "switch_all_include_background_hint": "既定ではオフです。バックグラウンド処理は呼び出し頻度が高く、ログイン式のサブスクリプションランチャーへ切り替えるとレート制限やリスク制御にかかりやすいためです。",
+  "switch_all_legacy_background_warning": "この旧バージョンではバックグラウンド処理モデルを維持できません。適用すると、これらのモデルも切り替わります。",
+  "switch_all_legacy_background_confirm": "内容を理解したうえで、バックグラウンド処理モデルも切り替えます。",
   "switch_all_background_skipped": "バックグラウンド処理を既定で維持（{count}）",
   "switch_all_background_kept_badge": "既定で維持",
   "switch_all_include_overrides": "独自のモデルを指定した用途も切り替える",

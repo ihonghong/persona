@@ -9,6 +9,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.serialization.json.decodeFromJsonElement
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Session
@@ -17,6 +19,8 @@ import persona.core.contracts.Todo
 import persona.core.contracts.api.ChatTransport
 import persona.core.contracts.api.InboxAssistantTransport
 import persona.core.contracts.api.InboxFolded
+import persona.core.contracts.api.MailReplyTarget
+import persona.core.contracts.api.RequestManager
 import persona.core.contracts.api.TasksApi
 import persona.core.demo.DemoHub
 import persona.core.hub.HttpAssistantManagement
@@ -50,11 +54,16 @@ internal class SpatialParityCoordinator(
     private val onSelectAssistantSession: (SessionKey) -> Unit,
 ) {
     private var paritySyncJob: Job? = null
+    private val inboxThreadJobs = mutableMapOf<String, Job>()
+    private val inboxThreadSeq = mutableMapOf<String, Long>()
 
-    /** Cancels any in-flight parity refresh; caller MUST hold [hubStorageLock]. */
+    /** Cancels any in-flight parity refresh and inbox thread loads; caller MUST hold [hubStorageLock]. */
     fun clearLocked() {
         paritySyncJob?.cancel()
         paritySyncJob = null
+        inboxThreadJobs.values.forEach { it.cancel() }
+        inboxThreadJobs.clear()
+        inboxThreadSeq.clear()
     }
 
     /** Refreshes Hub parity snapshot (Inbox, To-dos, Machine loads, Usage, Extensions) for native workbenches. */
@@ -129,12 +138,27 @@ internal class SpatialParityCoordinator(
                             client = connection.http.client,
                             isCurrent = { isCurrentLiveConnection(hubGen, connection) },
                         )
-                        SpatialParityCodecs.summarizeTokenUsage(assistantMgmt.usageDays(30).days, 0)
+                        coroutineScope {
+                            val daysReq = async { runCatching { assistantMgmt.usageDays(30).days }.getOrNull() }
+                            val hoursReq = async { runCatching { assistantMgmt.usageHours(7) }.getOrNull() }
+                            val projectsReq = async { runCatching { assistantMgmt.usageProjects() }.getOrNull() }
+                            val days = daysReq.await() ?: return@coroutineScope null
+                            SpatialParityCodecs.summarizeTokenUsage(
+                                days = days,
+                                activeWindowsCount = 0,
+                                hourlyUsage = hoursReq.await(),
+                                projectUsage = projectsReq.await(),
+                            )
+                        }
                     }.getOrNull()
                 }
                 val extensionsDeferred = async {
                     if (extMgmt == null) null
                     else runCatching { extMgmt.listing().extensions }.getOrNull()
+                }
+                val subscriptionsDeferred = async {
+                    if (extMgmt == null) null
+                    else runCatching { extMgmt.subscriptionSummary() }.getOrNull()
                 }
                 val loadsDeferred = async {
                     if (token == null || baseUrl == null) null
@@ -152,6 +176,7 @@ internal class SpatialParityCoordinator(
                 val todos = todosDeferred.await()
                 val usage = usageDeferred.await()
                 val extensions = extensionsDeferred.await()
+                val subscriptions = subscriptionsDeferred.await()
                 val loads = loadsDeferred.await()
 
                 synchronized(hubStorageLock) {
@@ -165,6 +190,7 @@ internal class SpatialParityCoordinator(
                                 directions = prev.directions,
                                 tokenUsage = usage ?: prev.tokenUsage,
                                 extensions = extensions ?: prev.extensions,
+                                subscriptions = subscriptions ?: prev.subscriptions,
                                 machineLoads = loads ?: prev.machineLoads,
                                 loading = false,
                             ),
@@ -182,28 +208,45 @@ internal class SpatialParityCoordinator(
         }
     }
 
-    /** Marks an Inbox item done or reopens it with optimistic feedback and error rollback on Live hubs. */
+    /** Marks an Inbox item done or reopens it across active & done-history lists with optimistic feedback and rollback. */
     fun setInboxItemDone(itemId: String, done: Boolean) {
         if (itemId.isBlank()) return
         val hubGen: Long
         val inbox: InboxAssistantTransport?
         val isDemo: Boolean
         val activeScope: CoroutineScope
-        var previousItem: InboxItemSummary? = null
+        val targetItem: InboxItemSummary
+        var existedInMain = false
+        var existedInHistory = false
         synchronized(hubStorageLock) {
             if (itemId in state.value.mutatingInboxIds) return
             hubGen = currentGenLocked()
             inbox = activeInboxTransportLocked()
             isDemo = activeDemoHubLocked() != null && state.value.workspaceMode == WorkspaceMode.Demo
             activeScope = activeScopeLocked() ?: defaultScope
-            val currentItems = state.value.hubParity.inboxItems
-            previousItem = currentItems.firstOrNull { it.id == itemId } ?: return
+            val fromMain = state.value.hubParity.inboxItems.firstOrNull { it.id == itemId }
+            val fromHistory = state.value.inboxDoneHistory.firstOrNull { it.id == itemId }
+            existedInMain = fromMain != null
+            existedInHistory = fromHistory != null
+            targetItem = fromMain ?: fromHistory ?: return
+            val optimisticItem = targetItem.copy(done = done, unread = if (done) false else targetItem.unread)
             state.update { current ->
-                val updated = current.hubParity.inboxItems.map { item ->
-                    if (item.id == itemId) item.copy(done = done, unread = if (done) false else item.unread) else item
+                val updatedMain = if (existedInMain) {
+                    current.hubParity.inboxItems.map { item -> if (item.id == itemId) optimisticItem else item }
+                } else if (!done) {
+                    listOf(optimisticItem) + current.hubParity.inboxItems
+                } else {
+                    current.hubParity.inboxItems
+                }
+                val updatedHistory = if (existedInHistory) {
+                    if (!done) current.inboxDoneHistory.filterNot { it.id == itemId }
+                    else current.inboxDoneHistory.map { item -> if (item.id == itemId) optimisticItem else item }
+                } else {
+                    current.inboxDoneHistory
                 }
                 current.copy(
-                    hubParity = current.hubParity.copy(inboxItems = updated),
+                    hubParity = current.hubParity.copy(inboxItems = updatedMain),
+                    inboxDoneHistory = updatedHistory,
                     mutatingInboxIds = if (isDemo) current.mutatingInboxIds else current.mutatingInboxIds + itemId,
                 )
             }
@@ -219,8 +262,9 @@ internal class SpatialParityCoordinator(
             }
             return
         }
+        val mgrCtx = targetItem.manager?.let(::RequestManager) ?: EmptyCoroutineContext
         activeScope.launch {
-            runCatching { liveInbox.setDone(itemId, done) }
+            runCatching { withContext(mgrCtx) { liveInbox.setDone(targetItem.hubId, done) } }
                 .onSuccess {
                     synchronized(hubStorageLock) {
                         if (currentGenLocked() != hubGen) return@onSuccess
@@ -232,11 +276,23 @@ internal class SpatialParityCoordinator(
                     synchronized(hubStorageLock) {
                         if (currentGenLocked() != hubGen) return@onFailure
                         state.update { current ->
-                            val restored = previousItem?.let { prev ->
-                                current.hubParity.inboxItems.map { if (it.id == itemId) prev else it }
-                            } ?: current.hubParity.inboxItems
+                            val restoredMain = if (existedInMain) {
+                                current.hubParity.inboxItems.map { if (it.id == itemId) targetItem else it }
+                            } else {
+                                current.hubParity.inboxItems.filterNot { it.id == itemId }
+                            }
+                            val restoredHistory = if (existedInHistory) {
+                                if (current.inboxDoneHistory.any { it.id == itemId }) {
+                                    current.inboxDoneHistory.map { if (it.id == itemId) targetItem else it }
+                                } else {
+                                    listOf(targetItem) + current.inboxDoneHistory
+                                }
+                            } else {
+                                current.inboxDoneHistory
+                            }
                             current.copy(
-                                hubParity = current.hubParity.copy(inboxItems = restored),
+                                hubParity = current.hubParity.copy(inboxItems = restoredMain),
+                                inboxDoneHistory = restoredHistory,
                                 mutatingInboxIds = current.mutatingInboxIds - itemId,
                                 bannerNotice = SpatialErrorFormatting.formatUserFacingError(err, current.selectedLanguageTag),
                             )
@@ -509,5 +565,552 @@ internal class SpatialParityCoordinator(
         val bytes = runCatching { activeTransport.image(sessionKey, itemId) }.getOrNull() ?: return null
         if (!isCurrentHubGen(hubGen)) return null
         return bytes.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Searches assistant conversation history via `HttpAssistantManagement.searchChats` on Live hubs,
+     * falling back cleanly to local assistant session search in Demo mode.
+     */
+    suspend fun searchAssistantChats(
+        query: String,
+        limit: Int = 20,
+    ): List<persona.core.contracts.api.AssistantSearchResult> {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return emptyList()
+        val hubGen: Long
+        val connection: OkHttpHubConnection?
+        val token: String?
+        val baseUrl: String?
+        val isDemo: Boolean
+        synchronized(hubStorageLock) {
+            hubGen = currentGenLocked()
+            connection = activeLiveConnectionLocked()
+            token = activeTokenLocked()
+            baseUrl = connection?.route?.value?.endpoint?.url ?: activeHubUrlLocked()
+            isDemo = activeDemoHubLocked() != null && connection == null
+        }
+        if (isDemo) {
+            val needle = trimmed.lowercase()
+            return state.value.assistantSessions.mapNotNull { session ->
+                val titleHit = session.displayTitle.lowercase().contains(needle)
+                val bodyHit = session.lastText?.lowercase()?.contains(needle) == true
+                if (!titleHit && !bodyHit) return@mapNotNull null
+                persona.core.contracts.api.AssistantSearchResult(
+                    sessionId = session.sessionId,
+                    machineId = session.machineId,
+                    title = session.displayTitle,
+                    main = session.sessionId == state.value.mainAssistantSessionId,
+                    updatedAt = session.updatedAt,
+                    titleMatch = titleHit,
+                    hits = if (bodyHit && !titleHit) {
+                        listOf(
+                            persona.core.contracts.api.AssistantSearchHit(
+                                snippet = session.lastText.orEmpty().trim().take(120),
+                            ),
+                        )
+                    } else {
+                        emptyList()
+                    },
+                )
+            }.take(limit.coerceIn(1, 50))
+        }
+        if (connection == null || token == null || baseUrl == null) return emptyList()
+        val answer = runCatching {
+            HttpAssistantManagement(
+                baseUrl = baseUrl,
+                token = token,
+                client = connection.http.client,
+                isCurrent = { isCurrentLiveConnection(hubGen, connection) },
+            ).searchChats(trimmed, limit)
+        }.getOrNull() ?: return emptyList()
+        if (!isCurrentLiveConnection(hubGen, connection)) return emptyList()
+        return answer.results
+    }
+
+    /** Loads recent messages and checked mail reply metadata for an expanded Inbox item, fenced by per-item sequence. */
+    fun loadInboxThread(itemId: String, feedId: String? = null) {
+        if (itemId.isBlank()) return
+        val hubGen: Long
+        val transport: InboxAssistantTransport?
+        val isDemo: Boolean
+        val activeScope: CoroutineScope
+        val itemSummary: InboxItemSummary?
+        val seq: Long
+        synchronized(hubStorageLock) {
+            hubGen = currentGenLocked()
+            transport = activeInboxTransportLocked()
+            isDemo = activeDemoHubLocked() != null && activeLiveConnectionLocked() == null
+            activeScope = activeScopeLocked() ?: defaultScope
+            itemSummary = state.value.hubParity.inboxItems.firstOrNull { it.id == itemId }
+                ?: state.value.inboxDoneHistory.firstOrNull { it.id == itemId }
+            inboxThreadJobs.remove(itemId)?.cancel()
+            seq = (inboxThreadSeq[itemId] ?: 0L) + 1L
+            inboxThreadSeq[itemId] = seq
+            state.update { current ->
+                val prev = current.inboxThreads[itemId] ?: SpatialInboxThreadState()
+                current.copy(
+                    inboxThreads = current.inboxThreads + (
+                        itemId to prev.copy(
+                            loading = true,
+                            loadError = null,
+                            mailReplyTarget = prev.mailReplyTarget ?: itemSummary?.mailReplyTarget,
+                        )
+                    ),
+                )
+            }
+        }
+        if (isDemo || transport == null) {
+            state.update { current ->
+                val item = current.hubParity.inboxItems.firstOrNull { it.id == itemId }
+                    ?: current.inboxDoneHistory.firstOrNull { it.id == itemId }
+                val existing = current.inboxThreads[itemId]?.messages.orEmpty()
+                val seeded = if (existing.isNotEmpty()) existing else listOfNotNull(
+                    item?.preview?.takeIf(String::isNotBlank)?.let { body ->
+                        InboxThreadMessage(
+                            id = "demo-$itemId",
+                            sender = item.sender?.takeIf(String::isNotBlank) ?: item.source,
+                            text = body,
+                            ts = item.updatedAt,
+                        )
+                    },
+                )
+                current.copy(
+                    inboxThreads = current.inboxThreads + (
+                        itemId to SpatialInboxThreadState(messages = seeded, loading = false, loadError = null)
+                    ),
+                )
+            }
+            return
+        }
+        val effectiveFeedId = feedId?.takeIf(String::isNotBlank) ?: itemSummary?.feedId?.takeIf(String::isNotBlank)
+        val hubItemId = itemSummary?.hubId ?: itemId.substringBefore('\u001F')
+        val manager = itemSummary?.manager
+        val mgrCtx = manager?.let(::RequestManager) ?: EmptyCoroutineContext
+        val job = activeScope.launch {
+            val result = runCatching {
+                withContext(mgrCtx) {
+                    val root = if (!effectiveFeedId.isNullOrBlank()) {
+                        transport.messages(effectiveFeedId, around = null, before = null, after = null)
+                    } else {
+                        transport.item(hubItemId)
+                    }
+                    val messages = SpatialParityCodecs.parseInboxThreadMessages(root)
+                    val target = SpatialParityCodecs.parseMailReplyTarget(root) ?: itemSummary?.mailReplyTarget
+                    messages to target
+                }
+            }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen) || inboxThreadSeq[itemId] != seq) return@launch
+                inboxThreadJobs.remove(itemId)
+                state.update { current ->
+                    val prev = current.inboxThreads[itemId] ?: SpatialInboxThreadState()
+                    val next = if (result.isSuccess) {
+                        val (msgs, target) = result.getOrThrow()
+                        prev.copy(
+                            messages = msgs,
+                            loading = false,
+                            loadError = null,
+                            mailReplyTarget = target ?: prev.mailReplyTarget,
+                        )
+                    } else {
+                        prev.copy(
+                            loading = false,
+                            loadError = SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag),
+                        )
+                    }
+                    current.copy(inboxThreads = current.inboxThreads + (itemId to next))
+                }
+            }
+        }
+        synchronized(hubStorageLock) {
+            if (isCurrentHubGen(hubGen) && inboxThreadSeq[itemId] == seq) {
+                inboxThreadJobs[itemId] = job
+            } else {
+                job.cancel()
+            }
+        }
+    }
+
+    /**
+     * Replies inline to an Inbox item via `POST /api/v1/inbox/{id}/reply` (passing only `itemId` per contract)
+     * or checked `replyMail` with `MailReplyTarget` for mail items. Preserves the draft on failure and merges
+     * the server-returned Inbox item status on success.
+     */
+    fun replyToInboxItem(itemId: String, feedId: String? = null, rawText: String) {
+        val text = rawText.trim()
+        if (itemId.isBlank() || text.isEmpty()) return
+        val clientId = java.util.UUID.randomUUID().toString()
+        val optimisticMsg = InboxThreadMessage(id = "local-$clientId", sender = "", text = text, ts = Instant.now().toString())
+        val hubGen: Long
+        val transport: InboxAssistantTransport?
+        val isDemo: Boolean
+        val activeScope: CoroutineScope
+        val itemSummary: InboxItemSummary?
+        val mailTarget: MailReplyTarget?
+        val isMailItem: Boolean
+        synchronized(hubStorageLock) {
+            if (state.value.inboxThreads[itemId]?.replying == true) return
+            hubGen = currentGenLocked()
+            transport = activeInboxTransportLocked()
+            isDemo = activeDemoHubLocked() != null && activeLiveConnectionLocked() == null
+            activeScope = activeScopeLocked() ?: defaultScope
+            itemSummary = state.value.hubParity.inboxItems.firstOrNull { it.id == itemId }
+                ?: state.value.inboxDoneHistory.firstOrNull { it.id == itemId }
+            val existingThread = state.value.inboxThreads[itemId]
+            mailTarget = existingThread?.mailReplyTarget ?: itemSummary?.mailReplyTarget
+            isMailItem = itemSummary?.source?.equals("mail", ignoreCase = true) == true
+            if (!isDemo && transport != null && isMailItem && mailTarget == null) {
+                // Mail items require a verified MailReplyTarget so collection cannot redirect replies to a newer UID.
+                state.update { current ->
+                    val prev = current.inboxThreads[itemId] ?: SpatialInboxThreadState()
+                    current.copy(
+                        inboxThreads = current.inboxThreads + (
+                            itemId to prev.copy(
+                                replyError = SpatialErrorFormatting.formatUserFacingError(
+                                    persona.core.contracts.api.MailReplyTargetChanged(),
+                                    current.selectedLanguageTag,
+                                ),
+                                failedReplyText = text,
+                            )
+                        ),
+                    )
+                }
+                return
+            }
+            // Cancel any older thread fetch so it cannot clobber the optimistic reply.
+            inboxThreadJobs.remove(itemId)?.cancel()
+            inboxThreadSeq[itemId] = (inboxThreadSeq[itemId] ?: 0L) + 1L
+            state.update { current ->
+                val prev = current.inboxThreads[itemId] ?: SpatialInboxThreadState()
+                current.copy(
+                    inboxThreads = current.inboxThreads + (
+                        itemId to prev.copy(
+                            messages = prev.messages + optimisticMsg,
+                            replying = !isDemo && transport != null,
+                            replyError = null,
+                            failedReplyText = null,
+                        )
+                    ),
+                )
+            }
+        }
+        if (isDemo || transport == null) return
+        val hubItemId = itemSummary?.hubId ?: itemId.substringBefore('\u001F')
+        val manager = itemSummary?.manager
+        val mgrCtx = manager?.let(::RequestManager) ?: EmptyCoroutineContext
+        activeScope.launch {
+            val result = runCatching {
+                withContext(mgrCtx) {
+                    if (isMailItem && mailTarget != null) {
+                        transport.replyMail(itemId = hubItemId, text = text, clientId = clientId, target = mailTarget)
+                    } else {
+                        // HttpInboxAssistantTransport.reply strictly requires exactly one of itemId or feedId.
+                        transport.reply(itemId = hubItemId, feedId = null, text = text, clientId = clientId)
+                    }
+                }
+            }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@launch
+                state.update { current ->
+                    val prev = current.inboxThreads[itemId] ?: SpatialInboxThreadState()
+                    if (result.isSuccess) {
+                        val responseJson = result.getOrThrow()
+                        val updatedItem = SpatialParityCodecs.parseSingleInboxItem(responseJson, manager)
+                        val refreshedTarget = SpatialParityCodecs.parseMailReplyTarget(responseJson)
+                            ?: updatedItem?.mailReplyTarget
+                            ?: prev.mailReplyTarget
+                        val nextMainItems = if (updatedItem != null) {
+                            if (current.hubParity.inboxItems.any { it.id == updatedItem.id }) {
+                                current.hubParity.inboxItems.map { if (it.id == updatedItem.id) updatedItem else it }
+                            } else {
+                                current.hubParity.inboxItems
+                            }
+                        } else {
+                            current.hubParity.inboxItems
+                        }
+                        current.copy(
+                            hubParity = current.hubParity.copy(inboxItems = nextMainItems),
+                            inboxThreads = current.inboxThreads + (
+                                itemId to prev.copy(
+                                    replying = false,
+                                    replyError = null,
+                                    failedReplyText = null,
+                                    mailReplyTarget = refreshedTarget,
+                                )
+                            ),
+                        )
+                    } else {
+                        current.copy(
+                            inboxThreads = current.inboxThreads + (
+                                itemId to prev.copy(
+                                    messages = prev.messages.filterNot { it.id == optimisticMsg.id },
+                                    replying = false,
+                                    replyError = SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag),
+                                    failedReplyText = text,
+                                )
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Loads completed Inbox history across active managers on demand via `HttpInboxAssistantTransport.doneHistory`. */
+    fun loadInboxDoneHistory(limit: Int = 30) {
+        val hubGen: Long
+        val transport: InboxAssistantTransport?
+        val isDemo: Boolean
+        val activeScope: CoroutineScope
+        synchronized(hubStorageLock) {
+            if (state.value.inboxDoneHistoryLoading) return
+            hubGen = currentGenLocked()
+            transport = activeInboxTransportLocked()
+            isDemo = activeDemoHubLocked() != null && activeLiveConnectionLocked() == null
+            activeScope = activeScopeLocked() ?: defaultScope
+            if (!isDemo && transport != null) {
+                state.update { it.copy(inboxDoneHistoryLoading = true) }
+            }
+        }
+        if (isDemo || transport == null) return
+        activeScope.launch {
+            val result = runCatching {
+                val managers: List<String?> = runCatching { transport.inboxManagers() }
+                    .getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf(null)
+                val merged = LinkedHashMap<String, InboxItemSummary>()
+                var anySucceeded = false
+                var firstError: Throwable? = null
+                for (mgr in managers) {
+                    val pageResult = runCatching {
+                        val root = transport.doneHistory(manager = mgr, before = null, beforeId = null, limit = limit)
+                        SpatialParityCodecs.parseInboxItems(root, fallbackManager = mgr).map { it.copy(done = true) }
+                    }
+                    val pageErr = pageResult.exceptionOrNull()
+                    if (pageErr is CancellationException) throw pageErr
+                    if (pageResult.isSuccess) {
+                        anySucceeded = true
+                        pageResult.getOrThrow().forEach { item -> merged.putIfAbsent(item.id, item) }
+                    } else if (firstError == null) {
+                        firstError = pageErr
+                    }
+                }
+                if (!anySucceeded && firstError != null) throw firstError
+                merged.values.toList()
+            }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@launch
+                state.update { current ->
+                    if (result.isSuccess) {
+                        current.copy(
+                            inboxDoneHistory = result.getOrThrow(),
+                            inboxDoneHistoryLoading = false,
+                        )
+                    } else {
+                        current.copy(
+                            inboxDoneHistoryLoading = false,
+                            bannerNotice = SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Submits a quick-answer option for a To-do's active `ask` prompt (`answerTaskWithOutcome`), matching `askedAt`. */
+    fun answerTodoAsk(todoId: String, askedAt: String, optionLabel: String) {
+        if (todoId.isBlank() || optionLabel.isBlank()) return
+        val hubGen: Long
+        val tasksApi: TasksApi?
+        val isDemo: Boolean
+        val activeScope: CoroutineScope
+        synchronized(hubStorageLock) {
+            if (todoId in state.value.mutatingTodoIds) return
+            hubGen = currentGenLocked()
+            tasksApi = activeTasksApiLocked()
+            isDemo = activeDemoHubLocked() != null && activeLiveConnectionLocked() == null
+            activeScope = activeScopeLocked() ?: defaultScope
+            if (!isDemo && tasksApi != null) {
+                state.update { it.copy(mutatingTodoIds = it.mutatingTodoIds + todoId) }
+            }
+        }
+        if (isDemo || tasksApi == null) {
+            state.update { current ->
+                val updated = current.hubParity.todos.map { t ->
+                    if (t.id == todoId && (askedAt.isBlank() || t.ask?.askedAt == askedAt)) t.copy(ask = null, stage = "develop") else t
+                }
+                current.copy(hubParity = current.hubParity.copy(todos = updated))
+            }
+            return
+        }
+        activeScope.launch {
+            val result = runCatching {
+                tasksApi.answerTaskWithOutcome(
+                    todoId = todoId,
+                    askedAt = askedAt,
+                    answer = persona.core.contracts.api.AskAnswer.Option(optionLabel),
+                )
+            }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@launch
+                state.update { current ->
+                    val nextTodos = if (result.isSuccess) {
+                        current.hubParity.todos.map { t ->
+                            if (t.id == todoId && t.ask?.askedAt == askedAt) t.copy(ask = null) else t
+                        }
+                    } else {
+                        current.hubParity.todos
+                    }
+                    current.copy(
+                        mutatingTodoIds = current.mutatingTodoIds - todoId,
+                        hubParity = current.hubParity.copy(todos = nextTodos),
+                        bannerNotice = if (result.isFailure) {
+                            SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag)
+                        } else {
+                            current.bannerNotice
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /** Starts or dismisses an open task plan attached to a To-do (`startPlan` / `dismissPlan`), respecting returned plan state. */
+    fun resolveTodoPlan(planId: String, todoId: String, start: Boolean) {
+        if (planId.isBlank() || todoId.isBlank()) return
+        val hubGen: Long
+        val tasksApi: TasksApi?
+        val isDemo: Boolean
+        val activeScope: CoroutineScope
+        synchronized(hubStorageLock) {
+            if (todoId in state.value.mutatingTodoIds) return
+            hubGen = currentGenLocked()
+            tasksApi = activeTasksApiLocked()
+            isDemo = activeDemoHubLocked() != null && activeLiveConnectionLocked() == null
+            activeScope = activeScopeLocked() ?: defaultScope
+            if (!isDemo && tasksApi != null) {
+                state.update { it.copy(mutatingTodoIds = it.mutatingTodoIds + todoId) }
+            }
+        }
+        if (isDemo || tasksApi == null) {
+            state.update { current ->
+                val updated = current.hubParity.todos.map { t ->
+                    if (t.id == todoId) t.copy(planId = null, stage = if (start) "develop" else t.stage) else t
+                }
+                current.copy(hubParity = current.hubParity.copy(todos = updated))
+            }
+            return
+        }
+        activeScope.launch {
+            val result = runCatching {
+                if (start) tasksApi.startPlan(planId, remember = false)
+                else tasksApi.dismissPlan(planId)
+            }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@launch
+                state.update { current ->
+                    val nextTodos = if (result.isSuccess) {
+                        val returnedPlan = result.getOrThrow()
+                        val planState = returnedPlan.state.trim().lowercase()
+                        current.hubParity.todos.map { t ->
+                            if (t.id != todoId || t.planId != planId) {
+                                t
+                            } else if (start) {
+                                // Started plan moves out of the "plan" stage; keep historical planId if server kept it.
+                                t.copy(stage = if (t.stage == "plan") "develop" else t.stage, planId = if (planState == "started" || planState == "unknown") null else t.planId)
+                            } else if (planState == "dismissed" || planState == "unknown") {
+                                t.copy(planId = null)
+                            } else if (planState == "started") {
+                                // Server returned an already-started plan; move out of open-plan stage without claiming dismissal.
+                                t.copy(stage = if (t.stage == "plan") "develop" else t.stage)
+                            } else {
+                                t
+                            }
+                        }
+                    } else {
+                        current.hubParity.todos
+                    }
+                    current.copy(
+                        mutatingTodoIds = current.mutatingTodoIds - todoId,
+                        hubParity = current.hubParity.copy(todos = nextTodos),
+                        bannerNotice = if (result.isFailure) {
+                            SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag)
+                        } else {
+                            current.bannerNotice
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /** Accepts a To-do's brief delivery round via `TasksApi.acceptTaskWithDelivery`, matching `askedAt` and refreshing server truth. */
+    fun acceptTodoDelivery(todoId: String, askedAt: String) {
+        if (todoId.isBlank() || askedAt.isBlank()) return
+        val hubGen: Long
+        val tasksApi: TasksApi?
+        val isDemo: Boolean
+        val activeScope: CoroutineScope
+        synchronized(hubStorageLock) {
+            if (todoId in state.value.mutatingTodoIds) return
+            hubGen = currentGenLocked()
+            tasksApi = activeTasksApiLocked()
+            isDemo = activeDemoHubLocked() != null && activeLiveConnectionLocked() == null
+            activeScope = activeScopeLocked() ?: defaultScope
+            if (!isDemo && tasksApi != null) {
+                state.update { it.copy(mutatingTodoIds = it.mutatingTodoIds + todoId) }
+            }
+        }
+        if (isDemo || tasksApi == null) {
+            val now = Instant.now().toString()
+            state.update { current ->
+                val updated = current.hubParity.todos.map { t ->
+                    if (t.id == todoId && t.ask?.askedAt == askedAt) t.copy(ask = null, doneAt = now) else t
+                }
+                current.copy(hubParity = current.hubParity.copy(todos = updated))
+            }
+            return
+        }
+        var shouldRefresh = false
+        activeScope.launch {
+            val result = runCatching { tasksApi.acceptTaskWithDelivery(todoId, askedAt) }
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
+            synchronized(hubStorageLock) {
+                if (!isCurrentHubGen(hubGen)) return@launch
+                shouldRefresh = result.isSuccess
+                state.update { current ->
+                    val nextTodos = if (result.isSuccess) {
+                        current.hubParity.todos.map { t ->
+                            // Only clear the accepted round's ask; authoritative done_at comes from parity refresh.
+                            if (t.id == todoId && t.ask?.askedAt == askedAt) t.copy(ask = null) else t
+                        }
+                    } else {
+                        current.hubParity.todos
+                    }
+                    current.copy(
+                        mutatingTodoIds = current.mutatingTodoIds - todoId,
+                        hubParity = current.hubParity.copy(todos = nextTodos),
+                        bannerNotice = if (result.isFailure) {
+                            SpatialErrorFormatting.formatUserFacingError(err!!, current.selectedLanguageTag)
+                        } else {
+                            current.bannerNotice
+                        },
+                    )
+                }
+            }
+            if (shouldRefresh) refreshHubParity()
+        }
     }
 }

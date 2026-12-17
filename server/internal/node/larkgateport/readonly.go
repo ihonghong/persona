@@ -186,25 +186,51 @@ func StaticReadRequest(args []string) bool {
 	}
 	for i := 2; i < len(args); i++ {
 		arg := args[i]
-		key, val, inline := strings.Cut(arg, "=")
-		switch key {
-		case "-s", "--silent", "-S", "--show-error", "-i", "--include":
-			if inline {
-				return false
-			}
-		case "-m", "--max-time", "--url-query", "-H", "--header":
-			if !inline {
-				if i+1 >= len(args) {
+		if strings.HasPrefix(arg, "--") {
+			key, val, inline := strings.Cut(arg, "=")
+			switch key {
+			case "--silent", "--show-error", "--include":
+				if inline {
 					return false
 				}
-				i++
-				val = args[i]
-			}
-			if strings.HasPrefix(val, "@") {
+			case "--max-time", "--url-query", "--header":
+				if !inline {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if strings.HasPrefix(val, "@") {
+					return false
+				}
+			default:
 				return false
 			}
-		default:
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") || len(arg) < 2 {
 			return false
+		}
+		for j := 1; j < len(arg); j++ {
+			switch arg[j] {
+			case 's', 'S', 'i':
+			case 'm', 'H':
+				val := arg[j+1:]
+				if val == "" {
+					if i+1 >= len(args) {
+						return false
+					}
+					i++
+					val = args[i]
+				}
+				if strings.HasPrefix(val, "@") || strings.HasPrefix(strings.TrimPrefix(val, "="), "@") {
+					return false
+				}
+				j = len(arg)
+			default:
+				return false
+			}
 		}
 	}
 	return true

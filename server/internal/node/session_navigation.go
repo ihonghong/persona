@@ -66,19 +66,32 @@ func (n *Node) transcriptNavigation(ctx context.Context, id, method string, raw 
 	return out, err
 }
 
-func (h agyHistory) InputPreviews(ctx context.Context, p proto.InputPreviewRequest) (proto.InputPreviews, error) {
-	return transcript.ReadInputPreviews(ctx, p, h.token, func(from, through int) ([]proto.Item, error) {
-		return h.items[agyIndex(h.items, from):agyAfter(h.items, through)], nil
+// agyNavHistory adapts the extracted AGY history to the node navigation source.
+type agyNavHistory struct {
+	h agyHistory
+}
+
+func (a agyNavHistory) InputPreviews(ctx context.Context, p proto.InputPreviewRequest) (proto.InputPreviews, error) {
+	return agyHistoryInputPreviews(ctx, a.h, p)
+}
+
+func (a agyNavHistory) ItemsWindow(ctx context.Context, p proto.ItemsWindowRequest) (proto.ItemsWindow, error) {
+	return agyHistoryItemsWindow(ctx, a.h, p)
+}
+
+func agyHistoryInputPreviews(ctx context.Context, h agyHistory, p proto.InputPreviewRequest) (proto.InputPreviews, error) {
+	return transcript.ReadInputPreviews(ctx, p, h.Token(), func(from, through int) ([]proto.Item, error) {
+		return h.Items()[agyIndex(h.Items(), from):agyAfter(h.Items(), through)], nil
 	})
 }
 
-func (h agyHistory) ItemsWindow(_ context.Context, p proto.ItemsWindowRequest) (proto.ItemsWindow, error) {
-	end := h.seq
+func agyHistoryItemsWindow(_ context.Context, h agyHistory, p proto.ItemsWindowRequest) (proto.ItemsWindow, error) {
+	end := h.Seq()
 	if p.BeforeSeq > 0 {
 		end = min(end, p.BeforeSeq-1)
 	}
 	from, to := min(p.FromSeq-1, end), min(p.ThroughSeq, end)
-	items := h.items[agyAfter(h.items, from):agyAfter(h.items, to)]
-	return proto.ItemsWindow{Items: agyLightItems(items), History: h.token, FromSeq: from, ToSeq: to,
+	items := h.Items()[agyAfter(h.Items(), from):agyAfter(h.Items(), to)]
+	return proto.ItemsWindow{Items: agyLightItems(items), History: h.Token(), FromSeq: from, ToSeq: to,
 		HasMore: from > 0, MoreAfter: to < end}, nil
 }

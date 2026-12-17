@@ -130,8 +130,9 @@ internal fun rememberChatPageRequests(key: SessionKey, chrome: ChatChromeBinding
     val queued = remember(session?.queued, session?.queuedRelayed) {
         session?.queued?.take(session.ownQueued).orEmpty()
     }
-    val messages = remember(allMessages, key, snapshot.items, queued) {
-        chatBubbles(allMessages, key, snapshot.items, queued)
+    val withdrawnQueuedIds = session?.withdrawnQueuedIds.orEmpty()
+    val messages = remember(allMessages, key, snapshot.items, queued, withdrawnQueuedIds) {
+        chatBubbles(allMessages, key, snapshot.items, queued, withdrawnQueuedIds)
     }
     val composerDeliveriesState = (composerService?.deliveries ?: remember {
         kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, ComposerDelivery>())

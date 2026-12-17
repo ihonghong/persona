@@ -104,3 +104,76 @@ func TestLastTurnEndForSessionSkipsOnlyStandaloneCompaction(t *testing.T) {
 		}
 	}
 }
+
+func TestLastTurnEndForSessionRejectsErrorCutoffRefusalAndPlaceholderReplies(t *testing.T) {
+	at := time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)
+	ask := proto.Item{ID: "1@abc#0", Kind: proto.KindText, Role: "user", Text: "Run check", TS: at}
+	reply := proto.Item{ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "Partial progress", TS: at.Add(time.Second)}
+	agyDone := proto.Session{Agent: "antigravity", Launcher: "antigravity", Status: proto.StatusDone}
+
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+	}{
+		{
+			name:  "assistant IsError item",
+			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", IsError: true, Text: "Upstream connection reset", TS: at.Add(time.Second)}},
+		},
+		{
+			name:  "clipped assistant IsError item",
+			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", IsError: true, Text: "Error body...", FullSize: 40960, TS: at.Add(time.Second)}},
+		},
+		{
+			name:  "API error cutoff assistant text",
+			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "API Error: 529 overloaded", TS: at.Add(time.Second)}},
+		},
+		{
+			name:  "clipped API error cutoff text",
+			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "API Error: 500 internal...", FullSize: 32768, TS: at.Add(time.Second)}},
+		},
+		{
+			name:  "model refusal assistant text",
+			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "Refused", ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_fallback"}, TS: at.Add(time.Second)}},
+		},
+		{
+			name:  "codex quiet heartbeat item",
+			items: []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "No alert to report.", CodexHeartbeatQuiet: true, TS: at.Add(time.Second)}},
+		},
+		{
+			name:  "trailing IsError notice after partial reply",
+			items: []proto.Item{ask, reply, {ID: "3@abc#0", Kind: proto.KindNotice, Role: "system", IsError: true, Text: "Turn failed", TS: at.Add(2 * time.Second)}},
+		},
+		{
+			name:  "trailing API Error notice after partial reply",
+			items: []proto.Item{ask, reply, {ID: "3@abc#0", Kind: proto.KindNotice, Role: "system", Text: "API Error: 503 Service Unavailable", TS: at.Add(2 * time.Second)}},
+		},
+		{
+			name:  "trailing APIErrorPrefix notice after partial reply",
+			items: []proto.Item{ask, reply, {ID: "3@abc#0", Kind: proto.KindNotice, Role: "system", Text: APIErrorPrefix + "503", TS: at.Add(2 * time.Second)}},
+		},
+		{
+			name:  "trailing ModelRefusal notice after partial reply",
+			items: []proto.Item{ask, reply, {ID: "3@abc#0", Kind: proto.KindNotice, Role: "system", Text: "Upstream refused", ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_fallback"}, TS: at.Add(2 * time.Second)}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if key, endAt := LastTurnEndForSession(agyDone, tc.items); key != "" || !endAt.IsZero() {
+				t.Fatalf("%s: got key=%q at=%v, want empty", tc.name, key, endAt)
+			}
+		})
+	}
+
+	t.Run("placeholder-only reply still closes turn for bounded recovery", func(t *testing.T) {
+		items := []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "No response requested.", TS: at.Add(time.Second)}}
+		if key, endAt := LastTurnEndForSession(agyDone, items); key != "reply:2@abc#0" || !endAt.Equal(at.Add(time.Second)) {
+			t.Fatalf("placeholder-only reply = (%q, %v), want (reply:2@abc#0, %v)", key, endAt, at.Add(time.Second))
+		}
+	})
+
+	t.Run("ordinary prose quoting API Error still closes turn", func(t *testing.T) {
+		items := []proto.Item{ask, {ID: "2@abc#0", Kind: proto.KindText, Role: "assistant", Text: "Fixed the API Error: 529 retry loop.", TS: at.Add(time.Second)}}
+		if key, _ := LastTurnEndForSession(agyDone, items); key != "reply:2@abc#0" {
+			t.Fatalf("ordinary prose key = %q, want reply:2@abc#0", key)
+		}
+	})
+}

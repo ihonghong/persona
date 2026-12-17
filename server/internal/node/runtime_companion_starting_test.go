@@ -51,9 +51,9 @@ func TestCompanionSessionWhileCompanionConnecting(t *testing.T) {
 				t.Fatal("the connected runtime was not asked")
 			}
 
-			// The companion connects: the same calls reach it.
 			hello := assistantRuntimeHello()
 			hello["runtime"], hello["name"], hello["launcher"] = agyRuntimeID, "Antigravity", agyRuntimeID
+			hello["companion_hash"] = builtinAgyPackageHash()
 			agy := dialRuntime(t, n, hello)
 			question := proto.Item{Seq: 1, Kind: proto.KindText, Role: "user", Text: "Question"}
 			answer := proto.Item{Seq: 2, Kind: proto.KindText, Role: "assistant", Text: "Answer"}

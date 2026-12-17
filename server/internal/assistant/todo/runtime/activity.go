@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -91,4 +92,71 @@ func ObserveJourneyRuns(ctx context.Context, in *assistantwire.TodoJourneyInput,
 // whose activity has stalled or is just a repeated poll.
 func CarriesWork(session proto.Session, progressRecent, spinning bool) bool {
 	return !spinning && (session.Starting || progressRecent && SessionActive(session))
+}
+
+// CleanlyStopped reports a session that has stopped cleanly with no pending interactions,
+// queued follow-ups, background work, or active wake.
+func CleanlyStopped(c proto.Session) bool {
+	w := c.Work
+	return (c.State == proto.StateIdle || c.State == proto.StateUnread) &&
+		(c.Status == proto.StatusIdle || c.Status == proto.StatusDone) &&
+		!c.Starting && c.PendingInteractions == 0 && !c.AwaitsReply &&
+		len(c.Queued) == 0 && c.Loop == nil && !c.TurnErrorResumes &&
+		!c.BackgroundWorking && !c.BackgroundWaiting && !BackgroundRunning(c) &&
+		(w == nil || w.Phase != proto.WorkBlocked && w.InteractionID == "" && w.WakeAt.IsZero())
+}
+
+// RecentlyActive reports whether an idle or just-finished linked session had observed
+// activity within grace, preventing false unattended-matter alarms while turn completion
+// or handoff is settling.
+func RecentlyActive(session proto.Session, now time.Time, grace time.Duration) bool {
+	if grace <= 0 {
+		return false
+	}
+	latest := session.UpdatedAt
+	if session.StateSince.After(latest) {
+		latest = session.StateSince
+	}
+	if session.ActivityAt != nil && session.ActivityAt.After(latest) {
+		latest = *session.ActivityAt
+	}
+	if session.Work != nil && session.Work.TurnAt.After(latest) {
+		latest = session.Work.TurnAt
+	}
+	return !latest.IsZero() && now.Sub(latest) < grace
+}
+
+// SilentRow reports that c stopped on the hub's own word that its turn had no output (#10187):
+// not finished, and the owner's to continue.
+func SilentRow(c proto.Session) bool {
+	return c.TurnError != "" && proto.SilentTurnKind(c.TurnErrorKind) && (c.State == proto.StateUnread || c.State == proto.StateIdle)
+}
+
+// UpstreamRow reports that c stopped on an exhausted upstream account pool or consecutive
+// no-work upstream 5xx turns (#13372).
+func UpstreamRow(c proto.Session) bool {
+	return c.TurnError != "" && c.TurnErrorCode == proto.TurnErrorUpstreamUnavailable &&
+		(c.State == proto.StateUnread || c.State == proto.StateIdle)
+}
+
+// AgyTerminalSession reports a terminal-hosted Antigravity session.
+func AgyTerminalSession(c proto.Session) bool {
+	return c.Agent == "agy" && c.PaneID != "" && c.SourceKind != "runtime"
+}
+
+// UnverifiedAgyTurn reports a terminal-hosted Antigravity session whose active turn is not yet natively verified.
+func UnverifiedAgyTurn(c proto.Session) bool {
+	return AgyTerminalSession(c) && !c.NativeTurnVerified && (c.State == proto.StateWorking || c.State == proto.StateUnread)
+}
+
+// AgentsListState is c's state as agents_list filters and sorts it: a silentRow or upstreamRow is
+// needs_you, never "done, not seen" or hidden under idle.
+func AgentsListState(c proto.Session) string {
+	if SilentRow(c) || UpstreamRow(c) {
+		return proto.StateNeedsYou
+	}
+	if UnverifiedAgyTurn(c) {
+		return proto.StateUnknown
+	}
+	return c.State
 }

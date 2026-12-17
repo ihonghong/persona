@@ -1,6 +1,6 @@
 {
   "name": "page",
-  "description": "Draft dashboard via view, from_view (own card, shown version) or watch. Owner keeps. Bind schedule_routine.page_id now. Update replaces view/watch. Kept display fixed. Alert edits disable alerts. Patch kept pages only. Get on conflict. Reuse key for retries. Ask before resuming paused/restored pages. Remove needs reason.",
+  "description": "Draft via view, from_view (own card, shown version) or watch. Owner keeps. Bind schedule_routine.page_id now. Update replaces view/watch (kept: get first, keep item keys). Kept display fixed. Alert edits disable alerts. Patch kept pages only. Get on conflict. Reuse key for retries. Ask before resuming paused/restored. Remove needs reason.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -72,7 +72,7 @@
         "items": {
           "type": "object"
         },
-        "description": "\u003c=50 components replacing existing key+type"
+        "description": "\u003c=50 items, same key+type"
       },
       "alert_text": {
         "type": "string",

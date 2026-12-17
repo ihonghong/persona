@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/testkit"
 )
 
 func roleContractGeneralTask(role string) map[string]any {
@@ -55,9 +56,12 @@ func roleContractStoredPlanCount(st *profileTaskStore) int {
 	return len(st.plans)
 }
 
-func roleContractStartGeneral(t *testing.T, s *Service, self, role, model string) (*TaskPlan, Todo) {
+func roleContractStartGeneral(t *testing.T, s *Service, self, role, model string, reads ...string) (*TaskPlan, Todo) {
 	t.Helper()
 	task := roleContractGeneralTask(role)
+	if len(reads) > 0 {
+		task["read_scopes"] = map[string]any{"tools": reads}
+	}
 	if model != "" {
 		task["model"] = model
 	}
@@ -349,37 +353,60 @@ func TestTaskPlanRoleContractMCPSchemas(t *testing.T) {
 		{name: "leader", tool: leaderPlanTool(), enum: []string{"worker"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var schema struct {
-				Properties struct {
-					Tasks struct {
-						Items struct {
-							Required   []string `json:"required"`
-							Properties map[string]struct {
-								Enum []string `json:"enum"`
-							} `json:"properties"`
-						} `json:"items"`
-					} `json:"tasks"`
-				} `json:"properties"`
-			}
-			if err := json.Unmarshal(tt.tool.InputSchema, &schema); err != nil {
-				t.Fatalf("invalid %s task_plan schema: %v", tt.name, err)
-			}
-			item := schema.Properties.Tasks.Items
+			item := testkit.SchemaItems(t, tt.tool.InputSchema, "tasks")
 			if !slices.Contains(item.Required, "role") {
 				t.Errorf("%s task_plan task schema does not require role: required=%v", tt.name, item.Required)
 			}
-			role, ok := item.Properties["role"]
-			if !ok {
-				t.Fatalf("%s task_plan task schema has no role property: %s", tt.name, tt.tool.InputSchema)
-			}
-			if len(role.Enum) != len(tt.enum) {
-				t.Fatalf("%s task_plan role enum = %v, want %v", tt.name, role.Enum, tt.enum)
-			}
-			for _, value := range tt.enum {
-				if !slices.Contains(role.Enum, value) {
-					t.Errorf("%s task_plan role enum %v does not contain %q", tt.name, role.Enum, value)
+			item.Properties["role"].CheckEnum(t, "role", tt.enum, nil)
+		})
+	}
+}
+
+func TestDelegatedTaskPlanReads(t *testing.T) {
+	for _, role := range []string{"leader", "worker"} {
+		t.Run(role, func(t *testing.T) {
+			st := todoTestDB(t)
+			s, f := newQuietServiceOn(t, st)
+			s.SetExtensions(readExtension{&extToolsBoundaryExt{guestExt: &guestExt{}}})
+			s.hub = &hubOver{Hub: f, deviceCall: (&taskHandoffTestHub{Hub: f, info: map[string]proto.NodeInfo{"box": {Executable: "/test/persona-node"}}}).deviceCall}
+			_, parent := roleContractStartGeneral(t, s, "conv1", role, "", "extx_find")
+			a := parent.Agents[0]
+			ctx := t.Context()
+			checkWorkerRead(t, s, a.MachineID, a.SessionID, true)
+			scope := map[string]any{"tools": []string{"extx_find"}}
+			id := parent.ID
+			var child TodoAgent
+			if role == "leader" {
+				res := s.mcpCall(ctx, a.MachineID, a.SessionID, "task_plan", mustJSON(map[string]any{"tasks": []any{roleContractLeaderTask("worker")}, "read_scopes": scope}), false)
+				if res.IsError {
+					t.Fatal(res.Content)
 				}
+				waitFor(t, "linked worker", func() bool {
+					children := todosOpenedBy(s, leaderRef(a.MachineID, a.SessionID))
+					if len(children) != 1 || len(children[0].Agents) != 1 {
+						return false
+					}
+					id, child = children[0].ID, children[0].Agents[0]
+					return true
+				})
+			} else {
+				f.setSessions("box", proto.Session{MachineID: a.MachineID, SessionID: a.SessionID, Agent: "codex", Launcher: "codex", Cwd: "/code/app", PermissionMode: "plan", Status: proto.StatusWorking})
+				args := mustJSON(map[string]any{"title": "Review", "prompt": "Check the report.", "read_scopes": scope})
+				if res := s.mcpCall(ctx, a.MachineID, a.SessionID, "task_spawn", args, false); res.IsError {
+					t.Fatal(res.Content)
+				}
+				child = todoNow(s, id).Agents[1]
 			}
+			row, err := st.Custody(ctx, child.MachineID, child.SessionID)
+			if err != nil || row == nil || row.ParentKind != db.CustodyParentAgent || row.ParentMachine != a.MachineID || row.ParentSession != a.SessionID || row.TodoID != id {
+				t.Fatalf("child custody: %+v, %v", row, err)
+			}
+			checkWorkerRead(t, s, child.MachineID, child.SessionID, true)
+			if w := request(s, http.MethodPatch, "/api/v1/todos/"+id, `{"done":true}`); w.Code != http.StatusOK {
+				t.Fatal(w.Body.String())
+			}
+			checkWorkerRead(t, s, child.MachineID, child.SessionID, false)
+			checkWorkerRead(t, s, a.MachineID, a.SessionID, id != parent.ID)
 		})
 	}
 }

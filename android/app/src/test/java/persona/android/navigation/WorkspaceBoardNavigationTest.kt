@@ -12,9 +12,9 @@ import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.android.ui.ComponentActivityHostRule
+import persona.android.ui.ShellSidebarPage
 import persona.android.ui.ShellTopNavigationPages
 import persona.core.designsystem.JHue
-import persona.core.designsystem.NavItem
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.SidebarIconColors
 import persona.core.navigation.AssistantRoute
@@ -51,7 +51,7 @@ class WorkspaceBoardNavigationTest {
     }
 
     @Test fun shellTopNavigationPagesEmitsWorkspaceBoardEntryWithCanonicalYellowHue() {
-        var pages: List<NavItem> = emptyList()
+        var pages: List<ShellSidebarPage> = emptyList()
         rule.setContent {
             PersonaTheme(reduceMotion = true) {
                 pages = ShellTopNavigationPages(
@@ -65,7 +65,9 @@ class WorkspaceBoardNavigationTest {
             }
         }
         rule.waitForIdle()
-        val entry = pages.first { it.key == "workspace-board" }
+        val page = pages.single { it.item.key == "workspace-board" }
+        assertEquals(WorkspaceBoardRoute, page.destination)
+        val entry = page.item
         assertEquals(JHue.Yellow, SidebarIconColors.resolveHue(entry.key, entry.iconHue))
     }
 }

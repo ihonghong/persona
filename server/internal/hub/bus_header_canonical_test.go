@@ -320,7 +320,7 @@ func TestBusHeaderCanonicalEndToEnd(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -602,9 +602,7 @@ func TestBusHeaderRollingUpgradeBidirectional(t *testing.T) {
 		} {
 			req := httptest.NewRequest(http.MethodPut, "/api/v1/recordings/"+tc.name, bytes.NewReader(tc.body))
 			req.RemoteAddr = "127.0.0.1:12345"
-			req.Header.Set("Authorization", "Bearer "+phoneToken)
-			req.Header.Set("Cookie", "session=secret")
-			req.Header.Set("Content-Type", "application/json")
+			req.Header = http.Header{"Authorization": {"Bearer " + phoneToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Cookie": {"session=secret"}, "Content-Type": {"application/json"}}
 			addForgedHeaders(req.Header)
 			req.Header["x-custom"] = []string{"lower"}
 			req.Header["X-Custom"] = []string{"canon"}
@@ -707,8 +705,7 @@ func TestBusReplyHeaderCanonicalizationAndGzipDecode(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/assistant", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-	req.Header.Set("Accept-Encoding", "identity")
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Encoding": {"identity"}}
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, req)
 

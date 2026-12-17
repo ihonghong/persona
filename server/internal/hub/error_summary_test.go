@@ -33,7 +33,7 @@ func TestHubErrorSummary(t *testing.T) {
 		r := httptest.NewRequest(method, path, nil)
 		r.RemoteAddr = "127.0.0.1:1234"
 		if token != "" {
-			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

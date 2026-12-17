@@ -14,6 +14,8 @@ import { resolvePushInterceptDestination } from './PushIntercepts';
 import { extractRecordingIdFromRelatedKey, parseAnsweredVia } from './SupervisionFleet';
 import { extractPermissionCommand, resolvePermissionCardTitle } from './PermissionTitle';
 import { parseTimeMs } from './TimeRule';
+import { decodeScheduledRunPhase, selectRawScheduleRunRows } from './ScheduledRunOutcomes';
+import type { ScheduledRunPhase } from './ScheduledRunOutcomes';
 
 export type HeldPushRecord = PushInterceptRecord;
 
@@ -37,6 +39,10 @@ export interface NotificationRecord {
   readonly task_title?: string;
   readonly run_id?: string;
   readonly run_status?: string;
+  readonly run_phase?: ScheduledRunPhase;
+  readonly origin_machine_id?: string;
+  readonly origin_session_id?: string;
+  readonly delivery_unknown?: boolean;
   readonly recording_id?: string;
   readonly related_key?: string;
   readonly space?: string;
@@ -89,6 +95,7 @@ export interface AssistantNotificationEntry {
   readonly canAck: boolean;
   readonly isRoutine: boolean;
   readonly runStatus: string;
+  readonly runPhase?: ScheduledRunPhase;
   readonly heldReasonKey: string;
   readonly deliveryBadge?: NotificationDeliveryBadge;
   readonly fallbackBadge?: NotificationFallbackBadge;
@@ -197,6 +204,14 @@ export function parseNotificationRecord(raw: Object | undefined | null): Notific
     ack = ackAt ? { state: ackState, at: ackAt } : { state: ackState };
   }
 
+  const rawPhase = str(rec, 'run_phase') || str(rec, 'phase');
+  const deliveryUnknown = boolOpt(rec, 'delivery_unknown');
+  const runStatus = str(rec, 'run_status');
+  const hasOutcomePhase = !!rawPhase || deliveryUnknown === true;
+  const decodedPhase = hasOutcomePhase
+    ? decodeScheduledRunPhase(rawPhase, runStatus, { deliveryUnknown: deliveryUnknown === true })
+    : undefined;
+
   return {
     id,
     kind: trimmed(str(rec, 'kind')) || 'notify_user',
@@ -211,7 +226,11 @@ export function parseNotificationRecord(raw: Object | undefined | null): Notific
     task_id: str(rec, 'task_id'),
     task_title: str(rec, 'task_title'),
     run_id: str(rec, 'run_id'),
-    run_status: str(rec, 'run_status'),
+    run_status: runStatus,
+    run_phase: decodedPhase,
+    origin_machine_id: str(rec, 'origin_machine_id'),
+    origin_session_id: str(rec, 'origin_session_id'),
+    delivery_unknown: deliveryUnknown,
     recording_id: str(rec, 'recording_id'),
     related_key: str(rec, 'related_key'),
     space: str(rec, 'space'),
@@ -288,6 +307,13 @@ export function resolveNotificationDestination(
   const machineId = trimmed(record.machine_id) || trimmed(defaultMachineId);
   if (sessionId && machineId) {
     return { kind: 'session', group: '', machineId, sessionId };
+  }
+  if (trimmed(record.kind) === 'routine_push') {
+    const originSessionId = trimmed(record.origin_session_id);
+    const originMachineId = trimmed(record.origin_machine_id) || trimmed(defaultMachineId);
+    if (originSessionId && originMachineId) {
+      return { kind: 'session', group: '', machineId: originMachineId, sessionId: originSessionId };
+    }
   }
   const todoId = trimmed(record.todo_id);
   if (todoId) {
@@ -412,6 +438,7 @@ export function notificationsEntriesFromRecords(
       canAck: true,
       isRoutine: rec.kind === 'routine_push',
       runStatus: trimmed(rec.run_status),
+      runPhase: rec.run_phase,
       heldReasonKey: heldReasonExplanationKey(rec.held, rec.held_reason),
       deliveryBadge: resolveDeliveryBadge(rec),
       fallbackBadge: resolveFallbackBadge(rec),
@@ -642,6 +669,7 @@ export interface UnifiedHistoryItem {
   readonly heldReason: string;
   readonly heldReasonKey: string;
   readonly runStatus: string;
+  readonly runPhase?: ScheduledRunPhase;
   readonly deliveryBadge?: NotificationDeliveryBadge;
   readonly fallbackBadge?: NotificationFallbackBadge;
   readonly stateKind?: 'answered' | 'answered_by_assistant';
@@ -689,7 +717,7 @@ export function assistantRunsPath(limit: number = 60): string {
 }
 
 export function runsToFallbackNotifications(raw: Record<string, Object>): NotificationRecord[] {
-  const rows = Array.isArray(raw['runs']) ? (raw['runs'] as Object[]) : [];
+  const rows = selectRawScheduleRunRows(raw);
   const out: NotificationRecord[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const item = rows[i];
@@ -705,10 +733,31 @@ export function runsToFallbackNotifications(raw: Record<string, Object>): Notifi
     ) {
       continue;
     }
+    const rawPhase = trimmed(str(rec, 'phase'));
+    const deliveryUnknown = boolOpt(rec, 'delivery_unknown') === true;
     const runStatus = trimmed(str(rec, 'status')) || trimmed(str(rec, 'run_status'));
+    const hasPhaseInfo = !!rawPhase || deliveryUnknown;
+    const runPhase = decodeScheduledRunPhase(rawPhase, runStatus, {
+      deliveryUnknown,
+      quiet: boolOpt(rec, 'quiet') === true
+    });
     const sessionId = trimmed(str(rec, 'session_id'));
-    if (!sessionId && runStatus !== 'failed') continue;
+    const originMachineId = trimmed(str(rec, 'origin_machine_id'));
+    const originSessionId = trimmed(str(rec, 'origin_session_id'));
+    if (
+      !sessionId &&
+      !(originMachineId && originSessionId) &&
+      runStatus !== 'failed' &&
+      runPhase !== 'failed' &&
+      runPhase !== 'accepted' &&
+      runPhase !== 'running' &&
+      runPhase !== 'unconfirmed' &&
+      runPhase !== 'unknown'
+    ) {
+      continue;
+    }
     const at =
+      trimmed(str(rec, 'last_phase_at')) ||
       trimmed(str(rec, 'at')) ||
       trimmed(str(rec, 'due')) ||
       trimmed(str(rec, 'ended_at')) ||
@@ -725,11 +774,15 @@ export function runsToFallbackNotifications(raw: Record<string, Object>): Notifi
       at,
       machine_id: str(rec, 'machine_id'),
       session_id: sessionId || undefined,
+      origin_machine_id: originMachineId || undefined,
+      origin_session_id: originSessionId || undefined,
+      delivery_unknown: deliveryUnknown || undefined,
       todo_id: str(rec, 'todo_id'),
       task_id: taskId || undefined,
       task_title: taskTitle || undefined,
       run_id: id,
       run_status: runStatus,
+      run_phase: hasPhaseInfo ? runPhase : undefined,
       ack: { state: 'unhandled' }
     });
   }
@@ -1344,6 +1397,7 @@ function notificationEntryToHistoryItem(
     heldReason,
     heldReasonKey: entry.heldReasonKey,
     runStatus: entry.runStatus,
+    runPhase: entry.runPhase,
     deliveryBadge: entry.deliveryBadge,
     fallbackBadge: entry.fallbackBadge,
     outcomeKind: rawKind === 'needs_user' || rawKind === 'interaction' ? 'resolved' : undefined,

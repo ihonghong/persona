@@ -3,14 +3,14 @@ import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react
 import { api, credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
 import { MANAGER_HEADER, useShownManager } from "../../lib/manager-choice";
 import { taskInputSettings, type Task, type TaskExecution } from "../../lib/routines";
-import { splitSkillDraft, type SkillCatalog } from "../../lib/skill-mentions";
+import { splitSkillDraft, type MentionSource, type SkillCatalog } from "../../lib/skill-mentions";
 import { contextXML } from "../../lib/context-xml";
 import { readInlineDraft, writeInlineDraft } from "../../lib/inline-mentions";
 import { inlineBody, inlineReferences, readInlineBody } from "../../lib/inline-message";
-import { AGENT_COMMANDS, Composer } from "../chat/Composer";
+import { useChatSurface } from "../chat/chat-surface";
+import { AGENT_COMMANDS } from "../../lib/composer-default-commands";
 import { WORKFLOWS_COMMAND } from "../../lib/background-panel";
 import { PERMISSIONS_COMMAND } from "../../lib/permissions-command";
-import type { MentionSource } from "../chat/ComposerPanel";
 import { t } from "../../i18n";
 
 interface InputContext { execution: TaskExecution; task_input?: boolean; input_error?: string; catalog?: SkillCatalog; skill_error?: string; skill_scope?: string }
@@ -22,6 +22,7 @@ const scopeOf = ({ execution: ex, skill_scope }: InputContext) =>
   JSON.stringify([fileScope(ex), agentOf(ex), ex.model, ex.effort, ex.fingerprint, skill_scope]);
 
 export function TaskPromptEditor({ draft, saved, disabled, onChange }: { draft: Task; saved: Task | null; disabled: boolean; onChange: (value: string, hasSelections: boolean) => void }) {
+  const { Composer } = useChatSurface();
   const id = useId();
   const manager = useShownManager();
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "");

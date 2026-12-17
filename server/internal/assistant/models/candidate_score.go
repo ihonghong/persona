@@ -1,11 +1,13 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"sort"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/quotaroute"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -157,6 +159,11 @@ type CandidateChoice struct {
 	Index  int              `json:"index"`
 	Reason string           `json:"reason"`
 	Scores []candidateScore `json:"scores"`
+	// routing is quota routing's reading of the same decision (quota_routing.go); nil when it is off.
+	routing *tierRouting
+	// wait is set when quota routing decided and every usable candidate is out of quota: when each, by position, may
+	// be looked at again. Index is then -1 and the start queues.
+	wait map[int]time.Time
 }
 
 // ShortagePenalty is the κ term: fewer samples cost more, κ·T/√(n+1), once a candidate has been tried. An untried
@@ -348,7 +355,9 @@ func (c *Component) CandidateTierStats(ctx context.Context, tier string, now tim
 }
 
 // scoreTier scores a tier's candidates as pickTierCandidate judged them (in.Checks: Available is usable here), with
-// the headroom read once from the merged usage accounts and the tier's 14-day efficiency.
+// the headroom read once from the merged usage accounts and the tier's 14-day efficiency. The quota routing setting
+// (quota_routing_settings.go) says who decides: off is the chooser above alone; shadow is the chooser above with
+// quota routing's answer recorded next to it; on is quota routing for a tier that is not ordered.
 func (s *Component) scoreTier(ctx context.Context, in TierRankInput) CandidateChoice {
 	now := time.Now()
 	stats := s.CandidateTierStats(ctx, in.Tier, now)
@@ -367,5 +376,23 @@ func (s *Component) scoreTier(ctx context.Context, in TierRankInput) CandidateCh
 		PreferReplacementOrder: !in.Balanced,
 		BalancedFairPool:       in.Balanced,
 	}
-	return ScoreCandidatesWithOptions(inputs, stats.Prior, in.Policy, opts)
+	earlier := ScoreCandidatesWithOptions(inputs, stats.Prior, in.Policy, opts)
+	cfg := s.quotaRoutingConfig(ctx)
+	if cfg.Mode() == quotaroute.ModeOff {
+		return earlier
+	}
+	// Quota routing reads the same decision. In shadow mode, and for an ordered tier (which keeps its declared order
+	// with the replacement order and the Codex-as-fallback rule as they are), its answer is only recorded.
+	in.QuotaClass = cmp.Or(in.QuotaClass, quotaroute.ClassExecution)
+	for _, c := range in.shadowAuto {
+		inputs = append(inputs, ScoreInput{Index: len(inputs), Launcher: c.Launcher, Stats: stats.By[CandidateStatsKey{c.Launcher, c.Model}]})
+	}
+	routing, ranking := s.routeTier(ctx, in, inputs, stats.Prior, cfg, now)
+	routing.EarlierIndex = earlier.Index
+	if cfg.Mode() != quotaroute.ModeOn || in.Policy == CandidatePolicyOrdered {
+		earlier.routing = routing
+		return earlier
+	}
+	routing.Decided = true
+	return quotaChoice(in, earlier, routing, ranking, now)
 }

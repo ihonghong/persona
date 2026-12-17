@@ -36,14 +36,19 @@ type joinHost struct {
 	settings    map[string][]byte
 	calendarTok string // "" when the owner has not granted the calendar
 	refused     []string
-	canAsk      bool
-	grantLink   string // the open calendar authorization's page; empty when none is open
-	askLink     string
-	owner       string        // when set, the paired owner (else fakeHost's), changed under the lock
-	off         bool          // Join online meetings turned off, under the lock
-	putGate     chan struct{} // when set, the next PutSetting waits for it to close (and says so on putEntered)
-	putEntered  chan struct{}
-	asks        int
+	calendarFor []string // whom the calendar's token was asked for
+	// pairOnRefresh, when set, pairs that account as a refused calendar token is handed back (under the lock).
+	pairOnRefresh string
+	canAsk        bool
+	grantLink     string // the open calendar authorization's page; empty when none is open
+	askLink       string
+	owner         string        // when set, the paired owner (else fakeHost's), changed under the lock
+	off           bool          // Join online meetings turned off, under the lock
+	down          bool          // the bot paired but not connected (no client), under the lock
+	putGate       chan struct{} // when set, the next PutSetting waits for it to close (and says so on putEntered)
+	putEntered    chan struct{}
+	asks          int
+	readFails     int // the next reads of the settings that fail, one each
 }
 
 func newJoinHost(t *testing.T, feishu *fakeFeishuServer, capPort *fakeCapturePort, runCtx context.Context) *joinHost {
@@ -56,6 +61,11 @@ func newJoinHost(t *testing.T, feishu *fakeFeishuServer, capPort *fakeCapturePor
 
 func (h *joinHost) Setting(_ context.Context, key string, out any) (bool, error) {
 	h.mu.Lock()
+	if h.readFails > 0 {
+		h.readFails--
+		h.mu.Unlock()
+		return false, errors.New("the settings cannot be read now")
+	}
 	raw, ok := h.settings[key]
 	h.mu.Unlock()
 	if !ok {
@@ -95,6 +105,9 @@ func (h *joinHost) BotClient() (meetingClient, string, string, string, bool) {
 	client, owner, chat, bot, ok := h.fakeHost.BotClient()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.down {
+		return nil, "", "", "", false
+	}
 	if h.owner != "" {
 		owner = h.owner
 	}
@@ -126,9 +139,20 @@ func (h *joinHost) keep(t *testing.T, kept []keptJoin) {
 	}
 }
 
-func (h *joinHost) OwnerCalendarToken(_ context.Context, refused string) (string, bool, error) {
+func (h *joinHost) OwnerCalendarToken(_ context.Context, owner, refused string) (string, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.calendarFor = append(h.calendarFor, owner)
+	if refused != "" && h.pairOnRefresh != "" {
+		h.owner = h.pairOnRefresh // another account paired just as the token was refused
+	}
+	paired := h.ownerOpenID
+	if h.owner != "" {
+		paired = h.owner
+	}
+	if owner == "" || owner != paired {
+		return "", false, nil
+	}
 	if refused != "" {
 		h.refused = append(h.refused, refused)
 		if h.calendarTok == refused {
@@ -711,7 +735,7 @@ func TestNoticeSkippedQuietlyWithoutItsPermission(t *testing.T) {
 		t.Fatalf("a refused notice is skipped quietly:\n%s", host.logText())
 	}
 	// Another meeting within the hour: no second try.
-	svc.announce(t.Context(), feishu.client(), "7000111222333", "Alex Doe")
+	svc.announce(t.Context(), feishu.client(), "7000111222333", "Alex Doe", nil)
 	if n := feishu.messageCount(); n != 1 {
 		t.Fatalf("notice tried %d times, want once within the hour", n)
 	}
@@ -802,6 +826,40 @@ func TestUpcomingListsTheOwnersFeishuMeetings(t *testing.T) {
 	}
 	if strings.Contains(host.logText(), "Weekly sync") || strings.Contains(host.logText(), "vc.feishu.cn") {
 		t.Fatalf("the logs carry a title or a link:\n%s", host.logText())
+	}
+}
+
+// A calendar token Feishu refused is refreshed only for the owner the read began for: when another account paired just
+// then, nobody's token comes back and the calendar is not read again.
+func TestARefusedCalendarTokenIsRefreshedOnlyForTheOwnerTheReadWasFor(t *testing.T) {
+	feishu := newJoinFeishu(t)
+	host := newJoinHost(t, feishu.fakeFeishuServer, newFakeCapturePort(true), t.Context())
+	host.calendarTok = "u-owner"
+	host.pairOnRefresh = "ou_bob"
+	svc := joinService(t, host)
+	feishu.setCalendarErr(99991677)
+	if _, err := svc.Upcoming(t.Context()); err == nil {
+		t.Fatal("a refused token with no fresh one is an error")
+	}
+	host.mu.Lock()
+	asked, refused := slices.Clone(host.calendarFor), slices.Clone(host.refused)
+	host.mu.Unlock()
+	if !slices.Equal(asked, []string{"ou_owner", "ou_owner"}) {
+		t.Fatalf("the calendar's token was asked for %v, want the owner the read began for, both times", asked)
+	}
+	if len(refused) != 0 {
+		t.Fatalf("a token was refreshed for the account paired since: %v", refused)
+	}
+	feishu.mu.Lock()
+	headers := slices.Clone(feishu.authHeaders)
+	feishu.mu.Unlock()
+	if len(headers) == 0 {
+		t.Fatal("the calendar was never asked")
+	}
+	for _, h := range headers {
+		if h != "Bearer u-owner" {
+			t.Fatalf("the calendar was asked with %q, want only the first owner's token", h)
+		}
 	}
 }
 

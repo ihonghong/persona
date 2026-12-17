@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "extension_upload_unavailable",
+      "value": "当前页面不支持上传文件"
+    },
+    {
+      "name": "extension_upload_wrong_type",
+      "value": "{name} 不是此页面支持的文件类型（{types}）"
+    },
+    {
+      "name": "extension_upload_too_large",
+      "value": "{name} 超过了大小上限 {size}"
+    },
+    {
+      "name": "extension_upload_failed",
+      "value": "文件上传失败"
+    },
+    {
+      "name": "extension_upload_too_many_one",
+      "value": "一次最多选择 {count} 个文件"
+    },
+    {
+      "name": "extension_upload_too_many_other",
+      "value": "一次最多选择 {count} 个文件"
+    },
+    {
+      "name": "extension_upload_progress",
+      "value": "正在上传 {name}"
+    },
+    {
+      "name": "extension_side_panel_open",
+      "value": "在侧栏打开"
+    },
+    {
+      "name": "extension_side_panel_close",
+      "value": "关闭侧栏"
+    },
+    {
+      "name": "extension_side_panel_place",
+      "value": "在侧栏打开 {title}"
+    },
+    {
+      "name": "extension_side_panel_redraw",
+      "value": "刷新"
+    },
+    {
+      "name": "extension_side_panel_push_not_page",
+      "value": "不能在侧栏内打开另一侧栏页面"
+    }
+  ]
+}

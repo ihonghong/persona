@@ -364,6 +364,12 @@ describe("remembering hub module flags across reloads (#14431)", () => {
 
     // Rendering the shell on a first-seen hub draws and loads the enabled modules before hello.
     const { host: dom, observed } = await mountShell(page);
+    await act(async () => {
+      await vi.waitFor(() => {
+        expect(host.loadedModule("health")).toBeDefined();
+        expect(host.loadedModule("voice")).toBeDefined();
+      });
+    });
     await flush();
     expect(dom.querySelector("[data-health-page]")?.textContent).toBe("Health page");
     expect(dom.querySelector("[data-voice-action]")).not.toBeNull();

@@ -31,33 +31,48 @@ assistant tools and knowledge-base archiving stay with connectors / `assistant`.
 served by the manager itself instead of an extension program (`server/internal/extmgr/collab_host.go`). It is off by
 default; `PUT /api/v1/settings/collab` with `{"enabled": true}` turns it on, after which `GET /api/v1/messaging` lists it
 and a `messaging` push with `settings_changed` tells the apps. It answers the same routes, schema checks and
-own-device write gate as an extension's source; an extension that declares a source with the id `collab` keeps it.
+own-device write gate as an extension's source. While enabled, only the built-in handler serves `collab`
+and only full-access apps can read it. Web writes pin `first_party=collab` so a stale tab cannot send
+group text to a same-name extension after the owner disables collaboration.
 Group management (creating a group, its members and runs) lives under `/api/v1/collab/`. Its state is one snapshot in
 the settings table, saved on every change and rolled back in memory when a save fails.
-When the engine issues a turn (only ever for an explicit @), the manager's member executor hands the member a context
-pack built from the group's own log (`server/internal/prompts/agents/collab_turn.md`; never anyone's 1:1 chats) and
-files its one answer under the same turn permit: Persona conversations through `conversation_send`, coding Agents over
-A2A. Personal Agents without structured replies and non-impersonating sends get an owner-forwarded relay draft
-instead. A group budget (hops and tokens over a rolling day, tokens per run, a per-turn time limit) stops a run before
-it overspends. The owner's pause, takeover and end bump the group's epoch and cancel the member's work; an answer that
-still arrives is filed as `returned_after_takeover` and wakes nobody.
+On the web, open Settings → Notifications → Message sources. Enable Show Messages in sidebar on this
+browser, then Group collaboration on the hub. The Messages toolbar offers group creation and a shortcut
+to setup. Choose a chair and another speaking Agent for a roundtable. An ordinary group can start with
+one speaking member. Creating a group never sends a request. Mention a seat or start a roundtable.
+
+For each issued turn, the manager builds context from this group's log. A private confirmation shows
+the group, destination and proposed text. Assistant validates the turn and the live destination before
+dispatching to a Persona conversation or coding session over A2A. A separate internal task owner scopes
+each delivery to the group, run, epoch and turn. The callback checks the matching request and terminal
+report. Neither delivery nor an unrelated message in the target conversation counts as a reply.
+Personal Agent sources currently advertise send availability without guaranteed sender identity or
+reply correlation. These seats receive only the text the owner reviews and forwards from a relay draft.
+
+The group budget limits time, hops and tokens. Pausing, taking over or ending a run revokes its permit.
+A late reply cannot advance the run. A declined request, failed dispatch or interrupted delivery ends
+with `dispatch_denied`, `dispatch_failed` or `dispatch_interrupted`. Check the destination before issuing a
+new request after an interruption. The server never replays an uncertain send on restart.
+
+During the feedback window, `POST /api/v1/collab/groups/{id}/runs/{run}/summary` with `{}`
+requests a closing chair turn. A 202 response acknowledges the request. The owner's approval,
+the chair's attributed summary and the run status follow the same path as other turns.
+
 The owner can annotate an Agent's answer (comment, critique, evidence or objection, pinned to its current revision)
 and send it back to its author in one step (`POST /api/v1/collab/groups/{id}/messages/{msg}/request-revision`): an
 explicit @ of the author as a reply to the message, so the author's turn names the message as `msg_id@revision` with
 its run and only that revision's annotations.
-**Roundtables from a Feishu topic** (#24839, `server/internal/extmgr/collab_lark.go`): with the Feishu liaison on
-(`PUT /api/v1/settings/collab/lark` `{"enabled": true, "template_group_id": "<group>"}`, off by default, from one of the
-owner's own devices, the template needing a chair and another speaking Agent), the owner's `@bot /roundtable <topic>`
-(or `/圆桌`) in a Feishu group opens a chaired roundtable in the collab group bound to that topic (chat and root <!-- i18n-ignore -->
-message), made from the template on first use and reused on every later trigger in the topic. Each Agent's statement
-and the chair's summary go back into the topic as a reply in thread from the hub's one bot, prefixed `【name】`; the <!-- i18n-ignore -->
-owner's own messages, system lines, relay drafts and late replies stay in the hub, as does everything while the
-liaison is off, from a group no topic is bound to, or for a blocked chat. In a bound topic the owner's @ of the bot
-stops the round, has the chair sum up (`Executor.Summarize`), hands the next turn to a named member, or takes over; a
-member list after the topic seats only those members; the chair's summary is followed by a link to the group on the
-hub's `public_url`. In an ordinary group chat (not a topic group chat) the chat itself is bound to one group with one
-table at a time, and every line goes into the main stream quoting the message that opened the table. Turning the
-liaison on is the owner's authorisation for the bot to speak in every bound topic and group chat.
+
+**Roundtables from a Feishu topic** (#24839, `server/internal/extmgr/collab_lark.go`). On an owner
+device, `PUT /api/v1/settings/collab/lark` with `{"enable_requests":true,"template_group_id":"<group>"}`
+enables requests only. This is off by default. Older hubs reject the new field. The paired owner's
+`@bot /roundtable <topic>` creates a pending request. Review `requests` and `bindings` with
+`GET /api/v1/settings/collab/lark`. Each decision is a separate PUT containing one action and its ID.
+Use `approve_request` or `reject_request` for a specific destination and roster. The bot may reply
+under the approved root with fixed status notices. After `@bot /summary`, use `share_summary` or
+`discard_summary` with the ID of the exact preview. A `delivery_failed` flag indicates an unconfirmed
+write. Refresh before taking further action. The server refuses stale decisions with HTTP 409.
+Use `revoke_binding` to stop a specific table, or `{"enabled":false}` to withdraw all grants.
 See [bots.md](bots.md#roundtables-from-a-topic).
 
 ## 2. Manifest

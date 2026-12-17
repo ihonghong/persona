@@ -28,12 +28,6 @@ import (
 //
 // Seen in an app (the phone, the web) is the hub's, as for any session.
 
-// claudeDesktopSeen is what the index says of a session: when it was last brought into view and when a turn of it last
-// began or ended (ms, 0 unknown).
-type claudeDesktopSeen struct {
-	focused, turnEdge int64
-}
-
 const (
 	claudeDesktopBundle = "com.anthropic.claudefordesktop"
 	// claudeAttendIdle: someone who did nothing for this long is away (the app's own rule for attending a session).
@@ -42,20 +36,14 @@ const (
 	claudeShownTogether = 5 * time.Second
 )
 
-// shown: the app shows session id now, as far as its index tells: it is among those it brought into view last.
-func (x claudeDesktopIndex) shown(id string) bool {
-	e, ok := x.seen[id]
-	return ok && e.focused > 0 && e.focused >= x.lastShown-claudeShownTogether.Milliseconds()
-}
-
 // desktopTurnUnread: the last turn of desktop session id, which rests now, ended while nobody saw it. Someone attending
 // it now sees it: that is kept, and it is not unread.
 func (n *Node) desktopTurnUnread(id string, x claudeDesktopIndex) bool {
-	e, ok := x.seen[id]
-	if !ok || e.turnEdge <= max(e.focused, n.desktopSeen.at(n.dir, id)) { // no turn yet: 0
+	e, ok := x.Seen[id]
+	if !ok || e.TurnEdge <= max(e.Focused, n.desktopSeen.at(n.dir, id)) { // no turn yet: 0
 		return false
 	}
-	if x.shown(id) && claudeAppAttended() {
+	if x.Shown(id) && claudeAppAttended() {
 		n.desktopSeen.note(n.dir, id, time.Now().UnixMilli(), x)
 		return false
 	}
@@ -99,8 +87,9 @@ func (s *desktopSeenStore) note(dir, id string, at int64, x claudeDesktopIndex) 
 	defer s.mu.Unlock()
 	s.load(dir)
 	s.seenAt[id] = at
+	seen := x.Seen
 	for k := range s.seenAt {
-		if e, ok := x.seen[k]; !ok || e.turnEdge <= e.focused {
+		if e, ok := seen[k]; !ok || e.TurnEdge <= e.Focused {
 			delete(s.seenAt, k)
 		}
 	}

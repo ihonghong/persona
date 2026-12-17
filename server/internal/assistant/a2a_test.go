@@ -1463,3 +1463,53 @@ func resumeDelegatedTurn(t *testing.T, s *Service, h *a2aTestHub, st *db.DB, cfg
 	}
 	return items
 }
+
+func TestDelegatedA2AReads(t *testing.T) {
+	s, h, st, cfg, parent, _ := a2aFixture(t)
+	h.fakeModel(t)
+	s.SetExtensions(readExtension{&extToolsBoundaryExt{guestExt: &guestExt{}}})
+	h.hello.Assistant.MachineID = parent.Ref.Machine
+	h.known[parent.Ref.Session] = true
+	h.sessions[parent.Ref.Machine][0].Assistant = true
+	h.startReply = func(_ map[string]any, row *proto.Session) *proto.StartInstead {
+		row.SessionID = "runtime-assigned"
+		return nil
+	}
+	ctx := t.Context()
+	raw := json.RawMessage(`{"machine_id":"box","cwd":"/code/app","message_id":"scoped-read","text":"Review the notes.","read_scopes":{"tools":["extx_find"]}}`)
+	res := s.mcpCall(ctx, parent.Ref.Machine, parent.Ref.Session, "a2a_send", raw, true)
+	var view a2aTaskView
+	if res.IsError || json.Unmarshal([]byte(resultText(res)), &view) != nil {
+		t.Fatal(res.Content)
+	}
+	a2aProcessOne(t, s, st, cfg, view.ID)
+	waitFor(t, "reassigned A2A session", func() bool {
+		task, err := decodeA2A(st.A2AGet(ctx, view.ID))
+		if err != nil || task == nil {
+			t.Fatal(err)
+		}
+		return !task.Launch.Pending && task.TargetSession == "runtime-assigned"
+	})
+	checkWorkerRead(t, s, "box", "runtime-assigned", true)
+	if _, err := s.a2aMutate(ctx, st, cfg, parent, view.ID, a2aCancelReleased); err != nil {
+		t.Fatal(err)
+	}
+	checkWorkerRead(t, s, "box", "runtime-assigned", false)
+}
+
+func TestDelegatedA2ARotatesCursorAfterRebinding(t *testing.T) {
+	s, _, st, parent, child := memA2AFixture(t)
+	ctx := t.Context()
+	task, err := s.a2aStart(ctx, st, assistantwire.A2AConfig{}, parent, child, "new-session", "", "Inspect the notes.", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.Launch = &a2aLaunch{Pending: true, Resolved: &assistantwire.ResolvedLaunchWire{DelegatedReadScopes: &assistantwire.DelegatedReadScopes{}}}
+	before, _ := s.mcpChanges.Snapshot()
+	if err := s.a2aLaunched(ctx, st, task, proto.Session{SessionID: "reassigned"}, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := s.mcpChanges.Snapshot(); after == before {
+		t.Fatal("reassigned read tools did not refresh")
+	}
+}

@@ -301,7 +301,8 @@ func (n *Node) runAgentInPane(ctx context.Context, pane, launcher string) (*prot
 	// its PowerShell is a shell at its prompt (panefront.go, #9854).
 	read, atPrompt := f.PaneForeground, shellProgram
 	if hh, ok := h.(*herdrHost); ok && windowsHerdrFront {
-		read, atPrompt = hh.paneFront, windowsPromptShell
+		read = func(ctx context.Context, p host.PaneRef) ([]string, error) { return herdrPaneFront(hh, ctx, p) }
+		atPrompt = windowsPromptShell
 	}
 	names, err := read(ctx, ref)
 	if err != nil {

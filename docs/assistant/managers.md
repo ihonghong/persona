@@ -793,7 +793,7 @@ prompts, task commands, transcript content or credentials.
 Each configured host needs an audited fresh read for this (`SnapshotForUpdate`,
 `server/internal/node/update_inventory_hosts.go`); a host without one fails the
 inventory. herdr, the Herdr App and Orca have one. Orca's
-(`server/internal/node/orcahost/update.go`) reads `terminal.list` with its
+(`server/internal/agentexec/termhost/orcahost/update.go`) reads `terminal.list` with its
 layouts, a full `worktree.ps` outside the listing's snapshot series and a new
 process scan, none from the listing's caches; either list cut short at Orca's limit,
 a failed `worktree.ps` or an unreadable process table fails it, and Orca not running

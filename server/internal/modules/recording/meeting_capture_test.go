@@ -2,6 +2,7 @@ package recording
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -590,6 +591,65 @@ func TestCaptureCardPersistenceLiveSnapshotAndMinutesPushSuppression(t *testing.
 	h.s.mu.Unlock()
 	if gotChannelsPushed != 1 {
 		t.Fatalf("ChannelsPushed called %d times for phone recording, want 1", gotChannelsPushed)
+	}
+}
+
+// A capture keeps whom its meeting was recorded for once it is said, and never another: a later upload without it
+// keeps it, and one that says another owner changes nothing. The recordings going on and the live snapshot read it.
+func TestCaptureKeepsWhomItsMeetingIsForOnce(t *testing.T) {
+	h := newHubFixture(t)
+	ctx := context.Background()
+	cap := h.s.Capture()
+	started := time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Second)
+
+	owner := func() (recordingwire.CaptureOwnerID, recordingwire.CaptureOwnerID) {
+		t.Helper()
+		actives, err := cap.ActiveCaptures(ctx, recordingwire.CaptureKindLark)
+		if err != nil || len(actives) != 1 {
+			t.Fatalf("ActiveCaptures = %+v, %v", actives, err)
+		}
+		snap, err := cap.LiveSnapshot(ctx, meetingRec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return actives[0].Capture.Owner, snap.Owner
+	}
+	put := func(rev int64, who recordingwire.CaptureOwnerID) {
+		t.Helper()
+		u := larkUpload(rev, started, false)
+		u.Capture.Owner = who
+		if _, err := cap.Put(ctx, meetingRec, u); err != nil {
+			t.Fatalf("Put %d: %v", rev, err)
+		}
+	}
+
+	put(1, "") // a pick not let in for good yet: not known
+	if a, s := owner(); a != "" || s != "" {
+		t.Fatalf("before it is said: %q, %q", a, s)
+	}
+	put(2, " ou_alice ")
+	for i, who := range []recordingwire.CaptureOwnerID{"", "ou_bob"} {
+		put(int64(3+i), who)
+		if a, s := owner(); a != "ou_alice" || s != "ou_alice" {
+			t.Fatalf("after an upload saying %q: %q, %q; want ou_alice kept", who, a, s)
+		}
+	}
+	// An upload's answer says whom the recording is for, as kept (the meeting bot's session takes it from there), and a
+	// document its room reads is read for that owner.
+	u := larkUpload(5, started, false)
+	u.Capture.Owner = "ou_bob"
+	got, err := cap.Put(ctx, meetingRec, u)
+	if err != nil || got.Meeting == nil || got.Meeting.Capture == nil || got.Meeting.Capture.Owner != "ou_alice" {
+		t.Fatalf("an upload's answer = %+v, %v; want its meeting's capture keeping ou_alice", got.Meeting, err)
+	}
+	var reads []recordingwire.CaptureDocRead
+	cap.RegisterDocReader(recordingwire.CaptureKindLark, func(_ context.Context, in recordingwire.CaptureDocRead) (recordingwire.CaptureDoc, bool, error) {
+		reads = append(reads, in)
+		return recordingwire.CaptureDoc{URL: in.URL, Content: "body"}, true, nil
+	})
+	h.s.RoomToolCall(ctx, meetingRec, toolMeetingReadDoc, json.RawMessage(`{"url":"https://docs.example.com/docx/doc1"}`))
+	if len(reads) != 1 || reads[0].Owner != "ou_alice" || string(reads[0].RecordingID) != meetingRec {
+		t.Fatalf("the room's document was read as %+v, want for recording %s and ou_alice", reads, meetingRec)
 	}
 }
 

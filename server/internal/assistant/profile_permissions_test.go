@@ -36,6 +36,19 @@ func permissionSettingsRequest(t *testing.T, s *Service, method, path, target, r
 	return w, out
 }
 
+func assertProfileWireAbsent(t *testing.T, w *httptest.ResponseRecorder, keys ...string) {
+	t.Helper()
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &top); err != nil {
+		t.Fatalf("decode profile body: %v", err)
+	}
+	for _, key := range keys {
+		if _, ok := top[key]; ok {
+			t.Fatalf("retired profile key %q still emitted: %s", key, w.Body.String())
+		}
+	}
+}
+
 func TestDefaultPermissionSettingsScopeAndReload(t *testing.T) {
 	ctx := context.Background()
 	st := &memStore{}

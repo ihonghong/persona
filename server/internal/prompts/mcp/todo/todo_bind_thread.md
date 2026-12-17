@@ -7,23 +7,23 @@ Bind the Persona todo you work on to a chat thread (a topic in a group chat or a
   "properties": {
     "todo_id": {
       "type": "string",
-      "description": "the todo you work on; leave it out, or give the id you know it by (any other id is refused)"
+      "description": "omit or your current todo id (others refused)"
     },
     "channel": {
       "type": "string",
-      "description": "the channel the thread is on, by its channel id: feishu for a Feishu chat (not the app name written otherwise, not a guess)"
+      "description": "channel id: feishu for Feishu (not app name or guess)"
     },
     "chat_id": {
       "type": "string",
-      "description": "the chat the thread is in; for feishu the chat id (oc_…)"
+      "description": "chat id (feishu: oc_…)"
     },
     "thread_id": {
       "type": "string",
-      "description": "the thread in that chat; for feishu the thread_id of the message events (omt_…), not the root message's message_id (om_…)"
+      "description": "thread id (feishu: event thread_id omt_…, not root message_id om_…)"
     },
     "title": {
       "type": "string",
-      "description": "a short label for the thread, shown beside the todo"
+      "description": "short thread label shown beside the todo"
     }
   }
 }

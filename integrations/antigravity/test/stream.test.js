@@ -264,6 +264,51 @@ test('AGY normalizes closed local file:// links while streaming without rewritin
   await until('live text cleared at completion', () => node.last('session.delta')?.text === '', 15_000)
 })
 
+test('AGY strips standalone Swarm open_board hint consistently across chunked live stream and cold history', { timeout: 20_000 }, async (t) => {
+  const HINT = 'Run /swarm board (default shortcut alt+s) to open the live board.'
+  const { node, directory, update, chunk, promptCount } = await fixture(t)
+  const row = () => node.last('runtime.sessions')?.sessions.find((s) => s.session_id === SESSION)
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Start the swarm.' })
+  await promptCount(1)
+
+  const body = `Swarm launched.\n\n\`\`\`\n${HINT}\n\`\`\`\n\nYou can run "${HINT}" in CLI.`
+  const rawFull = `${body}\r\n\r\n  ${HINT}  \r\n`
+  const beforeDeltas = node.all('session.delta').length
+  // First token streams with zero extra delay.
+  await chunk('Swarm ', 'Swarm ')
+  await chunk(`launched.\n\n\`\`\`\n${HINT}\n\`\`\`\n\nYou can run "${HINT}" in CLI.`, body)
+  // Split the leaked standalone TUI hint across arbitrary chunk boundaries (including CRLF).
+  for (const part of ['\r\n\r\n  Run /sw', 'arm board (default ', 'shortcut alt+s) to ', 'open the live board.  \r', '\n']) {
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: part } })
+  }
+  // Export the raw transcript (carrying the leaked hint) just as native agy writes it.
+  const exported = [
+    userStep(0, 'Start the swarm.'),
+    replyStep(1, rawFull),
+  ]
+  transcripts(directory, exported, exported)
+  update({ end: true })
+
+  await until('turn settles cleanly with live text cleared', () =>
+    row()?.status === 'done' && node.last('session.delta')?.text === '', 15_000)
+  assert.equal(row()?.turn_error, undefined)
+
+  // Verify no streamed delta ever leaked the standalone trailing hint line.
+  const emittedDeltas = node.all('session.delta').slice(beforeDeltas).map((d) => d.text)
+  for (const text of emittedDeltas) {
+    assert.ok(!text.endsWith('Run /sw') && !text.endsWith(HINT), `delta leaked standalone hint: ${JSON.stringify(text)}`)
+  }
+  assert.ok(emittedDeltas.includes(body), 'cleaned body was streamed live')
+
+  // Verify cold history read and session summary match the cleaned live text identically.
+  const page = await node.peer.call('session.items', { session_id: SESSION })
+  assert.match(page.history, /:swarm-hint(?::|$)/)
+  const assistant = page.items.filter((it) => it.role === 'assistant' && it.kind === 'text')
+  assert.equal(assistant.length, 1)
+  assert.equal(assistant[0].text, body)
+  assert.equal(row()?.last_text, `Swarm launched. \`\`\` ${HINT} \`\`\` You can run "${HINT}" in CLI.`)
+})
+
 test('a queued prompt does not receive the executing prompt text and starts with an empty stream', { timeout: 20_000 }, async (t) => {
   const { node, update, chunk, promptCount } = await fixture(t)
   await node.peer.call('session.send', { session_id: SESSION, text: 'First request.' })
@@ -421,9 +466,10 @@ test('an exported subagent report stays visible without renewing the foreground 
 })
 
 test('foreground completion survives a silent background finish while the native prompt remains open', async (t) => {
-  let elapsed = 0
+  let elapsed = 0, polls = 0
   const { node, directory, chunk, promptCount, runtime } = await fixture(t, {
-    exportPollMs: 20, bgWaitGraceMs: 0, workClock: () => elapsed,
+    refreshMs: 0, exportPollMs: 20, bgWaitGraceMs: 0,
+    workClock: () => { polls++; return elapsed },
   })
   const send = 'Start a background check.'
   await node.peer.call('session.send', { session_id: SESSION, text: send })
@@ -441,10 +487,19 @@ test('foreground completion survives a silent background finish while the native
   await until('the foreground reply has settled', () => readFileSync(marker, 'utf8').trim())
   assert.equal(runtime.idle(), false, 'foreground settlement must leave ACP prompt pending')
 
+  const row = () => node.last('runtime.sessions')?.sessions.find((session) => session.session_id === SESSION)
+  // Let the first list finish. Otherwise its in-flight read may include the edit,
+  // hiding a missed notification when only the task status changes in place.
+  await until('the foreground result lists the running task', () =>
+    row()?.status === 'done' && row()?.background?.length === 1)
   steps[2] = { ...steps[2], status: 'DONE', updated_at: new Date().toISOString() }
   transcripts(directory, steps, steps)
-  const row = () => node.last('runtime.sessions')?.sessions.find((session) => session.session_id === SESSION)
   await until('background completion appears on the session', () => row()?.background_ended?.length)
+  assert.equal(row().background_ended[0].status, 'completed')
+  assert.equal(row().background?.length ?? 0, 0)
+  const published = node.all('runtime.sessions').length, atPoll = polls
+  await until('several unchanged polls', () => polls >= atPoll + 4)
+  assert.equal(node.all('runtime.sessions').length, published, 'unchanged work must not push the list again')
   elapsed = 16 * 60_000
   await node.peer.call('session.send', { session_id: SESSION, text: 'Next foreground input.' })
   await promptCount(2)

@@ -156,21 +156,24 @@ export function lineWindowOffset(requestedStart: number, resultStart: number, li
 }
 
 export function chartRows(chartValue: Record<string, Object>): ExtensionChartRow[] {
-  const kind = text(chartValue, 'kind'), unit = text(chartValue, 'unit');
+  const kind = text(chartValue, 'kind'), unit = text(chartValue, 'unit'), rightUnit = text(chartValue, 'right_unit');
   const rows: ExtensionChartRow[] = [];
   const allSeries = array(chartValue['series']);
   for (let seriesIndex = 0; seriesIndex < allSeries.length; seriesIndex++) {
     const series = record(allSeries[seriesIndex]), seriesName = text(series, 'name'), points = array(series['points']);
+    const seriesUnit = text(series, 'axis') === 'right' && rightUnit ? rightUnit : unit;
     for (let pointIndex = 0; pointIndex < points.length; pointIndex++) {
-      const point = record(points[pointIndex]), rawValue = String(number(point, 'value')) + unit;
-      const display = text(point, 'display');
+      const point = record(points[pointIndex]);
+      const isMissing = point['missing'] === true;
+      const rawValue = isMissing ? '—' : String(number(point, 'value')) + seriesUnit;
+      const display = isMissing ? '' : text(point, 'display');
       const row: ExtensionChartRow = { series: seriesName, label: text(point, 'label'), value: display ? display + ' · ' + rawValue : rawValue,
         open: '', high: '', low: '', close: '', volume: '' };
       if (kind === 'candlestick') {
-        row.open = hasNumber(point, 'open') ? String(number(point, 'open')) + unit : '';
-        row.high = hasNumber(point, 'high') ? String(number(point, 'high')) + unit : '';
-        row.low = hasNumber(point, 'low') ? String(number(point, 'low')) + unit : '';
-        row.close = hasNumber(point, 'close') ? String(number(point, 'close')) + unit : rawValue;
+        row.open = hasNumber(point, 'open') ? String(number(point, 'open')) + seriesUnit : '';
+        row.high = hasNumber(point, 'high') ? String(number(point, 'high')) + seriesUnit : '';
+        row.low = hasNumber(point, 'low') ? String(number(point, 'low')) + seriesUnit : '';
+        row.close = hasNumber(point, 'close') ? String(number(point, 'close')) + seriesUnit : rawValue;
         row.volume = hasNumber(point, 'volume') ? String(number(point, 'volume')) : '';
       }
       rows.push(row);

@@ -5,8 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,6 +29,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.ui.design.Button
@@ -45,8 +50,60 @@ import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.ConnectionState
 import persona.spacepro.R
 import persona.spacepro.state.AgentQuickFilter
+import persona.spacepro.state.MachineAgentTree
 import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.WorkspaceMode
+
+data class AgentTreeSection(
+    val groupKey: String,
+    val machineId: String,
+    val machineName: String,
+    val repoLabel: String,
+    val worktreeLabel: String,
+    val sessions: List<Session>,
+    val needsYouCount: Int,
+    val workingCount: Int,
+) {
+    val displayTitle: String
+        get() = if (worktreeLabel.isBlank() || worktreeLabel.equals(repoLabel, ignoreCase = true)) {
+            repoLabel
+        } else {
+            "$repoLabel · $worktreeLabel"
+        }
+}
+
+/**
+ * Pure Kotlin grouping policy for `AgentsPane` over [SpatialUiState.agentTree].
+ * Stays flat for single-repo workspaces; groups by Computer → Repo → Worktree when `>= 2` buckets exist.
+ */
+object SpatialAgentsGrouping {
+    fun buildSections(tree: List<MachineAgentTree>): List<AgentTreeSection> = buildList {
+        tree.forEach { machine ->
+            machine.repos.forEach { repo ->
+                repo.worktrees.forEach { wt ->
+                    if (wt.sessions.isEmpty()) return@forEach
+                    add(
+                        AgentTreeSection(
+                            groupKey = "${machine.machineId}::${repo.repoLabel}::${wt.cwd}::${wt.worktreeLabel}",
+                            machineId = machine.machineId,
+                            machineName = machine.machineName,
+                            repoLabel = repo.repoLabel,
+                            worktreeLabel = wt.worktreeLabel,
+                            sessions = wt.sessions,
+                            needsYouCount = wt.sessions.count { it.foldedState == AgentState.NeedsYou },
+                            workingCount = wt.sessions.count { it.foldedState == AgentState.Working },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun shouldGroupByTree(tree: List<MachineAgentTree>): Boolean {
+        val sections = buildSections(tree)
+        return sections.size >= 2 && sections.sumOf { it.sessions.size } >= 2
+    }
+}
 
 @Composable
 fun AgentsPane(
@@ -181,34 +238,143 @@ fun AgentsPane(
                     presentation = livePresentation,
                 )
             }
+            val treeSections = remember(state.agentTree) { SpatialAgentsGrouping.buildSections(state.agentTree) }
+            val grouped = remember(state.agentTree) { SpatialAgentsGrouping.shouldGroupByTree(state.agentTree) }
+            var collapsedGroups by remember(live?.hubId, state.selectedMachineFilterId, state.agentFilter) {
+                mutableStateOf(emptySet<String>())
+            }
+            val showMachineName = state.selectedMachineFilterId == null && state.agentTree.size > 1
             val waiting = sessions.count { it.foldedState == AgentState.NeedsYou }
             val split = state.agentFilter == AgentQuickFilter.All && waiting in 1 until sessions.size
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 72.dp),
                 verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
             ) {
-                itemsIndexed(sessions, key = { _, session -> session.key.path }) { index, session ->
-                    if (split && (index == 0 || index == waiting)) {
-                        val label = if (session.foldedState == AgentState.NeedsYou) R.string.spacepro_filter_needs_you
-                            else R.string.spacepro_more_sessions
-                        Text(
-                            stringResource(label),
-                            style = spatialMetaStyle(),
-                            color = PicoTheme.colorScheme.labelSecondary,
-                            modifier = Modifier.padding(horizontal = SpatialTokens.GapCozy, vertical = 4.dp),
+                if (grouped) {
+                    treeSections.forEach { section ->
+                        val expanded = section.groupKey !in collapsedGroups
+                        item(key = "group:${section.groupKey}") {
+                            val toggleExpanded: () -> Unit = {
+                                collapsedGroups = if (section.groupKey in collapsedGroups) {
+                                    collapsedGroups - section.groupKey
+                                } else {
+                                    collapsedGroups + section.groupKey
+                                }
+                            }
+                            AgentRepoGroupHeader(
+                                section = section,
+                                showMachineName = showMachineName,
+                                expanded = expanded,
+                                toggleExpanded = toggleExpanded,
+                            )
+                        }
+                        if (expanded) {
+                            items(section.sessions, key = { session -> session.key.path }) { session ->
+                                val machine = machines[session.machineId]
+                                AgentSessionRow(
+                                    session = session,
+                                    machine = machine,
+                                    onOpen = { onInspectSession(session.key) },
+                                    onPopOut = { onPopOutSession(session.key) },
+                                    onOpenRemoteScreen = machine?.takeIf { it.online && AgentToolbar.Row.remoteScreen }?.let { m -> { onOpenRemoteScreen(m) } },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(sessions, key = { _, session -> session.key.path }) { index, session ->
+                        if (split && (index == 0 || index == waiting)) {
+                            val label = if (session.foldedState == AgentState.NeedsYou) R.string.spacepro_filter_needs_you
+                                else R.string.spacepro_more_sessions
+                            Text(
+                                stringResource(label),
+                                style = spatialMetaStyle(),
+                                color = PicoTheme.colorScheme.labelSecondary,
+                                modifier = Modifier.padding(horizontal = SpatialTokens.GapCozy, vertical = 4.dp),
+                            )
+                        }
+                        val machine = machines[session.machineId]
+                        AgentSessionRow(
+                            session = session,
+                            machine = machine,
+                            onOpen = { onInspectSession(session.key) },
+                            onPopOut = { onPopOutSession(session.key) },
+                            onOpenRemoteScreen = machine?.takeIf { it.online && AgentToolbar.Row.remoteScreen }?.let { m -> { onOpenRemoteScreen(m) } },
                         )
                     }
-                    val machine = machines[session.machineId]
-                    AgentSessionRow(
-                        session = session,
-                        machine = machine,
-                        onOpen = { onInspectSession(session.key) },
-                        onPopOut = { onPopOutSession(session.key) },
-                        onOpenRemoteScreen = machine?.takeIf { it.online && AgentToolbar.Row.remoteScreen }?.let { m -> { onOpenRemoteScreen(m) } },
-                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AgentRepoGroupHeader(
+    section: AgentTreeSection,
+    showMachineName: Boolean,
+    expanded: Boolean,
+    toggleExpanded: () -> Unit,
+) {
+    val palette = LocalSpatialPalette.current
+    val expandedStateLabel = stringResource(
+        if (expanded) R.string.spacepro_state_expanded else R.string.spacepro_state_collapsed,
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = SpatialTokens.CompactHitMin)
+            .clip(RoundedCornerShape(SpatialTokens.ControlRadius))
+            .background(palette.readingInset)
+            .spatialControlFocus()
+            .spatialHoverEffect()
+            .semantics { stateDescription = expandedStateLabel }
+            .clickable(role = Role.Button, onClick = toggleExpanded)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = if (expanded) "▾" else "▸",
+            style = spatialMetaStyle(),
+            color = palette.secondaryInk,
+            maxLines = 1,
+        )
+        Icon(
+            painter = painterResource(R.drawable.ic_spacepro_folder),
+            contentDescription = null,
+            tint = palette.secondaryInk,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = section.displayTitle,
+            style = spatialBodyStyle().copy(fontWeight = FontWeight.SemiBold),
+            color = PicoTheme.colorScheme.labelPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (showMachineName && section.machineName.isNotBlank()) {
+            Text(
+                text = section.machineName,
+                style = spatialMetaStyle(),
+                color = PicoTheme.colorScheme.labelSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (section.needsYouCount > 0) {
+            CountPill(count = section.needsYouCount, accent = palette.needsYouText)
+        }
+        if (section.workingCount > 0) {
+            StatusDot(color = palette.workingDot, size = 7.dp)
+        }
+        Text(
+            text = "${section.sessions.size}",
+            style = spatialMetaStyle(),
+            color = PicoTheme.colorScheme.labelTertiary,
+            maxLines = 1,
+        )
     }
 }
 

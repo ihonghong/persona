@@ -30,11 +30,11 @@ func TestLarkLeadingGlobalOptions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := classifyLark(tc.command, nil, "", func([]string) string { return tc.risk })
-			if len(v.calls) != tc.calls || v.other != tc.other || v.cliWrite != tc.write || (v.deny != "") != (tc.deny != "") {
+			if len(v.Calls) != tc.calls || v.Other != tc.other || v.CliWrite != tc.write || (v.Deny != "") != (tc.deny != "") {
 				t.Fatalf("verdict = %+v", v)
 			}
-			if tc.calls == 1 && (v.calls[0].Path != tc.path || larkCLIActor(v.calls[0].Args) != tc.actor) {
-				t.Fatalf("call = %+v, actor = %q", v.calls[0], larkCLIActor(v.calls[0].Args))
+			if tc.calls == 1 && (v.Calls[0].Path != tc.path || larkCLIActor(v.Calls[0].Args) != tc.actor) {
+				t.Fatalf("call = %+v, actor = %q", v.Calls[0], larkCLIActor(v.Calls[0].Args))
 			}
 		})
 	}
@@ -130,10 +130,10 @@ func TestLarkLiteralGetWithShellVariables(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := classifyLark(tc.command, olGate(""), t.TempDir(), nil)
-			if v.deny != "" || v.unparsed || v.unknown || v.unsure || len(v.calls) != tc.calls {
+			if v.Deny != "" || v.Unparsed || v.Unknown || v.Unsure || len(v.Calls) != tc.calls {
 				t.Fatalf("verdict = %+v", v)
 			}
-			for _, call := range v.calls {
+			for _, call := range v.Calls {
 				if call.Method != "GET" || larkDecision(olCfg(), call) != "allow" || !larkBypassSafe(call) {
 					t.Fatalf("call = %+v, default decision = %q, bypass safe = %v", call, larkDecision(olCfg(), call), larkBypassSafe(call))
 				}
@@ -174,8 +174,8 @@ func TestLarkLoopWritesStayBehindApproval(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := classifyLark(tc.command, olGate(""), t.TempDir(), nil)
-			if v.deny == "" && !v.unknown {
-				for _, call := range v.calls {
+			if v.Deny == "" && !v.Unknown {
+				for _, call := range v.Calls {
 					if larkDecision(olCfg(), call) == "allow" {
 						t.Fatalf("write unexpectedly allowed: %+v", call)
 					}
@@ -307,12 +307,12 @@ func TestLarkLiteralForLoopRoutes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := classifyLark(tc.command, olGate(""), t.TempDir(), nil)
-			if len(v.calls) != len(tc.paths) || v.unknown != tc.unknown || v.deny != "" || v.unparsed || v.unsure {
+			if len(v.Calls) != len(tc.paths) || v.Unknown != tc.unknown || v.Deny != "" || v.Unparsed || v.Unsure {
 				t.Fatalf("verdict = %+v", v)
 			}
 			for i, path := range tc.paths {
-				if v.calls[i].Path != path {
-					t.Fatalf("call %d = %+v, want route %q", i, v.calls[i], path)
+				if v.Calls[i].Path != path {
+					t.Fatalf("call %d = %+v, want route %q", i, v.Calls[i], path)
 				}
 			}
 		})
@@ -384,7 +384,7 @@ func TestLarkReadsWithoutRiskDiscovery(t *testing.T) {
 func TestLarkKnownReadsDoNotOverrideReportedRisk(t *testing.T) {
 	for _, tc := range []struct{ risk, want string }{{"", "read"}, {"read", "read"}, {"write", "write"}, {"high-risk-write", "high-risk-write"}} {
 		v := classifyLark(`lark-cli im +chat-messages-list --chat-id oc_a`, nil, "", func([]string) string { return tc.risk })
-		if len(v.calls) != 1 || v.calls[0].Risk != tc.want {
+		if len(v.Calls) != 1 || v.Calls[0].Risk != tc.want {
 			t.Fatalf("risk %q: verdict = %+v", tc.risk, v)
 		}
 	}

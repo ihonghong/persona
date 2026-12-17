@@ -98,7 +98,34 @@ func (s *Service) channelProgressTick(id string) {
 	defer cancel()
 	sink, _ := s.sinkFor(ctx, r.Channel)
 	c := &s.chans
+	c.mu.Lock()
+	pending := r.ReceiptPending
+	c.mu.Unlock()
 	if ts, ok := sink.(channelTyping); ok {
+		if pending {
+			// A status note has its own idempotency key. The eventual answer
+			// still uses the original reply destination and answer key.
+			if !prog.mu.TryLock() {
+				return
+			}
+			defer prog.mu.Unlock()
+			c.mu.Lock()
+			due := !prog.notified && !prog.finished && !r.Recalled && c.clock().Sub(prog.updated) >= channel.TypingEvery
+			replyTo := r.ReplyTo
+			stopTyping := due && channel.ActiveAnswers(c.st.Runs, r.Channel) == 0
+			if due {
+				prog.updated = c.clock()
+			}
+			c.mu.Unlock()
+			if stopTyping {
+				ts.typing(ctx, false)
+			}
+			if due {
+				err := s.channelSend(ctx, r.Channel, id+":pending", i18n.T(s.botLang(ctx), "assistant-channels_runs.checking"), channel.OutNote, replyTo)
+				prog.notified = err == nil
+			}
+			return
+		}
 		c.mu.Lock()
 		now := c.clock()
 		maybe := !prog.finished && now.Sub(prog.updated) >= channel.TypingEvery
@@ -143,7 +170,9 @@ func (s *Service) channelProgressTick(id string) {
 			return // nothing going on to show (a held run waiting on its background work)
 		}
 	}
-	s.locateRun(ctx, r, prog)
+	if !pending {
+		s.locateRun(ctx, r, prog)
+	}
 	c.mu.Lock()
 	now := c.clock()
 	steps, live, dirty := append([]string{}, prog.steps...), prog.live, prog.dirty
@@ -191,6 +220,16 @@ func (s *Service) SessionItems(ctx context.Context, p SessionItems) {
 // turn would show that turn's steps. It reports an ordinary user item that supersedes a held run, before any of that
 // turn's text can become channel progress. Under c.mu.
 func noteRunItems(l i18n.Lang, r *channel.Run, lp *chanLive, items []proto.Item, now time.Time) bool {
+	if r.ReceiptPending {
+		// A notification can wake a read, never supply the answer by itself.
+		for _, it := range items {
+			if it.TurnDuration != nil || it.Kind == "turn_duration" || it.ClientMsgID != "" && slices.Contains(r.MsgIDs, it.ClientMsgID) {
+				lp.checked = time.Time{}
+				break
+			}
+		}
+		return false
+	}
 	if lp.from != 0 {
 		items = slices.DeleteFunc(slices.Clone(items), func(it proto.Item) bool { return it.Seq <= lp.upTo })
 		if r.Held && channel.UnrelatedHeldTurn(items) {
@@ -216,10 +255,11 @@ func noteRunItems(l i18n.Lang, r *channel.Run, lp *chanLive, items []proto.Item,
 		} else {
 			return false
 		}
+		lp.queued = items[0].Queued
 	}
 	for _, it := range items {
 		lp.upTo = it.Seq
-		lp.liveNote(l, it, now)
+		lp.notes.Record(l, it, now)
 		if st := turnread.BotStep(l, it); st != "" {
 			lp.steps = append(lp.steps, st)
 			lp.dirty = true
@@ -276,55 +316,15 @@ func (s *Service) locateRun(ctx context.Context, r *channel.Run, prog *chanLive)
 	if !historyChanged && !shrunk {
 		return
 	}
-	if located := locateItemsByMsgID(ctx, busTranscript{s: s, machine: r.MachineID, session: r.SessionID}, msgIDs); len(located) > 0 {
+	if located := channel.LocateItemsByMsgID(ctx, busTranscript{s: s, machine: r.MachineID, session: r.SessionID}, msgIDs); len(located) > 0 {
 		c.mu.Lock()
 		noteRunItems(l, r, prog, located, c.clock())
 		c.mu.Unlock()
 	}
 }
 
-// locateItemsByMsgID scans from seq 0 for the first item carrying one of msgIDs and returns the slice from that item
-// to the end of the transcript (nil if not found or unreadable).
-func locateItemsByMsgID(ctx context.Context, src busTranscript, msgIDs []string) []proto.Item {
-	if len(msgIDs) == 0 {
-		return nil
-	}
-	const maxPages = 100
-	var kept []proto.Item
-	found := false
-	after := 0
-	for range maxPages {
-		items, more, to, _, err := src.ItemsAfter(ctx, after)
-		if err != nil {
-			return nil
-		}
-		if !found {
-			if i := slices.IndexFunc(items, func(it proto.Item) bool {
-				return it.ClientMsgID != "" && slices.Contains(msgIDs, it.ClientMsgID)
-			}); i >= 0 {
-				kept, found = slices.Clone(items[i:]), true
-			}
-		} else {
-			kept = append(kept, items...)
-		}
-		next := to
-		if len(items) > 0 && items[len(items)-1].Seq > next {
-			next = items[len(items)-1].Seq
-		}
-		if next > after {
-			after = next
-		} else if more {
-			break
-		}
-		if !more {
-			break
-		}
-	}
-	return kept
-}
-
-// SessionDelta is session.delta: the text a followed conversation is writing right now. A held run has no live text
-// until its first transcript items arrive: before that, a delta could already belong to an unrelated user's turn.
+// A delta names a conversation, not a request. Wait for this input before
+// showing any stream, and keep a passive receipt watch off the live stream.
 func (s *Service) SessionDelta(_ context.Context, p SessionDelta) {
 	c := &s.chans
 	c.mu.Lock()
@@ -334,7 +334,7 @@ func (s *Service) SessionDelta(_ context.Context, p SessionDelta) {
 	}
 	for _, r := range c.st.Runs {
 		if r.MachineID == p.MachineID && r.SessionID == p.SessionID {
-			if lp := c.live[r.ID]; lp != nil && (!r.Held || lp.from != 0) && lp.live != p.Text {
+			if lp := c.live[r.ID]; lp != nil && !r.ReceiptPending && lp.from != 0 && !lp.queued && lp.live != p.Text {
 				lp.live, lp.dirty = p.Text, true
 			}
 		}

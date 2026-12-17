@@ -19,6 +19,15 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func pageReadingWrittenAtLatestForTest(t *testing.T, s *Service, database *db.DB, p *db.AssistantPageRow) {
+	t.Helper()
+	rows, err := database.AssistantPageReadings(context.Background(), p.ID, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("latest reading: rows=%d err=%v", len(rows), err)
+	}
+	s.viewsComp().PageReadingWritten(context.Background(), p, &rows[0])
+}
+
 // Every `pushes` sequence in spec/fixtures/dashboards/watch.json runs through the real reading, switch, rule-change
 // and PageReadingWritten path against real Postgres, capturing pushes and verifying exact push/no-push behavior,
 // card ledger category 1 (page_alert), P1 level, title, body and related key.
@@ -93,7 +102,7 @@ func TestWatchFixturePushesSequences(t *testing.T) {
 					if err != nil {
 						t.Fatalf("step %d AddAssistantPageReading: %v", i, err)
 					}
-					s.viewsComp().PageReadingWritten(ctx, updated)
+					pageReadingWrittenAtLatestForTest(t, s, database, updated)
 				default:
 					t.Fatalf("step %d has no action", i)
 				}
@@ -153,7 +162,7 @@ func TestWatchAlertTextDeepLinkAndInvalidations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.viewsComp().PageReadingWritten(ctx, updated)
+	pageReadingWrittenAtLatestForTest(t, s, database, updated)
 
 	pushed := hub.Hub.(*fakeHub).pushed()
 	if len(pushed) != 1 {
@@ -211,7 +220,8 @@ func TestWatchNothingElsePushes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.viewsComp().PageReadingWritten(ctx, updated)
+	pageReadingWrittenAtLatestForTest(t, s, database, updated)
+
 	// 4. Refresh + failed check.
 	saveTestRoutine(t, s, schedule.Task{
 		ID: "rt_nopush", Title: "Check rent", Prompt: "Check", Repeat: schedule.RepeatDaily, Time: "20:00",

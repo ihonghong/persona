@@ -33,11 +33,8 @@ func TestLogicalSwitchAdoptsANativeClaudeRowWithoutAnAgent(t *testing.T) {
 		t.Fatalf("adopted source: %+v %v", c, err)
 	}
 	// A runtime's row without an agent is still unknown: nothing is guessed for it.
-	if got := sessionEngineAgent(proto.Session{SourceKind: proto.SourceRuntime}); got != "" {
-		t.Fatalf("runtime without agent guessed as %q", got)
-	}
-	if got := sessionEngineAgent(proto.Session{Agent: "codex"}); got != "codex" {
-		t.Fatalf("listed agent replaced: %q", got)
+	if sessionEngineAgent(proto.Session{SourceKind: proto.SourceRuntime}) != "" || sessionEngineAgent(proto.Session{Agent: "codex"}) != "codex" {
+		t.Fatal("unexpected execution identity for runtime or explicit agent")
 	}
 }
 
@@ -91,6 +88,16 @@ func TestLogicalPreparationCarriesTheSupervisorPolicy(t *testing.T) {
 	t.Run("USM08Space", func(t *testing.T) { logicalPreparationPolicy(t, false, "space") })
 }
 
+func switchTestFleet(ctx context.Context, f *fakeHub, ids ...string) *fleetDevs {
+	nodes := newFleetDevs()
+	for _, id := range ids {
+		nodes.add(id, id).call = func(method string, raw json.RawMessage) (any, error) {
+			return f.DeviceCall(ctx, DeviceCall{Device: id, Method: method, Params: raw})
+		}
+	}
+	return nodes
+}
+
 func logicalPreparationPolicy(t *testing.T, directFirst bool, via string) {
 	t.Helper()
 	s, f, d, _ := logicalPair(t, "codex")
@@ -135,17 +142,13 @@ func logicalPreparationPolicy(t *testing.T, directFirst bool, via string) {
 	}
 	c, _ := d.LogicalConversation(ctx, "server", "side-chat")
 	if via == "space" {
-		nodes := newFleetDevs()
-		for _, id := range []string{"server", target} {
-			nodes.add(id, id).call = func(method string, raw json.RawMessage) (any, error) {
-				return f.DeviceCall(ctx, DeviceCall{Device: id, Method: method, Params: raw})
-			}
-		}
+		nodes := switchTestFleet(ctx, f, "server", target)
 		nodes.setSessions("server", []proto.Session{source})
 		s.devs = spaceDevs{fleetDevs: nodes}
 	}
 	mustDo(t, s.advanceLogicalConversation(ctx, d, c))
 	if via == "space" {
+		waitFleetOrder(t, s)
 		s.devs = nil
 		if len(f.prepared) == 0 {
 			t.Fatal("missing space preparation")
@@ -209,6 +212,18 @@ func logicalPreparationPolicy(t *testing.T, directFirst bool, via string) {
 		policies = append(policies, p["supervision_instructions"].(string))
 		return map[string]any{"session_id": p["session_id"]}, nil
 	})
+	sendPreparedTurns(t, s, d, directFirst)
+	if len(policies) != 2 || policies[0] != want {
+		t.Fatalf("expected two sends and the prepared policy on the first, got %v", policies)
+	}
+	if !strings.Contains(policies[1], "Verify the current artifacts against each criterion.") {
+		t.Error("the next input did not use the approved lead guidance")
+	}
+}
+
+func sendPreparedTurns(t *testing.T, s *Service, d *db.DB, directFirst bool) {
+	t.Helper()
+	ctx := t.Context()
 	for _, msg := range []string{"first", "second"} {
 		p := map[string]any{"session_id": "side-chat", "text": msg, "client_msg_id": msg, "model_source": map[string]any{}}
 		inputCtx := ctx
@@ -220,22 +235,9 @@ func logicalPreparationPolicy(t *testing.T, directFirst bool, via string) {
 		if _, handled, err := s.logicalCall(inputCtx, "server", DeviceAssistantSend, raw); err != nil || !handled {
 			t.Fatalf("%s input: handled=%v, %v", msg, handled, err)
 		}
-		c, err = d.LogicalConversation(ctx, "server", "side-chat")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = s.drainLogicalInput(ctx, d, c); err != nil {
-			t.Fatalf("drain %s input: %v", msg, err)
-		}
-	}
-	if len(policies) != 2 {
-		t.Fatalf("got %d sends, want 2", len(policies))
-	}
-	if policies[0] != want {
-		t.Error("the first input did not use the prepared supervisor policy")
-	}
-	if !strings.Contains(policies[1], "Verify the current artifacts against each criterion.") {
-		t.Error("the next input did not use the approved lead guidance")
+		c, err := d.LogicalConversation(ctx, "server", "side-chat")
+		mustDo(t, err)
+		mustDo(t, s.drainLogicalInput(ctx, d, c))
 	}
 }
 
@@ -246,7 +248,6 @@ func TestLogicalHandoffExecution(t *testing.T) {
 	if launcher != "primary-launcher" || model != "model-alpha" {
 		t.Fatalf("execution = (%q, %q), want (primary-launcher, model-alpha)", launcher, model)
 	}
-
 }
 
 func TestLogicalSwitchHandoffPreviousSession(t *testing.T) {
@@ -265,21 +266,15 @@ func TestLogicalSwitchHandoffPreviousSession(t *testing.T) {
 			h.Summary = "Earlier work"
 			h.setPreviousSession(placeholderSegment("", 0, "local", tc.session, tc.engine+"|runtime:test", ""), tc.target, mainHandoff{NativeSessionID: tc.native, TranscriptPath: tc.path})
 			raw, err := json.Marshal(boundLogicalHandoff(h))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, err)
 			var pending segmentHandoff
-			if err := json.Unmarshal(raw, &pending); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, json.Unmarshal(raw, &pending))
 			text := renderLogicalHandoff("en", pending.mainHandoff, "Continue")
 			if !strings.Contains(text, "Earlier work") || !strings.Contains(text, "fake recent turn") || !strings.HasSuffix(strings.TrimSpace(text), "Continue") {
 				t.Fatal(text)
 			}
-			if tc.target == "local" && !strings.Contains(text, "Previous session ("+tc.engine+"): "+id) {
-				t.Fatal(text)
-			}
-			if strings.Contains(text, path) != (tc.target == "local" && tc.path != "") || strings.Contains(text, "Transcript:") != strings.Contains(text, path) {
+			if strings.Contains(text, "Previous session ("+tc.engine+"): "+id) != (tc.target == "local") ||
+				strings.Contains(text, path) != (tc.target == "local" && tc.path != "") || strings.Contains(text, "Transcript:") != strings.Contains(text, path) {
 				t.Fatal(text)
 			}
 		})
@@ -292,11 +287,11 @@ func TestLogicalSwitchHandoffPreviousSession(t *testing.T) {
 // restart it, and a preparation the node refuses puts back the notes the source still holds.
 func TestLogicalPreparationCarriesCurrentDirectionNotes(t *testing.T) {
 	const notes = "Report every measurement with its unit."
-	setup := func(t *testing.T) (*Service, *fakeHub, *db.DB, *db.LogicalConversation) {
+	setup := func(t *testing.T, carry assistantwire.SegmentCarry) (*Service, *fakeHub, *db.DB, *db.LogicalConversation) {
 		t.Helper()
-		s, f, d, _ := logicalPair(t, "codex")
+		s, f, d, _ := logicalPair(t, "codex", "codex")
 		ctx := t.Context()
-		f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Agent: "claude", Status: proto.StatusIdle, Rev: 100})
+		f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Agent: "codex", Launcher: "codex", Status: proto.StatusIdle, Rev: 100})
 		setSettings(t, s, func(cfg *Settings) { cfg.Leaders = append(cfg.Leaders, "side-chat") })
 		s.directions.mu.Lock()
 		s.directions.loaded = true
@@ -304,72 +299,82 @@ func TestLogicalPreparationCarriesCurrentDirectionNotes(t *testing.T) {
 		s.directions.mu.Unlock()
 		s.originSet(ctx, "server", "side-chat", OriginUser, "", "")
 		// Saved while the source runs its earlier policy, with no send since: that policy is still the one in effect.
-		if _, _, err := s.setDirectionNotes(ctx, "side-chat", notes, nil); err != nil {
-			t.Fatal(err)
-		}
+		_, _, err := s.setDirectionNotes(ctx, "side-chat", notes, nil)
+		mustDo(t, err)
 		if got := notesInEffectOf(s, "side-chat"); got == nil || strings.Contains(*got, notes) {
 			t.Fatalf("notes in effect before the switch: %v", got)
 		}
 		mustDo(t, d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "rejected", ""))
-		request, _ := json.Marshal(logicalSwitchRequest{OperationID: "lead", ExpectedEpoch: 1, MachineID: "server", Launcher: "codex"})
-		mustDo(t, d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "lead", ExpectedEpoch: 1, SourceSegment: "one", Request: request}))
-		mustDo(t, d.PutConversationHandoff(ctx, "server", "side-chat", "lead", json.RawMessage(`{"summary":"saved summary"}`)))
+		f.answerNode(DeviceAssistantHandoff, func(string, json.RawMessage) (any, error) {
+			if carry == assistantwire.SegmentCarryNone {
+				t.Error("clean run read previous messages")
+			}
+			return mainHandoff{Summary: "saved summary", NativeSessionID: "previous-thread"}, nil
+		})
 		f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
 			return segmentTarget{Registered: true, Engine: "codex", Prepare: true, SupervisionPolicy: true}, nil
 		})
+		_, err = s.beginLogicalSwitch(ctx, "server", "side-chat", logicalSwitchRequest{OperationID: "lead", ExpectedEpoch: 1, FreshSegment: true, Carry: carry})
+		mustDo(t, err)
 		c, err := d.LogicalConversation(ctx, "server", "side-chat")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, err)
 		return s, f, d, c
 	}
 
-	t.Run("prepared and first input", func(t *testing.T) {
-		s, f, d, c := setup(t)
-		ctx := t.Context()
-		var prepared map[string]any
-		f.answerNode("assistant.segment.prepare", func(_ string, raw json.RawMessage) (any, error) {
-			_ = json.Unmarshal(raw, &prepared)
-			return map[string]any{"session_id": "lead-target", "prepared": true}, nil
+	for _, carry := range []assistantwire.SegmentCarry{assistantwire.SegmentCarrySummary, assistantwire.SegmentCarryNone} {
+		t.Run(string(carry), func(t *testing.T) {
+			s, f, d, c := setup(t, carry)
+			ctx := t.Context()
+			todo, err := s.createTodo(ctx, "Choose herbs", "", "side-chat", "")
+			mustDo(t, err)
+			setSettings(t, s, func(cfg *Settings) { cfg.Notes = new("Use metric units.") })
+			skills := newSkillsNode(f, "current")
+			skills.sent = skills.digest // the node has lost a previously sent skill
+			pinned := s.live.standing.Open("server", "side-chat", "")
+			var prepared map[string]any
+			f.answerNode("assistant.segment.prepare", func(_ string, raw json.RawMessage) (any, error) {
+				_ = json.Unmarshal(raw, &prepared)
+				return map[string]any{"session_id": "lead-target", "prepared": true}, nil
+			})
+			mustDo(t, s.advanceLogicalConversation(ctx, d, c))
+			if !strings.Contains(s.prepared["server\x00"+s.assistantRel()].md, "Use metric units.") || skills.has != skills.digest || s.live.standing.Open("server", "side-chat", "") == pinned {
+				t.Fatal("fresh segment missed owner instructions, skill files or the memory reset")
+			}
+			policy, _ := prepared["supervision_instructions"].(string)
+			if got := notesInEffectOf(s, "side-chat"); got == nil || !strings.Contains(*got, notes) || !strings.Contains(policy, notes) {
+				t.Fatalf("direction notes after preparation: %v, policy %q", got, policy)
+			}
+			f.setSessions("server", proto.Session{SessionID: "lead-target", Assistant: true, Agent: "codex", Status: proto.StatusIdle, Rev: 100})
+			var policies []string
+			f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
+				var p map[string]any
+				if err := json.Unmarshal(raw, &p); err != nil || p["session_id"] != "lead-target" {
+					t.Fatalf("input did not reach the prepared target: %s (%v)", raw, err)
+				}
+				text := p["text"].(string)
+				wantSummary := carry == assistantwire.SegmentCarrySummary && len(policies) == 0
+				if strings.Contains(text, "saved summary") != wantSummary || strings.Contains(text, "previous-thread") != wantSummary || (!wantSummary && text != "first" && text != "second") {
+					t.Fatalf("unexpected handoff: %s", text)
+				}
+				policies = append(policies, p["supervision_instructions"].(string))
+				return map[string]any{"session_id": p["session_id"]}, nil
+			})
+			sendPreparedTurns(t, s, d, false)
+			c, err = d.LogicalConversation(ctx, "server", "side-chat")
+			mustDo(t, err)
+			if segments := visibleSegments(c); c.Epoch != 2 || len(segments) != 2 || segments[0].SessionID != "side-chat" || segments[1].SessionID != "lead-target" {
+				t.Fatal(c)
+			}
+			if stored, ok := s.todoNow(todo.ID); !ok || stored.Origin != "side-chat" {
+				t.Fatal("rotation moved the direction's to-do")
+			}
+			if len(policies) != 2 || policies[0] != policy || policies[1] != policy {
+				t.Fatalf("inputs after the switch did not keep the prepared policy (a changed one restarts the process): %d sends", len(policies))
+			}
 		})
-		mustDo(t, s.advanceLogicalConversation(ctx, d, c))
-		policy, _ := prepared["supervision_instructions"].(string)
-		if !strings.Contains(policy, notes) {
-			t.Fatalf("the prepared segment's policy left out the direction's notes: %q", policy)
-		}
-		if got := notesInEffectOf(s, "side-chat"); got == nil || !strings.Contains(*got, notes) {
-			t.Fatalf("notes in effect after preparation: %v", got)
-		}
-		f.setSessions("server", proto.Session{SessionID: "lead-target", Assistant: true, Agent: "codex", Status: proto.StatusIdle, Rev: 100})
-		var policies []string
-		f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
-			var p map[string]any
-			if err := json.Unmarshal(raw, &p); err != nil || p["session_id"] != "lead-target" {
-				t.Fatalf("input did not reach the prepared target: %s (%v)", raw, err)
-			}
-			policies = append(policies, p["supervision_instructions"].(string))
-			return map[string]any{"session_id": p["session_id"]}, nil
-		})
-		for _, msg := range []string{"first", "second"} {
-			raw, _ := json.Marshal(map[string]any{"session_id": "side-chat", "text": msg, "client_msg_id": msg, "model_source": map[string]any{}})
-			if _, handled, err := s.logicalCall(ctx, "server", DeviceAssistantSend, raw); err != nil || !handled {
-				t.Fatalf("%s input: handled=%v, %v", msg, handled, err)
-			}
-			c, err := d.LogicalConversation(ctx, "server", "side-chat")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = s.drainLogicalInput(ctx, d, c); err != nil {
-				t.Fatalf("drain %s input: %v", msg, err)
-			}
-		}
-		if len(policies) != 2 || policies[0] != policy || policies[1] != policy {
-			t.Fatalf("inputs after the switch did not keep the prepared policy (a changed one restarts the process): %d sends", len(policies))
-		}
-	})
-
+	}
 	t.Run("refused preparation", func(t *testing.T) {
-		s, f, d, c := setup(t)
+		s, f, d, c := setup(t, assistantwire.SegmentCarrySummary)
 		before := notesInEffectOf(s, "side-chat")
 		f.answerNode("assistant.segment.prepare", func(string, json.RawMessage) (any, error) {
 			return nil, &rpc.Error{Code: assistantwire.CodeAssistantStartFailed, Message: "start failed", Data: json.RawMessage(`{"delivered":"none"}`)}

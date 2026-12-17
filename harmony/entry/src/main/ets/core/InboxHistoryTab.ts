@@ -391,11 +391,14 @@ export function historyItemTone(item: UnifiedHistoryItem): HistorySemanticTone {
   if (
     item.deliveryBadge?.tone === 'danger' ||
     item.fallbackBadge?.tone === 'danger' ||
-    (item.kind === 'routine_push' && item.runStatus === 'failed')
+    (item.kind === 'routine_push' && (item.runPhase === 'failed' || (!item.runPhase && item.runStatus === 'failed')))
   ) {
     return 'failed';
   }
   if (item.kind === 'routine_push') {
+    if (item.runPhase) {
+      return item.runPhase === 'succeeded' && !item.held ? 'ok' : 'neutral';
+    }
     return item.runStatus === 'ok' && !item.held ? 'ok' : 'neutral';
   }
   if (item.kind === 'notify_user') {
@@ -414,7 +417,8 @@ export function historyItemTone(item: UnifiedHistoryItem): HistorySemanticTone {
 }
 
 function isFoldableRoutineRun(item: UnifiedHistoryItem): boolean {
-  return item.kind === 'routine_push' && item.runStatus === 'ok' && !item.held;
+  if (item.kind !== 'routine_push' || item.held) return false;
+  return item.runPhase ? item.runPhase === 'succeeded' : item.runStatus === 'ok';
 }
 
 function routineRunTaskKey(item: UnifiedHistoryItem): string {

@@ -40,6 +40,15 @@ struct InboxHandOffMemory {
 
     static func key(_ item: InboxItem) -> String? { key(source: item.source, mutes: item.mutes) }
 
+    #if os(iOS)
+    /// A damaged memory cannot authorize a one-tap send to the default target.
+    func readEntries() throws -> [Entry] {
+        guard defaults.object(forKey: name) != nil else { return [] }
+        guard let data = defaults.data(forKey: name) else { throw InboxHandOffRoute.unavailable }
+        return try JSON.decoder.decode([Entry].self, from: data)
+    }
+    #endif
+
     /// Latest first, one per source.
     var entries: [Entry] {
         guard let data = defaults.data(forKey: name), let list = try? JSON.decoder.decode([Entry].self, from: data) else { return [] }

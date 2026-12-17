@@ -3,6 +3,8 @@ package inboxvisibility
 import (
 	"context"
 	"encoding/json"
+
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
@@ -18,6 +20,9 @@ const inboxVisibilityUnverifiedResult = "The chat visibility boundary could not 
 // inbox_visibility declaration authorizes the call; the manager independently filters its model-facing result. A fresh
 // configuration and capability check close the window where either changes while the provider call is in flight.
 func (c *Component) ToolResult(ctx context.Context, machine, session, origin, name string, args json.RawMessage, result proto.ToolResult) proto.ToolResult {
+	if _, chat, _, ok := connector.DelegatedReadOf(ctx, name); ok && chat {
+		return c.FilterReadResult(ctx, name, args, result)
+	}
 	if !c.host.IsInboxModelCall(ctx, machine, session, origin) {
 		return result
 	}
@@ -88,6 +93,10 @@ func (c *Component) ToolResult(ctx context.Context, machine, session, origin, na
 // chat_id on every row and chat_type/chat_mode or is_group for direct-chat verification. Unknown top-level metadata is
 // discarded. Malformed or unowned rows are removed, while a malformed envelope fails the whole result closed.
 func filterInboxVisibilityResult(raw, kind, source string, cfg *assistantwire.InboxVisibilityConfig) (string, bool) {
+	return filterRows(raw, kind, source, cfg, nil)
+}
+
+func filterRows(raw, kind, source string, cfg *assistantwire.InboxVisibilityConfig, allowed []string) (string, bool) {
 	if kind != "messages" && kind != "chats" {
 		return "", false
 	}
@@ -105,6 +114,14 @@ func filterInboxVisibilityResult(raw, kind, source string, cfg *assistantwire.In
 	}
 	visible := make([]json.RawMessage, 0, len(rows))
 	for _, rowRaw := range rows {
+		if len(allowed) > 0 {
+			var row struct {
+				ChatID string `json:"chat_id"`
+			}
+			if json.Unmarshal(rowRaw, &row) != nil || !slices.Contains(allowed, row.ChatID) {
+				continue
+			}
+		}
 		if !inboxVisibilityResultRowExcluded(rowRaw, source, cfg) {
 			visible = append(visible, rowRaw)
 		}

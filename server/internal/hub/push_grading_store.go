@@ -40,7 +40,7 @@ type pushGradingSnapshot struct {
 // deliberately a type assertion instead of new methods on the hub's central
 // Store interface; db.DB supplies it, and lightweight tests can do the same.
 type pushGradingStoreAPI interface {
-	Settings(ctx context.Context, keys ...string) (map[string]json.RawMessage, error)
+	Settings(ctx context.Context, keys []string) (map[string]json.RawMessage, error)
 	PutPushGradingBase(ctx context.Context, baseKey, layerKey, mirrorKey string, value any) error
 	SetPushGradingSwitch(ctx context.Context, baseKey, mirrorKey string, enabled bool) error
 	PutPushGradingLayer(ctx context.Context, baseKey, layerKey, mirrorKey, manager, source string, value any, out any) (bool, error)
@@ -79,7 +79,7 @@ func readPushGradingSnapshot(ctx context.Context, store Store) (pushGradingSnaps
 	if err != nil {
 		return pushGradingSnapshot{}, err
 	}
-	values, err := storeAPI.Settings(ctx, pushGradingBaseSettingKey, pushGradingLayerSettingKey)
+	values, err := storeAPI.Settings(ctx, []string{pushGradingBaseSettingKey, pushGradingLayerSettingKey})
 	if err != nil {
 		return pushGradingSnapshot{}, err
 	}

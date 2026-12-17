@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,10 +34,21 @@ const emptyTaskPrompt = "Check status"
 // noOwnModel is a task without its own launcher / model / effort (no task.<id> model record).
 var noOwnModel assistantwire.ModelBinding
 
-// endTurn makes the conversation's latest turn the task's prompt followed by nothing (or by reply), ended.
-func (e *emptyAnswerHost) endTurn() {
+func (e *emptyAnswerHost) DirectionTaskPrompt(_ context.Context, t Task, due, now time.Time, loc *time.Location, manual, kb bool) string {
+	return TaskPrompt(t, due, now, loc, manual, kb, false)
+}
+
+func emptyAnswerPrompt(params map[string]any) string {
+	text, _ := params["text"].(string)
+	source, _ := params["message_source"].(*proto.MessageSource)
+	return prompts.MessageSourceText(text, source)
+}
+
+// endTurn makes the conversation's latest turn the exact scheduled prompt sent by the component, followed by nothing
+// (or by reply), ended.
+func (e *emptyAnswerHost) endTurn(promptText string) {
 	n := e.turns.Add(1)
-	items := []proto.Item{{ID: fmt.Sprintf("ask-%d", n), Role: "user", Kind: proto.KindText, Text: emptyTaskPrompt}}
+	items := []proto.Item{{ID: fmt.Sprintf("ask-%d", n), Role: "user", Kind: proto.KindText, Text: promptText}}
 	if reply, _ := e.reply.Load().(string); reply != "" {
 		items = append(items, proto.Item{ID: fmt.Sprintf("reply-%d", n), Role: "assistant", Kind: proto.KindText, Text: reply})
 	}
@@ -53,9 +65,10 @@ func newEmptyAnswerHarness(t *testing.T, runCtx context.Context, task Task) (*Co
 		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: now})
 	c.SetTurnPoll(time.Second)
 	e := &emptyAnswerHost{transientTestHost: h, base: base}
+	c.host = e
 	e.reply.Store("")
-	h.onSend = func(int, map[string]any) error {
-		e.endTurn() // the automatic retry's turn ends the same way
+	h.onSend = func(_ int, params map[string]any) error {
+		e.endTurn(emptyAnswerPrompt(params)) // the automatic retry's turn ends the same way
 		return nil
 	}
 	c.sched.Tasks = []Task{task}
@@ -83,7 +96,8 @@ func watchOneRun(t *testing.T, c *Component, e *emptyAnswerHost, task Task) {
 	synctest.Wait()
 	<-time.After(2 * time.Second)
 	synctest.Wait()
-	e.endTurn()
+	prompt := settlementPrompt(task, task.StateRunKey, time.Now().UTC())
+	e.endTurn(prompt.Text)
 	<-time.After(10 * time.Minute) // past the fixed replay (RunRetryDelay) and its own turn
 	synctest.Wait()
 }
@@ -97,7 +111,7 @@ func (c *Component) testTask() Task {
 func TestEmptyAnswersBackOffThenPauseForCooldown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runCtx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		defer func() { cancel(); synctest.Wait() }()
 		task := emptyTestTask(time.Now().UTC())
 		c, e := newEmptyAnswerHarness(t, runCtx, task)
 
@@ -180,26 +194,16 @@ func TestEmptyAnswersBackOffThenPauseForCooldown(t *testing.T) {
 	})
 }
 
-// Include the actual prompt, draft key and injected run identity on a successful replay.
-func (e *emptyAnswerHost) DirectionTaskPrompt(_ context.Context, task Task, _, _ time.Time, _ *time.Location, _, _ bool) string {
-	return task.Prompt + TaskStatePrompt(task)
-}
-
 func TestEmptyAnswerThenSuccessClearsTheStreak(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runCtx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		defer func() { cancel(); synctest.Wait() }()
 		task := emptyTestTask(time.Now().UTC())
 		c, e := newEmptyAnswerHarness(t, runCtx, task)
 		// A transient empty answer: the run comes back empty, its bounded replay answers.
-		c.host = e
 		e.transientTestHost.onSend = func(_ int, params map[string]any) error {
 			e.reply.Store("All good")
-			e.endTurn()
-			e.mu.Lock()
-			e.items[0].Source = params["message_source"].(*proto.MessageSource)
-			e.items[0].Text = params["text"].(string)
-			e.mu.Unlock()
+			e.endTurn(emptyAnswerPrompt(params))
 			return nil
 		}
 		watchOneRun(t, c, e, task)
@@ -217,7 +221,7 @@ func TestEmptyAnswerThenSuccessClearsTheStreak(t *testing.T) {
 func TestEmptyAnswerCapStopsAConsumedOneOffRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runCtx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		defer func() { cancel(); synctest.Wait() }()
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
 		task.Repeat, task.EveryMinutes, task.At, task.Enabled = RepeatOnce, 0, now, false // consumed when it was dispatched
@@ -243,7 +247,7 @@ func TestEmptyAnswerCapStopsAConsumedOneOffRetry(t *testing.T) {
 func TestEmptyAnswerStreakSurvivesReload(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runCtx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		defer func() { cancel(); synctest.Wait() }()
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
 		task.At = now.Add(-time.Minute) // due
@@ -330,7 +334,7 @@ func TestEmptyAnswerStreakClearsOnOwnerAction(t *testing.T) {
 func TestRunNowClearsTheEmptyAnswerStreak(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runCtx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		defer func() { cancel(); synctest.Wait() }()
 		now := time.Now().UTC()
 		task := emptyTestTask(now)
 		task.EmptyAnswerFails, task.EmptyAnswerUntil, task.EmptyAnswerInput = schedulebackoff.EmptyAnswerCap, now.Add(time.Hour), task.emptyInput(noOwnModel)

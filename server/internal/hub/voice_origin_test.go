@@ -263,7 +263,7 @@ func TestVoiceDelegationSendAndStartMainEndToEnd(t *testing.T) {
 	routes := h.routes()
 	startReq := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations", strings.NewReader(`{"prompt":"voice start","main":true}`))
 	startReq.RemoteAddr = "127.0.0.1:12345"
-	startReq.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	startReq.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	startReq.Header.Set(extwire.HeaderVoiceOriginDevice, "dev_phone_live")
 	sw := httptest.NewRecorder()
 	routes.ServeHTTP(sw, startReq)
@@ -292,7 +292,7 @@ func TestVoiceDelegationSendAndStartMainEndToEnd(t *testing.T) {
 
 	afterStart := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations", strings.NewReader(`{"prompt":"after call","main":true}`))
 	afterStart.RemoteAddr = "127.0.0.1:12345"
-	afterStart.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	afterStart.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	afterStart.Header.Set(extwire.HeaderVoiceOriginDevice, "dev_phone_live")
 	aw := httptest.NewRecorder()
 	routes.ServeHTTP(aw, afterStart)

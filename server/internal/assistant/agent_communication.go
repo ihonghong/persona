@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -39,18 +40,18 @@ type agentCommunicationScope struct {
 func checkAgentCommunicationAuthorization(g StandingAuthorization) error {
 	m := g.Messages
 	d := m.Delegation
-	if !validOutboundChannel(m.Channel) || !validMessageIdentity(m.Identity) || m.Scenario != "assistant_message" ||
+	if !outboundvoice.ValidOutboundChannel(m.Channel) || !validMessageIdentity(m.Identity) || m.Scenario != "assistant_message" ||
 		(m.Target != "" && m.Target != agentCommunicationLegacyTarget) ||
 		g.MachineID != "" || g.Directory != "" || len(g.Actions) != 1 || g.Actions[0] != "send" || len(g.Conditions) != 0 || !g.Reversible {
 		return errors.New("communication grants allow only reversible messaging with an explicit channel and identity")
 	}
-	if !validOutboundToken(d.MachineID, 200) || !validOutboundToken(d.SessionID, 200) ||
+	if !outboundvoice.ValidOutboundToken(d.MachineID, 200) || !outboundvoice.ValidOutboundToken(d.SessionID, 200) ||
 		strings.TrimSpace(d.Topic) == "" || len(d.Topic) > 1000 || d.ExpiresAt.IsZero() || len(d.Recipients) == 0 || len(d.Recipients) > 32 {
 		return errors.New("communication grants need an exact machine/session, topic, deadline and 1–32 recipients")
 	}
 	seen := map[string]bool{}
 	for _, recipient := range d.Recipients {
-		if !validOutboundTarget(recipient) || seen[recipient] {
+		if !outboundvoice.ValidOutboundTarget(recipient) || seen[recipient] {
 			return errors.New("communication recipients must be unique exact identifiers")
 		}
 		seen[recipient] = true
@@ -179,7 +180,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	if in.Action != "send" && in.Action != "read" {
 		return "", errors.New("action must be list, send or read")
 	}
-	if !validOutboundTarget(in.Target) {
+	if !outboundvoice.ValidOutboundTarget(in.Target) {
 		return "", errors.New("an exact recipient is required")
 	}
 	s.standingMu.Lock()
@@ -222,7 +223,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 		if page.Chat.Kind == "group" {
 			scope = connectorwire.OutboundChatScopeGroup
 		}
-		if outboundTargetExcludedByVisibility(cfg.Visibility, g.Messages.Channel, g.Messages.Channel, in.Target, in.Target, page.Chat.ID, scope) {
+		if outboundvoice.TargetExcludedByVisibility(cfg.Visibility, g.Messages.Channel, g.Messages.Channel, in.Target, in.Target, page.Chat.ID, scope) {
 			return "", errors.New("recipient excluded by visibility settings")
 		}
 		// Privacy policy may have changed while the connector read was in flight, and a visibility query may
@@ -264,7 +265,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 	if err != nil {
 		return "", err
 	}
-	if outboundAnyAliasExcludedByChats(cfg.Visibility, g.Messages.Channel, in.Target, prep.CanonicalTargets, prep.Options) {
+	if outboundvoice.AnyAliasExcludedByChats(cfg.Visibility, g.Messages.Channel, in.Target, prep.CanonicalTargets, prep.Options) {
 		return "", errors.New("recipient excluded by visibility settings")
 	}
 	var chosen *assistantwire.InboxOutboundOption
@@ -295,7 +296,7 @@ func (s *Service) toolAgentCommunication(ctx context.Context, machine, session s
 		default:
 			continue
 		}
-		if outboundTargetExcludedByVisibility(cfg.Visibility, g.Messages.Channel, opt.Connector, in.Target, opt.DispatchTarget, opt.ResolvedTarget, opt.ChatScope) {
+		if outboundvoice.TargetExcludedByVisibility(cfg.Visibility, g.Messages.Channel, opt.Connector, in.Target, opt.DispatchTarget, opt.ResolvedTarget, opt.ChatScope) {
 			continue
 		}
 		if chosen != nil {

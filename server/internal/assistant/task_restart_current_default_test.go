@@ -521,6 +521,8 @@ func TestTaskRetrySameAgentPermissionSurvivesQueueReadBack(t *testing.T) {
 	if !ok {
 		t.Fatal("box not found")
 	}
+	// Keep the failed source unhealthy. It still identifies the runtime that ran the plan.
+	s.models().RecordHealth(t.Context(), "box", "codex-a", models.HealthResult{Source: models.HealthSourceCheck, Err: "sign-in required", Kind: models.ErrKindAuth})
 	if err := s.retryOn(context.Background(), &pt, m, retryWith{launcher: "codex-b"}); err != nil {
 		t.Fatal(err)
 	}
@@ -528,12 +530,8 @@ func TestTaskRetrySameAgentPermissionSurvivesQueueReadBack(t *testing.T) {
 		t.Fatalf("retryOn permission %q, want the settled plan", pt.Permission)
 	}
 	pt.ErrorArgs, pt.Queue = nil, &TaskQueue{Retry: true} // what the retry write-back and admission queue persist
-	raw, err := json.Marshal(pt)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var queued PlanTask
-	if err := json.Unmarshal(raw, &queued); err != nil {
+	if err := json.Unmarshal(mustMarshal(pt), &queued); err != nil {
 		t.Fatal(err)
 	}
 	setSettings(t, s, func(v *Settings) { v.DefaultPermissionMode = "acceptEdits" })

@@ -60,6 +60,9 @@ func (e *env) trayExe() string {
 
 type trayHost struct{ e *env }
 
+// Compile-time check that the Windows assembly supplies every action the linktray catalog and dispatch need.
+var _ linktray.Host = trayHost{}
+
 func (h trayHost) DataDir() string { return h.e.personaDir() }
 func (h trayHost) Version() string { return version }
 

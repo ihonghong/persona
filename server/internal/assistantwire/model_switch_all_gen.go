@@ -112,6 +112,9 @@ type ModelSwitchSources struct {
 	// True when POST /api/v1/model-config/switch-all accepts 2–3 sources to form a cross-family, remaining-quota-paced
 	// balanced pool.
 	Balanced bool `json:"balanced,omitempty"`
+	// True when POST /api/v1/model-config/switch-all keeps background processing (kb) unchanged by default and accepts
+	// include_background to opt in.
+	BackgroundOptIn bool `json:"background_opt_in,omitempty"`
 }
 
 // ModelSwitchSourceTarget: one source chosen for a balanced Switch all models request.

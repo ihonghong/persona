@@ -36,6 +36,7 @@ import { JSONStore } from "./store.js";
 import { restoreWindow, DEFAULT_WINDOW } from "./window-state.js";
 import { WindowZoom } from "./window-zoom.js";
 import { closeToTray, installTray } from "./tray.js";
+import { openDesktop, trayLabels } from "./tray-menu.js";
 import type { DesktopTray } from "./tray.js";
 import { desktopLocale, loadStrings, type DesktopStrings } from "./strings.js";
 import { appMenuTemplate } from "./app-menu.js";
@@ -49,7 +50,8 @@ import { installAutoUpdate } from "./updater.js";
 import { HubWindowLifecycle, installHubBadgeReset } from "./hub-window-lifecycle.js";
 import { desktopPresence } from "./presence.js";
 import { NotchIsland, installIslandProtocol } from "./island.js";
-import { DesktopLiveState, liveMenu } from "./live.js";
+import { SHORTCUTS, LIVE } from "./shell-actions.js";
+import { DesktopLiveState, liveMenu, startsLive } from "./live.js";
 import { DesktopRinger } from "./ring.js";
 import { grantDisplay, pickScreen, screenSound } from "./display-capture.js";
 import type { LiveLabels } from "./live.js";
@@ -99,7 +101,7 @@ let quitWords: { call: string; recording: string; detail: string; quit: string; 
 function liveAction(action: DesktopLiveAction): void {
   const window = mainWindow;
   if (!window || window.isDestroyed()) return;
-  if (action === "call" || action === "start-meeting") {
+  if (startsLive(action)) {
     // An open native menu can outlive the offer or the user's choice.
     if (!liveLabels || !liveMenu(live.get(), liveLabels, entries).some(item => item.action === action)) return;
     window.show();
@@ -999,7 +1001,8 @@ else {
     const strings = await loadStrings(join(import.meta.dirname, "locales"), desktopLocale(app.getLocale()));
     desktopStrings = strings;
     liveLabels = {
-      call: strings.tray_call ?? "Call Persona", startMeeting: strings.tray_start_meeting ?? "Start Meeting",
+      call: strings[SHORTCUTS[LIVE.call.tray].title] ?? "Call Persona",
+      startMeeting: strings[SHORTCUTS[LIVE["start-meeting"].tray].title] ?? "Start Meeting",
       onCall: strings.tray_on_call ?? "On a call with {name}", mute: strings.tray_mute ?? "Mute", unmute: strings.tray_unmute ?? "Unmute",
       hangUp: strings.tray_hang_up ?? "Hang Up", recording: strings.tray_recording ?? "Recording “{name}”", stopRecording: strings.tray_stop_recording ?? "Stop Recording",
     };
@@ -1052,13 +1055,10 @@ else {
     if (hub) await showMain().catch(() => {});
     if (quitting) return;
     if (!mainWindow) await showSetup();
-    tray = installTray({ open: strings.tray_open ?? "Open Persona", quit: strings.tray_quit ?? "Quit Persona" }, () => {
-      if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
-      else if (hub) void showMain().catch(() => { if (!quitting) void showSetup().catch(() => {}); });
-      else void showSetup().catch(() => {});
+    tray = installTray(trayLabels(strings), () => {
+      openDesktop(mainWindow, hub ? showMain : undefined, showSetup);
     }, () => { quitting = true; app.quit(); }, action => {
-      if (action === "restart") updates?.restart();
-      else updates?.check();
+      updates?.[action]();
     }, liveAction);
     tray.setUpdate(updateItems);
     const shownTray = tray;

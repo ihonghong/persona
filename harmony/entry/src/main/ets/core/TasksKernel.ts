@@ -23,7 +23,13 @@ import {
   taskIdleCueKey,
   taskStatusLabelKey
 } from './TaskIdleReason.ts';
+import type { DeliveryVerification } from './DeliveryVerification.ts';
+import { parseDeliveryVerificationFromTaskObject } from './DeliveryVerification.ts';
+import type { RolePipelineSummaryView } from './RolePipelineWorkflow.ts';
+import { parseRolePipelineSummary, rolePipelinePath } from './RolePipelineWorkflow.ts';
+export * from './DeliveryVerification.ts';
 export * from './InboxSuggestionErrors.ts';
+export * from './RolePipelineWorkflow.ts';
 
 export const CAPABILITY_TASKS_CONTRACTS: string = 'tasks_contracts_v1';
 export const CAPABILITY_TASKS_INBOX: string = 'tasks_inbox_v1';
@@ -114,6 +120,7 @@ export interface TasksKernelItemSummary {
   readonly updated_at: string;
   readonly wait?: TasksKernelWaitInfo;
   readonly idle?: TaskIdleInfo;
+  readonly role_pipeline?: RolePipelineSummaryView;
 }
 
 export interface TasksKernelCounts {
@@ -271,6 +278,9 @@ export interface TasksKernelDetailRecord {
   readonly wait_state?: TasksKernelWaitStateInfo;
   readonly external_run?: TasksKernelExternalRunInfo;
   readonly ask?: TasksKernelAskInfo;
+  readonly role_pipeline?: RolePipelineSummaryView;
+  readonly delivery_gate?: string;
+  readonly delivery_verification?: DeliveryVerification;
 }
 
 export interface TasksKernelDetailResponse {
@@ -517,6 +527,14 @@ export function buildCoreTaskTimelineRequest(id: string, manager?: string): Task
   };
 }
 
+export function buildCoreTaskPipelineRequest(todoId: string, manager?: string): TasksKernelHttpRequest {
+  return {
+    path: rolePipelinePath(todoId),
+    method: 'GET',
+    headers: buildTasksManagerHeaders(manager)
+  };
+}
+
 export function buildCoreTaskCreateRequest(
   title: string,
   notes: string = '',
@@ -719,7 +737,8 @@ export function parseCoreTaskSummary(raw: Object | undefined): TasksKernelItemSu
     rawPhase,
     updated_at: asStr(obj, 'updated_at').trim(),
     wait: parseTaskWait(obj['wait']),
-    idle: parseTaskIdle(obj['idle'])
+    idle: parseTaskIdle(obj['idle']),
+    role_pipeline: parseRolePipelineSummary(obj['role_pipeline'])
   };
 }
 
@@ -987,7 +1006,10 @@ export function parseCoreTaskDetailResponse(
       idle: parseTaskIdle(taskObj['idle']),
       wait_state: waitState,
       external_run: externalRun,
-      ask
+      ask,
+      role_pipeline: parseRolePipelineSummary(taskObj['role_pipeline']),
+      delivery_gate: asStr(taskObj, 'delivery_gate').trim() || undefined,
+      delivery_verification: parseDeliveryVerificationFromTaskObject(taskObj, raw)
     },
     criteriaCount: criteriaRaw.length,
     criteriaMetCount: criteriaMet,

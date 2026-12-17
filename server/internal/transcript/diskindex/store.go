@@ -81,9 +81,11 @@ type Store struct {
 	maxBytes int64
 	now      func() time.Time
 
-	mu      sync.Mutex
-	total   int64
-	counted bool
+	mu        sync.Mutex
+	total     int64
+	sizes     map[string]int64
+	counted   bool
+	lastTouch time.Time
 }
 
 // Open opens (creating with 0700 if needed) the cache directory and checks that
@@ -143,13 +145,21 @@ func (s *Store) PutRecord(kind, key string, meta Meta, payload []byte) error {
 	path := s.recordPath(kind, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	old, _ := fileSize(path)
+	old, statErr := fileSize(path)
 	if err := writeAtomic(path, data); err != nil {
 		return err
 	}
-	_ = os.Chtimes(path, s.now(), s.now())
-	s.adjustLocked(int64(len(data)) - old)
-	return s.evictLocked()
+	at := s.nextWriteTimeLocked()
+	_ = os.Chtimes(path, at, at)
+	switch {
+	case statErr == nil:
+		s.recordWrittenLocked(path, int64(len(data)), old, true)
+	case os.IsNotExist(statErr):
+		s.recordWrittenLocked(path, int64(len(data)), 0, false)
+	default:
+		s.invalidateCountLocked()
+	}
+	return s.evictLocked(path)
 }
 
 // GetRecord returns a record whose envelope checksum and kind/key are valid. A
@@ -168,10 +178,10 @@ func (s *Store) GetRecord(kind, key string) ([]byte, Meta, bool) {
 	meta, payload, err := decodeRecord(raw, kind, key)
 	if err != nil {
 		_ = os.Remove(path)
-		s.adjustLocked(-int64(len(raw)))
+		s.invalidateCountLocked()
 		return nil, Meta{}, false
 	}
-	touchLocked(path, s.now())
+	s.touchLocked(path)
 	return payload, meta, true
 }
 
@@ -183,28 +193,73 @@ func (s *Store) DeleteRecord(kind, key string) {
 	path := s.recordPath(kind, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if n, err := fileSize(path); err == nil {
-		if os.Remove(path) == nil {
-			s.adjustLocked(-n)
+	n, statErr := fileSize(path)
+	if statErr != nil {
+		if os.IsNotExist(statErr) && s.counted {
+			if _, tracked := s.sizes[path]; tracked {
+				s.invalidateCountLocked()
+			}
 		}
+		return
 	}
-}
-
-func (s *Store) adjustLocked(delta int64) {
+	if os.Remove(path) != nil {
+		return
+	}
 	if !s.counted {
 		return
 	}
-	s.total += delta
+	prev, tracked := s.sizes[path]
+	if !tracked || prev != n {
+		s.invalidateCountLocked()
+		return
+	}
+	delete(s.sizes, path)
+	s.total -= prev
 	if s.total < 0 {
-		s.total = 0
+		s.invalidateCountLocked()
+	}
+}
+
+func (s *Store) invalidateCountLocked() {
+	s.counted = false
+	s.total = 0
+	s.sizes = nil
+}
+
+func (s *Store) recordWrittenLocked(path string, newSize, oldSize int64, existed bool) {
+	if !s.counted {
+		return
+	}
+	prev, tracked := s.sizes[path]
+	if existed {
+		if !tracked || prev != oldSize {
+			s.invalidateCountLocked()
+			return
+		}
+		s.sizes[path] = newSize
+		s.total += newSize - prev
+	} else {
+		if tracked {
+			s.invalidateCountLocked()
+			return
+		}
+		if s.sizes == nil {
+			s.sizes = make(map[string]int64)
+		}
+		s.sizes[path] = newSize
+		s.total += newSize
+	}
+	if s.total < 0 {
+		s.invalidateCountLocked()
 	}
 }
 
 // evictLocked removes the least recently used files until the directory is back
-// under its byte cap.
-func (s *Store) evictLocked() error {
+// under its byte cap. keepPath (when non-empty) is evicted last so a newly written
+// file that fits within maxBytes is never self-evicted on a timestamp tie.
+func (s *Store) evictLocked(keepPath string) error {
 	if !s.counted {
-		s.total = walkBytes(s.dir)
+		s.total, s.sizes = walkFiles(s.dir)
 		s.counted = true
 	}
 	if s.total <= s.maxBytes {
@@ -216,6 +271,7 @@ func (s *Store) evictLocked() error {
 		mod  time.Time
 	}
 	var files []entry
+	sizes := make(map[string]int64)
 	var total int64
 	_ = filepath.WalkDir(s.dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -229,10 +285,16 @@ func (s *Store) evictLocked() error {
 			return nil
 		}
 		files = append(files, entry{path, st.Size(), st.ModTime()})
+		sizes[path] = st.Size()
 		total += st.Size()
 		return nil
 	})
 	sort.Slice(files, func(i, j int) bool {
+		iKeep := keepPath != "" && files[i].path == keepPath
+		jKeep := keepPath != "" && files[j].path == keepPath
+		if iKeep != jKeep {
+			return !iKeep
+		}
 		if files[i].mod.Equal(files[j].mod) {
 			return files[i].path < files[j].path
 		}
@@ -244,13 +306,17 @@ func (s *Store) evictLocked() error {
 		}
 		if os.Remove(f.path) == nil {
 			total -= f.size
+			delete(sizes, f.path)
 		}
 	}
 	s.total = total
+	s.sizes = sizes
+	s.counted = true
 	return nil
 }
 
-func walkBytes(root string) int64 {
+func walkFiles(root string) (int64, map[string]int64) {
+	sizes := make(map[string]int64)
 	var total int64
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -260,21 +326,33 @@ func walkBytes(root string) int64 {
 			return nil
 		}
 		if st, err := d.Info(); err == nil && st.Mode().IsRegular() {
+			sizes[path] = st.Size()
 			total += st.Size()
 		}
 		return nil
 	})
+	return total, sizes
+}
+
+func walkBytes(root string) int64 {
+	total, _ := walkFiles(root)
 	return total
 }
 
-func touchLocked(path string, now time.Time) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return
+func (s *Store) nextWriteTimeLocked() time.Time {
+	at := s.now()
+	if !s.lastTouch.IsZero() && !at.After(s.lastTouch) {
+		at = s.lastTouch.Add(time.Nanosecond)
 	}
-	at := now
-	if !at.After(st.ModTime()) {
+	s.lastTouch = at
+	return at
+}
+
+func (s *Store) touchLocked(path string) {
+	at := s.nextWriteTimeLocked()
+	if st, err := os.Stat(path); err == nil && !at.After(st.ModTime()) {
 		at = st.ModTime().Add(time.Nanosecond)
+		s.lastTouch = at
 	}
 	_ = os.Chtimes(path, at, at)
 }
@@ -429,7 +507,7 @@ func (d *decoder) str() string {
 }
 func (d *decoder) bytes(max int) []byte {
 	n := d.u32()
-	if d.err != nil || int(n) > max {
+	if d.err != nil || uint64(n) > uint64(max) {
 		d.err = errors.New("diskindex: invalid bytes length")
 		return nil
 	}

@@ -607,6 +607,11 @@ data class TodoDecisionOption(
     val label: String = "",
     @SerialName("leads_to") val leadsTo: String = "",
     @SerialName("grants_execute") val grantsExecute: Boolean? = null,
+    /**
+     * The owner's explicit option confirms an external deployment or release is live; used as an owner-attested
+     * deployment proof for the delivery gate.
+     */
+    @SerialName("attests_delivery") val attestsDelivery: Boolean? = null,
 )
 
 @Serializable
@@ -983,4 +988,23 @@ data class TodoWriteDelta(
      * On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811).
      */
     @SerialName("still_running") val stillRunning: TodoStillRunning? = null,
+)
+
+/**
+ * The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live.
+ * Written only from an owner card answer.
+ */
+@Serializable
+data class TodoOwnerAttestation(
+    @SerialName("decision_id") val decisionId: String? = null,
+    @SerialName("ask_id") val askId: String = "",
+    @SerialName("option_label") val optionLabel: String = "",
+    @SerialName("why_owner") val whyOwner: String? = null,
+    @SerialName("completion_mode") val completionMode: String = "",
+    val gate: String = "",
+    @SerialName("delivery_prs") val deliveryPrs: List<String>? = null,
+    @SerialName("delivery_issues") val deliveryIssues: List<String>? = null,
+    @SerialName("pr_heads") val prHeads: Map<String, String>? = null,
+    @SerialName("repo_revision") val repoRevision: Int? = null,
+    @SerialName("attested_at") val attestedAt: String? = null,
 )

@@ -210,6 +210,23 @@ func RunPromptAnswered(items []proto.Item, start int, turnDurationKind string) b
 	return hasAnswer && !trailingWork && !unkeyedPendingTool && len(pendingTools) == 0
 }
 
+// RunHasTerminalOutput reports whether a run prompt has a complete visible answer or its own turn_duration. Empty
+// assistant text alone is not output; pending tools and results awaiting a follow-up keep the run open.
+func RunHasTerminalOutput(items []proto.Item, start int, turnDurationKind string) bool {
+	if !RunPromptAnswered(items, start, turnDurationKind) {
+		return false
+	}
+	for _, it := range items[start+1:] {
+		if it.TurnDuration != nil || (turnDurationKind != "" && it.Kind == turnDurationKind) {
+			return true
+		}
+		if it.Role == "assistant" && (it.Kind == "" || it.Kind == proto.KindText) && strings.TrimSpace(it.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // RunBackground counts background tasks launched after items[start] that have not reported a terminal status yet.
 func RunBackground(items []proto.Item, start int) int {
 	if start < 0 || start >= len(items) {

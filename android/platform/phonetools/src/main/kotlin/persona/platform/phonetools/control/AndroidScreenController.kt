@@ -37,6 +37,8 @@ internal class AndroidScreenController(
     private val launchSettleMs: Long = LAUNCH_SETTLE_MS,
     private val emptyTreeRetryDelayMs: Long = EMPTY_TREE_RETRY_DELAY_MS,
     private val virtualFrameRetryDelayMs: Long = VIRTUAL_FRAME_RETRY_DELAY_MS,
+    private val pasteKeySettleMs: Long = PASTE_KEY_SETTLE_MS,
+    private val pasteReadbackRetryMs: Long = PASTE_READBACK_RETRY_MS,
 ) : ScreenPort {
 
     private val nodeCache = ConcurrentHashMap<String, List<CollectedNode>>()
@@ -347,6 +349,241 @@ internal class AndroidScreenController(
         }
     }
 
+    override suspend fun pasteVerified(
+        ref: String?,
+        snapshotId: String?,
+        expectedSha256: String,
+        expectedNonce: String?,
+        authorize: (ActionRiskContext) -> Boolean,
+    ): ActionOutcome = withContext(Dispatchers.IO) {
+        val failed = ActionOutcome.Failed("Verified paste unavailable; hand to user")
+        if (!SafePaste.validHash(expectedSha256)) return@withContext ActionOutcome.Failed("invalid_params")
+        val a11y = requireA11y()
+        // Hard provenance gate: the write ledger must contain this exact
+        // digest/nonce from a Persona clipboard write in this process.
+        if (!ClipboardProvenanceLedger.shared.verify(expectedSha256, expectedNonce)) {
+            return@withContext ActionOutcome.Failed("clipboard_not_written_by_persona")
+        }
+        // Best-effort live-clip check. Android 10+ may deny clipboard reads while
+        // the app is backgrounded/virtual-display; in that case the post-paste
+        // field readback below is the authoritative integrity check. A readable
+        // clip that already mismatches fails immediately.
+        val liveHash = withContext(Dispatchers.Main.immediate) {
+            SafePaste.currentClipSha256(context)
+        }
+        if (liveHash != null && !liveHash.equals(expectedSha256.trim().lowercase(), ignoreCase = true)) {
+            return@withContext ActionOutcome.Failed("clipboard_hash_mismatch")
+        }
+        val entry = ref?.takeIf { it.isNotBlank() && snapshotId != null }
+            ?.let { resolveNode(it, snapshotId!!) }
+        val expectedOwner = entry?.node?.packageName?.toString()
+            ?: snapshotId?.let { sid ->
+                nodeCache[sid]?.firstNotNullOfOrNull { it.node.packageName?.toString() }
+            }
+
+        // 1) Accessibility-node route first: named/placeholder node with
+        // ACTION_PASTE or an editable descendant, then the long-press system
+        // Paste menu. Most fields resolve here.
+        val root = entry?.node ?: resolveEditableNode(null, snapshotId)
+        val target = SafePaste.pasteTargetNode(root, ::findEditableDescendant)
+        if (target != null) {
+            val nodeOutcome = pasteViaAccessibilityNode(target, expectedSha256, authorize, failed)
+            if (nodeOutcome != null) return@withContext nodeOutcome
+        }
+
+        // 2) Self-drawn editor with no paste-capable node (or whose node actions
+        // were rejected): with the uid-2000 privileged shell attached, inject
+        // KEYCODE_PASTE on the foreground display. This reaches editors such as
+        // Xianyu's new description box whose tree exposes no editable node or
+        // ACTION_PASTE. The clip is ledger-verified; the result is proven by
+        // whole-field hash readback.
+        val shell = shellProvider()
+        if (shell != null) {
+            pasteViaPrivilegedKey(a11y, shell, expectedOwner, expectedSha256, authorize)
+                ?.let { return@withContext it }
+        }
+
+        // 3) The InputConnection commitText fallback lands with the #32265 IME
+        // work; until that stack is merged, a shell-less self-drawn editor fails
+        // closed and is handed to the user.
+        ActionOutcome.Failed("No paste-capable focused field found")
+    }
+
+    /**
+     * KEYCODE_PASTE route through the privileged shell. Returns null when the
+     * route cannot be attempted at all (virtual display / no resolvable owner /
+     * shell rejected the call), so the caller can try another route; a non-null
+     * outcome is authoritative (Ok or a closed failure that must not be retried).
+     */
+    private suspend fun pasteViaPrivilegedKey(
+        a11y: PhoneControlAccessibilityService,
+        shell: IPhoneControlShell,
+        expectedOwner: String?,
+        expectedSha256: String,
+        authorize: (ActionRiskContext) -> Boolean,
+    ): ActionOutcome? {
+        if (isOnVirtualDisplay()) return null // foreground key route only
+        val editor = if (Build.VERSION.SDK_INT >= 33) a11y.activeEditor() else null
+        val fresh = collectForegroundScreen(a11y)
+        val owner = editor?.packageName?.takeIf { it.isNotBlank() } ?: fresh?.topPackage
+        if (owner.isNullOrBlank()) return null
+        // A named ref anchors the target package; never send the key when the
+        // live IME/foreground owner moved to a different app.
+        if (expectedOwner != null && !expectedOwner.equals(owner, ignoreCase = true)) {
+            return ActionOutcome.Failed("paste target owner changed before key injection")
+        }
+        if (fresh?.hasPasswordField == true) {
+            return ActionOutcome.Failed("Paste target is a sensitive password/OTP field")
+        }
+        val label = listOfNotNull(editor?.hintText, editor?.label, editor?.fieldName).joinToString(" ")
+        if (editor != null && editorInfoIsSensitive(editor.inputType, label)) {
+            return ActionOutcome.Failed("Paste target is a sensitive non-safe editor")
+        }
+        val risk = ActionRiskContext(
+            "paste", label.ifBlank { "focused field" }, editor?.fieldName.orEmpty(),
+            owner, fresh?.visibleTexts.orEmpty(), fresh?.hasPasswordField ?: false,
+        )
+        if (!authorize(risk)) return ActionOutcome.Failed("paste refused by safety gate")
+        val injected = runCatching {
+            shell.injectKey(Display.DEFAULT_DISPLAY, KeyEvent.KEYCODE_PASTE)
+        }.getOrDefault(false)
+        if (!injected) return null // shell rejected/unsupported this display/key -> no further route
+        delay(pasteKeySettleMs)
+        // Integrity proof via the live IME whole-field slice when available.
+        repeat(PASTE_READBACK_ATTEMPTS) { attempt ->
+            val verdict = if (Build.VERSION.SDK_INT >= 33) {
+                runCatching { a11y.focusedTextHashVerdict(expectedSha256) }.getOrNull()
+            } else null
+            if (verdict != null) {
+                return if (verdict) ActionOutcome.Ok("Pasted verified text via privileged key")
+                else ActionOutcome.Failed("paste_readback_hash_mismatch")
+            }
+            val treeHash = focusedTreeTextHash(a11y, expectedOwner, expectedSha256)
+            if (treeHash != null) {
+                return if (treeHash) ActionOutcome.Ok("Pasted verified text via privileged key")
+                else ActionOutcome.Failed("paste_readback_hash_mismatch")
+            }
+            if (attempt < PASTE_READBACK_ATTEMPTS - 1) delay(pasteReadbackRetryMs)
+        }
+        return ActionOutcome.Failed("paste_readback_unavailable")
+    }
+
+    /** Hash-only readback of the focused/named field text from a fresh accessibility tree. */
+    private suspend fun focusedTreeTextHash(
+        a11y: PhoneControlAccessibilityService,
+        expectedOwner: String?,
+        expectedSha256: String,
+    ): Boolean? {
+        val fresh = collectForegroundScreen(a11y) ?: return null
+        val candidate = fresh.nodes.firstOrNull {
+            it.element.focused && it.element.editable
+        }?.node ?: fresh.nodes.firstOrNull { it.node.isFocused && it.node.text != null }?.node
+        ?: return null
+        if (expectedOwner != null && candidate.packageName?.toString()?.equals(expectedOwner, true) != true) return null
+        val text = runCatching { candidate.text?.toString() }.getOrNull() ?: return null
+        val actual = ClipboardProvenanceLedger.sha256Hex(text.toByteArray(Charsets.UTF_8))
+        return actual.equals(expectedSha256.trim().lowercase(), ignoreCase = true)
+    }
+
+    private fun collectForegroundScreen(a11y: PhoneControlAccessibilityService): CollectedScreen? = runCatching {
+        val windows = a11y.windowsOnDisplay(Display.DEFAULT_DISPLAY)
+        val width = context.resources.displayMetrics.widthPixels
+        val height = context.resources.displayMetrics.heightPixels
+        ScreenTreeCollector.collect(
+            windows = windows,
+            width = width,
+            height = height,
+            ownPackage = context.packageName,
+        )
+    }.getOrNull()
+
+    private suspend fun pasteViaAccessibilityNode(
+        target: AccessibilityNodeInfo,
+        expectedSha256: String,
+        authorize: (ActionRiskContext) -> Boolean,
+        failed: ActionOutcome,
+    ): ActionOutcome? {
+        if (!target.isEnabled || !target.isVisibleToUser || target.isSensitiveField()) {
+            return ActionOutcome.Failed("Paste target is not a safe non-sensitive field")
+        }
+        val label = target.targetLabel()
+        val risk = ActionRiskContext(
+            "paste", label, target.viewIdResourceName.orEmpty(),
+            target.packageName?.toString().orEmpty(), emptyList(),
+        )
+        if (!authorize(risk)) return ActionOutcome.Failed("paste refused by safety gate")
+        return try {
+            // The outer catch turns a focus failure into the closed failure outcome.
+            if (!target.isFocused) {
+                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            }
+            val pasted = if (SafePaste.supportsPaste(target)) {
+                target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            } else {
+                pasteViaSystemMenu(requireA11y(), target)
+            }
+            if (!pasted) {
+                // Capability failure rather than a safety verdict: let the caller try the
+                // privileged shell route.
+                return null
+            }
+            delay(TEXT_SETTLE_MS)
+            // End-to-end integrity check: the text now in the field must hash to
+            // the proof. A mismatch means the clip changed or the wrong field got
+            // the paste; report failure without repeating.
+            val readback = runCatching {
+                target.refresh()
+                target.text?.toString()
+            }.getOrNull()
+            if (readback != null) {
+                val actual = ClipboardProvenanceLedger.sha256Hex(readback.toByteArray(Charsets.UTF_8))
+                if (!actual.equals(expectedSha256.trim().lowercase(), ignoreCase = true)) {
+                    return ActionOutcome.Failed("paste_readback_hash_mismatch")
+                }
+            }
+            ActionOutcome.Ok("Pasted verified text")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            failed
+        }
+    }
+
+    /**
+     * Fallback for custom fields without ACTION_PASTE: long-press the field and
+     * activate the system Paste menu node. Only the system menu item is used;
+     * IME clipboard candidates/keys are never tapped.
+     */
+    private suspend fun pasteViaSystemMenu(a11y: PhoneControlAccessibilityService, target: AccessibilityNodeInfo): Boolean {
+        val ok = runCatching { target.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) }.getOrDefault(false)
+        if (!ok) return false
+        delay(LONG_PRESS_SETTLE_MS)
+        val menuNode = collectWindowNodes(a11y)
+            .firstOrNull { SafePaste.isPasteMenuNode(it) }
+            ?: return false
+        val clicked = runCatching { menuNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+        if (clicked) delay(TEXT_SETTLE_MS)
+        return clicked
+    }
+
+    private fun collectWindowNodes(a11y: PhoneControlAccessibilityService): List<AccessibilityNodeInfo> {
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        runCatching { a11y.rootInActiveWindow }?.getOrNull()?.let { roots.add(it) }
+        runCatching { a11y.windowsOnDisplay(activeDisplayId) }.getOrNull()
+            ?.forEach { w -> runCatching { w.root }.getOrNull()?.let { roots.add(it) } }
+        val out = mutableListOf<AccessibilityNodeInfo>()
+        val queue = ArrayDeque(roots)
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 400) {
+            val node = queue.removeFirst()
+            out.add(node)
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return out
+    }
+
     override suspend fun fillVerificationCode(
         ref: String?,
         snapshotId: String?,
@@ -612,6 +849,9 @@ internal class AndroidScreenController(
         const val VIRTUAL_FRAME_RETRY_DELAY_MS = 150L
         const val DOUBLE_TAP_INTERVAL_MS = 80L
         const val LONG_PRESS_DURATION_MS = 650L
+        const val PASTE_KEY_SETTLE_MS = 260L
+        const val PASTE_READBACK_ATTEMPTS = 3
+        const val PASTE_READBACK_RETRY_MS = 220L
     }
 }
 

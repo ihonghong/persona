@@ -145,8 +145,12 @@ func (ps *extensions) messagingOwner(source string) (*hubExtension, wire.Messagi
 func (h *Manager) messagingRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/messaging", func(w http.ResponseWriter, r *http.Request) {
 		sources := h.extensions.messagingSources()
-		if h.collabOnNow() && !slices.ContainsFunc(sources, func(s wire.MessagingSource) bool { return s.ID == collabwire.MessagingSourceID }) {
-			sources = append(sources, collabMessagingSource()) // the first-party source, once the owner turns it on
+		if h.collabOnNow() {
+			// A third-party source with the same ID cannot receive a group's messages.
+			sources = slices.DeleteFunc(sources, func(s wire.MessagingSource) bool { return s.ID == collabwire.MessagingSourceID })
+			if p := principalOf(r.Context()); p.Role == roleFull && !p.Paired && p.Extension == "" {
+				sources = append(sources, collabMessagingSource())
+			}
 		}
 		if sources == nil {
 			sources = []wire.MessagingSource{}
@@ -168,7 +172,9 @@ func (h *Manager) serveMessaging(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, http.StatusNotFound, "not_found", errors.New("no such messaging route"))
 		return
 	}
-	if source == collabwire.MessagingSourceID && h.extensions.messagingSource(source) == nil {
+	// A built-in write from a stale tab must still go to the built-in handler
+	// after a settings change. It fails closed there if the source was disabled.
+	if source == collabwire.MessagingSourceID && (r.URL.Query().Get("first_party") == source || h.collabOnNow() || h.extensions.messagingSource(source) == nil) {
 		h.serveCollabMessaging(w, r, rest) // the first-party source, in-process (collab_host.go)
 		return
 	}

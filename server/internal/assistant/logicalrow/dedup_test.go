@@ -213,22 +213,6 @@ func TestIsShadowedAssistantIgnoresExplicitOwnerWithoutCopy(t *testing.T) {
 	}
 }
 
-func TestConversationSpaceIDsDeduplicatesInOrder(t *testing.T) {
-	c := &db.LogicalConversation{
-		MachineID: "MacMiniWork1",
-		SessionID: "root-id",
-		Segments: []logwire.Segment{
-			activeSegment("s1", "mini3", "root-id"),
-			activeSegment("s2", "mini3", "seg-2"),
-		},
-	}
-	got := ConversationSpaceIDs(c, "", "root-id", "extra-id")
-	want := []string{"root-id", "extra-id", "seg-2"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("ConversationSpaceIDs = %v, want %v", got, want)
-	}
-}
-
 func TestDedupePrefersPhysicalOfflineRowOverNewerPlaceholder(t *testing.T) {
 	at := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	physical := proto.Session{MachineID: "m", SessionID: "space-chat", Assistant: true, Status: proto.StatusOffline,

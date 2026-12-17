@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"context"
 	"net/url"
 	"slices"
 	"strconv"
@@ -19,8 +20,15 @@ const (
 
 	WarnTTSURL          = "tts_url"           // tts_url is not a valid http(s) URL: TTS is disabled
 	WarnTTSModel        = "tts_model"         // tts_model is malformed: "default" is used instead
+	WarnTTSFormat       = "tts_format"        // tts_format is not openai or deepseek: openai is used instead
 	WarnTTSDefaultVoice = "tts_default_voice" // tts_default_voice is not a valid voice id: ignored
 	WarnTTSSampleRate   = "tts_sample_rate"   // tts_sample_rate is outside 8000–48000: ignored
+)
+
+// DeepSeek's fixed TTS voices (its API has no voice-listing endpoint); stella is the default.
+const (
+	deepSeekDefaultVoice = "stella"
+	deepSeekTideVoice    = "tide"
 )
 
 const ttsSpeechSuffix = "/v1/audio/speech"
@@ -32,6 +40,7 @@ type TTSEndpoint struct {
 	speechURL    string
 	voicesURL    string
 	model        string
+	format       string
 	defaultVoice string
 	sampleRate   int
 	noLanguage   bool
@@ -50,6 +59,9 @@ func (e TTSEndpoint) VoicesURL() string { return e.voicesURL }
 // Model is the model sent in speech requests ("default" when tts_model is empty).
 func (e TTSEndpoint) Model() string { return e.model }
 
+// Format is the speech API format ("openai" or "deepseek").
+func (e TTSEndpoint) Format() string { return e.format }
+
 // DefaultVoice is the configured fallback voice id (empty when unset).
 func (e TTSEndpoint) DefaultVoice() string { return e.defaultVoice }
 
@@ -65,6 +77,32 @@ func (e TTSEndpoint) Key() string { return e.key }
 // HasTTS reports whether a valid streaming TTS endpoint is configured.
 func (c *Config) HasTTS() bool { return c != nil && c.TTS().Configured() }
 
+// TTSFor returns the streaming TTS endpoint a call on provider p uses: p's own TTS settings when it declares a
+// tts_url, authenticated with p's own credential (Key, KeyFile or KeyCommand, as its upstream uses; or the internal
+// ttsCredential when code set one for this provider); none when the provider's external_tts is false (the upstream
+// speaks with its own audio, as Volcengine does); otherwise the global Config TTS endpoint (TTS). The zero
+// TTSEndpoint means the call keeps the upstream's audio.
+func (c *Config) TTSFor(ctx context.Context, p *Provider) (TTSEndpoint, error) {
+	if p != nil {
+		if strings.TrimSpace(p.TTSURL) != "" {
+			key := p.ttsCredential
+			if key == "" {
+				var err error
+				key, err = p.credential(ctx)
+				if err != nil {
+					return TTSEndpoint{}, err
+				}
+			}
+			ep, _ := resolveTTS(p.TTSURL, p.TTSModel, p.TTSDefaultVoice, p.TTSSampleRate, nil, key, p.TTSFormat)
+			return ep, nil
+		}
+		if p.ExternalTTS != nil && !*p.ExternalTTS {
+			return TTSEndpoint{}, nil
+		}
+	}
+	return c.TTS(), nil
+}
+
 // TTS returns the resolved streaming TTS endpoint, or the zero TTSEndpoint when TTS is not configured.
 func (c *Config) TTS() TTSEndpoint {
 	if c == nil {
@@ -76,7 +114,7 @@ func (c *Config) TTS() TTSEndpoint {
 	if strings.TrimSpace(c.TTSURL) == "" {
 		return TTSEndpoint{}
 	}
-	ep, _ := resolveTTS(c.TTSURL, c.TTSModel, c.TTSDefaultVoice, c.TTSSampleRate, c.TTSSendLanguage, c.TTSKey)
+	ep, _ := resolveTTS(c.TTSURL, c.TTSModel, c.TTSDefaultVoice, c.TTSSampleRate, c.TTSSendLanguage, c.TTSKey, c.TTSFormat)
 	return ep
 }
 
@@ -127,13 +165,31 @@ func validTTSModel(s string) bool {
 	return true
 }
 
-func resolveTTS(rawURL, rawModel, rawDefaultVoice string, sampleRate int, sendLanguage *bool, key string) (TTSEndpoint, []string) {
+// deriveTTSURLs resolves raw for format: OpenAI-compatible URLs go through DeriveTTSURLs, while DeepSeek's URL is
+// used as is with no sibling voices URL (its API has no voice-listing endpoint).
+func deriveTTSURLs(raw, rawFormat string) (speechURL, voicesURL string, ok bool) {
+	format, _ := normalizeSpeechFormat(rawFormat)
+	if format == SpeechFormatDeepSeek {
+		raw = strings.TrimSpace(raw)
+		if _, _, ok := parseHTTPURL(raw); !ok {
+			return "", "", false
+		}
+		return raw, "", true
+	}
+	return DeriveTTSURLs(raw)
+}
+
+func resolveTTS(rawURL, rawModel, rawDefaultVoice string, sampleRate int, sendLanguage *bool, key, rawFormat string) (TTSEndpoint, []string) {
 	rawURL = strings.TrimSpace(rawURL)
 	rawModel = strings.TrimSpace(rawModel)
 	rawDefaultVoice = strings.TrimSpace(rawDefaultVoice)
 	key = strings.TrimSpace(key)
 
 	var warnings []string
+	format, formatOK := normalizeSpeechFormat(rawFormat)
+	if !formatOK {
+		warnings = append(warnings, WarnTTSFormat)
+	}
 	if rawModel != "" && !validTTSModel(rawModel) {
 		warnings = append(warnings, WarnTTSModel)
 		rawModel = ""
@@ -149,10 +205,16 @@ func resolveTTS(rawURL, rawModel, rawDefaultVoice string, sampleRate int, sendLa
 	if rawURL == "" {
 		return TTSEndpoint{}, warnings
 	}
-	speechURL, voicesURL, ok := DeriveTTSURLs(rawURL)
+	speechURL, voicesURL, ok := deriveTTSURLs(rawURL, format)
 	if !ok {
 		warnings = append(warnings, WarnTTSURL)
 		return TTSEndpoint{}, warnings
+	}
+	if format == SpeechFormatDeepSeek {
+		if rawDefaultVoice != deepSeekDefaultVoice && rawDefaultVoice != deepSeekTideVoice {
+			rawDefaultVoice = deepSeekDefaultVoice
+		}
+		sampleRate = ttsDefaultRate
 	}
 	model := rawModel
 	if model == "" {
@@ -163,6 +225,7 @@ func resolveTTS(rawURL, rawModel, rawDefaultVoice string, sampleRate int, sendLa
 		speechURL:    speechURL,
 		voicesURL:    voicesURL,
 		model:        model,
+		format:       format,
 		defaultVoice: rawDefaultVoice,
 		sampleRate:   sampleRate,
 		noLanguage:   noLanguage,
@@ -178,7 +241,13 @@ func (c *Config) validateTTS() {
 	c.TTSDefaultVoice = strings.TrimSpace(c.TTSDefaultVoice)
 	c.TTSKey = strings.TrimSpace(c.TTSKey)
 
-	ep, warnings := resolveTTS(c.TTSURL, c.TTSModel, c.TTSDefaultVoice, c.TTSSampleRate, c.TTSSendLanguage, c.TTSKey)
+	format, formatOK := normalizeSpeechFormat(c.TTSFormat)
+	if !formatOK {
+		c.Warnings = append(c.Warnings, WarnTTSFormat)
+	}
+	c.TTSFormat = format
+
+	ep, warnings := resolveTTS(c.TTSURL, c.TTSModel, c.TTSDefaultVoice, c.TTSSampleRate, c.TTSSendLanguage, c.TTSKey, c.TTSFormat)
 	c.Warnings = append(c.Warnings, warnings...)
 	if slices.Contains(warnings, WarnTTSModel) {
 		c.TTSModel = ""

@@ -129,50 +129,52 @@ func TestTasksGASettingsConflictEnvelope(t *testing.T) {
 		svc.ServeHTTP(langRecorder{w, lang}, r)
 		return w
 	}
-	t.Run("GET advertises both flags even when stored off", func(t *testing.T) {
-		w := request(http.MethodGet, "", i18n.En)
-		var view struct {
-			TodosV2     bool `json:"todos_v2"`
-			TasksKernel bool `json:"tasks_kernel"`
+	w := request(http.MethodGet, "", i18n.En)
+	var view map[string]json.RawMessage
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &view) != nil || string(view["tasks_kernel"]) != "true" {
+		t.Fatalf("GET: %d %s", w.Code, w.Body)
+	}
+	for _, k := range []string{"todos_v2", "integrations_v2", "settings_v2"} {
+		if _, ok := view[k]; ok {
+			t.Fatalf("retired key %s advertised", k)
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil || w.Code != http.StatusOK || !view.TodosV2 || !view.TasksKernel {
-			t.Fatalf("GET: HTTP %d, flags %+v, decode %v", w.Code, view, err)
-		}
-	})
-	for _, tc := range []struct{ name, patch, code string }{
-		{"Integrations off before CAS", `"integrations_v2":false,"expected_integrations_v2":false,"todos_v2":true,"expected_todos_v2":false`, "integrations_v2_graduated"},
-		{"Integrations stale", `"integrations_v2":true,"expected_integrations_v2":false`, "configuration_conflict"},
-		{"To-dos off", `"todos_v2":false`, "todos_v2_graduated"},
-		{"Task Kernel off", `"tasks_kernel":false`, "tasks_kernel_graduated"},
-		{"To-dos off before CAS", `"todos_v2":false,"expected_todos_v2":false,"tasks_kernel":true,"expected_tasks_kernel":false`, "todos_v2_graduated"},
-		{"Task Kernel off before CAS", `"tasks_kernel":false,"expected_tasks_kernel":false,"todos_v2":true,"expected_todos_v2":false`, "tasks_kernel_graduated"},
-		{"To-dos stale", `"todos_v2":true,"expected_todos_v2":false`, "configuration_conflict"},
-		{"Task Kernel stale", `"tasks_kernel":true,"expected_tasks_kernel":false`, "configuration_conflict"},
+	}
+	// Task Kernel keeps its graduated 409 envelope; the v2 shells are gone.
+	for _, tc := range []struct{ patch, code string }{
+		{`"tasks_kernel":false`, "tasks_kernel_graduated"},
+		{`"tasks_kernel":false,"expected_tasks_kernel":false,"todos_v2":true,"expected_todos_v2":false`, "tasks_kernel_graduated"},
+		{`"tasks_kernel":true,"expected_tasks_kernel":false`, "configuration_conflict"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			patch := `{` + tc.patch + `,"launcher":"claude","main":"another-conversation","timezone":"Asia/Tokyo"}`
-			for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-				w := request(http.MethodPut, patch, lang)
-				var failure struct {
-					Code  string `json:"code"`
-					Error string `json:"error"`
-				}
-				if err := json.Unmarshal(w.Body.Bytes(), &failure); err != nil || w.Code != http.StatusConflict || failure.Code != tc.code || failure.Error == "" {
-					t.Fatalf("%s: HTTP %d %s, want 409 with code %q and an error message (decode: %v)", lang, w.Code, w.Body, tc.code, err)
-				}
-				if strings.HasSuffix(tc.code, "_graduated") {
-					key := "assistant-profile." + tc.code
-					if want := i18n.T(lang, key); want == key || failure.Error != want {
-						t.Errorf("%s error = %q, want %q", lang, failure.Error, want)
-					}
+		patch := `{` + tc.patch + `,"launcher":"claude","main":"another-conversation","timezone":"Asia/Tokyo"}`
+		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+			w := request(http.MethodPut, patch, lang)
+			var f struct{ Code, Error string }
+			if json.Unmarshal(w.Body.Bytes(), &f) != nil || w.Code != http.StatusConflict || f.Code != tc.code || f.Error == "" {
+				t.Fatalf("%s: %d %s want 409 %s", lang, w.Code, w.Body, tc.code)
+			}
+			if strings.HasSuffix(tc.code, "_graduated") {
+				if want := i18n.T(lang, "assistant-profile."+tc.code); want == "assistant-profile."+tc.code || f.Error != want {
+					t.Errorf("%s error %q want %q", lang, f.Error, want)
 				}
 			}
-		})
+		}
+	}
+	store.mu.Lock()
+	if store.puts != 0 || string(store.vals["assistant"]) != saved || bus.broadcasts.Load() != 0 || bus.snapshots.Load() != 0 {
+		store.mu.Unlock()
+		t.Fatalf("task-kernel rejections made %d writes", store.puts)
+	}
+	store.mu.Unlock()
+	for _, patch := range []string{`{"todos_v2":false}`, `{"todos_v2":false,"expected_todos_v2":false}`, `{"integrations_v2":false,"expected_integrations_v2":false}`, `{"integrations_v2":true,"expected_integrations_v2":false}`} {
+		if w := request(http.MethodPut, patch, i18n.En); w.Code != http.StatusOK {
+			t.Fatalf("retired %s: %d %s", patch, w.Code, w.Body)
+		}
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if store.puts != 0 || string(store.vals["assistant"]) != saved || bus.broadcasts.Load() != 0 || bus.snapshots.Load() != 0 {
-		t.Fatalf("rejected patches made %d writes, %d broadcasts and %d snapshots", store.puts, bus.broadcasts.Load(), bus.snapshots.Load())
+	var kept map[string]json.RawMessage
+	if json.Unmarshal(store.vals["assistant"], &kept) != nil || string(kept["todos_v2"]) != "false" || string(kept["integrations_v2"]) != "false" {
+		t.Fatalf("L3 rollback flags changed: %s", store.vals["assistant"])
 	}
 }
 

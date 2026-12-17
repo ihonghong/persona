@@ -51,6 +51,9 @@ func TestUpgradeInventory(t *testing.T) {
 
 func TestReleaseTransition(t *testing.T) {
 	base := compiledReleasePolicy(t)
+	// base is the previous stable policy (v0.20.0), which still admitted
+	// client protocol 1; the cases below raise the floor to protocol 2.
+	base.MinClientProtocol = 0
 	base.RecommendedBridge = "v0.9.0"
 	client := base
 	client.MinClientProtocol = 2
@@ -104,6 +107,9 @@ func TestReleaseTransition(t *testing.T) {
 
 func TestReleaseBridgeRoles(t *testing.T) {
 	base := compiledReleasePolicy(t)
+	// The bridge-safe shape is the previous stable release (v0.20.0), before
+	// the client floor rose to protocol 2.
+	base.MinClientProtocol = 0
 	ordinary := releasePlan{Version: "0.10.0", Channel: "release", Bridge: "none"}
 	if _, err := ValidateReleaseTransition(nil, base, ordinary); err == nil {
 		t.Fatal("accepted a stable release without a baseline")
@@ -161,6 +167,8 @@ func TestReleaseBridgeRoles(t *testing.T) {
 
 func TestReleaseNotes(t *testing.T) {
 	base := compiledReleasePolicy(t)
+	// Notes rendering exercises the bridge-safe previous stable shape.
+	base.MinClientProtocol = 0
 	base.RecommendedBridge = "v0.9.0"
 	const changes = "You can now find saved trips faster."
 	for _, tc := range []struct{ role, tag string }{

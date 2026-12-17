@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -84,20 +84,8 @@ func (c assistantCompaction) idle() int {
 // (Claude Code about 33K short of the window) and early enough to be worth it while the cache is warm.
 func idleThreshold(window int) int { return window / 4 * 3 }
 
-func smallerCapacity(a, b int) int {
-	if b > 0 && (a <= 0 || b < a) {
-		return b
-	}
-	return a
-}
-
-func contextLimit(s string) int {
-	n, _ := strconv.Atoi(strings.TrimSpace(s))
-	if n < 0 {
-		return 0
-	}
-	return n
-}
+func smallerCapacity(a, b int) int { return compaction.SmallerCapacity(a, b) }
+func contextLimit(s string) int    { return compaction.ContextLimit(s) }
 
 func providerCapacity(l proto.ManagedLauncher, model string) int {
 	if model == "" {
@@ -110,24 +98,7 @@ func providerCapacity(l proto.ManagedLauncher, model string) int {
 			capacity = smallerCapacity(capacity, contextLimit(kv[1]))
 		}
 	}
-	return smallerCapacity(capacity, codexCapacity(l.Args))
-}
-
-var codexContextLimit = lazyre.New(`(?m)^\s*model_context_window\s*=\s*([0-9][0-9_]*)\s*(?:#.*)?$`)
-
-func codexCapacity(args []string) int {
-	capacity := 0
-	for i, arg := range args {
-		if (arg == "-c" || arg == "--config") && i+1 < len(args) {
-			arg = args[i+1]
-		} else if v, ok := strings.CutPrefix(arg, "--config="); ok {
-			arg = v
-		}
-		for _, m := range codexContextLimit.FindAllStringSubmatch(arg, -1) {
-			capacity = smallerCapacity(capacity, contextLimit(strings.ReplaceAll(m[1], "_", "")))
-		}
-	}
-	return capacity
+	return smallerCapacity(capacity, compaction.CodexCapacity(l.Args))
 }
 
 // settingsCompaction is what a Claude settings file's env declares: the auto-compact window and the context window.
@@ -197,7 +168,7 @@ func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, executi
 		p, probeErr := n.keptProbe(ctx, launcher)
 		if probeErr == nil { // the probe the message's checks just read (#9097)
 			declare(contextLimit(p.Env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]), contextLimit(p.Env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]))
-			declare(0, codexCapacity(p.Args))
+			declare(0, compaction.CodexCapacity(p.Args))
 			c.ownSettings = settingsArg(p.Args)
 			declare(settingsCompaction(c.ownSettings, cwd, n.home))
 			if dir := p.Env["CLAUDE_CONFIG_DIR"]; dir != "" && execution.ConfigDir == "" {
@@ -230,7 +201,7 @@ func (n *Node) assistantCompactionPolicy(launcher, cwd, settings string, executi
 			codexHome = n.codexHome()
 		}
 		if b, err := os.ReadFile(filepath.Join(codexHome, "config.toml")); err == nil {
-			declare(0, codexCapacity([]string{string(b)}))
+			declare(0, compaction.CodexCapacity([]string{string(b)}))
 		}
 	}
 	declare(settingsCompaction(settings, cwd, n.home))

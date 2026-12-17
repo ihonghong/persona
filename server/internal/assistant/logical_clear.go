@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -33,6 +34,7 @@ const (
 	clearIneligible           = "segment_clear_ineligible"
 	clearEpochChanged         = "segment_clear_epoch_changed"
 	clearUnavailable          = "segment_clear_unavailable"
+	clearNotLoggedIn          = "segment_clear_not_logged_in" // the node refused the new conversation's signed-out profile
 )
 
 type directionClearConfirmation struct {
@@ -43,6 +45,7 @@ type directionClearConfirmation struct {
 type directionClearIntent struct {
 	Target       logicalSwitchRequest        `json:"target"`
 	Confirmation *directionClearConfirmation `json:"confirmation,omitempty"`
+	SignedOut    string                      `json:"signed_out,omitempty"` // the pick Clear left: its profile is signed out
 }
 
 // The regular switch endpoint cannot accept this envelope. A previous manager has no runnable target at the top
@@ -119,7 +122,7 @@ func clearRefusal(ctx context.Context, out assistantwire.DirectionClearResponse,
 	if code == assistantwire.CodeConversationBusy {
 		key = "busy"
 	}
-	out.Message = i18n.T(i18n.From(ctx), "assistant-conversation_segments."+key)
+	out.Message = i18n.T(i18n.From(ctx), "assistant-conversation_segments."+key, i18n.Args{"launcher": out.Launcher})
 	return out
 }
 
@@ -297,11 +300,17 @@ func (s *Service) clearDirection(ctx context.Context, id string, p assistantwire
 	} else if row.Starting || len(row.Queued) > 0 || (row.Compaction != nil && row.Compaction.State == proto.CompactionRunning) {
 		return clearRefusal(ctx, out, assistantwire.CodeConversationBusy), nil
 	}
-	exec := conversationExecutionNow(machine, row, c)
+	exec := models.ExecutionNow(machine, row, c)
 	target := logicalSwitchRequest{OperationID: operation, ExpectedEpoch: p.ExpectedEpoch, MachineID: machine, Launcher: exec.Launcher,
 		Runtime: exec.Runtime, Channel: exec.Channel, Model: exec.Model, Effort: exec.Effort, PermissionMode: cmp.Or(row.PermissionMode, exec.PermissionMode, "default")}
 	if target.Launcher == "" {
 		return clearRefusal(ctx, out, clearUnavailable), nil
+	}
+	// A pick saved in place out of a managed private profile left sends refused; Clear moves on where it last ran, and
+	// says so once it commits (signedOut, clearSignedOutNotice).
+	var signedOut string
+	if ran, known := s.physicalDevices().Session(machine, session); known && s.models().SignedOutFallback(ctx, machine, target.Launcher, ran.Launcher) {
+		signedOut, target.Launcher, target.Runtime, target.Channel, target.Model, target.Effort = target.Launcher, ran.Launcher, "", "", "", ""
 	}
 	check, err := s.logicalTarget(ctx, machine, target.Launcher)
 	if err != nil {
@@ -310,7 +319,7 @@ func (s *Service) clearDirection(ctx context.Context, id string, p assistantwire
 	if !check.SupervisionPolicy {
 		return out, s.supervisionRuntimeRefusal(ctx, machine)
 	}
-	target.ConfigDir, err = s.conversationSwitchConfigDir(ctx, check.Engine, "")
+	target.ConfigDir, err = s.models().SwitchConfigDir(ctx, check.Engine, "")
 	if err != nil {
 		return out, err
 	}
@@ -328,7 +337,7 @@ func (s *Service) clearDirection(ctx context.Context, id string, p assistantwire
 		out.Epoch = c.Epoch
 		return clearRefusal(ctx, out, clearEpochChanged), nil
 	}
-	raw, err := json.Marshal(directionClearOperation{Clear: &directionClearIntent{Target: target, Confirmation: proof}})
+	raw, err := json.Marshal(directionClearOperation{Clear: &directionClearIntent{Target: target, Confirmation: proof, SignedOut: signedOut}})
 	if err != nil {
 		return out, err
 	}
@@ -378,6 +387,9 @@ func (s *Service) directionClearReceipt(ctx context.Context, st logicalSwitchSto
 		if a, ok := c.Active(); ok && s.supportsDirectionClear(a.MachineID) {
 			out.State, _ = s.directionClearTurn(ctx, a.MachineID, a.SessionID)
 		}
+		if intent := clearIntent(op); intent != nil && clearStoredCode(op.Error) == clearNotLoggedIn {
+			out.Launcher = intent.Target.Launcher // which connection's sign-in the refusal is about
+		}
 		out = clearRefusal(ctx, out, clearStoredCode(op.Error))
 	}
 	return out, nil
@@ -414,7 +426,7 @@ func (s *Service) directionClearInProgress(ctx context.Context, machine, id stri
 func clearStoredCode(reason string) string {
 	switch reason {
 	case clearConfirmationExpired, clearTurnChanged, clearTurnUnverified, clearInteractionPending, clearInterruptUnconfirmed,
-		clearUnsupported, clearIneligible, assistantwire.CodeConversationBusy, string(assistantwire.SegmentBackground):
+		clearUnsupported, clearIneligible, assistantwire.CodeConversationBusy, string(assistantwire.SegmentBackground), clearNotLoggedIn:
 		return reason
 	default:
 		return clearUnavailable
@@ -513,6 +525,17 @@ func (s *Service) prepareDirectionClear(ctx context.Context, st logicalSwitchSto
 	return st.PutConversationHandoff(ctx, c.MachineID, c.SessionID, c.Switch.OperationID, json.RawMessage(directionClearHandoff))
 }
 
+// clearSignedOutNotice tells conversation c, once its clear committed, that it continues on the connection the session
+// last ran on because the picked one's new-conversation profile is signed out, and moves a direction pin on that one
+// there too. It is dated after the clear floor, so the cleared feed shows it, and a clear that never commits writes none.
+func (s *Service) clearSignedOutNotice(ctx context.Context, c *db.LogicalConversation, operation string, intent *directionClearIntent) {
+	if a, ok := c.Active(); ok && intent.SignedOut != "" && c.ClearFloorAt != nil {
+		s.models().SignedOutPinMoved(ctx, c.SessionID, intent.SignedOut, a.Launcher)
+		text := i18n.T(s.lang(ctx), "assistant-conversation_segments.clear_signed_out_notice", i18n.Args{"launcher": intent.SignedOut, "fallback": a.Launcher})
+		_, _, _ = s.appendFeedItem(ctx, "clear-signed-out-"+operation, true, c.SessionID, feedNotice, "", noticeBody{Text: text}, c.ClearFloorAt.Add(time.Microsecond))
+	}
+}
+
 func (s *Service) activateDirectionClear(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) error {
 	activation, ok := st.(interface {
 		ActivateClearedConversationSegment(context.Context, string, string, string, int64, int) error
@@ -521,7 +544,7 @@ func (s *Service) activateDirectionClear(ctx context.Context, st logicalSwitchSt
 	if !ok || !active {
 		return db.ErrConversationEpoch
 	}
-	end, err := s.logicalSwitchTail(withLiveHistoryRead(ctx), c, a, false)
+	end, err := s.logicalSwitchTail(withLiveHistoryRead(ctx), c, a)
 	if err != nil {
 		return err
 	}

@@ -3,11 +3,13 @@ package agentnaming
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -180,5 +182,77 @@ func TestAgentNameNoDialogueDefersUntilActivityWithoutBurningFailures(t *testing
 	rec = ledgerRecordAN1(s, key)
 	if rec.Failures != 0 || rec.LastFailure != "" || rec.NoDialogueRev != 0 {
 		t.Fatalf("expected no_dialogue fields cleared after naming: %+v", rec)
+	}
+}
+
+// Agent session naming is counted as its own use (agent.naming), not as Sorting, while it still runs on Sorting's
+// model until it is given its own.
+func TestAgentNamingCountedUnderItsOwnPurpose(t *testing.T) {
+	s, _, calls := namingFixtureAN1(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["model"] != "sorting" {
+			t.Errorf("naming left Sorting's model: %+v", body["model"])
+		}
+		namingReplyAN1(w, "Fix export")
+	})
+	if got, reason := s.NameFromDialogue(context.Background(), "Fix the PDF export", ""); got != "Fix export" || reason != "" || calls.Load() != 1 {
+		t.Fatalf("named %q (%q) after %d calls", got, reason, calls.Load())
+	}
+	var counted []string
+	for _, l := range s.host.(hostAN1).Logs() {
+		if strings.Contains(l, "model_usage purpose=") {
+			counted = append(counted, l)
+		}
+	}
+	if len(counted) != 1 || !strings.Contains(counted[0], `model_usage purpose="agent.naming"`) {
+		t.Fatalf("model_usage lines: %q", counted)
+	}
+}
+
+// Agent session naming switched off in Settings › Models (agent.naming): the background pass, a desktop start and a
+// requested name stop before they read a dialogue, ask a model or count a failure, so switched back on, the session
+// is named as before.
+func TestAgentNamingSwitchedOffAsksNothingAndComesBack(t *testing.T) {
+	ctx := context.Background()
+	s, f, calls := namingFixtureAN1(t, func(w http.ResponseWriter, r *http.Request) { namingReplyAN1(w, "Fix PDF export") })
+	switchOff := func(ids ...string) {
+		t.Helper()
+		if err := s.host.Store().PutSetting(ctx, models.PurposeDisabledKey, ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switchOff(assistantwire.PurposeAgentNaming)
+	c := f.sessions["server"][0]
+	now := time.Now().Truncate(time.Second)
+	for i := range FailureLimit + 1 { // each try past the last one's backoff
+		if s.TryName(ctx, "server", c, now.Add(time.Duration(i)*2*time.Hour)) {
+			t.Fatalf("try %d went ahead while switched off", i)
+		}
+	}
+	s.SessionsChanged(assistantwire.DeviceSessions{MachineID: "server", Sessions: f.sessions["server"]})
+	s.NameDesktopStart("server", assistantwire.StartedSession{SessionID: "s2", NameFrom: "Fix the PDF export"})
+	s.agentNames.runs.Wait()
+	_, err := s.requestAgentName(ctx, "server", "s1")
+	var refusal *agentNameRefusal
+	if !errors.As(err, &refusal) || refusal.code != "model_switched_off" || refusal.status != http.StatusConflict {
+		t.Fatalf("requested name while switched off: %v", err)
+	}
+	f.mu.Lock()
+	nodeCalls := len(f.calls)
+	f.mu.Unlock()
+	if calls.Load() != 0 || nodeCalls != 0 {
+		t.Fatalf("switched off, yet %d model call(s) and %d node call(s): %+v", calls.Load(), nodeCalls, f.calls)
+	}
+	for _, sid := range []string{"s1", "s2"} {
+		if r := ledgerRecordAN1(s, Key("server", sid)); r.Failures != 0 || r.LastFailure != "" || !r.NextAttempt.IsZero() {
+			t.Fatalf("%s's record changed while switched off: %+v", sid, r)
+		}
+	}
+
+	switchOff()
+	if !s.TryName(ctx, "server", c, now.Add(24*time.Hour)) || calls.Load() != 1 || s.DisplayName("server", c) != "Fix PDF export" {
+		t.Fatalf("switched back on: %d model call(s), name %q, record %+v", calls.Load(), s.DisplayName("server", c),
+			ledgerRecordAN1(s, Key("server", "s1")))
 	}
 }

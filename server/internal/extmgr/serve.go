@@ -102,6 +102,7 @@ func (h *Manager) Run(ctx context.Context) error {
 	go h.runLoop(ctx, h.larkSyncLoop)     // the Lark user sync's daily runs (larksync_host.go)
 	_ = h.larkMeeting()                   // register the Lark meeting minutes handler synchronously before loops run
 	go h.runLoop(ctx, h.larkMeetingStart) // the Lark meeting service (larkmeeting_host.go)
+	go h.runLoop(ctx, h.meetingsStart)    // the meetings booked ahead, at any provider (meetings_api.go)
 	h.apiMux = http.NewServeMux()
 	h.registerRoutes(h.apiMux)
 	for _, id := range h.opts.BuiltinModuleAliases {
@@ -222,6 +223,7 @@ func (h *Manager) ready(ctx context.Context) bool {
 func (h *Manager) registerRoutes(api *http.ServeMux) {
 	h.botRoutes(api)
 	h.larkMeetingJoinRoutes(api) // the meeting the owner sends the bot into (bots_meeting_join.go)
+	h.meetingsRoutes(api)        // the meetings the assistant joins and books, at any provider (meetings_api.go)
 	h.todoConfirmationRoutes(api)
 	h.agentRoutes(api)
 	h.connectorRoutes(api)
@@ -1038,6 +1040,9 @@ func (h *Manager) CallTool(ctx context.Context, machine, session, name string, a
 			result, handled = proto.TextResult(errAssistantOffline.Error(), true), true
 		}
 	}()
+	if source, chat, _, ok := connector.DelegatedReadOf(ctx, name); ok {
+		return h.callDelegated(ctx, asker{machine, session}, name, args, source, chat), true
+	}
 	if operation := connector.WorkspaceOperation(name); operation != "" {
 		main, guest, known := connector.ToolCallScopeOf(ctx)
 		if !assistant || !known || !main || guest {

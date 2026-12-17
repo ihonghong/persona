@@ -14,7 +14,7 @@
 // without one it is not shown.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { useChatStageHost } from "../../../core/ChatSlots";
+import { useChatStageHost } from "../../../ui/chat-stage";
 import { t } from "../../../i18n";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";

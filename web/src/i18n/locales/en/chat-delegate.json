@@ -7,6 +7,8 @@
   "looking_reviewer_supervisor": "Supervisor",
   "review_turn_live": "Reviewing background card ({source})…",
   "review_turn_done": "Reviewed background card ({source})",
+  "review_group_same": "Reviewed {count} background cards ({source})",
+  "review_group_mixed": "Reviewed {count} background cards",
   "context_title": "What the assistant found",
   "field_what": "What",
   "field_why_now": "Why now",

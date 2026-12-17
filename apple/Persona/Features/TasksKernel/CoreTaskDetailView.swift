@@ -62,8 +62,8 @@ struct CoreTaskDetailView: View {
                 if UserDefaults.standard.bool(forKey: "showTodoHandoff"), detailState.value != nil { showHandOff = true }
                 #endif
             }
-            .task(id: address.id.rawValue) {
-                decisions.select(address.id.rawValue)
+            .task(id: "\(address.manager.rawValue)|\(address.id.rawValue)") {
+                decisions.select(address.id.rawValue, manager: model.itemManager(address.manager.rawValue))
                 await decisions.load()
             }
             .sheet(item: $editSeed) { seed in

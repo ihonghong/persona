@@ -803,6 +803,11 @@ data class Session(
      * the conversation is free (docs/protocol/protocol.md, `queued_relayed`): they are shown, never changed. Absent: none.
      */
     @SerialName("queued_relayed") val queuedRelayed: Int? = null,
+    /**
+     * Persona-sent client message IDs removed from a native runtime queue before ever executing
+     * (docs/protocol/protocol.md, `withdrawn_queued_ids`): settles stale local outbox bubbles and send receipts.
+     */
+    @SerialName("withdrawn_queued_ids") val withdrawnQueuedIds: List<String>? = null,
     @SerialName("background") val background: List<BackgroundTask>? = null,
     /** A short-lived list of shell and Monitor outcomes. Summary rows and older hubs can omit it. */
     @SerialName("background_ended") val backgroundEnded: List<BackgroundTask>? = null,

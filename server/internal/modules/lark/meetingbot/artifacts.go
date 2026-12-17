@@ -196,7 +196,7 @@ func (sess *session) persistShareMaterial(
 	shouldFetch := rawURL != "" || (sh.ObjType != "" && sh.FileToken != "")
 	if shouldFetch && !sess.isArtifactFetched(string(artID), shareID, rawURL, true) {
 		fetchCtx, cancel := context.WithTimeout(ctx, materialFetchTimeout)
-		doc, ownerTok, err := sess.svc.readSharedDocWithFallback(fetchCtx, sess.client, rawURL, sh.ObjType, sh.FileToken, true)
+		doc, ownerTok, err := sess.svc.readSharedDocWithFallback(fetchCtx, sess.client, rawURL, sh.ObjType, sh.FileToken, sess.asOwner)
 		cancel()
 		if err != nil {
 			reason = classifyChatError("doc", err)
@@ -314,8 +314,14 @@ func (sess *session) persistChatMaterial(
 		})
 	}
 
-	_, ownerOpenID, _, _, _ := sess.svc.host.BotClient()
-	senderIsOwner := strings.TrimSpace(ownerOpenID) != "" && strings.TrimSpace(string(chat.SenderOpenID)) == strings.TrimSpace(ownerOpenID)
+	// Whether whom the meeting is recorded for shared it (never the owner paired now): only their links are read as
+	// them, while they may be (sess.asOwner).
+	owner, _ := sess.cardOwner()
+	senderIsOwner := owner != "" && strings.TrimSpace(string(chat.SenderOpenID)) == owner
+	var ownerLink func() (string, bool)
+	if senderIsOwner {
+		ownerLink = sess.asOwner
+	}
 
 	for _, rawLink := range chat.Links {
 		link := strings.TrimSpace(rawLink)
@@ -329,7 +335,7 @@ func (sess *session) persistChatMaterial(
 
 		if !sess.isArtifactFetched(string(artID), "", link, senderIsOwner) {
 			fetchCtx, cancel := context.WithTimeout(ctx, materialFetchTimeout)
-			doc, ownerTok, err := sess.svc.readSharedDocWithFallback(fetchCtx, sess.client, link, "", "", senderIsOwner)
+			doc, ownerTok, err := sess.svc.readSharedDocWithFallback(fetchCtx, sess.client, link, "", "", ownerLink)
 			cancel()
 			if err != nil {
 				reason = classifyChatError("doc", err)

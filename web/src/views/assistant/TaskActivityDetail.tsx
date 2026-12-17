@@ -2,7 +2,7 @@ import { formatDate, t } from "../../i18n";
 import { backgroundWorkLine, type BackgroundWork } from "../../lib/background-work";
 import { reviewState } from "../../lib/supervision";
 import type { Todo } from "../../lib/todos";
-import { workflowCounts } from "../../lib/workflows";
+import { workflowCounts } from "../../lib/workflow-reads";
 
 /** A count with the step under way, then the rest of the line ("1/8 done · Verify and merge · Running a command"). */
 export interface StepLine {

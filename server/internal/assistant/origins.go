@@ -88,7 +88,7 @@ func (s *Service) originsLocked(ctx context.Context) bool {
 	m := map[string]*convOrigin{}
 	if st := s.store(); st != nil {
 		if _, err := st.Setting(ctx, originsKey, &m); err != nil {
-			s.logf("load conversation origins: %v", err)
+			s.logf("conversation origins operation=load outcome=unavailable reason=store_read")
 			return false
 		}
 	}
@@ -135,9 +135,18 @@ func (s *Service) originSet(ctx context.Context, machine, id, origin, ref, ext s
 	err := s.saveOriginsLocked(ctx)
 	b.mu.Unlock()
 	if err != nil {
-		s.logf("save conversation origins: %v", err)
+		s.logf("conversation origins operation=save outcome=unavailable reason=store_write machine_id=%s session_id=%s", machine, id)
 	}
 	s.publishSoon()
+	if origin == OriginTask {
+		if t, ok := s.pageRoutineTask(ctx, ref); ok && t.PageID != "" {
+			if _, pending := s.pendingPageRoutineStartBound(machine, id); pending {
+				s.pageRoutineDiscoveryChanged()
+			} else {
+				s.pageRoutineAccessChanged(ctx)
+			}
+		}
+	}
 }
 
 // originMadeMain drops the extension that opened conversation id, which becomes the main one: it is the user's from
@@ -346,13 +355,9 @@ func (s *Service) isAssistantRow(c proto.Session) bool {
 
 type originUndo = conversationhistory.OriginUndo[*convOrigin]
 
-func (s *Service) originOnMachine(o *convOrigin, sessionMachine string) bool {
-	return o.MachineID == "" || sessionMachine == "" || s.sameMachine(o.MachineID, sessionMachine)
-}
-
 func (s *Service) prunableOrigin(o *convOrigin, machine string, c proto.Session) bool {
 	return o != nil && o.By == originByBackfill && o.Origin != OriginSubagent && c.IsAgentIntroduced() &&
-		s.originOnMachine(o, firstNonEmpty(c.MachineID, machine))
+		conversationhistory.OriginOnMachine(o.MachineID, firstNonEmpty(c.MachineID, machine), s.sameMachine)
 }
 
 // BackfillResult is what one backfill did.
@@ -379,7 +384,7 @@ func (s *Service) backfillOrigins(ctx context.Context, machine string, list []pr
 			continue
 		}
 		o := b.m[c.SessionID]
-		if o != nil && !s.originOnMachine(o, firstNonEmpty(c.MachineID, machine)) {
+		if o != nil && !conversationhistory.OriginOnMachine(o.MachineID, firstNonEmpty(c.MachineID, machine), s.sameMachine) {
 			continue
 		}
 		seen[c.SessionID] = true
@@ -460,7 +465,7 @@ func (s *Service) backfillOrigins(ctx context.Context, machine string, list []pr
 		id := g.c.SessionID
 		mid := firstNonEmpty(g.c.MachineID, machine)
 		o := b.m[id]
-		if o != nil && !s.originOnMachine(o, mid) {
+		if o != nil && !conversationhistory.OriginOnMachine(o.MachineID, mid, s.sameMachine) {
 			continue
 		}
 		remember(id)
@@ -481,7 +486,7 @@ func (s *Service) backfillOrigins(ctx context.Context, machine string, list []pr
 	}
 	for _, id := range offlineSubagents {
 		o := b.m[id]
-		if o == nil || o.By != originByBackfill || o.Origin != OriginUser || !s.originOnMachine(o, offlineTodo[id]) {
+		if o == nil || o.By != originByBackfill || o.Origin != OriginUser || !conversationhistory.OriginOnMachine(o.MachineID, offlineTodo[id], s.sameMachine) {
 			continue
 		}
 		remember(id)

@@ -51,6 +51,7 @@ type ExternalWatchView struct {
 	Senders         []string            `json:"senders,omitempty"`
 	Keywords        []string            `json:"keywords,omitempty"`
 	Mentions        []string            `json:"mentions,omitempty"`
+	Kinds           []string            `json:"kinds,omitempty"`
 	MatchSummary    string              `json:"match_summary"`
 	OnMatch         ExternalWatchAction `json:"on_match"`
 	OnMatchLabel    string              `json:"on_match_label"`

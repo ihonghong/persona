@@ -128,8 +128,8 @@ func TestLarkCLIProfileEnv(t *testing.T) {
 		`read LARKSUITE_CLI_PROFILE; lark-cli im +chat-list`,
 		`printenv LARKSUITE_CLI_PROFILE; LARKSUITE_CLI_PROFILE=other lark-cli im +chat-list`,
 	} {
-		if v := classifyLark(cmd, nil, "", fakeRisk); v.deny != "" {
-			t.Errorf("%s: %s", cmd, v.deny)
+		if v := classifyLark(cmd, nil, "", fakeRisk); v.Deny != "" {
+			t.Errorf("%s: %s", cmd, v.Deny)
 		}
 	}
 }
@@ -139,15 +139,15 @@ func TestLarkCLIProfileEnv(t *testing.T) {
 func TestLarkCLIGateWithoutRisk(t *testing.T) {
 	needsLarkGate(t)
 	v := classifyLark(`lark-cli im +chat-create --name x`, nil, "", nil)
-	if len(v.calls) != 1 || larkDecision(proto.AssistantLark{}, v.calls[0]) != "confirm" {
+	if len(v.Calls) != 1 || larkDecision(proto.AssistantLark{}, v.Calls[0]) != "confirm" {
 		t.Fatalf("unknown risk should be confirmed: %+v", v)
 	}
 	v = classifyLark(`lark-cli im +chat-list`, nil, "", nil)
-	if len(v.calls) != 1 || larkDecision(proto.AssistantLark{}, v.calls[0]) != "allow" {
+	if len(v.Calls) != 1 || larkDecision(proto.AssistantLark{}, v.Calls[0]) != "allow" {
 		t.Fatalf("a list shortcut only reads: %+v", v)
 	}
 	v = classifyLark(`lark-cli skills list`, nil, "", nil)
-	if len(v.calls) != 1 || larkDecision(proto.AssistantLark{}, v.calls[0]) != "allow" {
+	if len(v.Calls) != 1 || larkDecision(proto.AssistantLark{}, v.Calls[0]) != "allow" {
 		t.Fatalf("skills list only prints: %+v", v)
 	}
 }
@@ -166,10 +166,10 @@ func TestLarkCLIRules(t *testing.T) {
 		`lark-cli im +chat-list`:                              "allow",
 	} {
 		v := classifyLark(cmd, nil, "", fakeRisk)
-		if len(v.calls) != 1 {
+		if len(v.Calls) != 1 {
 			t.Fatalf("%s: %+v", cmd, v)
 		}
-		if got := larkDecision(proto.AssistantLark{Rules: rules}, v.calls[0]); got != want {
+		if got := larkDecision(proto.AssistantLark{Rules: rules}, v.Calls[0]); got != want {
 			t.Errorf("%s: got %s, want %s", cmd, got, want)
 		}
 	}
@@ -188,10 +188,10 @@ func TestLarkCLIInComplexCommands(t *testing.T) {
 		`lark-cli im messages get --params '{"message_id":"om_x"}' | python3 -c 'print(1)'`:                                                          false,
 	} {
 		v := classifyLark(cmd, nil, "", fakeRisk)
-		if !v.other {
+		if !v.Other {
 			t.Fatalf("%s: the gate should not decide it alone: %+v", cmd, v)
 		}
-		got := v.cliWrite || v.unparsed && larkCLIRe.MatchString(cmd)
+		got := v.CliWrite || v.Unparsed && larkCLIRe.MatchString(cmd)
 		if got != write {
 			t.Errorf("%s: confirm whole = %v, want %v", cmd, got, write)
 		}
@@ -202,7 +202,7 @@ func TestLarkCLIInComplexCommands(t *testing.T) {
 func TestLarkCLISummary(t *testing.T) {
 	needsLarkGate(t)
 	v := classifyLark(`lark-cli im +messages-send --chat-id oc_x --text "下午三点开会" && lark-cli im messages delete --params '{"message_id":"om_x"}' && lark-cli wiki +move --node x && lark-cli im +messages-reply --as bot --message-id om_y --text 收到`, nil, "", fakeRisk)
-	s := larkSummary(nil, v.calls)
+	s := larkSummary(nil, v.Calls)
 	for _, want := range []string{"以你的身份在飞书上发消息\nlark-cli im +messages-send --chat-id oc_x --text 下午三点开会",
 		"撤回消息（lark-cli 标为高风险）", "写文档（lark-cli 没给出风险等级）\nlark-cli wiki +move --node x",
 		"以机器人身份在飞书上回复消息\nlark-cli im +messages-reply --as bot --message-id om_y --text 收到"} {
@@ -346,18 +346,18 @@ func TestParseLoginPATH(t *testing.T) {
 
 func cliGateTestAction(v larkVerdict) string {
 	switch {
-	case v.deny != "":
+	case v.Deny != "":
 		return "deny"
-	case v.other:
+	case v.Other:
 		return "other"
 	}
 	got := "allow"
-	for _, c := range v.calls {
+	for _, c := range v.Calls {
 		if larkDecision(proto.AssistantLark{}, c) == "confirm" {
 			got = "confirm"
 		}
 	}
-	if got == "allow" && v.unsure {
+	if got == "allow" && v.Unsure {
 		return "other"
 	}
 	return got
@@ -390,8 +390,8 @@ func TestLarkCLIUnambiguousBoolFlags(t *testing.T) {
 		{"trailing ambiguous json", `lark-cli api POST /open-apis/docs/v1/x --data '{"status":"draft"}' --json`, `{"status":"draft"}`, ""},
 	} {
 		v := classifyLark(tc.cmd, nil, "", fakeRisk)
-		if len(v.calls) != 1 || v.calls[0].Body != tc.wantBody || v.calls[0].Query != tc.wantQuery {
-			t.Errorf("%s: calls=%+v, want body=%q query=%q", tc.name, v.calls, tc.wantBody, tc.wantQuery)
+		if len(v.Calls) != 1 || v.Calls[0].Body != tc.wantBody || v.Calls[0].Query != tc.wantQuery {
+			t.Errorf("%s: calls=%+v, want body=%q query=%q", tc.name, v.Calls, tc.wantBody, tc.wantQuery)
 		}
 	}
 	if got := flagValue([]string{"--as", "bot", "--future-flag", "--as", "user"}, "--as"); got != "" {
@@ -415,7 +415,7 @@ func TestLarkCLIUnambiguousBoolFlags(t *testing.T) {
 			t.Errorf("larkFileReadLoops(%s): got %v, want %v", tc.cmd, got, tc.want)
 		}
 		v := classifyLarkRelaxed(tc.cmd, nil, "", fakeRisk, nil, true)
-		allowed := v.deny == "" && !v.unsure && !v.unknown && !v.dynamic && !v.cliWrite
+		allowed := v.Deny == "" && !v.Unsure && !v.Unknown && !v.Dynamic && !v.CliWrite
 		if allowed != tc.want {
 			t.Errorf("classifyLarkRelaxed(%s): allowed=%v, want %v (verdict=%+v)", tc.cmd, allowed, tc.want, v)
 		}

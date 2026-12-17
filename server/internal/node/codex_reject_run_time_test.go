@@ -66,8 +66,7 @@ func TestCodexRejectRunDatesRefusalBeforeLock(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
-	boundary := time.Now().Add(50 * time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
+	boundary := time.Now()
 	r.mu.Unlock()
 	locked = false
 	select {

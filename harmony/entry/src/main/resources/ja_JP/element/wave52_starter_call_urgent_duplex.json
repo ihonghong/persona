@@ -1,0 +1,88 @@
+{
+  "string": [
+    {
+      "name": "starter_call_opening",
+      "value": "会話を開いています…"
+    },
+    {
+      "name": "starter_call_still_opening",
+      "value": "まだ会話を開いています…"
+    },
+    {
+      "name": "starter_call_hanging_up",
+      "value": "切断中…"
+    },
+    {
+      "name": "starter_call_calling_label",
+      "value": "{label} に発信中…"
+    },
+    {
+      "name": "urgent_call_screen_only_approval",
+      "value": "安全のため、この承認は画面上でのみ確認できます。"
+    },
+    {
+      "name": "urgent_call_fallback_badge",
+      "value": "トランシーバー切替"
+    },
+    {
+      "name": "urgent_call_rule_paused_badge",
+      "value": "自動で一時停止中"
+    },
+    {
+      "name": "urgent_call_oncall_header",
+      "value": "オンコールトリガー"
+    },
+    {
+      "name": "urgent_call_oncall_status_label",
+      "value": "Feishu P0/P1 アラート"
+    },
+    {
+      "name": "urgent_call_status_on",
+      "value": "オン"
+    },
+    {
+      "name": "urgent_call_status_off",
+      "value": "オフ"
+    },
+    {
+      "name": "urgent_call_oncall_summary",
+      "value": "最小重大度 {severity} · 通知待機 {minutes} 分 · 信頼済みボット {count} 件"
+    },
+    {
+      "name": "urgent_call_oncall_inactive_disabled",
+      "value": "オンコール発信は無効になっています。"
+    },
+    {
+      "name": "urgent_call_oncall_inactive_no_senders",
+      "value": "エスカレーションするには信頼済みオンコールボットを追加してください。"
+    },
+    {
+      "name": "urgent_call_oncall_candidates",
+      "value": "最近検出されたオンコールボット候補が {count} 件あります"
+    },
+    {
+      "name": "urgent_call_auto_tighten_header",
+      "value": "自動厳格化の履歴"
+    },
+    {
+      "name": "urgent_call_auto_tighten_summary",
+      "value": "{count} 件の自動厳格化が有効です。チャットで Persona に頼めばいつでも元に戻せます。"
+    },
+    {
+      "name": "urgent_call_error_oncall_window",
+      "value": "通知待機時間は 2〜5 分で指定してください。"
+    },
+    {
+      "name": "urgent_call_error_oncall_severity",
+      "value": "最小オンコール重大度は P0 または P1 である必要があります。"
+    },
+    {
+      "name": "urgent_call_error_oncall_list",
+      "value": "信頼済みリストの項目は空にできず、最大 32 件・80 文字までです。"
+    },
+    {
+      "name": "urgent_call_error_oncall_sender",
+      "value": "信頼済みボットにユーザー open_id（ou_...）は登録できません。"
+    }
+  ]
+}

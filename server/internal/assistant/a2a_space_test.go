@@ -147,7 +147,7 @@ func TestA2ASpaceParityAndWorkdirRoot(t *testing.T) {
 func TestA2ASpaceWorkdirAndPermissionGuards(t *testing.T) {
 	s, h, _, space, _, _, _ := spaceA2AFixture(t)
 	h.fakeModel(t)
-	for _, cwd := range []string{"/home/me/.persona/assistant", "/home/me/.persona/tracks/qa-notes", "/home/me/.persona/tracks/qa-other/scratch", "/home/me/.persona/health"} {
+	for _, cwd := range []string{"/home/me/.persona/assistant", "/home/me/.persona/tracks/qa-notes", "/home/me/.persona/tracks/qa-other/work", "/home/me/.persona/health"} {
 		if res := spaceA2ACall(t, s, space, "a2a_send", map[string]any{"machine_id": "box", "cwd": cwd,
 			"message_id": "space-into-track-" + strings.ReplaceAll(cwd, "/", "_"), "text": "Work in a blocked folder."}); !res.IsError || !strings.Contains(resultText(res), errA2ATrackDir.Error()) {
 			t.Errorf("launch into %s = %s, want errA2ATrackDir", cwd, resultText(res))
@@ -155,6 +155,10 @@ func TestA2ASpaceWorkdirAndPermissionGuards(t *testing.T) {
 	}
 	if !errors.Is(errA2ATrackDir, errA2AUnavailable) {
 		t.Error("errA2ATrackDir must wrap errA2AUnavailable")
+	}
+	money := a2aRef{Machine: "mac", Session: "space-money-0001"}
+	if _, err := validateA2ALaunchTarget(s, t.Context(), s.a2aConfig(t.Context()), money, a2aRef{Machine: "box"}, "", &a2aLaunch{}); err == nil {
+		t.Fatal("sensitive Space caller launched with an omitted cwd")
 	}
 	for _, mode := range []string{"acceptEdits", "auto", "bypassPermissions"} {
 		if res := spaceA2ACall(t, s, space, "a2a_send", map[string]any{"machine_id": "box", "cwd": "/code/app", "permission_mode": mode,

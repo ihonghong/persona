@@ -1122,6 +1122,9 @@ func (n *Node) assistantSendResult(id string, queued bool) map[string]any {
 		res["queued"] = true
 	}
 	if id != "" {
+		if n.codexAssistantTitle(id) != nil {
+			res["codex_title"] = true
+		}
 		if m := n.assistantModeOf(id); m != "" {
 			res["permission_mode"] = m
 		}

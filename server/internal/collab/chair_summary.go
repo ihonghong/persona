@@ -12,10 +12,8 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// The chair's closing summary on the owner's request (#24839): the owner says "summary" and the run's chair writes it.
-// A roundtable waiting for the chair's evaluation is closed by it as converged (ChairEvaluate); any other run (one the
-// owner took over, a linear hand-off after it) gets the summary as a chair_summary message of its own, which changes
-// no run. Either way it is one message from the chair, so whatever reads the log sees it the same way.
+// A closing summary is a separate, approved chair turn. A stopped or superseded table
+// cannot start one, even if a follow-up arrives on its original Feishu thread.
 
 // ErrNoChair is a summary asked of a run that has no chair to write it.
 var ErrNoChair = errors.New("collab: the run has no chair")
@@ -48,7 +46,7 @@ func (e *Engine) PostChairSummary(ctx context.Context, groupID collabwire.GroupI
 	if err != nil {
 		return collabwire.GroupMessage{}, err
 	}
-	if !isMember {
+	if !isMember || chairID != run.Policy.ChairID {
 		return collabwire.GroupMessage{}, fmt.Errorf("%w: %s in %s", ErrNotGroupMember, chairID, groupID)
 	}
 	now := e.now()
@@ -118,7 +116,7 @@ func (x *Executor) Summarize(groupID collabwire.GroupID, runID collabwire.GroupR
 	}()
 }
 
-func (x *Executor) summarize(groupID collabwire.GroupID, runID collabwire.GroupRunID, language string) error {
+func (x *Executor) summarize(groupID collabwire.GroupID, runID collabwire.GroupRunID, language string) (result error) {
 	ctx, cancel := context.WithTimeout(x.ctx, summaryWait)
 	defer cancel()
 	e := x.engine
@@ -137,42 +135,119 @@ func (x *Executor) summarize(groupID collabwire.GroupID, runID collabwire.GroupR
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if !ok || chair.Role != collabwire.GroupMemberRoleChair || !CanSpeakAtRoundtable(chair) {
 		return ErrNoChair
 	}
-	members, err := e.ListMembers(ctx, groupID)
+	permit, err := e.reserveChair(ctx, groupID, runID, chair.ParticipantID)
 	if err != nil {
 		return err
 	}
-	msgs, err := e.listAllMessages(ctx, groupID)
+	defer func() {
+		if result == nil || x.ctx.Err() != nil {
+			return
+		}
+		reason := collabwire.RunStopReasonDispatchFailed
+		switch {
+		case errors.Is(result, ErrDispatchDenied):
+			reason = collabwire.RunStopReasonDispatchDenied
+		case errors.Is(result, context.DeadlineExceeded):
+			reason = collabwire.RunStopReasonTimeoutGuardrail
+		case errors.Is(result, ErrGuardrailTripped):
+			reason = collabwire.RunStopReasonCausalBudgetExhausted
+		}
+		x.abandon(permit, reason, "chair did not finish")
+	}()
+	budget, err := e.TurnBudgetFor(ctx, permit)
 	if err != nil {
 		return err
 	}
-	permit := collabwire.TurnPermit{GroupID: groupID, RunID: runID, Epoch: g.Epoch, SpeakerID: chair.ParticipantID,
-		Round: run.CurrentRound, TurnID: collabwire.GroupTurnID(fmt.Sprintf("summary_%s_%d", runID, g.Epoch)), IssuedAt: e.now()}
+	if !budget.Allowed {
+		return ErrGuardrailTripped
+	}
+	turnCtx, stop := context.WithDeadline(ctx, budget.Deadline)
+	defer stop()
+	t := &inflightTurn{permit: permit, member: chair, cancel: stop}
+	if !x.track(t) {
+		return ErrStaleTurnPermit
+	}
+	defer x.untrack(t)
+	members, err := e.ListMembers(turnCtx, groupID)
+	if err != nil {
+		return err
+	}
+	msgs, err := e.listRunMessagesLocked(turnCtx, groupID, runID)
+	if err != nil {
+		return err
+	}
 	prompt := renderChairSummaryPrompt(g, run, chair, members, permit, msgs, language)
-	out, err := x.transport.DispatchTurn(ctx, collabwire.TurnDispatchRequest{Permit: permit, Member: chair, Prompt: prompt,
+	out, err := x.transport.DispatchTurn(turnCtx, collabwire.TurnDispatchRequest{Permit: permit, Member: chair, Prompt: prompt,
 		Context: collabwire.TurnContextPack{Permit: permit, GroupName: g.Name, Topic: run.Topic, Agenda: run.Agenda}})
-	text := strings.TrimSpace(out.Text)
-	if err != nil && text == "" {
+	if err != nil {
 		return err
 	}
+	if err := turnCtx.Err(); err != nil {
+		return err
+	}
+	text := strings.TrimSpace(out.Text)
 	if text == "" {
 		return fmt.Errorf("%w: the chair gave no summary", ErrInvalidInput)
 	}
-	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
-	defer saveCancel()
-	if cur, err := e.GetRun(saveCtx, runID); err == nil && cur.Status == collabwire.GroupRunStatusRunning &&
-		cur.Policy.Mode == collabwire.RunPolicyModeRoundtable && cur.ActiveTurn == nil {
-		if _, err := e.ChairEvaluate(saveCtx, collabwire.ChairDecisionRequest{GroupID: groupID, RunID: runID,
-			ChairID: chair.ParticipantID, Converged: true, Summary: text}); err == nil {
-			return nil
-		} else if !errors.Is(err, ErrInvalidTransition) {
+	tokens := out.Tokens
+	if tokens <= 0 {
+		tokens = EstimateTokens(prompt) + EstimateTokens(text)
+	}
+	return e.commitChair(turnCtx, permit, text, tokens)
+}
+
+// The summary is dispatched by Summarize, so notify observers without issuing a
+// second ordinary statement. Persist the permit before asking for approval.
+func (e *Engine) reserveChair(ctx context.Context, groupID collabwire.GroupID, runID collabwire.GroupRunID, chair collabwire.ParticipantID) (collabwire.TurnPermit, error) {
+	defer e.lock()()
+	var empty collabwire.TurnPermit
+	g, err := e.GetGroup(ctx, groupID)
+	if err != nil {
+		return empty, err
+	}
+	run, err := e.GetRun(ctx, runID)
+	if err != nil {
+		return empty, err
+	}
+	if run.GroupID != g.ID || run.Epoch != g.Epoch || g.ActiveRunID != run.ID || run.Status != collabwire.GroupRunStatusRunning ||
+		run.ActiveTurn != nil || run.Policy.ChairID != chair || run.RoundtablePhase != collabwire.RoundtablePhaseFeedbackWindow {
+		return empty, ErrInvalidTransition
+	}
+	now := e.now()
+	permit := e.issuePermitLocked(groupID, runID, run.Epoch, chair, run.CurrentRound, now, run.DeadlineAt)
+	run.ActiveTurn = &permit
+	run.UpdatedAt = now
+	if err := e.store.PutRun(ctx, run); err != nil {
+		return empty, err
+	}
+	e.emit(collabwire.CollabEvent{Kind: collabwire.CollabEventKindPhaseChanged, GroupID: groupID, RunID: runID, TurnID: permit.TurnID, Epoch: permit.Epoch, Detail: string(collabwire.RoundtablePhaseChairEval), At: now})
+	return permit, nil
+}
+
+func (e *Engine) commitChair(ctx context.Context, permit collabwire.TurnPermit, text string, tokens int) error {
+	defer e.lock()()
+	return e.commitTurnChange(func() error {
+		run, err := e.GetRun(ctx, permit.RunID)
+		if err != nil {
 			return err
 		}
-	}
-	_, err = e.PostChairSummary(saveCtx, groupID, runID, chair.ParticipantID, text)
-	return err
+		if run.ActiveTurn == nil || !collabwire.PermitMatches(*run.ActiveTurn, permit) {
+			return ErrStaleTurnPermit
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if over, err := e.chargeBudgetLocked(ctx, permit.GroupID, permit.RunID, tokens, e.now()); err != nil {
+			return err
+		} else if over {
+			return ErrGuardrailTripped
+		}
+		_, err = e.chairEvaluateLocked(ctx, collabwire.ChairDecisionRequest{GroupID: permit.GroupID, RunID: permit.RunID, ChairID: permit.SpeakerID, Converged: true, Summary: text}, permit.TurnID)
+		return err
+	})
 }
 
 // renderChairSummaryPrompt is the chair's summary prompt over the group's messages since the roundtable started: its

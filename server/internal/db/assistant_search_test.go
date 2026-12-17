@@ -319,6 +319,12 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 	if err := d.PutSearchPage(ctx, "server", "offline", "h1", 1, "offlineprefix", []SearchItemRow{{Seq: 1, ItemID: "o1", Role: "user", Body: "omega offline", Folded: "omega offline"}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.PutSearchPage(ctx, "server", "partial", "h1", 2, "partialprefix", []SearchItemRow{
+		{Seq: 1, ItemID: "p1", Role: "user", Body: "oldpartial one", Folded: "oldpartial one"},
+		{Seq: 2, ItemID: "p2", Role: "user", Body: "oldpartial two", Folded: "oldpartial two"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.ResetSearch(ctx); err != nil { // create rebuild request (increments reset count)
 		t.Fatal(err)
 	}
@@ -327,6 +333,10 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 		t.Fatalf("rebuild state %+v ok=%v err=%v", rb, ok, err)
 	}
 	if err := d.PutSearchStagePage(ctx, "server", "trip", "h3", 1, "stageprefix", []SearchItemRow{{Seq: 1, ItemID: "s1", Role: "user", Body: "delta", Folded: "delta", Checksum: SearchRowChecksum(1, "s1", "user", "delta", "delta"), PrefixHash: "stageprefix"}}); err != nil {
+		t.Fatal(err)
+	}
+	// A partial stage read of a conversation that is not caught up must not replace its complete live generation.
+	if err := d.PutSearchStagePage(ctx, "server", "partial", "h2", 1, "newpartialprefix", []SearchItemRow{{Seq: 1, ItemID: "np1", Role: "user", Body: "partialnew", Folded: "partialnew"}}); err != nil {
 		t.Fatal(err)
 	}
 	if hits, _ := d.SearchAssistantItems(ctx, []string{"server"}, []string{"trip"}, []string{"delta"}, 5); len(hits) != 0 {
@@ -355,8 +365,9 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 	if err := d.PutConversationDeletion(ctx, "server", "gone", []byte(`{"machine":"server","id":"gone","at":"2026-11-14T09:00:00Z"}`)); err != nil {
 		t.Fatal(err)
 	}
+	caught := []SearchConversationKey{{MachineID: "server", SessionID: "trip"}}
 	// A swap for a stale generation or reset count is refused without publishing the stage or clearing the record.
-	if err := d.SwapSearchStage(ctx, rb.Generation, rb.TargetReset+1); !errors.Is(err, ErrSearchRebuildStale) {
+	if err := d.SwapSearchStage(ctx, rb.Generation, rb.TargetReset+1, caught); !errors.Is(err, ErrSearchRebuildStale) {
 		t.Fatalf("stale swap error = %v, want ErrSearchRebuildStale", err)
 	}
 	if cur, ok, _ := d.SearchRebuildState(ctx); !ok || cur != rb {
@@ -365,7 +376,7 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 	if hits, _ := d.SearchAssistantItems(ctx, []string{"server"}, []string{"trip"}, []string{"beta"}, 5); len(hits) != 1 {
 		t.Fatalf("stale swap disturbed the live generation: %+v", hits)
 	}
-	if err := d.SwapSearchStage(ctx, rb.Generation, rb.TargetReset); err != nil {
+	if err := d.SwapSearchStage(ctx, rb.Generation, rb.TargetReset, caught); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, _ := d.SearchRebuildState(ctx); ok {
@@ -387,6 +398,16 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 	if hits, _ := d.SearchAssistantItems(ctx, []string{"server"}, []string{"offline"}, []string{"omega"}, 5); len(hits) != 1 {
 		t.Fatalf("preserved live conversation not searchable after swap: %+v", hits)
 	}
+	// The partially staged, non-caught-up conversation lost its partial stage and kept its complete live rows.
+	if rows, _ := d.SearchIndexRowsAfter(ctx, "server", "partial", -1, "", 10); len(rows) != 2 || rows[0].Body != "oldpartial one" || rows[1].Body != "oldpartial two" {
+		t.Fatalf("partial stage replaced the complete live generation: %+v", rows)
+	}
+	if hits, _ := d.SearchAssistantItems(ctx, []string{"server"}, []string{"partial"}, []string{"partialnew"}, 5); len(hits) != 0 {
+		t.Fatalf("partial staged row became live after swap: %+v", hits)
+	}
+	if hits, _ := d.SearchAssistantItems(ctx, []string{"server"}, []string{"partial"}, []string{"oldpartial"}, 5); len(hits) != 2 {
+		t.Fatalf("preserved complete live rows not searchable after swap: %+v", hits)
+	}
 
 	// A second reset creates a newer generation; a swap attempted for the first is stale and leaves the new
 	// generation's stage and record untouched, then the new generation swaps normally.
@@ -403,7 +424,7 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 	if err := d.PutSearchStagePage(ctx, "server", "trip", "h4", 1, "epsilonprefix", []SearchItemRow{{Seq: 1, ItemID: "e1", Role: "user", Body: "epsilon", Folded: "epsilon", Checksum: SearchRowChecksum(1, "e1", "user", "epsilon", "epsilon"), PrefixHash: "epsilonprefix"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SwapSearchStage(ctx, rb.Generation, rb.TargetReset); !errors.Is(err, ErrSearchRebuildStale) {
+	if err := d.SwapSearchStage(ctx, rb.Generation, rb.TargetReset, caught); !errors.Is(err, ErrSearchRebuildStale) {
 		t.Fatalf("old-generation swap error = %v, want ErrSearchRebuildStale", err)
 	}
 	if cur, ok, _ := d.SearchRebuildState(ctx); !ok || cur != rb2 {
@@ -412,7 +433,7 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 	if rows, _ := d.SearchStageIndexRowsAfter(ctx, "server", "trip", -1, "", 10); len(rows) != 1 || rows[0].Body != "epsilon" {
 		t.Fatalf("old-generation swap touched the newer stage: %+v", rows)
 	}
-	if err := d.SwapSearchStage(ctx, rb2.Generation, rb2.TargetReset); err != nil {
+	if err := d.SwapSearchStage(ctx, rb2.Generation, rb2.TargetReset, caught); err != nil {
 		t.Fatal(err)
 	}
 	if hits, _ := d.SearchAssistantItems(ctx, []string{"server"}, []string{"trip"}, []string{"epsilon"}, 5); len(hits) != 1 {
@@ -420,9 +441,10 @@ func TestAssistantSearchIncrementalAndStagedRebuild(t *testing.T) {
 	}
 }
 
-// The cursor prefix-hash repair migration recomputes each cursor's prefix hash from the last indexed row at or before
-// its after_seq (0514 could rewind after_seq while keeping later rows), including the empty prefix before any row.
-func TestAssistantSearchCursorPrefixMigration(t *testing.T) {
+// The Go runtime self-heal computes each cursor's prefix hash from the last indexed row at or before its after_seq
+// (0514 could rewind after_seq while keeping later rows), including the empty prefix before any row. It needs no
+// rewrite of existing data in a migration.
+func TestAssistantSearchCursorPrefixSelfHeal(t *testing.T) {
 	ctx := context.Background()
 	d, err := Open(ctx, freshDatabase(t), ManagerSet)
 	if err != nil {
@@ -448,24 +470,20 @@ func TestAssistantSearchCursorPrefixMigration(t *testing.T) {
 	if err := d.PutSearchPage(ctx, "server", "rewound", "h1", 3, chain, rows); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate the old backfill after a 0514-style rewind: after_seq=2 but prefix_hash from row 3.
+	// Simulate the stale stored hash after a 0514-style rewind: after_seq=2 but prefix_hash from row 3.
 	if _, err := d.pool.Exec(ctx, `UPDATE assistant_search_cursors SET after_seq = 2, prefix_hash = $1 WHERE machine_id = 'server' AND session_id = 'rewound'`, prefixes[2]); err != nil {
 		t.Fatal(err)
 	}
-	// A cursor rewound before every indexed row must end up with the empty prefix.
+	// A cursor rewound before every indexed row must report the empty prefix.
 	emptyRow, emptyChain := mk(4, "later", "")
 	if err := d.PutSearchPage(ctx, "server", "beforerows", "h1", 1, emptyChain, []SearchItemRow{emptyRow}); err != nil {
 		t.Fatal(err)
 	}
-	files, err := fs.Glob(migrations, "migrations/manager/*_assistant_search_cursor_prefix.sql")
-	if err != nil || len(files) != 1 {
-		t.Fatalf("cursor prefix migration files %v, %v", files, err)
-	}
-	sql, err := fs.ReadFile(migrations, files[0])
-	if err != nil {
+	// The staged generation self-heals the same way.
+	if err := d.PutSearchStagePage(ctx, "server", "staged", "h1", 3, chain, rows); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.pool.Exec(ctx, string(sql)); err != nil {
+	if _, err := d.pool.Exec(ctx, `UPDATE assistant_search_stage_cursors SET after_seq = 2, prefix_hash = $1 WHERE machine_id = 'server' AND session_id = 'staged'`, prefixes[2]); err != nil {
 		t.Fatal(err)
 	}
 	cursors, err := d.SearchCursors(ctx)
@@ -477,9 +495,16 @@ func TestAssistantSearchCursorPrefixMigration(t *testing.T) {
 		got[c.SessionID] = c
 	}
 	if c := got["rewound"]; c.AfterSeq != 2 || c.PrefixHash != prefixes[1] {
-		t.Fatalf("rewound cursor after repair %+v, want prefix %s", c, prefixes[1])
+		t.Fatalf("rewound cursor after self-heal %+v, want prefix %s", c, prefixes[1])
 	}
 	if c := got["beforerows"]; c.AfterSeq != 1 || c.PrefixHash != "" {
-		t.Fatalf("cursor before rows after repair %+v, want empty prefix", c)
+		t.Fatalf("cursor before rows after self-heal %+v, want empty prefix", c)
+	}
+	stage, err := d.SearchStageCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stage) != 1 || stage[0].SessionID != "staged" || stage[0].AfterSeq != 2 || stage[0].PrefixHash != prefixes[1] {
+		t.Fatalf("staged cursor after self-heal %+v, want prefix %s", stage, prefixes[1])
 	}
 }

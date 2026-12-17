@@ -490,7 +490,7 @@ func TestConversationSwitchRestoreWithInheritedPermissionMode(t *testing.T) {
 			t.Fatal(err)
 		}
 		state.Batches[0].Items[0].Target.PermissionMode = ""
-		if err := r.s.convswitch().Save(ctx, state); err != nil {
+		if err := r.d.PutSetting(ctx, convswitch.SwitchesKey, state); err != nil {
 			t.Fatal(err)
 		}
 

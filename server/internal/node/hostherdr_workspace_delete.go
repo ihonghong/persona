@@ -35,7 +35,7 @@ func (n *Node) inspectHerdrDeletion(ctx context.Context, id string, closeOnly bo
 	if !ok {
 		return nil, 0, localws.WorktreeUnsupported(host.Herdr)
 	}
-	route, err := hh.target(ctx, id)
+	route, err := hh.Target(ctx, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -65,9 +65,9 @@ func (n *Node) inspectHerdrDeletion(ctx context.Context, id string, closeOnly bo
 		spaces[0].Cwd = real
 	}
 	target := &herdrWorkspaceDeletion{host: hh, route: route, workspace: spaces[0], panes: strings.Join(panes, "\n"), closeOnly: closeOnly}
-	if route.c.Socket != "" {
+	if route.Client().Socket != "" {
 		// The CLI can reach servers whose socket is unavailable to this client.
-		target.socket, _ = os.Stat(route.c.Socket)
+		target.socket, _ = os.Stat(route.Client().Socket)
 	}
 	entry := &composerDeletion{node: n, herdr: target, created: time.Now()}
 	if closeOnly {
@@ -104,7 +104,7 @@ func (n *Node) inspectHerdrDeletion(ctx context.Context, id string, closeOnly bo
 func sameHerdrDeletion(a, b *composerDeletion) bool {
 	x, y := a.herdr, b.herdr
 	if x == nil || y == nil || x.workspace.ID != y.workspace.ID || x.workspace.Cwd != y.workspace.Cwd ||
-		x.route.c.Socket != y.route.c.Socket || x.route.session != y.route.session || x.panes != y.panes ||
+		x.route.Client().Socket != y.route.Client().Socket || x.route.SessionName() != y.route.SessionName() || x.panes != y.panes ||
 		x.closeOnly != y.closeOnly || x.branch != y.branch || x.common != y.common {
 		return false
 	}
@@ -193,11 +193,11 @@ func (n *Node) herdrWorktreeDelete(ctx context.Context, id string, in workspaceD
 	target := current.herdr
 	var seeded []string
 	if in.CloseOnly {
-		err = target.route.c.WorkspaceClose(ctx, target.route.id)
+		err = target.route.Client().WorkspaceClose(ctx, target.route.PaneID())
 	} else {
 		n.localWorkspace().HarvestWorktreeTargetCache(ctx, target.workspace.Cwd)
 		seeded = localws.PrepareSeededWorktreeRemoval(target.workspace.Cwd)
-		err = target.route.c.WorktreeRemove(ctx, target.route.id, in.Force)
+		err = target.route.Client().WorktreeRemove(ctx, target.route.PaneID(), in.Force)
 	}
 	result := n.reconcileHerdrDeletion(ctx, prior)
 	if err != nil {
@@ -209,7 +209,7 @@ func (n *Node) herdrWorktreeDelete(ctx context.Context, id string, in workspaceD
 			return nil, refusal("worktree_herdr_children", composerError(ctx, "herdr_children").Error(), nil)
 		}
 		if !in.CloseOnly && localws.RemoveSeededPaths(seeded) {
-			err = target.route.c.WorktreeRemove(ctx, target.route.id, in.Force)
+			err = target.route.Client().WorktreeRemove(ctx, target.route.PaneID(), in.Force)
 			result = n.reconcileHerdrDeletion(ctx, prior)
 			if result.Removed {
 				return result, nil

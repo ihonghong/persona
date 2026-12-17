@@ -20,9 +20,8 @@ import { HEALTH_TRACK, loadTracks, useTrack } from "../../lib/tracks";
 import type { AssistantInfo, Session } from "../../lib/types";
 import { Button, Dialog, EASE, IconButton, Loading, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
-import { ChatHeaderContribution } from "../../views/chat/ChatHeaderActions";
-import { ChatView } from "../../views/chat/ChatView";
-import { Composer, type Outgoing } from "../../views/chat/Composer";
+import { useChatSurface } from "../../views/chat/chat-surface";
+import type { Outgoing } from "../../lib/composer-outgoing";
 import { AssistantModelPill } from "../../views/chat/ModelPill";
 import { lazyOverlay } from "../../views/LazyOverlay";
 import { conversationTitle, newestFirst } from "../../views/assistant/conversations";
@@ -151,6 +150,7 @@ function HealthChatActions({ sid, list, ongoing }: { sid: string; list: Session[
 /** One of the space's conversations, on the space's machine (its list says which); a list that could not be read
  *  says why, with Retry. */
 function HealthConversation({ sid, at, onToggleSidebar }: { sid: string; at?: string; onToggleSidebar: () => void }) {
+  const { ChatView, ChatHeaderContribution } = useChatSurface();
   const { list, mainSid, mid: spaceMid, error, reload } = useHealthConversations();
   const mid = list?.find((row) => row.session_id === sid)?.machine_id || spaceMid;
   const [retrying, setRetrying] = useState(false);
@@ -176,6 +176,7 @@ function HealthConversation({ sid, at, onToggleSidebar }: { sid: string; at?: st
 }
 
 function HealthHome({ fresh, onToggleSidebar, draftKey }: { fresh: boolean; onToggleSidebar: () => void; draftKey: string }) {
+  const { Composer } = useChatSurface();
   // a report picked in the box goes to the space's machine, into its reports/
   const { list, mainSid, mid, error, reload } = useHealthConversations();
   const main = list?.find((row) => row.session_id === mainSid && !row.deleted);

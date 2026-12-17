@@ -20,7 +20,7 @@ import (
 // known too; its tests render every template and parse the result, which keeps the two in step.
 
 var (
-	noticeHeadRe   = lazyre.New(`^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|没开起来)(?:（(.+)）)?$`)
+	noticeHeadRe   = lazyre.New(`^🔔 任务「(.+)」(做完了|在等用户|被模型服务出错打断了|stopped in the agent|没开起来)(?:（(.+)）)?$`)
 	followupHeadRe = lazyre.New(`^⏰ (.+)（(你之前安排的跟进|定时任务(?:，每 [^）]+)?)）$`)
 	wakeHeadRe     = lazyre.New(`^⏰（Persona 叫醒你，第 \d+ 次）你上一轮停下时说在等「(.*?)」`)
 	superviseRe    = lazyre.New(`^📋 督办：你派出去的任务有 (\d+) 个要你处理$`)
@@ -98,7 +98,7 @@ const lostTasksHead = "⚠️ 运行你的 node 刚重启过"
 // kbHintHead starts assistant/routine_kb_hint, which a daily run's prompt may end with.
 const kbHintHead = "（知识库"
 
-var noticeStates = map[string]string{"做完了": "done", "在等用户": "needs", "被模型服务出错打断了": "interrupted", "没开起来": "failed"}
+var noticeStates = map[string]string{"做完了": "done", "在等用户": "needs", "被模型服务出错打断了": "interrupted", "stopped in the agent": "interrupted", "没开起来": "failed"}
 
 var noticeLines = map[string]string{"done": "做完了", "needs": "在等你", "interrupted": "被打断了", "failed": "没开起来"}
 

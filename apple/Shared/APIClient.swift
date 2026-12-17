@@ -249,6 +249,46 @@ nonisolated struct APIClient: Sendable {
     var extensionsAPI = false
     /// Explicitly advertised by this hub's hello; absent/unknown stays compatible with pre-rename hubs.
     var personaNaming = false
+    /// Task and module route features the hub's authenticated hello aggregates (its default target before a manager
+    /// roster is read, or an older hub's only answer).
+    var helloTaskRouteFeatures = TaskRouteFeatures()
+    /// Each Manager's own route features from `GET /api/v1/managers`, by Manager id. A request targeting a Manager is
+    /// gated by that Manager's entry rather than the hub-wide hello aggregate (#34278).
+    var managerTaskRouteFeatures: [String: TaskRouteFeatures] = [:]
+    /// The roster's default Manager id.
+    var taskRouteDefaultManager: String?
+
+    /// The route features of this client's target Manager: an explicit Manager's roster entry, else the default
+    /// Manager's entry. Before a roster is read the hello aggregate applies to the default target; an explicit Manager
+    /// without a roster entry stays on the legacy route (a 409 `tasks_contracts_unavailable` write cannot be replayed).
+    var taskRouteFeatures: TaskRouteFeatures {
+        if let managerID, !managerID.isEmpty {
+            guard !managerTaskRouteFeatures.isEmpty else { return TaskRouteFeatures() }
+            return managerTaskRouteFeatures[managerID] ?? TaskRouteFeatures()
+        }
+        if !managerTaskRouteFeatures.isEmpty {
+            return taskRouteDefaultManager.flatMap { managerTaskRouteFeatures[$0] } ?? TaskRouteFeatures()
+        }
+        return helloTaskRouteFeatures
+    }
+
+    /// The target Manager advertises `tasks_write_routes_v1`.
+    var taskWriteRoutes: Bool {
+        get { taskRouteFeatures.writeRoutes }
+        set { helloTaskRouteFeatures.writeRoutes = newValue }
+    }
+
+    /// The target Manager advertises `module.personal-todos`.
+    var personalTodosModule: Bool {
+        get { taskRouteFeatures.personalTodos }
+        set { helloTaskRouteFeatures.personalTodos = newValue }
+    }
+
+    /// The target Manager advertises `module.task-workspace`.
+    var taskWorkspaceModule: Bool {
+        get { taskRouteFeatures.taskWorkspace }
+        set { helloTaskRouteFeatures.taskWorkspace = newValue }
+    }
     /// The hub's hello has `sessions_lookup`: one session's complete row can be asked for by machine and id.
     var sessionLookup = false
     /// The hub tracks archived Agents and supports opting them into exact reads and ranked search.

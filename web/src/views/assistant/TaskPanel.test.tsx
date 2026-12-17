@@ -669,6 +669,38 @@ describe("task panel dispatch feedback (#7552)", () => {
 });
 
 describe("under the right-hand workspace's tabs (#30419)", () => {
+  it.each(["released", "unassigned"])("keeps Files with the chat when the previous worker is %s", async (initial) => {
+    const before = location.href;
+    localStorage.setItem("persona.labs.side_workspace", "1");
+    history.replaceState(null, "", "/persona/example-conversation");
+    try {
+      const replacement = { ...second, cwd: "/replacement" };
+      const agent = initial === "released" ? { mid: first.machine_id, sid: first.session_id } : undefined;
+      await open({ kind: "task", todo: "example-task", agent }, task(agent ? [first] : []), [first, replacement]);
+      const tab = (id: string) => host.querySelector<HTMLButtonElement>(`aside [data-tab="${id}"]`);
+      const picker = () => host.querySelector<HTMLElement>("aside [data-workspace-subject]")?.dataset.workspaceSubject;
+      await vi.waitFor(() => expect(tab("chat")).not.toBeNull());
+      if (agent) expect(picker()).toBe(`${agent.mid}/${agent.sid}`);
+      else expect(tab("files")).toBeNull();
+
+      servedTodo = { ...task([first, replacement]), updated_at: "2026-11-10T09:00:00Z" };
+      servedTodo.agents![0].released_at = servedTodo.updated_at;
+      await act(async () => { await refreshTodos(); });
+      await settle();
+      expect(picker()).toBe(`${replacement.machine_id}/${replacement.session_id}`);
+      expect(tab("files")).not.toBeNull();
+      expect(getPanel()).toMatchObject({ kind: "task", agent: { mid: replacement.machine_id, sid: replacement.session_id } });
+      await act(async () => {
+        tab("files")!.click();
+        await import("../session/FilesPanel");
+      });
+      expect(getPanel()).toEqual({ kind: "files", mid: replacement.machine_id, sid: replacement.session_id, cwd: replacement.cwd });
+    } finally {
+      localStorage.removeItem("persona.labs.side_workspace");
+      history.replaceState({}, "", before);
+    }
+  });
+
   it("beside a Persona chat, draws a slim bar with the Agent picker over its chat, which has no header of its own", async () => {
     const before = location.href;
     localStorage.setItem("persona.labs.side_workspace", "1");

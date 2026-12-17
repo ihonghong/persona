@@ -37,6 +37,7 @@ func (d *historyDriver) gate(ctx context.Context) error {
 		return halt(false, "not_listed")
 	}
 	d.pageOverride = src.PageLimit
+	d.runLast = normalizeRunLast(src.RunLast)
 	// Refresh thresholds and page sizes. Keep the active profile, rest, watch window and samples.
 	if pc := d.remotePacer; pc != nil {
 		defaults := historyProfile(pc.pace.Profile)
@@ -330,9 +331,10 @@ func (c Call) stopWhy(code string) historyReason {
 // query holds the final limit after the last gate. record runs after timing the
 // request so that merging a search page does not inflate the source latency.
 type callDetails struct {
-	query  *history.HistoryQuery
-	page   *history.HistoryPage
-	record func(*logLine)
+	query   *history.HistoryQuery
+	page    *history.HistoryPage
+	anchors *history.HistoryAnchors
+	record  func(*logLine)
 }
 
 type historyRequest func(context.Context) (n int, result, pace string, err error)
@@ -434,6 +436,13 @@ func (d *historyDriver) callWithDetails(ctx context.Context, pc *historyPacer, m
 	}
 	singlePoint := details.query != nil && details.query.Limit == 1
 	v := pc.observeCall(method, result, n, singlePoint, took, d.now())
+	if v.stop.Code == "very_slow_twice" && err == nil && (chatReadTimeout(details.page) || anchorSearchTimeout(details.anchors)) {
+		// A connector's coded read timeout (a single chat's page deferred with retry, or an anchor search
+		// paced with read_timeout) is not the source slowing down for good: the chat backs off on its own
+		// retry schedule and the search goes again from the same cursor. Rest the source once more for the
+		// longest very-slow rest instead of stopping every chat; any other very slow pair still stops.
+		v = pc.restInsteadOfStop(method, took, d.now())
+	}
 	pc.armNextCall(d.now())
 	out.rest = v.rest
 	if v.stop.Code != "" {
@@ -461,6 +470,34 @@ func (d *historyDriver) callWithDetails(ctx context.Context, pc *historyPacer, m
 		d.log(logLine{Event: "slow", historyReason: v.note})
 	}
 	return out, nil
+}
+
+// chatReadTimeout says a history page is a connector's coded single-chat read timeout: deferred with retry and
+// the stable reason read_timeout, nothing written.
+func chatReadTimeout(p *history.HistoryPage) bool {
+	return p != nil && p.Deferred && p.Retry && p.DeferredReason == historyReadTimeoutReason && p.Pace == nil &&
+		!p.Unreadable && len(p.Messages) == 0
+}
+
+// anchorSearchTimeout says an anchor search's answer is a connector's coded read timeout: no anchors, paced (not
+// stopped) with the stable reason read_timeout, so the same cursor is searched again.
+func anchorSearchTimeout(a *history.HistoryAnchors) bool {
+	return a != nil && a.Pace != nil && !a.Pace.Stop && a.Pace.Reason == historyReadTimeoutReason && len(a.Anchors) == 0
+}
+
+// anchorPaced handles an anchor search the source paced (not stopped); the cursor stays, so the same page is searched
+// again. A coded read timeout that was very slow rests as the very-slow rule asks (the rest is longer than the pace's
+// own wait, and it does not count as a pause); any other pace pauses as before.
+func (d *historyDriver) anchorPaced(ctx context.Context, c Call, a *history.HistoryAnchors) error {
+	if c.stop != nil {
+		return c.stop
+	}
+	code := paceText(a.Pace)
+	wait := d.pauseWait(code)
+	if anchorSearchTimeout(a) && c.rest >= wait {
+		return d.after(ctx, c)
+	}
+	return d.pause(ctx, wait, pauseFor(code))
 }
 
 // after does what a call's duration asked for, once its answer is handled: stop, or rest.

@@ -21,12 +21,16 @@ func (r Record) IsSpace() bool     { return a.Record(r).Kind() == supervisors.Sc
 // Cache belongs to one service. Published maps are immutable.
 // Only refreshers wait for I/O. A commit advances generation under mu.
 type Cache struct {
-	mu         sync.Mutex
-	refresh    sync.Mutex
-	generation uint64
-	last       *snapshot
-	until      time.Time
-	err        error
+	mu                sync.Mutex
+	refresh           sync.Mutex
+	generation        uint64
+	last              *snapshot
+	until             time.Time
+	err               error
+	hasProfile        bool
+	profileMain       string
+	profileBackground string
+	profileLeaders    []string
 }
 type snapshot struct {
 	byID, bySpace map[string]Record
@@ -41,6 +45,10 @@ func (c *Cache) ProfileChanged(main, background string, leaders []string) {
 	defer c.mu.Unlock()
 	c.generation++
 	c.until = time.Time{}
+	c.hasProfile = true
+	c.profileMain = main
+	c.profileBackground = background
+	c.profileLeaders = slices.Clone(leaders)
 	if c.last == nil {
 		return
 	}
@@ -150,6 +158,9 @@ func (d Directory) read(ctx context.Context) (*snapshot, error) {
 	}
 	mark := c.generation
 	fallback := c.last == nil || c.err != nil
+	if c.hasProfile {
+		d.main, d.background, d.leaders = c.profileMain, c.profileBackground, c.profileLeaders
+	}
 	c.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)

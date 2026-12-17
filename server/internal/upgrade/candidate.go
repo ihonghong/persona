@@ -35,9 +35,9 @@ type candidateResponse struct {
 	BridgeVersion         string                  `json:"bridge_version,omitempty"`
 }
 
-// Set only after a stable bridge has been published and verified. Never
-// advertise a new field in the declaration decoded by legacy launchers.
-const recommendedBridgeVersion = ""
+// Pin the verified stable bridge that carries client protocol 2 across all
+// five clients. The next stable release may require it for older clients.
+const recommendedBridgeVersion = "v0.20.0"
 
 var stableBridge = lazyre.New(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
 

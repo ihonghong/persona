@@ -44,8 +44,17 @@ type urgentcallHost struct {
 var _ urgentcall.Host = urgentcallHost{}
 var _ urgentcall.CallRinger = (*BusHub)(nil) // Ringer's type assertion fails silently (nothing rings): checked here
 
-func (h urgentcallHost) CallCard(ctx context.Context) context.Context {
-	return withCard(ctx, cardUrgentCall)
+func (h urgentcallHost) Presence(ctx context.Context, now time.Time, itemKey string) assistantwire.UrgentCallPresence {
+	h.s.fleet.mu.Lock()
+	desktop := h.s.fleet.clients.DesktopActive
+	h.s.fleet.mu.Unlock()
+	activeRec := false
+	if h.s.rec != nil {
+		if m := h.s.settings(ctx).MachineID; m != "" {
+			activeRec, _ = h.s.rec.MeetingTurnAgentRunning(ctx, m)
+		}
+	}
+	return urgentcall.PresenceOf(desktop, snapshotCalendar(h.s.connectorSnapshots(ctx), now), activeRec, h.s.inboxItemHandled(itemKey), now)
 }
 
 func (h urgentcallHost) ChannelsCopied(machine string, session string, title string, body string) {

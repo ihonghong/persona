@@ -1,24 +1,73 @@
 package transcript
 
-import "github.com/nwverse/persona/server/internal/proto"
+import (
+	"slices"
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+type settledInputGroup struct {
+	active bool
+	seq    int
+	prefix string
+	ids    []string
+}
+
+func settledInputPrefix(id string) string {
+	if i := strings.LastIndexByte(id, '#'); i > 0 {
+		return id[:i]
+	}
+	return ""
+}
+
+// observe updates the active turn-starting user input group and reports whether it continues
+// the immediately preceding multi-item user prompt (e.g. text + image items from one record).
+func (g *settledInputGroup) observe(it proto.Item) bool {
+	prefix := settledInputPrefix(it.ID)
+	sameRecord := g.active && (it.Seq > 0 && it.Seq == g.seq ||
+		it.Seq == 0 && g.seq == 0 && prefix != "" && prefix == g.prefix && !slices.Contains(g.ids, it.ID))
+	if sameRecord {
+		if it.ID != "" && !slices.Contains(g.ids, it.ID) {
+			g.ids = append(g.ids, it.ID)
+		}
+		return true
+	}
+	g.active = true
+	g.seq = it.Seq
+	g.prefix = prefix
+	if it.ID != "" {
+		g.ids = append(g.ids[:0], it.ID)
+	} else {
+		g.ids = g.ids[:0]
+	}
+	return false
+}
+
+func (g *settledInputGroup) matches(userItemID string) bool {
+	return userItemID != "" && slices.Contains(g.ids, userItemID)
+}
 
 // isSettledTurnInput reports whether it starts a new turn, closing any preceding turn replies.
 // Tool results, mid-turn queued interjections (Queued==true), and mid-turn non-wake background
 // task notices remain inside the open turn and do not settle prior assistant output.
 func isSettledTurnInput(it proto.Item) bool {
-	if it.Role != "user" || it.Queued || it.ToolUseID != "" {
+	if it.Queued {
 		return false
 	}
-	if it.Task != nil && !it.Wake {
+	if it.Wake {
+		return true
+	}
+	if it.Role != "user" || it.ToolUseID != "" || it.Task != nil {
 		return false
 	}
-	return it.Kind == proto.KindText || it.Kind == proto.KindImage || it.Wake
+	return it.Kind == proto.KindText || it.Kind == proto.KindImage
 }
 
 // isSettledTurnClose reports whether it explicitly closes the turn ending at or before it.
-// A turn_duration bound to an earlier UserItemID than the latest turn input is ignored so a
+// A turn_duration bound to an earlier UserItemID than the latest turn input group is ignored so a
 // late closing record from turn N cannot falsely close an active turn N+1.
-func isSettledTurnClose(it proto.Item, lastInputID string) bool {
+func isSettledTurnClose(it proto.Item, input *settledInputGroup) bool {
 	if it.Compact != nil {
 		return true
 	}
@@ -29,7 +78,7 @@ func isSettledTurnClose(it proto.Item, lastInputID string) bool {
 		if it.TurnDuration == nil || it.TurnDuration.UserItemID == "" {
 			return true
 		}
-		return lastInputID != "" && it.TurnDuration.UserItemID == lastInputID
+		return input != nil && input.matches(it.TurnDuration.UserItemID)
 	}
 	return false
 }
@@ -60,19 +109,20 @@ func SettledTurnMask(items []proto.Item) []bool {
 	maxStrictIdx, maxStrictSeq := -1, 0
 	maxCloseIdx, maxCloseSeq := -1, 0
 	maxZeroIdx := -1
-	lastInputID := ""
+	var input settledInputGroup
 	for i, it := range items {
 		switch {
 		case isSettledTurnInput(it):
-			lastInputID = it.ID
+			continued := input.observe(it)
 			if it.Seq > 0 {
-				if it.Seq >= maxStrictSeq {
+				if it.Seq > maxStrictSeq || (!continued && it.Seq == maxStrictSeq) {
 					maxStrictSeq, maxStrictIdx = it.Seq, i
 				}
-			} else {
+			} else if !continued {
 				maxZeroIdx = i
 			}
-		case isSettledTurnClose(it, lastInputID):
+		case isSettledTurnClose(it, &input):
+			input.active = false
 			if it.Seq > 0 {
 				if it.Seq >= maxCloseSeq {
 					maxCloseSeq, maxCloseIdx = it.Seq, i
@@ -80,6 +130,8 @@ func SettledTurnMask(items []proto.Item) []bool {
 			} else {
 				maxZeroIdx = i
 			}
+		default:
+			input.active = false
 		}
 	}
 	for i, it := range items {
@@ -120,25 +172,29 @@ func SettledTurnItems(items []proto.Item) []proto.Item {
 //     (every item with 0 < Seq < beforeSeq belongs to an earlier settled turn).
 //   - Otherwise returns ok=false so callers fail closed.
 func ActiveTurnStartSeq(items []proto.Item) (beforeSeq int, throughSeq int, ok bool) {
-	lastInputID := ""
+	var input settledInputGroup
 	lastInputSeq := 0
 	closedTrailing := false
 	closedSeq := 0
 	for _, it := range items {
 		switch {
 		case isSettledTurnInput(it):
-			lastInputID = it.ID
+			input.observe(it)
 			if it.Seq > 0 {
 				lastInputSeq = it.Seq
 			}
 			closedTrailing = false
-		case isSettledTurnClose(it, lastInputID):
+		case isSettledTurnClose(it, &input):
+			input.active = false
 			if it.Seq > 0 {
 				closedTrailing = true
 				closedSeq = it.Seq
 			}
 		case isActiveTurnContent(it):
+			input.active = false
 			closedTrailing = false
+		default:
+			input.active = false
 		}
 	}
 	if closedTrailing && closedSeq > 0 {

@@ -108,6 +108,17 @@ type AdmissionSettings struct {
 	// RuntimeBusyMaxWaitMinutes bounds how long a task whose start a busy runtime refused waits before its start
 	// fails; nil means one hour.
 	RuntimeBusyMaxWaitMinutes *int `json:"runtime_busy_max_wait_minutes,omitempty"`
+	// DynamicSlots selects the headroom-slot rule: off keeps the fixed process cap, shadow computes and exposes
+	// the slot estimate without refusing on it, and enforces it together with automatic process limits when on.
+	// Empty means shadow.
+	DynamicSlots string `json:"dynamic_slots,omitempty"`
+	// Spill controls movable-task overflow: off or on_refusal (move immediately after the named machine refuses).
+	// proactive is reserved for a follow-up and is rejected until its placement path is enabled. It has no effect
+	// unless dynamic slots are on. Empty means off.
+	Spill string `json:"spill,omitempty"`
+	// RepoPaths maps a repository remote to each machine's checkout path: remote -> machine id -> absolute path.
+	// It is the fallback when the source workspace's Git remote cannot be read or has no automatic mapping.
+	RepoPaths map[string]map[string]string `json:"repo_paths,omitempty"`
 }
 
 // MachineAdmission is one machine's line overrides.

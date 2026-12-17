@@ -117,11 +117,15 @@ async function startRuntime(t, prefix) {
   const agyDir = join(home, 'agy')
   mkdirSync(agyDir, { recursive: true })
   const node = await startFakeNode(t)
+  const now = Date.now
   return {
     home,
     agyDir,
     node,
     start() {
+      // utimes changes ctime even when mtime is old. Both the original file
+      // and the appended one must be past the parser's racy-stat window.
+      t.mock.method(Date, 'now', () => now() + 5_000)
       const runtime = createAgyRuntime({ agyBin: join(home, 'missing-agy'), agyDir, home, socketPath: node.path, refreshMs: 0, maxSessions: 0, log: () => {} })
       t.after(() => runtime.stop())
       runtime.start()
@@ -188,9 +192,6 @@ test('a changed transcript is read again once, and its new tip is then answered 
   appendFileSync(file, more.map((s) => JSON.stringify(s)).join('\n') + '\n')
   settle(file, 5_000)
   writeSummary(env.agyDir, rawId, steps.length + more.length, '2026-12-01T00:05:00Z')
-  // utimes updates ctime. Advance past the parser's racy-stat window before testing a settled cache entry.
-  const now = Date.now
-  t.mock.method(Date, 'now', () => now() + 5_000)
   const size = statSync(file).size
 
   meter.reset()

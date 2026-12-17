@@ -21,7 +21,7 @@ export type ExternalTargetStatus = "open" | "completed" | "cancelled";
 export type ForwardMode = "off" | "realtime" | "digest" | "on_demand";
 export type ActionRole = "owner" | "fyi";
 export type NewItemPolicy = "ask_owner" | "auto_todo";
-export type PreFilterField = "keywords" | "mentions" | "senders";
+export type PreFilterField = "kinds" | "keywords" | "mentions" | "senders";
 export type PreFilter = Partial<Record<PreFilterField, string[]>>;
 
 export interface ExternalPolicy {

@@ -115,6 +115,7 @@
   "service_restarted": "バックグラウンドサービスを再起動しました",
   "paired_ok": "ペアリングしました：このコンピューターは Persona サーバー上の「{name}」です",
   "no_webview": "WebView2 ランタイムがないため、右クリックメニューのみ使えます。Microsoft Edge WebView2 Runtime をインストールしてからもう一度開いてください",
+  "webview_open_failed": "Persona Link は埋め込みウィンドウを開けませんでした。右クリックメニューは引き続き使えます。もう一度試すか、Persona Link を再起動してください。",
   "error_no_service": "バックグラウンドサービスがインストールされていません。先に「バックグラウンドサービスをインストール」をクリックしてください",
   "error_install_in_terminal": "ここからはインストールできません。ターミナルで persona-link install を実行してください",
   "error_pair_unreachable": "Persona サーバー（{hosts}）に接続できません。起動しているか、アドレスが正しいか、このコンピューターがネットワークにつながっているかを確認して、もう一度お試しください\n（詳細：{detail}）",

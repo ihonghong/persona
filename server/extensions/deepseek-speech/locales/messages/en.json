@@ -1,0 +1,21 @@
+{
+  "asr": "Speech recognition",
+  "failed": "Not connected",
+  "failed_with": "{service}: {why}",
+  "footer": "The test synthesizes one character (the cheapest check, two billing characters); transcription shares the same key and host.",
+  "latency": "{ms} ms",
+  "need_key": "Enter a DeepSeek API Key above and save it; saving tests the connection once.",
+  "ok": "Connected",
+  "section_connection": "Connection",
+  "steps": "Copy an API Key from https://platform.deepseek.com/api_keys. The same key covers meeting transcription, dictation, read-aloud and the DeepSeek voice-call model.",
+  "test": "Test Connection",
+  "toast_failed": "Didn't pass: {why}",
+  "toast_ok": "Connection works",
+  "tts": "Speech synthesis",
+  "untested": "Not tested yet",
+  "why_busy": "DeepSeek is busy or rate-limited. Try again in a moment.",
+  "why_failed": "DeepSeek returned an error. Check the settings and try again later.",
+  "why_forbidden": "DeepSeek refused this API Key. Copy it again from the DeepSeek platform and save.",
+  "why_network": "Can't reach DeepSeek. Check the network of the computer running the Persona server.",
+  "why_not_found": "The DeepSeek speech endpoint was not found (HTTP 404). Try again later."
+}

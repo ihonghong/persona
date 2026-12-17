@@ -58,16 +58,20 @@ func (s *Component) due(ctx context.Context, now time.Time) time.Time {
 	if st == nil || s.host.Hello(ctx).Assistant.Standby {
 		return time.Time{}
 	}
+	nextEsc := s.processPendingEscalations(ctx, now)
 	due, next, err := st.UrgentCallsDue(ctx, now)
 	if err != nil {
 		s.host.Logf("assistant: urgent calls: %v", err)
-		return time.Time{}
+		return nextEsc
 	}
 	for _, c := range due {
 		s.urgentStep(ctx, st, c, now)
 	}
 	if len(due) > 0 {
 		return now // what a step scheduled may be due already
+	}
+	if !nextEsc.IsZero() && (next.IsZero() || nextEsc.Before(next)) {
+		return nextEsc
 	}
 	return next
 }

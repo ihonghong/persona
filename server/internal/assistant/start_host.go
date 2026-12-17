@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -61,6 +62,7 @@ func (s *Service) recordCustodyResolvedLaunch(ctx context.Context, machine, sess
 	if machine == "" || session == "" {
 		return
 	}
+	toolscope.Bind(&r, meta.TodoID, meta.A2ATaskID)
 	machine, cp := s.canonical(machine), r
 	s.fleet.subagentsMu.Lock()
 	if s.fleet.subagents == nil {
@@ -89,6 +91,9 @@ func (s *Service) recordCustodyResolvedLaunch(ctx context.Context, machine, sess
 		ChildMachine: machine, ChildSession: session, ParentKind: kind, ParentMachine: meta.ParentMachine,
 		ParentSession: meta.ParentSession, Origin: meta.Origin, A2ATaskID: meta.A2ATaskID, TodoID: meta.TodoID, ResolvedLaunch: raw,
 	})
+	if r.DelegatedReadScopes != nil {
+		s.mcpChanges.Notify()
+	}
 }
 
 func (s *Service) resolvedLaunchFor(ctx context.Context, machine, session string) (assistantwire.ResolvedLaunchWire, bool) {

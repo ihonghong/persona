@@ -51,6 +51,8 @@ func sshSetupRequest(mux http.Handler, path, body, token string, headers map[str
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:1"
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Persona-Client-Protocol", "2")
+	r.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}

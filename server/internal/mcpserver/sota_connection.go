@@ -21,11 +21,13 @@ var errSupersededCatalog = errors.New("MCP directory discovery was superseded")
 // captures the local generation before dialing. An older read cannot replace a newer directory with a
 // different revision. A short read retries; a watch resumes with the accepted cursor.
 type sotaConnection struct {
-	client  atomic.Pointer[assistantwire.SOTAClientBudget]
-	mu      sync.Mutex
-	base    toolSnapshot
-	visible toolSnapshot
-	binding uint64 // first generation of this resolved session and surface mode
+	client   atomic.Pointer[assistantwire.SOTAClientBudget]
+	budgets  atomic.Pointer[assistantwire.SOTAToolBudgets]
+	declared atomic.Int64
+	mu       sync.Mutex
+	base     toolSnapshot
+	visible  toolSnapshot
+	binding  uint64 // first generation of this resolved session and surface mode
 }
 
 func (s *sotaConnection) initializeBudget(name string, budget int) {
@@ -38,10 +40,51 @@ func (s *sotaConnection) initializeBudget(name string, budget int) {
 	case "codex":
 		client = assistantwire.CapabilityBudgetCodex
 	}
+	s.declared.Store(int64(budget))
+	s.publishBudget(client)
+}
+
+// setBudgets records the manager's saved compact-surface budgets and recomputes the negotiated client budget.
+func (s *sotaConnection) setBudgets(budgets *assistantwire.SOTAToolBudgets) {
+	if budgets != nil && budgets.StartupBytes == 0 && budgets.DiscoveryBytes == 0 {
+		budgets = nil
+	}
+	s.budgets.Store(budgets)
+	client := assistantwire.CapabilityBudgetUnknown
+	if current := s.client.Load(); current != nil {
+		client = current.Client
+	}
+	s.publishBudget(client)
+}
+
+func (s *sotaConnection) publishBudget(client assistantwire.CapabilityBudgetClient) {
+	budget := int(s.declared.Load())
+	discovery := 0
+	if b := s.budgets.Load(); b != nil {
+		discovery = b.DiscoveryBytes
+	}
 	if budget == 0 && client == assistantwire.CapabilityBudgetClaudeCode {
 		budget = 40_000
+		if discovery > 0 {
+			budget = discovery
+		}
 	}
-	s.client.Store(&assistantwire.SOTAClientBudget{Client: client, BudgetBytes: toolfold.SOTADiscoveryBudget(max(0, min(budget, 128_000)))})
+	budget = max(0, min(budget, 128_000))
+	if discovery > 0 && budget > discovery {
+		budget = discovery
+	}
+	s.client.Store(&assistantwire.SOTAClientBudget{Client: client, BudgetBytes: toolfold.SOTADiscoveryBudget(budget)})
+}
+
+// limits are the configured budgets for startup and discovery; zero keeps the shipped defaults.
+func (s *sotaConnection) limits() (int, int) {
+	if s == nil {
+		return 0, 0
+	}
+	if b := s.budgets.Load(); b != nil {
+		return b.StartupBytes, b.DiscoveryBytes
+	}
+	return 0, 0
 }
 
 func (s *sotaConnection) clientBudget() *assistantwire.SOTAClientBudget {
@@ -127,7 +170,8 @@ func (s *sotaConnection) accept(generation uint64, next toolSnapshot) (toolSnaps
 	s.base = next
 	s.visible = next
 	if len(promotion) > 0 {
-		s.visible = next.withPromotion(s.budget(), promotion)
+		startup, discovery := s.limits()
+		s.visible = next.withPromotion(s.budget(), promotion, startup, discovery)
 	}
 	return s.visible, nil
 }
@@ -147,7 +191,8 @@ func (s *sotaConnection) finishPromotion(p sotaPromotion, send func(any) bool) b
 		send(p.render(nil))
 		return false
 	}
-	next := s.base.withPromotion(s.budget(), p.requested)
+	startup, discovery := s.limits()
+	next := s.base.withPromotion(s.budget(), p.requested, startup, discovery)
 	if !send(p.render(next.Promoted)) || slices.Equal(s.visible.Promoted, next.Promoted) {
 		return false
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Permission, plan, question, and elicitation bridging for Persona's Claude Code plugin
@@ -802,7 +803,7 @@ func (r *ccPluginRegistry) completePerm(req ccPluginPermDoneRequest, pid int) []
 	}
 	if len(matched) == 0 && req.ToolName != "" && req.ReqID == "" && len(req.ReqIDs) == 0 {
 		key := hooks.PermissionKey(hookInput{
-			SessionID: hookwire.SessionID(req.SessionID),
+			SessionID: wireids.SessionID(req.SessionID),
 			AgentID:   hookwire.AgentID(req.AgentID),
 			ToolName:  req.ToolName,
 			ToolInput: hookwire.Payload(req.ToolInput),

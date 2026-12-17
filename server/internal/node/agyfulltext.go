@@ -3,33 +3,45 @@ package node
 import (
 	"slices"
 
-	"github.com/nwverse/persona/server/internal/node/agyfulltext"
+	agytext "github.com/nwverse/persona/server/internal/agentexec/agy/agyfulltext"
 )
 
-func (s *agyStep) truncatedText(field string) *string {
+func agyTruncatedText(s *agyStep, field string) (string, bool) {
 	switch field {
 	case "content":
-		return &s.Content
+		return s.Content(), true
 	case "thinking":
-		return &s.Thinking
+		return s.Thinking(), true
 	case "error":
-		return &s.Error
+		return s.Error(), true
 	default:
-		return nil
+		return "", false
+	}
+}
+
+// setAgyTruncatedText writes one of the text fields that can hold restored full output.
+func setAgyTruncatedText(s *agyStep, field, value string) {
+	switch field {
+	case "content":
+		s.SetContent(value)
+	case "thinking":
+		s.SetThinking(value)
+	case "error":
+		s.SetError(value)
 	}
 }
 
 func agyNeedsFullText(step agyStep) bool {
-	switch step.Type {
+	switch step.Type() {
 	case "USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "ERROR_MESSAGE", "CHECKPOINT":
 	default:
 		return false
 	}
-	for _, field := range step.TruncatedFields {
-		if field == "tool_calls" && len(step.ToolCalls) > 0 {
+	for _, field := range step.TruncatedFields() {
+		if field == "tool_calls" && len(step.ToolCalls()) > 0 {
 			return true
 		}
-		if text := step.truncatedText(field); text != nil && (agytext.HasTruncation(*text) || agytext.HasTailTruncation(*text)) {
+		if text, ok := agyTruncatedText(&step, field); ok && (agytext.HasTruncation(text) || agytext.HasTailTruncation(text)) {
 			return true
 		}
 	}
@@ -40,7 +52,7 @@ func agyTextCalls(calls []*agyToolCall) []agytext.ToolCall {
 	out := make([]agytext.ToolCall, len(calls))
 	for i, c := range calls {
 		if c != nil {
-			out[i] = agytext.NewToolCall(c.Name, c.Args)
+			out[i] = agytext.NewToolCall(c.Name(), c.Args())
 		}
 	}
 	return out
@@ -56,40 +68,41 @@ func restoreAgyFullText(steps, full []agyStep, memos []agyStepMemo) bool {
 		if !agyNeedsFullText(*step) {
 			continue
 		}
-		for j < len(full) && full[j].seq < step.seq {
+		for j < len(full) && full[j].Seq() < step.Seq() {
 			j++
 		}
 		if j == len(full) {
 			break
 		}
 		record := &full[j]
-		if step.seq != record.seq || step.CreatedAt == "" || step.CreatedAt != record.CreatedAt || step.Type != record.Type ||
-			step.Source != record.Source || step.Status != record.Status || (step.ClientMsgID != "" && record.ClientMsgID != "" && step.ClientMsgID != record.ClientMsgID) {
+		if step.Seq() != record.Seq() || step.CreatedAt() == "" || step.CreatedAt() != record.CreatedAt() || step.Type() != record.Type() ||
+			step.Source() != record.Source() || step.Status() != record.Status() || (step.ClientMsgID() != "" && record.ClientMsgID() != "" && step.ClientMsgID() != record.ClientMsgID()) {
 			continue
 		}
-		count := len(step.TruncatedFields)
-		step.TruncatedFields = slices.DeleteFunc(step.TruncatedFields, func(field string) bool {
-			if slices.Contains(record.TruncatedFields, field) {
+		count := len(step.TruncatedFields())
+		step.SetTruncatedFields(slices.DeleteFunc(step.TruncatedFields(), func(field string) bool {
+			if slices.Contains(record.TruncatedFields(), field) {
 				return false
 			}
 			if field == "tool_calls" {
-				if !agytext.MatchingFullToolCalls(agyTextCalls(step.ToolCalls), agyTextCalls(record.ToolCalls)) {
+				if !agytext.MatchingFullToolCalls(agyTextCalls(step.ToolCalls()), agyTextCalls(record.ToolCalls())) {
 					return false
 				}
-				step.ToolCalls = slices.Clone(record.ToolCalls)
+				step.SetToolCalls(slices.Clone(record.ToolCalls()))
 				return true
 			}
-			preview, text := step.truncatedText(field), record.truncatedText(field)
-			if preview == nil || !(agytext.MatchingFullText(*preview, *text) || agytext.MatchingTailTruncation(*preview, *text)) {
+			preview, previewOK := agyTruncatedText(step, field)
+			full, fullOK := agyTruncatedText(record, field)
+			if !previewOK || !fullOK || !(agytext.MatchingFullText(preview, full) || agytext.MatchingTailTruncation(preview, full)) {
 				return false
 			}
-			*preview = *text
+			setAgyTruncatedText(step, field, full)
 			return true
-		})
-		if len(step.TruncatedFields) < count {
+		}))
+		if len(step.TruncatedFields()) < count {
 			restored = true
-			step.rendered = step.renderedHash()
-			memos[i].rendered = step.rendered
+			step.SetRendered(step.RenderedHash())
+			memos[i].SetRendered(step.Rendered())
 		}
 	}
 	return restored

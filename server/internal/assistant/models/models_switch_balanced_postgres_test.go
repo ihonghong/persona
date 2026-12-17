@@ -38,6 +38,9 @@ func TestSwitchSourcesAdvertisesBalanced(t *testing.T) {
 	if !out.Balanced {
 		t.Fatalf("switch-sources balanced = false, want true: %+v", out)
 	}
+	if !out.BackgroundOptIn {
+		t.Fatalf("switch-sources background_opt_in = false, want true: %+v", out)
+	}
 	if len(out.Sources) < 2 {
 		t.Fatalf("sources = %+v", out.Sources)
 	}

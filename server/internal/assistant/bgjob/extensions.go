@@ -9,13 +9,14 @@ import (
 
 	w "github.com/nwverse/persona/server/internal/bgjobwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type ExtensionProbes interface {
 	ProbeJob(context.Context, string, w.ProbeSpec) (w.JobSnapshot, error)
 	ProbeJobs(context.Context, string) (w.JobsStatusResult, error)
 	JobHints() <-chan w.JobHint
-	JobHintConsumed(w.ExtensionID)
+	JobHintConsumed(wireids.ExtensionID)
 }
 
 // Binding publishes the current provider independently of Service startup.

@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
-	"time"
-
+	"github.com/nwverse/persona/server/internal/assistant/closeoutgate"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
@@ -17,6 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"slices"
+	"strings"
+	"time"
 )
 
 // Supervised tasks (#3124, docs/assistant/unified-entry.md"Supervision"). A task the main conversation hands out (task_plan, or an
@@ -32,7 +32,6 @@ import (
 // (parked.go), cancelled ends it.
 //
 // A supervised todo is never closed by the hub's judge (done.go): a finished stretch of work waits for review instead.
-
 const (
 	reviewClosing   = "timeout_closing"
 	reviewTimedOut  = "timed_out"
@@ -256,7 +255,6 @@ type OwnerWait struct {
 	CardlessToldAt *time.Time `json:"cardless_told_at,omitempty"`
 	InteractionID  string     `json:"interaction_id,omitempty"`
 }
-
 type ReviewCheck = assistantwire.ReviewCheck
 
 func (v *Supervision) clone() *Supervision {
@@ -414,7 +412,6 @@ func (v *Supervision) activeTimeSince(since, now time.Time) time.Duration {
 		return ownerwait.Interval(r.Verdict, r.UserCheck, r.At, r.ParkEndedAt, next, hasNext, v.State, v.UpdatedAt, now)
 	})
 }
-
 func (s *Service) registerAskUserOwnerWait(ctx context.Context, id, ixID, reason string) {
 	if id == "" || ixID == "" {
 		return
@@ -431,7 +428,6 @@ func (s *Service) registerAskUserOwnerWait(ctx context.Context, id, ixID, reason
 		s.logf("task %s: register ask_user owner wait %s: %v", id, ixID, err)
 	}
 }
-
 func (s *Service) clearAskUserOwnerWait(ctx context.Context, ix proto.Interaction, r proto.Resolution) bool {
 	id := string(ix.TodoID)
 	if id == "" {
@@ -454,7 +450,6 @@ func (s *Service) clearAskUserOwnerWait(ctx context.Context, ix proto.Interactio
 	}
 	return cleared
 }
-
 func (s *Service) bindExplicitAskTodo(ctx context.Context, machine, session, explicit string) (string, bool) {
 	id := strings.TrimSpace(explicit)
 	if id == "" || s.ensureTodosLoaded(ctx) != nil {
@@ -476,14 +471,12 @@ func (s *Service) bindExplicitAskTodo(ctx context.Context, machine, session, exp
 	}
 	return "", false
 }
-
 func parkedDueReminder(r *TaskReview, key string) (int, bool) {
 	if r == nil {
 		return 0, false
 	}
 	return taskapp.ParkReminderReceipt(key, parkKey(r), !r.DueAt.IsZero(), r.DueResends)
 }
-
 func (s *Service) restoreParkAfterSideTurn(ctx context.Context, id string, work time.Time) {
 	now := time.Now().UTC()
 	absorb := false
@@ -529,7 +522,6 @@ func (s *Service) supervisionDB() supervisionStore {
 	st, _ := s.store().(supervisionStore)
 	return st
 }
-
 func supervisionFromRow(r db.TodoSupervisionRow) *Supervision {
 	v := &Supervision{Supervisor: r.Supervisor, SupervisorSource: r.SupervisorSource, DoneWhen: r.DoneWhen, Criteria: r.Criteria, ExpectMinutes: r.ExpectMinutes, State: r.State, Round: r.Round,
 		PendingSince: r.PendingSince, CardlessToldAt: r.CardlessToldAt, FollowedUpAt: r.FollowedUpAt, ResumedAt: r.ResumedAt, UpdatedAt: r.UpdatedAt}
@@ -557,7 +549,6 @@ func supervisionFromRow(r db.TodoSupervisionRow) *Supervision {
 	}
 	return v.clone()
 }
-
 func (v *Supervision) stalledReworkRounds() int {
 	if v == nil {
 		return 0
@@ -567,23 +558,19 @@ func (v *Supervision) stalledReworkRounds() int {
 		return r.Verdict, r.UserCheck, r.ReworkKind, r.Round, r.StalledReworkRounds
 	})
 }
-
 func (v *Supervision) reworkBlockedForPolicy(kind string, modelLed bool) (blocked, safetyCap bool, count int) {
 	return v.reworkBlockedWithLimit(kind, modelLed, maxReworkRounds)
 }
-
 func (v *Supervision) reworkBlockedWithLimit(kind string, modelLed bool, stalledCap int) (blocked, safetyCap bool, count int) {
 	if v == nil {
 		return false, false, 0
 	}
 	return taskapp.ReworkBlocked(v.Round, v.stalledReworkRounds(), effectiveMaxReworkRounds(stalledCap), kind, modelLed)
 }
-
 func (v *Supervision) applyReworkAccounting(kind string) (round, stalled int) {
 	v.Round, v.StalledReworkRounds = taskapp.ApplyReworkAccounting(v.Round, v.stalledReworkRounds(), kind)
 	return v.Round, v.StalledReworkRounds
 }
-
 func (v *Supervision) row(todoID string) db.TodoSupervisionRow {
 	raw, _ := json.Marshal(v.Reviews)
 	var auto, waits, investigation json.RawMessage
@@ -612,7 +599,6 @@ func (v *Supervision) row(todoID string) db.TodoSupervisionRow {
 	}
 	return row
 }
-
 func cleanDoneWhen(list []string) []string { return taskapp.CleanDoneWhen(list) }
 
 // superviseTodo makes todo id a supervised task of conversation supervisor. A persistence failure leaves its in-memory
@@ -670,11 +656,9 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 		s.logf("task %s: new supervision round: %v", id, err)
 	}
 }
-
 func pendingSince(before, after string, since *time.Time, now time.Time) *time.Time {
 	return taskapp.PendingSince(before, after, since, now)
 }
-
 func cardlessToldSince(before, after string, told *time.Time) *time.Time {
 	return taskapp.CardlessToldSince(before, after, told)
 }
@@ -715,7 +699,6 @@ func (s *Service) updateSupervisionGuardedWithClose(ctx context.Context, id stri
 	}
 	return s.updateSupervisionWithCloseBody(ctx, id, guard, change, closing, guards...)
 }
-
 func (s *Service) updateSupervisionWithCloseBody(ctx context.Context, id string, guard func(Todo) bool, change func(*Supervision) bool, closing *taskReviewClose, guards ...db.TodoSupervisionGuard) (Supervision, bool, error) {
 	s.loadSeen(ctx)
 	_ = s.loadTaskActivity(ctx)
@@ -786,7 +769,6 @@ func (s *Service) updateSupervisionGuardedLockedAt(ctx context.Context, id strin
 	v, changed, _, err := s.updateSupervisionGuardedLockedAtEvent(ctx, id, now, guard, change, closing, guards...)
 	return v, changed, err
 }
-
 func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id string, now time.Time, guard func(Todo) bool, change func(*Supervision) bool, closing *taskReviewClose, guards ...db.TodoSupervisionGuard) (Supervision, bool, taskapp.TerminalEvent, error) {
 	t, ok := s.todoNow(id)
 	if !ok {
@@ -901,7 +883,6 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 	s.todosChanged(ctx)
 	return *v, true, supervisionProgressEvent(t, before, *v), nil
 }
-
 func supervisionProgressEvent(t Todo, beforeState string, v Supervision) taskapp.TerminalEvent {
 	if t.DoneAt != nil || t.Cancelled() || t.ItemType == db.ItemTypePersonal || t.isConcern() || isAskTodo(t.ID) {
 		return taskapp.TerminalEvent{}
@@ -984,7 +965,6 @@ func (s *Service) clearDoneProgress(ctx context.Context, id string) {
 }
 
 // ---- the snapshot ----
-
 // taskHealth is how supervised task t stands, for the snapshot: a label and a rank (lower: the more it needs the
 // assistant). "" for a task that is not supervised.
 func taskHealth(t Todo, agents []proto.Session, now time.Time) (string, int) {
@@ -999,6 +979,9 @@ func taskHealth(t Todo, agents []proto.Session, now time.Time) (string, int) {
 		// Its agent never started: stored done (#1077) but nothing was done. Only the supervisor can retry it, so it
 		// heads the list rather than sitting among the finished ones.
 		return "启动失败，待你处理（重试只有你能做）", 0 // i18n-ignore: the snapshot is the assistant's prompt
+	}
+	if v.Investigation != nil && v.Investigation.Rejections.AwaitingAction() {
+		return closeoutgate.HealthLabel(v.Investigation.Rejections.Count()), 0
 	}
 	if t.DoneAt != nil {
 		return "", 8

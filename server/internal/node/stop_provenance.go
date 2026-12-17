@@ -14,12 +14,14 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-func (s *stateFile) stopped(id string, cause proto.StopCause) {
+func (s *stateFile) stopped(id string, cause proto.StopCause) (at int64) {
 	s.update(id, func(v *sessionState) bool {
 		v.StopCause = cause
-		v.StopCauseAt = max(time.Now().UnixNano(), v.StopCauseAt+1)
+		at = max(time.Now().UnixNano(), v.StopCauseAt+1)
+		v.StopCauseAt = at
 		return true
 	})
+	return at
 }
 
 // clearStopAfterAssistantInput retires the Stop or Exit from before an accepted input.
@@ -52,11 +54,8 @@ func (n *Node) recordRunning(id string) {
 	delete(n.freshForks, id) // a branch seen running has run, whichever way it started (a Resume as well as a message)
 	n.mu.Unlock()
 	n.state.update(id, func(v *sessionState) bool {
-		changed := false
-		if v.FreshFork {
-			v.FreshFork = false
-			changed = true
-		}
+		changed := v.FreshFork
+		v.FreshFork = false
 		if v.StopCause != proto.StopUnknown {
 			v.StopCause = proto.StopUnknown
 			v.StopCauseAt = max(now.UnixNano(), v.StopCauseAt+1)
@@ -78,25 +77,25 @@ const (
 	restartWindow = 2 * ranAtEvery
 )
 
-// state.put is one-way. Verify the cause before closing or consuming a stopped
-// capability: a failed save must not revive old recovery permission after a restart.
+// Verify the exact revision sent by state.put before changing the terminal or consuming a resume.
 func (n *Node) saveStopCause(ctx context.Context, id string, cause proto.StopCause) error {
 	if cause == proto.StopUser {
 		n.noteAgyStopped(id) // an agy pane's conversation is listed as stopped next (agystopped.go)
 	}
-	n.state.stopped(id, cause)
-	want, known := n.state.get(id)
-	if !known || n.peer == nil {
+	at := n.state.stopped(id, cause)
+	if _, known := n.state.get(id); (at == 0 && !known) || n.peer == nil {
 		return nil
 	}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, stateLoadTimeout)
 	defer cancel()
-	var saved struct {
-		Sessions map[string]sessionState `json:"sessions"`
-	}
-	err := n.peer.Call(cctx, "state.load", map[string]any{}, &saved)
+	var saved stateFile
+	err := n.peer.Call(cctx, "state.load", map[string]string{"stop_session_id": id}, &saved)
 	got, ok := saved.Sessions[id]
-	if err != nil || !ok || got.StopCause != cause || got.StopCauseAt != want.StopCauseAt {
+	cur, _ := n.state.get(id)
+	if err != nil || !ok || at == 0 || got.StopCause != cause || got.StopCauseAt != at ||
+		cur.StopCause != cause || cur.StopCauseAt != at {
+		n.logf("session %s: stop_not_saved err=%v found=%t saved=%s@%d want=%s@%d local=%s@%d",
+			short(id), err, ok, got.StopCause, got.StopCauseAt, cause, at, cur.StopCause, cur.StopCauseAt)
 		return refusal("stop_not_saved", "The stop state could not be saved. Nothing was started, stopped or closed; try again.", nil)
 	}
 	return nil

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchlimit"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/db"
@@ -98,7 +99,8 @@ func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now ti
 	if err != nil {
 		return err
 	}
-	limit, active := s.hello(ctx).Agents.Dispatch.Limit(), 0
+	limit, _ := s.dispatchLimit(ctx)
+	active := 0
 	for _, task := range tasks {
 		child = child || task.Machine == from.Machine && task.Session == from.Session
 		if task.FromMachine != from.Machine || task.FromSession != from.Session {
@@ -116,6 +118,23 @@ func (s *Service) checkDispatchCapacity(ctx context.Context, from a2aRef, now ti
 		return errors.New(dispatchlimit.Message(active, limit, surface))
 	}
 	return nil
+}
+
+// dispatchLimit resolves the configured per-conversation cap and the fleet-headroom basis. The
+// fleet total counts only reachable, non-dedicated computers that pass the existing hard lines.
+func (s *Service) dispatchLimit(ctx context.Context) (int, string) {
+	configured := s.hello(ctx).Agents.Dispatch.Limit()
+	cfg := s.admissionSettings(ctx)
+	if admissionline.DynamicSlotsMode(cfg) != admissionline.DynamicSlotsOn {
+		return dispatchlimit.AdvertisedHeadroom(configured, 0)
+	}
+	free := 0
+	for _, c := range s.rankedAdmissionCandidates(ctx, "", func(d Device) bool {
+		return !s.isHubDevice(ctx, d) && len(admissionline.DedicatedCapabilitiesFor(cfg, d.ID, s.canonical)) == 0
+	}) {
+		free += c.score.FreeSlots()
+	}
+	return dispatchlimit.AdvertisedHeadroom(configured, free)
 }
 
 func (s *Service) prepareDispatchA2A(ctx context.Context, from a2aRef, target, requestID, prompt string, launch a2aLaunch) (*dispatchA2AStart, bool, error) {

@@ -162,7 +162,7 @@ let frame = false;
  *  too: the block would take the outer one. A block with no marked box (a file, the Inbox) walks up as before. */
 const SCROLL_BOXES = "[data-chat-scroll],[data-fold-scroll],[data-scroll-box]";
 
-/** An exchange of the chat, not drawn while it is far off screen (content-visibility, views/chat/SegmentView.tsx). */
+/** An exchange of the chat (its size and position are reserved by the chat virtualizer while it is off screen). */
 const EXCHANGE = "section[data-segment]";
 
 /** The nearest ancestor that scrolls vertically (null: the page): a marked one, else the first whose computed style

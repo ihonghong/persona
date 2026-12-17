@@ -12,7 +12,8 @@ import PersonaWire
         init(features: [String] = ["extension_ui_stream_v1"]) {
             self.features = features
         }
-        func connect() -> LiveConnection {
+        // The nested socket is nonisolated, and LiveConnection is main-actor isolated; Xcode 26.0 requires saying so.
+        @MainActor func connect() -> LiveConnection {
             let connection = LiveConnection()
             connection.makeLocalForTests = { self }
             connection.usesExtensionUIStream = true

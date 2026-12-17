@@ -137,6 +137,23 @@ type TaskSummary struct {
 	Idle *CoreTaskIdle `json:"idle,omitempty"`
 	// The collaboration-role pipeline projection while that Labs switch is on; absent while it is off.
 	RolePipeline *RolePipelineSummary `json:"role_pipeline,omitempty"`
+	// When the task was created. Absent when the stored row does not carry a creation time.
+	CreatedAt time.Time `json:"created_at,omitzero"`
+	// When the task was completed; absent while it is open or its completion time is not stored.
+	DoneAt time.Time `json:"done_at,omitzero"`
+	// When the task was cancelled; absent unless it was cancelled.
+	CancelledAt time.Time `json:"cancelled_at,omitzero"`
+	// The task's due time; absent when no due time is set.
+	DueAt time.Time `json:"due_at,omitzero"`
+	// The slug of the project the task belongs to; absent when it belongs to no project.
+	Project string `json:"project,omitempty"`
+	// The effective direction id after the same explicit, supervisor, origin and parent-chain resolution as the To-dos
+	// board; absent when the task resolves to no direction.
+	EffectiveDirectionID string `json:"effective_direction_id,omitempty"`
+	// The label of effective_direction_id from the owner's direction settings; absent when no label is known.
+	EffectiveDirectionName string `json:"effective_direction_name,omitempty"`
+	// Whether the task currently has an open ask awaiting the owner.
+	AskPending bool `json:"ask_pending,omitempty"`
 }
 
 // TaskListCounts: server-computed counts over the matching, visible tasks before pagination. Needs you is part of

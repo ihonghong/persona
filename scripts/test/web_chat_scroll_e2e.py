@@ -18,9 +18,10 @@ installed Chrome, or the browser PERSONA_E2E_CHROMIUM points at):
     MOCK_TASKS=1 MOCK_LONG_ASSISTANT=1 MOCK_LONG_HISTORY=90 PORT=18792 python3 scripts/mock/mock_hub.py &
     python3 scripts/test/web_chat_scroll_e2e.py http://127.0.0.1:5292 --hub http://127.0.0.1:18792 --windowed
 
-Finished exchanges before the last two skip drawing while off screen (#2485): in the agent chat, what is on screen
-holds still while they are drawn on the way up, the browser's find reaches their words, and a rail jump and a search
-jump land on their row and stay there.
+The chat's bidirectional virtualizer keeps only the exchanges near the viewport in the DOM (the same on a touch
+phone), genuinely mounting and unmounting them while scrolling up and down. What is on screen holds still while rows
+are recycled, earlier pages landing above move nothing, and a rail jump and a search jump land on their row and stay
+there (the target exchange is pinned until it settles).
 
 Prints one line per check and a verdict; exits 1 on the first failure. --shots saves light / dark / narrow screenshots.
 --hub lets the fake hub push a new exchange while the reader is up inside the last one (the exchange being read stays
@@ -197,9 +198,15 @@ def scrolled_up_stays(page, what):
 
 
 OFFSCREEN = """() => {
-  const cv = [...document.querySelectorAll('[data-chat-scroll] section.seg-cv')];
-  return { cv: cv.length, skipped: cv.filter((s) => !s.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })).length,
-           placeholders: document.querySelectorAll('[data-chat-scroll] [data-segment-placeholder]').length };
+  const list = document.querySelector('[data-chat-scroll] [data-virtual-transcript]');
+  return {
+    count: Number(list?.dataset.virtualCount ?? 0),
+    mounted: Number(list?.dataset.virtualMounted ?? 0),
+    rows: document.querySelectorAll('[data-chat-scroll] [data-virtual-row]').length,
+    sections: document.querySelectorAll('[data-chat-scroll] section[data-segment]').length,
+    cv: document.querySelectorAll('[data-chat-scroll] section.seg-cv').length,
+    hasFirstQuestion: document.querySelector('[data-chat-scroll]')?.textContent.includes('第 1 个问题') ?? false,
+  };
 }"""
 
 # Scrolls up by script, a step a frame; per frame, how far the row at the view's middle moved beyond the step.
@@ -252,12 +259,13 @@ def offscreen_exchanges(page, what, windowed=False):
     page.reload()
     at_end(page, what + ", reload")
     s = page.evaluate(OFFSCREEN)
-    if s["cv"] < 3 or s["skipped"] < 1:
-        fail(f"{what}: earlier exchanges do not skip drawing off screen ({s})")
-    ok(f"{what}: {s['skipped']} of {s['cv']} earlier exchanges skip drawing off screen")
-    if bool(s["placeholders"]) != windowed:
-        fail(f"{what}: deferred bodies do not match --windowed={windowed} ({s})")
-    ok(f"{what}: {s['placeholders']} completed bodies wait off screen (windowed={windowed})")
+    if s["count"] < 3 or s["mounted"] < 1 or s["mounted"] >= s["count"]:
+        fail(f"{what}: the transcript virtualizer does not keep a bounded window ({s})")
+    if s["cv"] or s["sections"] > s["mounted"] or s["sections"] >= s["count"]:
+        fail(f"{what}: stale exchanges or content-visibility rows remain in the DOM ({s})")
+    if s["hasFirstQuestion"]:
+        fail(f"{what}: the oldest exchange is still in the DOM at the end ({s})")
+    ok(f"{what}: {s['mounted']} of {s['count']} exchanges are mounted; no off-screen exchange or content-visibility row remains")
 
     page.locator(SCROLL).hover()
     page.mouse.wheel(0, -200)  # leave the end as a reader does (a script's scroll is not the reader leaving)
@@ -269,13 +277,22 @@ def offscreen_exchanges(page, what, windowed=False):
 
     jump_to_end_holds(page, what + ", offscreen back to the end")
     at_end(page, what + ", back to the end")
-    if not page.evaluate("() => !document.querySelector('[data-chat-scroll] section.seg-cv')?.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })"):
-        fail(f"{what}: the first exchange is drawn while off screen")
-    # wrapping around as Ctrl+F does: the search starts where the pill was clicked, below the words
-    if not page.evaluate("() => window.find('第 1 个问题', false, false, true) && String(getSelection()) === '第 1 个问题'"):
-        fail(f"{what}: the browser's find does not reach an exchange that skipped drawing")
-    page.evaluate("() => getSelection().removeAllRanges()")
-    ok(f"{what}: the browser's find reaches an exchange that skipped drawing")
+    if page.evaluate("() => document.querySelector('[data-chat-scroll]').textContent.includes('第 1 个问题')"):
+        fail(f"{what}: the oldest exchange stayed in the DOM at the end")
+    # scrolling to the very top mounts the oldest exchange again (both directions recycle the same rows)
+    page.locator(SCROLL).hover()
+    page.mouse.wheel(0, -200)
+    page.wait_for_timeout(800)
+    for _ in range(40):
+        page.evaluate("() => { const sc = document.querySelector('[data-chat-scroll]'); sc.scrollTop = Math.max(0, sc.scrollTop - 800); sc.dispatchEvent(new Event('scroll')); }")
+        page.wait_for_timeout(50)
+        if page.evaluate("() => document.querySelector('[data-chat-scroll]').textContent.includes('第 1 个问题')"):
+            break
+    if not page.evaluate("() => document.querySelector('[data-chat-scroll]').textContent.includes('第 1 个问题')"):
+        fail(f"{what}: scrolling back to the top never mounted the oldest exchange")
+    ok(f"{what}: scrolling up mounts the oldest exchange again, and down recycles it")
+    page.locator("[data-jump-pill]").click()
+    at_end(page, what + ", back to the end after the oldest exchange")
 
     tick = page.locator("[data-nav-rail] button").nth(1)
     # A long history windows the rail too: its second visible tick is not necessarily the second question in the fixture.
@@ -334,8 +351,8 @@ MOVED = """async ({ top, segs }) => {
     tops.push(document.querySelector('[data-e2e-read]').getBoundingClientRect().top - sc.getBoundingClientRect().top - top);
   }
   const prev = document.querySelector('[data-e2e-prev]');
-  return { arrived: sc.querySelectorAll('section[data-segment]').length > segs, worst: Math.max(...tops.map(Math.abs)),
-           skipped: !prev.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) };
+  return { arrived: sc.querySelectorAll('section[data-segment]').length > 0, worst: Math.max(...tops.map(Math.abs)),
+           skipped: !prev || !prev.isConnected };
 }"""
 
 
@@ -387,7 +404,7 @@ PAGED = """async () => {
   Object.defineProperty(sc, 'scrollTop', { configurable: true, get() { return own.get.call(this); }, set(v) { if (!mine) writes++; own.set.call(this, v); } });
   const up = (dy) => { mine = true; sc.scrollTop -= dy; mine = false; };
   const loading = () => Boolean(sc.querySelector('[data-loading-earlier]'));
-  const count = () => sc.querySelectorAll('section[data-segment]').length;
+  const count = () => Number(sc.querySelector('[data-virtual-transcript]')?.dataset.virtualCount ?? 0);
   const moves = [];
   let shown = 0, written = 0;
   try {
@@ -411,13 +428,15 @@ PAGED = """async () => {
     delete sc.scrollTop;
   }
   return { pages: moves.length, worst: Math.max(0, ...moves.map(Math.abs)), moves, segs: count(), shown, written,
-           placeholders: sc.querySelectorAll('[data-segment-placeholder]').length };
+           mounted: Number(sc.querySelector('[data-virtual-transcript]')?.dataset.virtualMounted ?? 0) };
 }"""
 
 
 def paged_up_holds(page, what, touch=False, windowed=False):
-    if windowed and page.locator("[data-segment-placeholder]").count() < 1:
-        fail(f"{what}: upward paging did not start with deferred bodies")
+    if windowed:
+        w = page.evaluate(OFFSCREEN)
+        if w["count"] < 40 or w["mounted"] >= w["count"]:
+            fail(f"{what}: upward paging did not start with a long virtualized transcript ({w})")
     if touch:
         # leave the end with a finger (CDP touches, a drag down the chat)
         b = page.locator(SCROLL).bounding_box()
@@ -595,8 +614,8 @@ def narrow(browser, base, a):
 
 
 def narrow_paged(browser, base, a):
-    """A touch phone (every exchange drawn, #2485) over a slow network, paged: what is on screen holds as the earlier
-    pages land, and nothing moves the view while one is on its way (that would stop a fling)."""
+    """A touch phone over a slow network, paged: the same bidirectional virtual window as desktop, what is on screen
+    holds as the earlier pages land, and nothing moves the view while one is on its way (that would stop a fling)."""
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
     page = ctx.new_page()
     page.set_default_timeout(10000)

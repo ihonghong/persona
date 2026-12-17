@@ -72,6 +72,8 @@ func do(t *testing.T, f Fixture, method, path, body, manager string) (int, strin
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+f.Token)
+	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
 	req.Header.Set("Content-Type", "application/json")
 	if manager != "" {
 		req.Header.Set(assistantwire.ManagerHeader, manager)

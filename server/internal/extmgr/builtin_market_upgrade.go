@@ -178,7 +178,8 @@ func (ps *extensions) voiceStaysBuiltin(ctx context.Context, old *extension.Exte
 	if !ps.isVoice(old) {
 		return false
 	}
-	return ps.voiceGatewayState(ctx) != nil || ps.voiceVolcSpec(ctx, false) != nil || voiceArchiveSet(ps.reg.SavedConfig(old))
+	return ps.voiceGatewayState(ctx) != nil || ps.voiceVolcSpec(ctx, false) != nil || ps.voiceDeepSeekSpec(ctx, false) != nil ||
+		voiceArchiveSet(ps.reg.SavedConfig(old))
 }
 
 // The connector id owns the historical sealed login, even on a build

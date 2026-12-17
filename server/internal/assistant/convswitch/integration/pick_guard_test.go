@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,20 +13,18 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The saved queue is the last batch write before a crash. Reread it with a
-// fresh manager after the pick itself committed, then try a queued return.
+// A busy live pick must wait. A committed pick must survive a restart before the batch write.
 func TestAutomaticReturnPostgres(t *testing.T) {
 	for _, path := range []string{"original", "segment"} {
 		for _, choice := range []string{"unchanged", "away_and_back", "reselect", "clear_and_reselect", "legacy", "unversioned"} {
-			t.Run(path+"/"+choice, func(t *testing.T) {
-				testAutomaticReturn(t, path == "segment", choice)
-			})
+			t.Run(path+"/"+choice, func(t *testing.T) { testAutomaticReturn(t, path == "segment", choice) })
 		}
 	}
 }
@@ -33,30 +32,26 @@ func TestAutomaticReturnPostgres(t *testing.T) {
 func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 	ctx := t.Context()
 	d, observer, _ := pooltest.OpenObserved(t, pooltest.Migrated(t, db.ManagerSet, true))
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	const machine, id = "server", "chat"
+	must(t, d.PutSetting(ctx, settings.ProfileKey, assistant.Settings{MachineID: machine, Main: id, LimitFallbacks: []string{"claude"}}))
+	now := time.Now().UTC()
+	reset := now.Add(time.Hour)
 	hub := newHandoffTestHub()
-	row := proto.Session{MachineID: machine, SessionID: id, Assistant: true, Agent: "claude", Launcher: "claude", Model: "model-a", Status: proto.StatusIdle}
-	hub.sessions[[2]string{machine, id}] = row
+	row := proto.Session{MachineID: machine, SessionID: id, Assistant: true, Agent: "claude", Launcher: "claude", Model: "model-a", Status: proto.StatusWorking, TurnError: "Usage limit reached", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset}
 	epoch := int64(1)
 	if segmented {
-		must(d.AdoptConversation(ctx, machine, id, "first", "claude", "h1"))
-		must(d.BeginConversationSwitch(ctx, machine, id, db.ConversationSwitch{OperationID: "adopt", ExpectedEpoch: 1, SourceSegment: "first", Request: json.RawMessage(`{}`)}))
+		must(t, d.AdoptConversation(ctx, machine, id, "first", "claude", "h1"))
+		must(t, d.BeginConversationSwitch(ctx, machine, id, db.ConversationSwitch{OperationID: "adopt", ExpectedEpoch: 1, SourceSegment: "first", Request: json.RawMessage(`{}`)}))
 		active := logwire.Segment{ID: "second", MachineID: machine, SessionID: "physical", Engine: "claude", SourceHistory: "h2", Launcher: "claude", Model: "model-a"}
-		must(d.PrepareConversationSegment(ctx, machine, id, "adopt", active, db.SegmentRoute{}, 7))
-		must(d.ActivateConversationSegment(ctx, machine, id, "adopt", 1))
-		must(d.ResolveConversationSwitch(ctx, machine, id, "adopt", "accepted", ""))
+		must(t, d.PrepareConversationSegment(ctx, machine, id, "adopt", active, db.SegmentRoute{}, 7))
+		must(t, d.ActivateConversationSegment(ctx, machine, id, "adopt", 1))
+		must(t, d.ResolveConversationSwitch(ctx, machine, id, "adopt", "accepted", ""))
 		epoch++
 	}
 	version := func() db.PickVersion {
 		t.Helper()
 		v, err := d.ConversationPickVersion(ctx, machine, id)
-		must(err)
+		must(t, err)
 		return v
 	}
 	start := version().Revision
@@ -64,15 +59,21 @@ func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 	backup := before
 	backup.Model = "model-b"
 	item := convswitch.ConversationSwitchItem{Machine: machine, ConversationID: id, ExpectedEpoch: epoch, Before: before, Target: backup, OperationID: "forward", Outcome: convswitch.Queued, ListedPick: true}
-	now := time.Now().UTC()
-	fb := &convswitch.ConversationSwitchFallback{PickRevision: start + 1, ResetsAt: now.Add(time.Hour), Continued: true, Done: true}
+	fb := &convswitch.ConversationSwitchFallback{PickRevision: start + 1, ResetsAt: reset, Continued: true, Done: true}
 	forward := convswitch.ConversationSwitchBatch{ID: "out", Items: []convswitch.ConversationSwitchItem{item}, FirstTurn: true, Fallback: fb, CreatedAt: now}
 	save := func(b ...convswitch.ConversationSwitchBatch) {
 		t.Helper()
-		must(d.PutSetting(ctx, convswitch.SwitchesKey, convswitch.ConversationSwitchState{Batches: b}))
+		must(t, d.PutSetting(ctx, convswitch.SwitchesKey, convswitch.ConversationSwitchState{Batches: b}))
+	}
+	// Snapshot timers can outlive the manager and this subtest.
+	store := func() assistant.Store {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return d
 	}
 	restart := func() *assistant.Service {
-		return assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return d }, Modules: []modapi.Module{}, Logf: t.Logf})
+		return assistant.New(assistant.Options{Hub: hub, Store: store, Modules: []modapi.Module{}, Logf: log.Printf})
 	}
 	svc := restart()
 	call := func(method, path, body string) []byte {
@@ -86,14 +87,24 @@ func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 	}
 	status := func(batch, want string) convswitch.ConversationSwitchItem {
 		t.Helper()
+		hub.mu.Lock()
+		hub.sessions[[2]string{machine, id}] = row
+		hub.mu.Unlock()
 		var report convswitch.ConversationSwitchReport
-		must(json.Unmarshal(call(http.MethodGet, "conversation-switches/"+batch, ""), &report))
+		must(t, json.Unmarshal(call(http.MethodGet, "conversation-switches/"+batch, ""), &report))
 		if len(report.Items) != 1 || report.Items[0].Outcome != want {
 			t.Fatalf("%s: want %s, got %+v", batch, want, report.Items)
 		}
 		return report.Items[0]
 	}
 	save(forward)
+	status("out", convswitch.Queued)
+	row.Status, row.Starting = proto.StatusIdle, true
+	status("out", convswitch.Queued)
+	if v := version(); v.Revision != start {
+		t.Fatalf("busy conversation took a live pick: %+v", v)
+	}
+	row.Starting = false
 	status("out", convswitch.Switched)
 	written := version()
 	if written.Revision != start+1 || written.OperationID != "forward" || written.Epoch != epoch || written.Level != models.SwitchLive {
@@ -103,9 +114,6 @@ func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 	fb.ResetsAt = now.Add(-time.Minute)
 	save(forward)
 	row.Model = "model-b"
-	hub.mu.Lock()
-	hub.sessions[[2]string{machine, id}] = row
-	hub.mu.Unlock()
 	svc = restart()
 	forward.Items[0] = status("out", convswitch.Switched)
 	if version() != written {
@@ -120,7 +128,7 @@ func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 	if choice == "unversioned" {
 		// Keep the same execution and batch. A pre-upgrade choice has no owner.
 		_, err := observer.Exec(ctx, `DELETE FROM conversation_pick_versions WHERE machine_id=$1 AND session_id=$2`, machine, id)
-		must(err)
+		must(t, err)
 	}
 	save(forward, restore)
 	pick := func(model string) {
@@ -164,14 +172,14 @@ func testAutomaticReturn(t *testing.T, segmented bool, choice string) {
 	}
 	if segmented {
 		c, err := d.LogicalConversation(ctx, machine, id)
-		must(err)
+		must(t, err)
 		if a, ok := c.Active(); !ok || c.Epoch != epoch || a.ID != "second" || a.Model != "model-b" || c.Switch != nil {
 			t.Fatalf("active choice changed: %+v", c)
 		}
 	} else {
 		var book map[string]models.ModelPick
 		_, err := d.Setting(ctx, models.ModelPicksKey, &book)
-		must(err)
+		must(t, err)
 		if book[id].Model != "model-b" {
 			t.Fatalf("original choice changed: %+v", book)
 		}

@@ -196,6 +196,7 @@ func (h *Hub) announceLinkChangeLocked(now time.Time) {
 	})
 	if !same {
 		h.announceDesktopsLocked(true)
+		go h.fleetClientsChanged()
 	}
 }
 
@@ -255,6 +256,14 @@ func (h *Hub) linkDesktopOnline(owner string) bool {
 	defer h.mu.Unlock()
 	now := time.Now()
 	return slices.ContainsFunc(h.linkDesktops.list, func(d linkDesktop) bool { return d.owner == owner && d.until.After(now) })
+}
+
+// anyLinkDesktopOnline reports whether any manager's Persona Link currently says the owner is at a computer.
+func (h *Hub) anyLinkDesktopOnline() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now()
+	return slices.ContainsFunc(h.linkDesktops.list, func(d linkDesktop) bool { return d.until.After(now) })
 }
 
 // desktopOnline: some desktop app is connected ("Phone Muted" holds the phone's pushes back).

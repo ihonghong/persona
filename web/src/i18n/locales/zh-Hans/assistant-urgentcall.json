@@ -17,5 +17,15 @@
   "decline": "拒接",
   "answering": "正在接通…",
   "answered_elsewhere": "已在其他设备上接听",
-  "call_back": "回拨"
+  "call_back": "回拨",
+  "fallback_badge": "已切回对讲模式",
+  "fallback_reply_placeholder": "输入简短回复…",
+  "fallback_send": "发送",
+  "fallback_hangup": "挂断",
+  "feedback_question": "这通电话值得打吗？",
+  "feedback_worth_it": "值了",
+  "feedback_push_enough": "发推送就行",
+  "feedback_saved_worth_it": "已记录：这通值得打。",
+  "feedback_saved_push_enough": "已记录：发推送就行。",
+  "feedback_auto_tightened": "已自动收紧该规则，随时可在对话里让 Persona 帮你撤销。"
 }

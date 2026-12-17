@@ -2,7 +2,7 @@ import type { UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { SupervisionRoleActivity } from './SupervisionRoleActivity';
 import { resolveChatEntityNavigation } from '../models/SideSessions';
 import type { AuditTime, BackgroundRound } from '../core/BackgroundActivity';
-import { activityFeedRound, auditTime, compareAuditTime, splitBackgroundRounds } from '../core/BackgroundActivity';
+import { activityFeedRound, auditTime, compareAuditTime, splitBackgroundRounds, summarizeInternalReviewGroup } from '../core/BackgroundActivity';
 import { extractFeedPlansIndex, hydrateFeedItemsWithPlans, MAIN_FEED_TAIL_LIMIT, supportsFeedTail } from '../core/FeedTailProtocol';
 import {
   parsePrerequisiteTodoRaw,
@@ -54,6 +54,8 @@ interface BackgroundRecord extends AuditTime {
   key: string;
   round?: BoundRow<BackgroundRound>;
   event?: BoundRow<Record<string, Object>>;
+  reviewGroup?: BoundRow<BackgroundRound>[];
+  reviewSummary?: string;
 }
 
 function reviewRound(body: Record<string, Object>): number {
@@ -331,7 +333,7 @@ export struct PhoneBackgroundActivity {
           !activityFeedRound(rounds, kind, time)) continue;
       records.push({ key: binding.key, at: time.at, nanosWithinMs: time.nanosWithinMs, event: binding });
     }
-    return records.sort((left: BackgroundRecord, right: BackgroundRecord): number => {
+    const sorted = records.sort((left: BackgroundRecord, right: BackgroundRecord): number => {
       const leftTime: AuditTime = isMeaningfulTime(left.at) ? left : { at: 0, nanosWithinMs: 0 };
       const rightTime: AuditTime = isMeaningfulTime(right.at) ? right : { at: 0, nanosWithinMs: 0 };
       const timeOrder = compareAuditTime(rightTime, leftTime);
@@ -342,6 +344,48 @@ export struct PhoneBackgroundActivity {
       }
       return 0;
     });
+
+    const coalesced: BackgroundRecord[] = [];
+    let i = 0;
+    while (i < sorted.length) {
+      const first = sorted[i];
+      if (first.round && first.round.value.internalCardReviewSource) {
+        const group: BackgroundRecord[] = [first];
+        let j = i + 1;
+        while (j < sorted.length) {
+          const next = sorted[j];
+          if (!next.round || !next.round.value.internalCardReviewSource) break;
+          group.push(next);
+          j++;
+        }
+        if (group.length >= 2) {
+          const sources: string[] = [];
+          const boundRounds: BoundRow<BackgroundRound>[] = [];
+          for (const g of group) {
+            const r = g.round!;
+            boundRounds.push(r);
+            const src = r.value.internalCardReviewSource || '';
+            if (src) sources.push(src);
+          }
+          const summary = summarizeInternalReviewGroup(sources, boundRounds.length);
+          const summaryText = tr(summary.key)
+            .replace('{count}', String(summary.count))
+            .replace('{source}', summary.source);
+          coalesced.push({
+            key: 'review-group:' + first.key,
+            at: first.at,
+            nanosWithinMs: first.nanosWithinMs,
+            reviewGroup: boundRounds,
+            reviewSummary: summaryText
+          });
+          i = j;
+          continue;
+        }
+      }
+      coalesced.push(first);
+      i++;
+    }
+    return coalesced;
   }
 
   private auditWhen(at: string | number): string {
@@ -720,6 +764,23 @@ export struct PhoneBackgroundActivity {
     return label ? label + ' · ' + outcome : outcome;
   }
 
+  @Builder reviewGroupRecord(record: BackgroundRecord) {
+    Column({ space: 12 }) {
+      this.disclosure(record.reviewSummary || '', record.key, 'internal-review-group')
+      if (this.auditWhen(record.at)) {
+        Text(this.auditWhen(record.at)).fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption')).fontColor(Colors.secondary)
+      }
+      if (this.opened.includes(record.key) && record.reviewGroup) {
+        Column({ space: 12 }) {
+          ForEach(record.reviewGroup, (binding: BoundRow<BackgroundRound>) => {
+            this.activity(binding, record.at)
+          }, (binding: BoundRow<BackgroundRound>) => binding.key)
+        }.width('100%').padding({ left: Tokens.spaceM }).alignItems(HorizontalAlign.Start)
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
   @Builder activity(binding: BoundRow<BackgroundRound>, at: number) {
     Column({ space: 16 }) {
       if (binding.value.supervisionActivity && this.rolesEnabled()) {
@@ -844,7 +905,8 @@ export struct PhoneBackgroundActivity {
         Scroll() {
           Column({ space: 16 }) {
             ForEach(this.records, (record: BackgroundRecord) => {
-              if (record.round) this.activity(record.round, record.at)
+              if (record.reviewGroup) this.reviewGroupRecord(record)
+              else if (record.round) this.activity(record.round, record.at)
               else if (record.event) this.auditRecord(record.event.value, record.at)
             }, (record: BackgroundRecord): string => record.key)
             if (this.more || this.cursor) {

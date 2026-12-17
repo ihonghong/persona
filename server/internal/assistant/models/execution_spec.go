@@ -88,7 +88,9 @@ type ExecDecl struct {
 	// state. Installed runtimes stay in mr.Runtimes so managed channels on the same computer remain 100% allowed.
 	channelNotLoggedIn map[string]map[string]bool
 	// unhealthyPairs tracks (machine -> [][2]{runtime, channel}) from the same failing health source as machines_list.
+	// unhealthyPairKinds stores the corresponding LauncherHealth.Kind for each entry in unhealthyPairs[machine].
 	unhealthyPairs       map[string][][2]string
+	unhealthyPairKinds   map[string][]string
 	readonlyUnsupported  map[string][]string
 	modelAliases         map[execModelScope]execModelAliases
 	agyCatalogs          map[execModelScope][]proto.AgentModel

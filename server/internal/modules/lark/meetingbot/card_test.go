@@ -225,6 +225,7 @@ func TestLiveCardSendOnJoinThrottledUpdatesAndFinalTransform(t *testing.T) {
 				Kind:          recordingwire.CaptureKindLark,
 				CardMessageID: persistedID,
 				CardChatID:    "oc_owner_dm",
+				Owner:         "ou_owner",
 			},
 		},
 	}
@@ -309,6 +310,7 @@ func TestLiveCardRestartRecoveryReusesPersistedCardID(t *testing.T) {
 			PageToken:     "tok_prev",
 			CardMessageID: "om_persisted_before_restart",
 			CardChatID:    "oc_owner_dm",
+			Owner:         "ou_owner",
 		},
 	}
 
@@ -365,6 +367,7 @@ func TestLiveCardRestartRecoveryReusesPersistedCardID(t *testing.T) {
 				Kind:          recordingwire.CaptureKindLark,
 				CardMessageID: "om_persisted_before_restart",
 				CardChatID:    "oc_owner_dm",
+				Owner:         "ou_owner",
 			},
 		},
 	}, recordingwire.Minutes{
@@ -487,6 +490,7 @@ func TestLiveCardFailureDegradationRateLimitAndSensitiveFallback(t *testing.T) {
 			Capture: &recordingwire.MeetingCapture{
 				Kind:          recordingwire.CaptureKindLark,
 				CardMessageID: recordingwire.CaptureCardID(cardID),
+				Owner:         "ou_owner",
 			},
 		},
 	}, recordingwire.Minutes{
@@ -545,6 +549,7 @@ func TestLiveCardStopsUpdatingWhenMessageGone(t *testing.T) {
 			Capture: &recordingwire.MeetingCapture{
 				Kind:          recordingwire.CaptureKindLark,
 				CardMessageID: "om_deleted_card",
+				Owner:         "ou_owner",
 			},
 		},
 	}

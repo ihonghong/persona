@@ -24,7 +24,7 @@ import (
 // taskRoutesOf is the Service's Core Task write routes (internal/assistant/task/routes). They hold no state, so each
 // use makes them on the Service, a Service a test builds as a literal too, and the move adds no field; it is no
 // Service method, so the move adds none either.
-func taskRoutesOf(s *Service) *routes.Component { return routes.New(taskRoutesHost{s, s, s}) }
+func taskRoutesOf(s *Service) *routes.Component { return routes.New(taskRoutesHost{s, s, s}, s.id) }
 
 func (s *Service) handleTodoAndTask(todo, task string, fn http.HandlerFunc) {
 	taskRoutesOf(s).HandleTodoAndTask(todo, task, fn)

@@ -58,8 +58,15 @@ import { Haptics } from '../platform/Haptics';
 import { workspaceGridColumns, workspaceGridGutter, workspaceHorizontalPadding } from '../core/WorkspaceGrid';
 import { isHubPageHidden } from '../core/HubModules';
 import { InboxKBChatLink, parseInboxKBChat } from '../core/KBChatInbox';
-import type { InboxBulkActionKind, InboxBulkReply, InboxDocChange, InboxDueKind, InboxItemTarget } from '../core/InboxActions';
+import type {
+  InboxBulkActionKind,
+  InboxBulkReply,
+  InboxDocChange,
+  InboxDueKind,
+  InboxItemTarget
+} from '../core/InboxActions';
 import { canMergeCount, normalizeInboxBulkTier } from '../core/InboxActions';
+import { InboxHandoffDestinationPicker } from './InboxHandoffDestinationPicker';
 import type { InboxFolderTreeNode } from '../core/InboxFolders';
 import {
   INBOX_FOLDER_UNFILED,
@@ -801,7 +808,13 @@ export struct InboxWorkspacePage {
     if (!this.model.mailModuleAllowed()) return;
     this.activeSheet = 'mail'; this.sheetOpen = true; this.workspace.openMailCompose();
   }
-  private openHandoff(): void { if (!this.workspace.canWrite()) return; this.handoffText = this.workspace.handoffDraft || tr('inbox_handoff_preset_summary'); this.activeSheet = 'handoff'; this.sheetOpen = true; }
+  private openHandoff(): void {
+    if (!this.workspace.canWrite()) return;
+    this.handoffText = this.workspace.handoffDraft || tr('inbox_handoff_preset_summary');
+    this.activeSheet = 'handoff';
+    this.sheetOpen = true;
+    void this.workspace.loadHandoffDestinations();
+  }
   private chain(): Record<string, Object>[] { return Wire.rows(this.workspace.detail, 'chain'); }
   private handling(): Record<string, Object> { return Wire.object(this.workspace.detail, 'handling'); }
   private suggestion(): Record<string, Object> { return Wire.object(this.workspace.detail, 'suggestion'); }
@@ -864,15 +877,17 @@ export struct InboxWorkspacePage {
 
   private confirmHandoff(): void {
     const text = this.handoffText.trim(), row = this.workspace.selected;
-    if (!text || !row.id) return;
-    const fingerprint = this.workspace.replyConfirmationSnapshot('handoff:' + text);
-    this.getUIContext().showAlertDialog({ title: tr('inbox_handoff_title'), message: row.title + '\n' + row.manager + '\n\n' + text,
+    if (!text || !row.id || !this.workspace.handoffDestination) return;
+    const destTitle = this.workspace.handoffDestination.title || tr(this.workspace.handoffDestinationTitleKey());
+    const fingerprint = this.workspace.replyConfirmationSnapshot('handoff:' + text + ':' + destTitle);
+    this.getUIContext().showAlertDialog({ title: tr('inbox_handoff_title'), message: row.title + '\n' + destTitle + '\n' + row.manager + '\n\n' + text,
       primaryButton: { value: tr('cancel'), action: () => {} },
       secondaryButton: { value: tr('send'), action: () => {
-        if (fingerprint !== this.workspace.replyConfirmationSnapshot('handoff:' + text)) return;
-        this.workspace.handoff(text).then((target: ResourceRow | undefined) => {
+        if (fingerprint !== this.workspace.replyConfirmationSnapshot('handoff:' + text + ':' + destTitle)) return;
+        this.workspace.handoffToDestination(text, this.workspace.handoffMarkDone).then((target: ResourceRow | undefined) => {
           if (this.active && row.key() === this.workspace.selected.key() && this.workspace.writeState === 'handed_off') {
-            this.sheetOpen = false; this.acknowledged(true);
+            this.sheetOpen = false; this.workspace.handoffMoreOpen = false; this.workspace.handoffSearchQuery = '';
+            this.acknowledged(true);
             if (target) this.onHandoff(target);
           }
         });
@@ -3479,18 +3494,21 @@ export struct InboxWorkspacePage {
   }
 
   @Builder handoffComposer() {
-    Column({ space: Tokens.gap }) {
-      TextArea({ text: this.handoffText, placeholder: tr('inbox_handoff_instruction') })
-        .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
-        .constraintSize({ minHeight: Tokens.inputExpanded })
-        .enabled(!['pending', 'unknown'].includes(this.workspace.writeState))
-        .onChange((value: string) => { this.handoffText = value; this.workspace.handoffDraft = value; })
-      if (this.workspace.error) Text(tr(this.workspace.error))
-        .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor($r('app.color.persona_danger'))
-      Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.handoffSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol(this.handoffSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.handoffSendKey(), true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr(this.handoffSendKey())).bindTips(tr(this.handoffSendKey()))
-        .enabled(!!this.handoffText.trim() && this.workspace.canWrite()).onClick(() => this.confirmHandoff()).alignSelf(ItemAlign.End)
-    }.width('100%').padding(Tokens.page).alignItems(HorizontalAlign.Start)
+    Scroll() {
+      Column({ space: Tokens.gap }) {
+        InboxHandoffDestinationPicker({ workspace: this.workspace, compact: this.listCompact() })
+        TextArea({ text: this.handoffText, placeholder: tr('inbox_handoff_instruction') })
+          .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .constraintSize({ minHeight: Tokens.inputExpanded })
+          .enabled(!['pending', 'unknown'].includes(this.workspace.writeState))
+          .onChange((value: string) => { this.handoffText = value; this.workspace.handoffDraft = value; })
+        if (this.workspace.error) Text(tr(this.workspace.error))
+          .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor($r('app.color.persona_danger'))
+        Button({ type: ButtonType.Circle }) { if (IconActions.busy(this.handoffSendKey())) LoadingProgress().width(Tokens.symbol).height(Tokens.symbol).color(Colors.onAction); else SymbolGlyph(IconActions.symbol(this.handoffSendKey())).fontSize(Tokens.symbolFont).fontColor([IconActions.color(this.handoffSendKey(), true)]) }.attributeModifier(ButtonStyles.iconPrimary).accessibilityText(tr(this.handoffSendKey())).bindTips(tr(this.handoffSendKey()))
+          .enabled(!!this.handoffText.trim() && this.workspace.canWrite() && this.workspace.handoffDestination !== null).onClick(() => this.confirmHandoff()).alignSelf(ItemAlign.End)
+      }.width('100%').padding(Tokens.page).alignItems(HorizontalAlign.Start)
+    }.width('100%').scrollBar(BarState.Auto)
   }
 
   build() {

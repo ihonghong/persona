@@ -1,5 +1,6 @@
 // Pure projection for assistant-private Composer Saved Prompts (`core/composer.saved-prompts`, #28869 Phase 2-c2).
 // Only `saved-prompt/fill_draft/<prompt-id>` entries pinned for Web are projected, bound strictly to the active assistant.
+import type { ShellProjection } from "../../core/ui-contracts";
 import type { SavedPromptRowSnapshot } from "../../lib/saved-prompt-rows";
 import type { PrivatePlacements } from "../../lib/ui-placements-client";
 import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
@@ -45,7 +46,7 @@ export function projectPinnedComposerSavedPrompts(
   if (placements.layout.owner.kind !== "assistant_private" || placements.layout.owner.manager_id !== activeManager) {
     return [];
   }
-  const bucket = projectUIPlacements(
+  const bucket: ShellProjection | undefined = projectUIPlacements(
     placements.layout,
     placements.recommendation,
     webUIPlacementScope(formFactor),
@@ -66,37 +67,20 @@ export function projectPinnedComposerSavedPrompts(
 }
 
 /** Resolve pinned quick actions against the same assistant's loaded saved-prompt catalog, dropping deleted prompts. */
-export function resolvePinnedComposerSavedPrompts({
-  placements,
-  formFactor,
-  activeManager,
-  generation,
-  catalog,
-}: {
-  placements: PrivatePlacements | undefined;
-  formFactor: UIPlacementFormFactor;
-  activeManager: string;
-  generation: number;
-  catalog: SavedPromptRowSnapshot;
-}): PinnedSavedPromptAction[] {
-  const projected = projectPinnedComposerSavedPrompts(placements, formFactor, activeManager);
+export function resolvePinnedComposerSavedPrompts(
+  projected: readonly PinnedSavedPromptEntry[], catalog: SavedPromptRowSnapshot, activeManager: string, generation: number,
+): PinnedSavedPromptAction[] {
   if (!projected.length || catalog.manager !== activeManager || !catalog.rows.length) return [];
 
-  const byId = new Map<string, { name: string; text: string }>();
-  for (const row of catalog.rows) {
-    if (!row.key?.startsWith("saved:")) continue;
-    const id = row.key.slice("saved:".length);
-    if (!id) continue;
-    byId.set(id, { name: row.word.replace(/^\//, ""), text: row.text });
-  }
+  const byKey = new Map(catalog.rows.map((row) => [row.key, row]));
 
   const actions: PinnedSavedPromptAction[] = [];
   for (const entry of projected) {
-    const prompt = byId.get(entry.promptId);
+    const prompt = byKey.get(`saved:${entry.promptId}`);
     if (!prompt) continue;
     actions.push({
       ...entry,
-      name: prompt.name,
+      name: prompt.word.replace(/^\//, ""),
       text: prompt.text,
       manager: activeManager,
       generation,

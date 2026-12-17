@@ -35,7 +35,7 @@ import { LinkTodoDialog } from "../LinkTodoDialog";
 
 const MoveToDirectionDialog = lazyDialog(() => import("../MoveToDirectionDialog").then((m) => m.MoveToDirectionDialog));
 import { type GoFn, GroupCount, type RegFn, type RowMenuFn, Section, SidebarGroup } from "../SidebarParts";
-import { SessionRow } from "../SidebarRows";
+import { useSidebarRows } from "../sidebar-rows-surface";
 import { NeedsCount, ShowMoreRow } from "../SidebarSection";
 import { ListLoading } from "../../ui/ListError";
 import { spaceLabel } from "../../lib/space-name";
@@ -80,6 +80,7 @@ function HighlightsSection({
   go: GoFn;
   onRowMenu: RowMenuFn;
 }) {
+  const { SessionRow } = useSidebarRows();
   const holds = group.items.some((it) => `s:${it.machine_id}/${it.session_id}` === activeKey);
   const [folded, toggleFolded] = useFolded(`highlights:${group.id}`, group.default_folded, { follow: true, holds });
   const [expandedAll, setExpandedAll] = useState(false);

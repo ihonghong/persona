@@ -146,6 +146,10 @@
         "balanced": {
           "type": "boolean",
           "description": "True when POST /api/v1/model-config/switch-all accepts 2–3 sources to form a cross-family, remaining-quota-paced balanced pool."
+        },
+        "background_opt_in": {
+          "type": "boolean",
+          "description": "True when POST /api/v1/model-config/switch-all keeps background processing (kb) unchanged by default and accepts include_background to opt in."
         }
       }
     },

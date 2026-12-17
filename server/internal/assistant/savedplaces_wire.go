@@ -9,8 +9,9 @@ import (
 )
 
 // The saved places' side of the root package (#7891, internal/assistant/savedplaces): the component on each use, whose
-// routes service.go's New binds, the Host it reaches the rest of the assistant through, the type of the Service's
-// placeBook, and the root's names for what tools.go calls.
+// routes service.go's New binds, the Host it reaches the rest of the assistant through, and the type of the Service's
+// placeBook. list_places is registered by the component's kernel module (savedplaces/module.go); save_place stays in
+// the central dispatch for this pilot.
 
 // placeBook keeps its name and its type as the Service's field (service.go): the lock under which one change of the
 // saved places at a time reads, changes and writes them.
@@ -20,11 +21,6 @@ type placeBook = savedplaces.Book
 // placeBook, which New is handed, so each use makes them on the Service, a Service a test builds as a literal too.
 func (s *Service) savedPlaces() *savedplaces.Component {
 	return savedplaces.New(savedplacesHost{s, s}, &s.placeBook)
-}
-
-// toolListPlaces is the list_places tool (tools.go).
-func (s *Service) toolListPlaces(ctx context.Context) (string, error) {
-	return s.savedPlaces().ListTool(ctx)
 }
 
 // toolSavePlace is the save_place tool (tools.go).

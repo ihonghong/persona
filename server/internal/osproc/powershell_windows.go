@@ -3,71 +3,73 @@ package osproc
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 var powerShellVersions sync.Map
 
+var windowsPowerShellHost = powerShellHost{
+	getenv:   os.Getenv,
+	lookPath: exec.LookPath,
+	stat:     os.Stat,
+	reparse:  readReparseData,
+	verify:   verifyPowerShellVersion,
+}
+
 // PowerShell resolves one validated PowerShell 7 installation. The caller owns
 // its configuration source; this low-level package never imports the node.
 // An explicit invalid environment or configured candidate is an error.
-func PowerShell(configured string) (string, error) {
-	if path := os.Getenv("PERSONA_PWSH"); path != "" {
-		return CheckPowerShell(path)
-	}
-	if configured != "" {
-		return CheckPowerShell(configured)
-	}
-	if path, err := exec.LookPath("pwsh.exe"); err == nil {
-		return CheckPowerShell(path)
-	}
-	for _, base := range []string{os.Getenv("ProgramW6432"), os.Getenv("ProgramFiles"), filepath.Join(os.Getenv("LOCALAPPDATA"), "Microsoft")} {
-		if base == "" || !filepath.IsAbs(base) {
-			continue
-		}
-		path := filepath.Join(base, "PowerShell", "7", "pwsh.exe")
-		if _, err := os.Stat(path); err == nil {
-			return CheckPowerShell(path)
-		}
-	}
-	return "", fmt.Errorf("PowerShell 7 (pwsh.exe) is required on Windows; install it or set PERSONA_PWSH to its executable")
-}
+func PowerShell(configured string) (string, error) { return windowsPowerShellHost.resolve(configured) }
 
 // CheckPowerShell returns an absolute pwsh path only after checking its version.
-// This short, fixed version probe is the resolver's bootstrap, not a CLI launch.
-func CheckPowerShell(path string) (string, error) {
-	name := strings.ToLower(filepath.Base(path))
-	if name != "pwsh.exe" && name != "pwsh" {
-		return "", fmt.Errorf("PowerShell 7 must name pwsh.exe")
+// The Microsoft Store's pwsh.exe alias gives the executable it leads to.
+func CheckPowerShell(path string) (string, error) { return windowsPowerShellHost.check(path) }
+
+// verifyPowerShellVersion runs the executable once per file it has not seen: the key is the real file, never an alias,
+// so a Store update (a new directory) is checked again. This short, fixed probe is the resolver's bootstrap, not a CLI
+// launch.
+func verifyPowerShellVersion(path string, st fs.FileInfo) error {
+	key := fmt.Sprintf("%s:%d:%d", strings.ToLower(path), st.Size(), st.ModTime().UnixNano())
+	if _, ok := powerShellVersions.Load(key); ok {
+		return nil
 	}
-	resolved, err := exec.LookPath(path)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }")
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	powerShellVersions.Store(key, true)
+	return nil
+}
+
+// readReparseData reads the reparse data of path itself. Opening an execution alias without
+// FILE_FLAG_OPEN_REPARSE_POINT fails with ERROR_CANT_ACCESS_FILE; reading the data needs no access right.
+func readReparseData(path string) ([]byte, error) {
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return "", fmt.Errorf("PowerShell 7 executable is unavailable: %w", err)
+		return nil, err
 	}
-	resolved, err = filepath.Abs(resolved)
+	h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("open reparse point: %w", err)
 	}
-	st, err := os.Stat(resolved)
-	if err != nil || !st.Mode().IsRegular() {
-		return "", fmt.Errorf("PowerShell 7 executable is unavailable: %s", resolved)
+	defer windows.CloseHandle(h)
+	data := make([]byte, windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE)
+	var n uint32
+	if err := windows.DeviceIoControl(h, windows.FSCTL_GET_REPARSE_POINT, nil, 0, &data[0], uint32(len(data)), &n, nil); err != nil {
+		return nil, fmt.Errorf("read reparse point: %w", err)
 	}
-	key := fmt.Sprintf("%s:%d:%d", strings.ToLower(resolved), st.Size(), st.ModTime().UnixNano())
-	if _, ok := powerShellVersions.Load(key); !ok {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, resolved, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "if ($PSVersionTable.PSVersion.Major -lt 7) { exit 1 }")
-		if err := cmd.Run(); err != nil {
-			return "", fmt.Errorf("PowerShell 7 verification failed: %w", err)
-		}
-		powerShellVersions.Store(key, true)
-	}
-	return resolved, nil
+	return data[:n], nil
 }
 
 // PowerShellEnvironment pins descendants to the installation selected by their

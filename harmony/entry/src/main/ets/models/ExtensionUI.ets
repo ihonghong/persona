@@ -1,9 +1,22 @@
 import { healthIntakePageId, inboxSourcesLink, subscriptionsPageId, subscriptionsPageUI } from '../core/WireCompatibility';
 import type { ExtensionOpenTarget } from '../core/ExtensionLinks';
 import { isPhoneConnectorSettingsLink, parseExtensionComposeLink, parseExtensionOpenTarget } from '../core/ExtensionLinks';
+import {
+  formatUploadValidationMessage,
+  parseExtensionUploadSpec,
+  uploadExtensionFiles,
+  validateUploadFiles
+} from '../core/ExtensionPageUploads';
+import type {
+  ExtensionPickedFileSource,
+  ExtensionUploadProgress,
+  ExtensionUploadSpec,
+  ExtensionUploadTransport
+} from '../core/ExtensionPageUploads';
 import type { ExtensionUIStreamSnapshot, ExtensionViewRecord } from '../core/ExtensionViewTree';
 import { url, util } from '@kit.ArkTS';
 import { ClientModel } from './ClientModel';
+import { extensionAllSlotsPath, extensionIdentity } from './Compatibility';
 import { segment } from './HubRepository';
 import { Wire } from './Wire';
 import type { ResourceRow } from './Wire';
@@ -12,7 +25,7 @@ import { tr } from '../design/Strings';
 import type { ExtensionPresentation } from '../core/ExtensionPresentation';
 import type { ExtensionConversation, ExtensionConversationHost, ExtensionConversationOrigin } from '../core/ExtensionConversation';
 import { parseConversationIntent, validConversationOrigin } from '../core/ExtensionConversation';
-import { HARMONY_VIEW_UI_VERSION } from '../core/SurfaceStream';
+import { HARMONY_STREAM_V1_UI_VERSION, HARMONY_VIEW_UI_VERSION } from '../core/SurfaceStream';
 import { ViewDataModelStore } from '../core/ViewExpr';
 import {
   actionForStreamEvent, extensionUIActionSlotsForView, extensionUIFieldValues, parseExtensionUIFrame, parseExtensionUIEvent,
@@ -131,6 +144,7 @@ class ExtensionUIConfirmation {
   actionId: string = '';
   event: string = '';
   values: Record<string, Object> = {};
+  uploads: string[] = [];
   title: string = '';
   impact: string = '';
 }
@@ -174,7 +188,12 @@ export class ExtensionUIModel implements ExtensionPresentation {
   @Trace loading: boolean = false;
   @Trace busy: boolean = false;
   @Trace error: string = '';
+  @Trace errorMessage: string = '';
   @Trace notice: string = '';
+  @Trace uploadActive: boolean = false;
+  @Trace uploadingName: string = '';
+  @Trace uploadingSent: number = 0;
+  @Trace uploadingTotal: number = 0;
   @Trace phase: string = 'cold';
   @Trace revision: number = 0;
   @Trace viewVersion: number = 0;
@@ -226,6 +245,10 @@ export class ExtensionUIModel implements ExtensionPresentation {
   private lineResultKey: string = '';
   private lineResultPageKey: string = '';
   private lineResultPath: string = '';
+  private uploadPicker: ((spec: ExtensionUploadSpec) => Promise<ExtensionPickedFileSource[]>) | undefined = undefined;
+  private boundUploadSpec: ExtensionUploadSpec | undefined = undefined;
+  private resolvedUploadSpecs: Map<string, ExtensionUploadSpec> | undefined = undefined;
+  private resolvedUploadKey: string = '';
 
   bind(client: ClientModel, extensionId: string, uiId: string, context: ExtensionViewRecord = {}, initialView?: ExtensionViewRecord,
     compact: boolean = false, onLink: (address: string) => void = (_address: string): void => {}, visible: boolean = true, initialState: string = '', inboxSources: boolean = false, healthIntake: boolean = false,
@@ -257,6 +280,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
     }
     this.dispose();
     this.error = '';
+    this.errorMessage = '';
     this.conversationHost = conversationHost;
     this.client = client; this.subscriptionsPage = reserved; this.healthIntakePage = health; this.extensionId = extensionId; this.rootUI = uiId; this.compact = compact;
     this.baseContext = cloneRecord(context); this.initialRouteState = initialState; this.callbackLink = onLink; this.profileId = client.profile.id; this.managerId = client.profile.manager;
@@ -269,6 +293,8 @@ export class ExtensionUIModel implements ExtensionPresentation {
 
   setLinkHandler(onLink: (address: string) => void): void { this.callbackLink = onLink; }
   setNavigationHandler(onNavigate?: (effect: ExtensionUINavigationEffect) => void): void { this.callbackNavigate = onNavigate; }
+  setUploadPicker(picker?: (spec: ExtensionUploadSpec) => Promise<ExtensionPickedFileSource[]>): void { this.uploadPicker = picker; }
+  setUploadSpec(spec?: ExtensionUploadSpec): void { this.boundUploadSpec = spec; }
   private currentPage(): ExtensionUIPageState | undefined { return this.stack.length ? this.stack[this.stack.length - 1] : undefined; }
   get presentationKey(): string {
     const snapshot = this.currentPage()?.snapshot;
@@ -289,7 +315,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
   }
   private pageByKey(key: string): ExtensionUIPageState | undefined { return this.stack.find((page: ExtensionUIPageState) => page.key === key); }
   static readonly ASSISTANT_CARD_UI_VERSION: number = HARMONY_VIEW_UI_VERSION;
-  static readonly STREAM_UI_VERSION: number = HARMONY_VIEW_UI_VERSION;
+  static readonly STREAM_UI_VERSION: number = HARMONY_STREAM_V1_UI_VERSION;
   static readonly STREAM_PROTOCOL_V2: number = 2;
   private conversationOrigin(): ExtensionConversationOrigin | undefined {
     const host = this.conversationHost;
@@ -350,6 +376,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
   }
   private contextForStream(): ExtensionViewRecord {
     const context = this.requestContext();
+    context['ui_version'] = ExtensionUIModel.STREAM_UI_VERSION;
     const stream: ExtensionViewRecord = { protocol: 1, components: ExtensionUIModel.streamComponents() };
     context['stream'] = stream;
     return context;
@@ -1229,6 +1256,37 @@ export class ExtensionUIModel implements ExtensionPresentation {
     const saved = this.actionFor(capture.key, capture.actionId, capture.event);
     return !!saved && JSON.stringify(saved) === capture.actionJSON;
   }
+  private async resolvePageUploadSpec(page: ExtensionUIPageState): Promise<ExtensionUploadSpec | undefined> {
+    if (this.boundUploadSpec && page.ui === this.rootUI) return this.boundUploadSpec;
+    const client = this.client;
+    if (!client || !client.connected || !this.ownerCurrent()) return undefined;
+    const key = JSON.stringify([this.profileId, this.managerId, this.generation, this.extensionId]);
+    if (this.resolvedUploadKey === key && this.resolvedUploadSpecs) {
+      return this.resolvedUploadSpecs.get(page.ui);
+    }
+    try {
+      const result = await client.repo().call(extensionAllSlotsPath(client.features));
+      if (!this.ownerCurrent() || this.client !== client) return undefined;
+      const map = new Map<string, ExtensionUploadSpec>();
+      for (const row of Wire.rows(result, 'ui')) {
+        if (extensionIdentity(row) !== this.extensionId) continue;
+        const rowUi = Wire.text(row, 'id');
+        const spec = parseExtensionUploadSpec(row['upload']);
+        if (rowUi && spec) map.set(rowUi, spec);
+      }
+      this.resolvedUploadKey = key;
+      this.resolvedUploadSpecs = map;
+      return map.get(page.ui);
+    } catch (_) {
+      return undefined;
+    }
+  }
+  private clearUploadState(): void {
+    this.uploadActive = false;
+    this.uploadingName = '';
+    this.uploadingSent = 0;
+    this.uploadingTotal = 0;
+  }
   private async executeCaptured(capture: ExtensionUIConfirmation): Promise<void> {
     if (!this.captureCurrent(capture) || !this.client) { this.error = 'request_updated'; return; }
     const page = this.currentPage(); if (!page) return;
@@ -1239,6 +1297,7 @@ export class ExtensionUIModel implements ExtensionPresentation {
       if (submit) this.clearSecrets();
       if (isPhoneConnectorSettingsLink(openAddress)) {
         this.error = '';
+        this.errorMessage = '';
         this.callbackNavigate?.({
           kind: 'phone_settings',
           extensionId: this.extensionId,
@@ -1252,9 +1311,11 @@ export class ExtensionUIModel implements ExtensionPresentation {
       const target = parseExtensionOpenTarget(openAddress);
       if (!target) {
         this.error = 'extension_ui_open_invalid';
+        this.errorMessage = '';
         return;
       }
       this.error = '';
+      this.errorMessage = '';
       this.callbackNavigate?.({
         kind: 'open',
         extensionId: this.extensionId,
@@ -1268,16 +1329,107 @@ export class ExtensionUIModel implements ExtensionPresentation {
     }
     const push = actionPush(action);
     if (Object.keys(push).length) { if (submit) this.clearSecrets(); this.pushPage(Wire.text(push, 'ui', page.ui), Wire.text(push, 'state'), Wire.text(push, 'title')); return; }
+    if (Wire.bool(action, 'upload') && capture.uploads.length === 0) {
+      const client = this.client;
+      if (!client || this.subscriptionsPage || this.healthIntakePage || !this.uploadPicker) {
+        this.error = 'extension_upload_unavailable';
+        this.errorMessage = '';
+        return;
+      }
+      const spec = await this.resolvePageUploadSpec(page);
+      if (!this.captureCurrent(capture)) return;
+      if (!spec) {
+        this.error = 'extension_upload_unavailable';
+        this.errorMessage = '';
+        return;
+      }
+      let picked: ExtensionPickedFileSource[] = [];
+      try {
+        picked = await this.uploadPicker(spec);
+      } catch (_) {
+        if (this.captureCurrent(capture)) {
+          this.error = 'extension_upload_unavailable';
+          this.errorMessage = '';
+        }
+        return;
+      }
+      if (!picked.length || !this.captureCurrent(capture)) return;
+      const problem = validateUploadFiles(spec, picked);
+      if (problem) {
+        this.error = 'extension_upload_validation';
+        this.errorMessage = formatUploadValidationMessage(problem, {
+          tooManyOne: tr('extension_upload_too_many_one'),
+          tooManyOther: tr('extension_upload_too_many_other'),
+          wrongType: tr('extension_upload_wrong_type'),
+          tooLarge: tr('extension_upload_too_large'),
+          unavailable: tr('extension_upload_unavailable')
+        });
+        return;
+      }
+      const uploadTransport: ExtensionUploadTransport = {
+        startUpload: async (path: string, bodyObj: Record<string, Object>, headers?: Record<string, string>): Promise<Record<string, Object>> => {
+          const raw = await client.repo().transport.request(path, 'POST', JSON.stringify(bodyObj), '', undefined, undefined, headers);
+          return Wire.parse(raw);
+        },
+        putChunk: async (path: string, bytes: ArrayBuffer, headers?: Record<string, string>): Promise<Record<string, Object>> => {
+          const resp = await client.repo().transport.requestBytes(path, 'PUT', bytes, 'application/octet-stream', '', undefined, undefined, undefined, headers);
+          if (!resp.data || resp.data.byteLength === 0) return {};
+          try {
+            return Wire.parse(util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(resp.data)));
+          } catch (_) {
+            return {};
+          }
+        },
+        cancelUpload: async (path: string, headers?: Record<string, string>): Promise<void> => {
+          await client.repo().transport.request(path, 'DELETE', '', '', undefined, undefined, headers);
+        }
+      };
+      this.busy = true;
+      this.uploadActive = true;
+      this.error = '';
+      this.errorMessage = '';
+      let uploadedIds: string[] = [];
+      try {
+        uploadedIds = await uploadExtensionFiles({
+          extensionId: this.extensionId,
+          uiId: page.ui,
+          files: picked,
+          transport: uploadTransport,
+          managerId: this.managerId || undefined,
+          isCancelled: (): boolean => !this.captureCurrent(capture),
+          onProgress: (p: ExtensionUploadProgress): void => {
+            if (!this.captureCurrent(capture)) return;
+            this.uploadingName = p.name;
+            this.uploadingSent = p.sent;
+            this.uploadingTotal = p.total;
+          }
+        });
+      } catch (_) {
+        if (this.captureCurrent(capture)) {
+          this.error = 'extension_upload_failed';
+          this.errorMessage = '';
+        }
+        return;
+      } finally {
+        this.clearUploadState();
+        if (this.client === client && !this.disposed) this.busy = false;
+      }
+      if (!this.captureCurrent(capture)) return;
+      capture.uploads = uploadedIds;
+      await this.sendLegacyAction(page, capture, action);
+      return;
+    }
     if (page.stream) { if (submit) this.clearSecrets(); this.sendStreamEvent(page, capture, action); return; }
     await this.sendLegacyAction(page, capture, action);
   }
   private async sendLegacyAction(page: ExtensionUIPageState, capture: ExtensionUIConfirmation, action: ExtensionViewRecord): Promise<void> {
     const client = this.client; if (!client || !this.captureCurrent(capture)) { this.error = 'request_updated'; return; }
     const body: ExtensionViewRecord = { context: this.contextForLegacy(), action: Wire.text(action, 'id'), values: capture.values };
+    if (capture.uploads.length > 0) body['uploads'] = capture.uploads;
     if (page.state) body['state'] = page.state;
     const authorize = this.extensionId === 'onepassword' && page.ui === 'connection' && Wire.text(action, 'id') === 'refresh';
     const boundRoot = this.stack[0], requestRevision = this.revision;
-    this.legacyActionOwner = capture; this.busy = true; this.error = '';
+    this.legacyActionOwner = capture; this.busy = true; this.error = ''; this.errorMessage = '';
     this.notice = authorize ? tr('wave44b_onepassword_checking') : '';
     if (Wire.bool(action, 'submit')) this.clearSecrets();
     const admit = (): boolean => this.captureCurrent(capture) && this.revision === requestRevision && this.currentPage() === page;
@@ -1462,7 +1614,10 @@ export class ExtensionUIModel implements ExtensionPresentation {
       try { this.client.repo().transport.send(streamRequestText(request, this.managerEnvelopeValue())); } catch (_) { }
     }
     this.clearFields(); this.clearAllEventTimeouts(); this.events.clear(); this.uncertainEvents.clear(); this.presentations.clear(); this.requestPages.clear(); this.answeredHostConfirmations.clear();
-    this.stack = []; this.presented.clear(); this.notice = ''; this.error = ''; this.viewVersion = 0;
+    this.stack = []; this.presented.clear(); this.notice = ''; this.error = ''; this.errorMessage = ''; this.viewVersion = 0;
+    this.clearUploadState();
+    this.resolvedUploadSpecs = undefined;
+    this.resolvedUploadKey = '';
     this.uncertainEventId = '';
     this.eventsOff?.(); this.eventsOff = undefined;
     this.phase = 'closed'; this.loading = false; this.busy = false; this.view = { sections: [] }; this.pageTitle = '';

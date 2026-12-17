@@ -2,7 +2,9 @@ package persona.core.data
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -119,6 +121,115 @@ class WithdrawnOutboxSettlementTest {
         runCurrent()
         assertEquals(OutboxState.Shown, store.state("msg-queued-w"))
         assertTrue(sender.outbox.value.isEmpty())
+        sender.close()
+    }
+
+    @Test fun withdrawnQueuedIdOnSessionSettlesOutboxAndClosesReceipt() = runTest {
+        val connection = FakeConnection().apply {
+            lastHello = Hello(hubId = "hub", features = listOf("message_send_state"), messageSendState = 1)
+            currentHello.value = SocketHello(1, lastHello!!)
+        }
+        val workingRow = Session(key.machineId, key.sessionId, status = "working", state = "working", queued = listOf("Delete me in Codex"))
+        val sessions = MutableStateFlow(listOf(workingRow))
+        val transport = object : MessageTransport {
+            override val readyToSend = MutableStateFlow(true)
+            override val supportsClientOps = true
+            override suspend fun send(request: MessageRequest) = MessageTransportResult.Accepted
+        }
+        val store = MemoryOutboxStore()
+        val sender = OutboxMessageSender(HubScope("hub", "gen"), store, transport, backgroundScope) { at.toEpochMilli() }
+        sender.connectSendReceipts(connection, sessions)
+
+        sender.send(key, "Delete me in Codex", "msg-codex-queued-del")
+        runCurrent()
+        connection.events.emit(
+            MessageSendStateEvent(key.machineId, key.sessionId, "msg-codex-queued-del", "processing", at.toString(), socketGeneration = 1),
+        )
+        runCurrent()
+        assertEquals(OutboxState.Sent, store.state("msg-codex-queued-del"))
+        assertTrue(sender.outbox.value.any { it.clientMessageId == "msg-codex-queued-del" })
+        assertTrue(sender.sendReceipts.value.any { it.clientMessageId == "msg-codex-queued-del" && it.processing })
+
+        // User deletes the queued message inside Codex App; node reports it via withdrawn_queued_ids.
+        sessions.value = listOf(
+            workingRow.copy(queued = emptyList(), withdrawnQueuedIds = listOf("MSG-CODEX-QUEUED-DEL")),
+        )
+        runCurrent()
+
+        assertEquals(OutboxState.Shown, store.state("msg-codex-queued-del"))
+        assertTrue(sender.outbox.value.isEmpty())
+        assertTrue(sender.sendReceipts.value.isEmpty())
+
+        // A late socket frame must never reopen the receipt.
+        connection.events.emit(
+            MessageSendStateEvent(key.machineId, key.sessionId, "msg-codex-queued-del", "processing", at.plusSeconds(1).toString(), socketGeneration = 1),
+        )
+        runCurrent()
+        assertTrue(sender.sendReceipts.value.isEmpty())
+        sender.close()
+    }
+
+    @Test fun repeatedSessionPushesWithSameWithdrawnIdsDoNotRereadOutboxStore() = runTest {
+        val connection = FakeConnection().apply {
+            lastHello = Hello(hubId = "hub", features = listOf("message_send_state"), messageSendState = 1)
+            currentHello.value = SocketHello(1, lastHello!!)
+        }
+        val workingRow = Session(key.machineId, key.sessionId, status = "working", state = "working")
+        val sessions = MutableStateFlow(listOf(workingRow))
+        val transport = object : MessageTransport {
+            override val readyToSend = MutableStateFlow(true)
+            override val supportsClientOps = true
+            override suspend fun send(request: MessageRequest) = MessageTransportResult.Accepted
+        }
+        val delegate = MemoryOutboxStore()
+        var entriesCollections = 0
+        val countingStore = object : OutboxStore by delegate {
+            override val entries: Flow<List<OutboxEntry>> = delegate.entries.onStart { entriesCollections++ }
+        }
+        val sender = OutboxMessageSender(HubScope("hub", "gen"), countingStore, transport, backgroundScope) { at.toEpochMilli() }
+        sender.connectSendReceipts(connection, sessions)
+
+        sender.send(key, "First queued", "msg-dedup-1")
+        sender.send(key, "Second queued", "msg-dedup-2")
+        runCurrent()
+        val baselineReads = entriesCollections
+
+        // First push mentioning msg-dedup-1 reads the store and settles it.
+        sessions.value = listOf(workingRow.copy(withdrawnQueuedIds = listOf("MSG-DEDUP-1")))
+        runCurrent()
+        assertEquals(OutboxState.Shown, delegate.state("msg-dedup-1"))
+        assertEquals(OutboxState.Sent, delegate.state("msg-dedup-2"))
+        val afterFirstSettle = entriesCollections
+        assertTrue(afterFirstSettle > baselineReads)
+
+        // Subsequent pushes carrying the same (or re-cased / unrelated-session) withdrawn IDs must short-circuit.
+        sessions.value = listOf(workingRow.copy(status = "idle", state = "idle", withdrawnQueuedIds = listOf("msg-dedup-1")))
+        runCurrent()
+        sessions.value = listOf(
+            workingRow.copy(status = "working", state = "working", withdrawnQueuedIds = listOf(" msg-dedup-1 ")),
+            Session("computer", "other-chat", status = "idle", state = "idle"),
+        )
+        runCurrent()
+        assertEquals(afterFirstSettle, entriesCollections)
+
+        // A withdrawn ID from another device (absent locally) checks the store exactly once, then short-circuits.
+        sessions.value = listOf(workingRow.copy(withdrawnQueuedIds = listOf("msg-dedup-1", "msg-other-device")))
+        runCurrent()
+        assertEquals(afterFirstSettle + 1, entriesCollections)
+        sessions.value = listOf(workingRow.copy(status = "idle", state = "idle", withdrawnQueuedIds = listOf("msg-dedup-1", "msg-other-device")))
+        runCurrent()
+        assertEquals(afterFirstSettle + 1, entriesCollections)
+
+        // A genuinely new local withdrawn ID settles msg-dedup-2, and shrinking the list afterwards does not re-read.
+        sessions.value = listOf(workingRow.copy(withdrawnQueuedIds = listOf("msg-dedup-1", "msg-dedup-2")))
+        runCurrent()
+        assertEquals(OutboxState.Shown, delegate.state("msg-dedup-2"))
+        val afterSecondSettle = entriesCollections
+        assertTrue(afterSecondSettle > afterFirstSettle + 1)
+
+        sessions.value = listOf(workingRow.copy(withdrawnQueuedIds = listOf("msg-dedup-2")))
+        runCurrent()
+        assertEquals(afterSecondSettle, entriesCollections)
         sender.close()
     }
 

@@ -1,4 +1,4 @@
-Draft dashboard via view, from_view (own card, shown version) or watch. Owner keeps. Bind schedule_routine.page_id now. Update replaces view/watch. Kept display fixed. Alert edits disable alerts. Patch kept pages only. Get on conflict. Reuse key for retries. Ask before resuming paused/restored pages. Remove needs reason.{{template "shared/mcp_language" .}}
+Draft via view, from_view (own card, shown version) or watch. Owner keeps. Bind schedule_routine.page_id now. Update replaces view/watch (kept: get first, keep item keys). Kept display fixed. Alert edits disable alerts. Patch kept pages only. Get on conflict. Reuse key for retries. Ask before resuming paused/restored. Remove needs reason.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -17,7 +17,7 @@ Draft dashboard via view, from_view (own card, shown version) or watch. Owner ke
     },
     "watch": {"type": ["object", "null"], "description": "{question,display(number|status|table|trend),unit?,columns?,alert?:{when,value}}; null clears draft"},
     "reading": {"type": "object", "description": "{value}|{status,text?}|{rows}"},
-    "items": {"type": "array", "items": {"type": "object"}, "description": "<=50 components replacing existing key+type"},
+    "items": {"type": "array", "items": {"type": "object"}, "description": "<=50 items, same key+type"},
     "alert_text": {"type": "string", "maxLength": 120},
     "version": {"type": "integer"},
     "expected_version": {"type":"integer","minimum":1,"maximum":9007199254740990},

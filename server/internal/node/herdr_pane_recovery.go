@@ -48,7 +48,7 @@ func (n *Node) herdrClassicStartHost(ctx context.Context) (*herdrHost, bool) {
 		return nil, false
 	}
 	h, ok := launch.(*herdrHost)
-	if !ok || h.c == nil {
+	if !ok || h.Client() == nil {
 		return nil, false
 	}
 	return h, true
@@ -88,7 +88,7 @@ func (n *Node) recoverHerdrStartPane(ctx context.Context, h *herdrHost) error {
 		// A recent recovery already recycled the server; wait briefly for its socket to answer before retrying.
 		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
-			if herdrAlive(rcctx, h.c.Socket) {
+			if herdrAlive(rcctx, h.Client().Socket) {
 				return nil
 			}
 			select {
@@ -117,11 +117,11 @@ func (n *Node) recoverHerdrStartPane(ctx context.Context, h *herdrHost) error {
 		close(flight.done)
 	}()
 
-	if err := h.c.ServerStop(rcctx); err != nil {
+	if err := h.Client().ServerStop(rcctx); err != nil {
 		recycleErr = fmt.Errorf("stop the degraded herdr server: %w", err)
 		return recycleErr
 	}
-	n.logf("herdr pane recovery: stopped the degraded server on %s for #19711; restarting it", h.c.Socket)
+	n.logf("herdr pane recovery: stopped the degraded server on %s for #19711; restarting it", h.Client().Socket)
 	if err := n.startHerdr(rcctx, h, "pane_not_found start recovery (#19711)"); err != nil {
 		recycleErr = fmt.Errorf("restart herdr after pane_not_found: %w", err)
 		return recycleErr
@@ -131,7 +131,7 @@ func (n *Node) recoverHerdrStartPane(ctx context.Context, h *herdrHost) error {
 	if err := n.refreshHostForPaneStrict(rcctx, h, ""); err != nil {
 		n.logf("herdr pane recovery: post-restart inventory refresh failed: %v", err)
 	}
-	n.logf("herdr pane recovery: herdr server is back on %s; the start will be retried", h.c.Socket)
+	n.logf("herdr pane recovery: herdr server is back on %s; the start will be retried", h.Client().Socket)
 	recycleErr = nil
 	return nil
 }

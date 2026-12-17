@@ -68,6 +68,7 @@ vi.mock("../../lib/panel", async (load) => ({ ...await load<typeof import("../..
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
 const { ChatView, Header } = await import("./ChatView");
+const { ReadOnlyChatView } = await import("./ReadOnlyChatView");
 const MID = "hub";
 const SID = "direction-leader";
 const OTHER = "other-direction-leader";
@@ -261,6 +262,47 @@ describe("ChatView leader timeline governance (#33369)", () => {
     expect(embeddedBar?.getAttribute("data-leader-view-mode")).toBe("full");
     expect(host.querySelector("[data-background-fold-group]")).toBeNull();
     expect(host.textContent).toContain(routineAnswer.text);
+  });
+
+  it.each([false, true])("drops Full log strips on a live downgrade and restores the saved choice only on opt-in (embedded=%s)", async (embedded) => {
+    transcript.items = [routine, routineAnswer];
+    setPlacements(makeChromePlacements("pinned"));
+    await open(embedded);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="leader-view-full"]')!.click(); });
+    for (const mode of ["old-hub", "unadopted", "hidden"] as const) {
+      expect(host.querySelector('[data-compact-automated="true"]')).not.toBeNull();
+      await act(async () => { setPlacements(makeChromePlacements(mode)); });
+      expect(host.querySelector("[data-compact-automated], [data-background-fold-group], [data-leader-view-mode]")).toBeNull();
+      expect(host.textContent).toContain(routineAnswer.text);
+      await act(async () => { setPlacements(makeChromePlacements("pinned")); });
+      expect(host.querySelector("[data-leader-view-mode]")?.getAttribute("data-leader-view-mode")).toBe("full");
+    }
+  });
+
+  it.each([false, true])("keeps main chat folding under push grading even if the main ID is also listed as a leader (grading=%s)", async (grading) => {
+    patchAssistant({ main: SID });
+    Object.assign(getState(), { pushGrading: grading });
+    transcript.items = [{ ...routine, source: { ...routine.source!, push: "asked" } }, routineAnswer];
+    localStorage.setItem(`persona.leaderTimelineMode:${MID}/${SID}`, "full");
+    setPlacements(makeChromePlacements("pinned"));
+    await open();
+    for (const mode of ["pinned", "hidden", "old-hub"] as const) {
+      await act(async () => { setPlacements(makeChromePlacements(mode)); });
+      expect(host.querySelector("[data-compact-automated], [data-leader-view-mode]")).toBeNull();
+      expect(Boolean(host.querySelector("[data-background-fold-group]"))).toBe(grading);
+    }
+  });
+
+  it("keeps read-only history in its original view even with a saved Full log preference", async () => {
+    transcript.items = [routine, routineAnswer];
+    localStorage.setItem(`persona.leaderTimelineMode:${MID}/${SID}`, "full");
+    await act(async () => { root.render(<ReadOnlyChatView mid={MID} sid={SID} onToggleSidebar={vi.fn()} />); });
+    for (const mode of ["hidden", "unadopted", "old-hub", "pinned", "hidden"] as const) {
+      await act(async () => { setPlacements(makeChromePlacements(mode)); });
+      expect(host.querySelector("[data-chat-readonly]")).not.toBeNull();
+      expect(host.querySelector("[data-compact-automated], [data-background-fold-group], [data-leader-view-mode]")).toBeNull();
+      expect(host.textContent).toContain(routineAnswer.text);
+    }
   });
 
   it.each([false, true])("leaves no bar for an empty or withdrawn transcript even when pinned (embedded=%s)", async (embedded) => {

@@ -73,7 +73,7 @@ func h2Get(t *testing.T, srv *httptest.Server, path string, header ...string) h2
 	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
 	var block bytes.Buffer
 	enc := hpack.NewEncoder(&block)
-	fields := append([]string{":method", "GET", ":scheme", "https", ":authority", addr, ":path", path}, header...)
+	fields := append([]string{":method", "GET", ":scheme", "https", ":authority", addr, ":path", path, "x-persona-client-protocol", "2", "x-persona-min-hub-protocol", "1"}, header...)
 	for i := 0; i+1 < len(fields); i += 2 {
 		_ = enc.WriteField(hpack.HeaderField{Name: fields[i], Value: fields[i+1]})
 	}
@@ -128,7 +128,7 @@ func h1Get(t *testing.T, srv *httptest.Server, token, path string, header ...str
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	for i := 0; i+1 < len(header); i += 2 {
 		req.Header.Set(header[i], header[i+1])
 	}
@@ -220,7 +220,7 @@ func TestDownloadCarriesOnWhenTheNodeComesBack(t *testing.T) {
 				time.AfterFunc(50*time.Millisecond, func() { f.connect(); close(back) })
 			})
 			req, _ := http.NewRequest("GET", h2.URL+"/api/v1/machines/m1/file/download?path=preview.mp4&cwd=/work", nil)
-			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			want, code := data, http.StatusOK
 			if rangeHeader != "" {
 				req.Header.Set("Range", rangeHeader)

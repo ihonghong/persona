@@ -15,6 +15,8 @@
   "launcher_unavailable_backup": "「{launcher}」当前不可用，这个新对话改用备用的 {to}",
   "model_missing": "{launcher} 已不再提供 {model}，此条消息改用它的默认模型",
   "model_quota_unavailable": "{model} 的额度已用尽。请选择其他模型，或在额度重置后重试。",
+  "candidate_launcher_missing": "这台电脑上没有名为 {launcher} 的启动器。",
+  "candidate_family_excluded": "{candidate} 使用 {family} 模型家族，本次启动不能使用该家族。",
   "manual_quota_no_launcher": "没有可连接的 Antigravity 启动器可供查询。",
   "manual_quota_failed": "未能完成额度和可用性复查，请稍后重试。",
   "manual_quota_unreadable": "可用性已复查，但暂时无法读取额度。请更新该电脑上的 Persona，或稍后重试。"

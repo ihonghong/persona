@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodecmd/localrpc"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -20,7 +21,7 @@ import (
 )
 
 // hookPeerPID lets tests model SO_PEERCRED returning zero across sibling PID namespaces.
-var hookPeerPID = peerPID
+var hookPeerPID = ccPluginPeerPID
 
 func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBinding) {
 	if n.restrictReadonlySocket(ctx, c) {
@@ -47,7 +48,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		_ = json.NewEncoder(c).Encode(map[string]bool{"drained": drained})
 		return
 	}
-	localrpc.Identify(c, &req, hookPeerPID, translatePeerPID)
+	hookPID := localrpc.Identify(c, &req, hookPeerPID, translatePeerPID)
 	if strings.HasPrefix(req.Kind, "net.") {
 		n.serveNetSock(ctx, c, r, line)
 		return
@@ -91,7 +92,14 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 	// Only a live socket can prove the caller and acknowledge a complete write.
 	live := func(ctx context.Context, req sockRequest) (any, error) {
 		owns := func(session string) bool {
-			id, ok := n.assistantCaller(c)
+			if hookPID <= 0 {
+				return false
+			}
+			parent := hookParentPID()
+			if parent == nil {
+				return false
+			}
+			id, ok := n.assistantOf(hookPID, parent)
 			if !ok || id != session {
 				return false
 			}
@@ -100,7 +108,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			p := n.processes.Session(id)
 			return p != nil && p.agent == "claude" && !p.guest && p.origin != originInbox && p.attributable()
 		}
-		return n.handleHookWithResult(ctx, req, func(id, tool string, out any) any {
+		return n.handleHookWithResult(ctx, req, owns, func(id, tool string, out any) any {
 			out, postWrite = n.receipts.Attach(ctx, id, tool, out, owns, n.peer.Call)
 			return out
 		})
@@ -530,7 +538,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				res = proto.TextResult("Persona hub error: "+err.Error(), true)
 			}
 			if res.IsError && res.ErrorKind == toolschema.Outdated {
-				n.toolVisibility.evictSession(mcpSID)
+				mcpcatalog.EvictSession(&n.toolVisibility, mcpSID)
 			}
 			n.toolViews.stripResult(viewSession, req.Name, &res)
 			resp = res

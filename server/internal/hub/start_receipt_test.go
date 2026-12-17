@@ -83,7 +83,7 @@ func TestSessionStartReceipt(t *testing.T) {
 			request := func(h *Hub, body, opID string, ctx context.Context) *httptest.ResponseRecorder {
 				r := httptest.NewRequest("POST", "https://example.com/api/v1/sessions", strings.NewReader(body)).WithContext(ctx)
 				r.RemoteAddr = netip.AddrFrom4([4]byte{127, 0, 0, 1}).String() + ":1234"
-				r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+				r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 				if opID != "" {
 					r.Header.Set("X-Persona-Op-Id", opID)
 				}
@@ -109,7 +109,7 @@ func TestSessionStartReceipt(t *testing.T) {
 			}
 			r := httptest.NewRequest("GET", "https://example.com/api/v1/ops/"+id, nil)
 			r.RemoteAddr = netip.AddrFrom4([4]byte{127, 0, 0, 1}).String() + ":1234"
-			r.Header.Set("Authorization", "Bearer "+restarted.cfg.Token)
+			r.Header = http.Header{"Authorization": {"Bearer " + restarted.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			w := httptest.NewRecorder()
 			restarted.routes().ServeHTTP(w, r)
 			var receipt db.ClientOp

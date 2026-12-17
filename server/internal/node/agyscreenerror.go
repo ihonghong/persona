@@ -106,12 +106,12 @@ func parseAgyScreenError(text, conversation string, inputSeq int) (index int, me
 // agyScreenErrorStep is the ERROR_MESSAGE step the screen showed at index for conversation's turn whose input was at
 // inputAt. Its key and hashes depend on nothing that changes, so every read of the history gives its item one ID.
 func agyScreenErrorStep(conversation string, index int, message string, inputAt time.Time) agyStep {
-	step := agyStep{Index: &index, Type: "ERROR_MESSAGE", Status: "DONE", Error: message, seq: index + 1}
+	step := *newAgyStep().SetIndex(&index).SetType("ERROR_MESSAGE").SetStatus("DONE").SetError(message).SetSeq(index + 1)
 	if !inputAt.IsZero() {
-		step.CreatedAt = inputAt.UTC().Format(time.RFC3339Nano) // when it was shown is not known: its turn's input
+		step.SetCreatedAt(inputAt.UTC().Format(time.RFC3339Nano)) // when it was shown is not known: its turn's input
 	}
-	step.key = strconv.Itoa(step.seq) + "@" + agyDigest(conversation+"\nscreen error\n"+strconv.Itoa(index))
-	step.rendered = step.renderedHash()
+	step.SetKey(strconv.Itoa(step.Seq()) + "@" + agyDigest(conversation+"\nscreen error\n"+strconv.Itoa(index)))
+	step.SetRendered(step.RenderedHash())
 	return step
 }
 
@@ -141,15 +141,15 @@ func (n *Node) agyScreenErrorOf(pane, conversation, status string, turn agyTurnE
 	var step agyStep
 	found := false
 	if err == nil {
-		if index, message, ok := parseAgyScreenError(text, conversation, turn.inputSeq); ok {
-			step, found = agyScreenErrorStep(conversation, index, message, turn.inputAt), true
+		if index, message, ok := parseAgyScreenError(text, conversation, turn.InputSeq()); ok {
+			step, found = agyScreenErrorStep(conversation, index, message, turn.InputAt()), true
 		}
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	e := n.agyScreenErrorsLocked(conversation)
-	if e.input != turn.inputSeq {
-		e.input, e.tries, e.read = turn.inputSeq, 0, false
+	if e.input != turn.InputSeq() {
+		e.input, e.tries, e.read = turn.InputSeq(), 0, false
 	}
 	if err != nil {
 		e.tries++
@@ -157,11 +157,11 @@ func (n *Node) agyScreenErrorOf(pane, conversation, status string, turn agyTurnE
 		return false
 	}
 	e.read = true
-	if !found || slices.ContainsFunc(e.steps, func(s agyStep) bool { return s.seq == step.seq }) {
+	if !found || slices.ContainsFunc(e.steps, func(s agyStep) bool { return s.Seq() == step.Seq() }) {
 		return false
 	}
 	e.steps = append(e.steps, step)
-	slices.SortFunc(e.steps, func(a, b agyStep) int { return a.seq - b.seq })
+	slices.SortFunc(e.steps, func(a, b agyStep) int { return a.Seq() - b.Seq() })
 	if len(e.steps) > agyScreenErrorsKept {
 		e.steps = slices.Delete(e.steps, 0, len(e.steps)-agyScreenErrorsKept)
 	}
@@ -173,8 +173,8 @@ func (n *Node) agyScreenErrorOf(pane, conversation, status string, turn agyTurnE
 // read for that input yet.
 func (n *Node) agyScreenErrorDue(pane, conversation, status string, turn agyTurnEvidence, complete bool, now time.Time) bool {
 	if pane == "" || !complete || status != proto.StatusIdle && status != proto.StatusDone || !uuidRe.MatchString(conversation) ||
-		turn.inputSeq == 0 || turn.lastSeq != turn.inputSeq || turn.turnError != "" || turn.inputAt.IsZero() ||
-		now.Sub(turn.inputAt) < agyScreenErrorSettle {
+		turn.InputSeq() == 0 || turn.LastSeq() != turn.InputSeq() || turn.TurnError() != "" || turn.InputAt().IsZero() ||
+		now.Sub(turn.InputAt()) < agyScreenErrorSettle {
 		return false
 	}
 	n.mu.Lock()
@@ -186,10 +186,10 @@ func (n *Node) agyScreenErrorDue(pane, conversation, status string, turn agyTurn
 	if !ok {
 		return true
 	}
-	if slices.ContainsFunc(e.steps, func(s agyStep) bool { return s.seq > turn.inputSeq && s.seq-turn.inputSeq <= agyScreenErrorGap }) {
+	if slices.ContainsFunc(e.steps, func(s agyStep) bool { return s.Seq() > turn.InputSeq() && s.Seq()-turn.InputSeq() <= agyScreenErrorGap }) {
 		return false // already read: the turn's error is kept
 	}
-	return e.input != turn.inputSeq || !e.read
+	return e.input != turn.InputSeq() || !e.read
 }
 
 func (n *Node) agyScreenErrorsLocked(conversation string) *agyScreenErrors {
@@ -222,7 +222,7 @@ func (n *Node) agyScreenErrorSteps(conversation string) ([]agyStep, int) {
 // holds a step at gives way to it.
 func withAgyScreenErrors(steps, errs []agyStep) []agyStep {
 	for _, e := range errs {
-		at, found := slices.BinarySearchFunc(steps, e.seq, func(s agyStep, seq int) int { return s.seq - seq })
+		at, found := slices.BinarySearchFunc(steps, e.Seq(), func(s agyStep, seq int) int { return s.Seq() - seq })
 		if !found {
 			steps = slices.Insert(steps, at, e)
 		}
@@ -235,7 +235,7 @@ func withAgyScreenErrors(steps, errs []agyStep) []agyStep {
 func (n *Node) agyTurnScreenError(conversation string, turn agyTurnEvidence) (agyTurnEvidence, int64) {
 	errs, version := n.agyScreenErrorSteps(conversation)
 	for _, e := range errs {
-		turn = turn.withScreenError(e)
+		turn = turn.WithScreenError(e)
 	}
 	return turn, int64(version)
 }

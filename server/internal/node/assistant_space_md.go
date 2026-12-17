@@ -7,13 +7,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/spacedoc/spacedocadapt"
 )
 
 // A track's SPACE.md, read and written for the manager (#13472, nodeproto.TrackSpaceMD, docs/assistant/health.md
@@ -25,15 +24,8 @@ import (
 
 func init() { nodeRPC(assistantwire.DeviceAssistantSpaceMD, (*Node).assistantSpaceMD) }
 
-// The markers of a SPACE.md's blocks Persona manages: <!-- persona:managed:<name>:begin --> … :end -->. state is the
-// only one so far (prompts/assistant/space_md.md).
-const (
-	spaceStateBegin = "<!-- persona:managed:state:begin -->"
-	spaceStateEnd   = "<!-- persona:managed:state:end -->"
-	managedMarker   = "<!-- persona:managed:"
-)
-
-var managedMarkerRe = lazyre.New(`<!-- persona:managed:([A-Za-z0-9_.-]+):(begin|end) -->`)
+const spaceStateBegin = "<!-- persona:managed:state:begin -->"
+const spaceStateEnd = "<!-- persona:managed:state:end -->"
 
 // spaceHistoryKeep is how many earlier SPACE.md files .space/history/ keeps.
 const spaceHistoryKeep = 20
@@ -89,41 +81,23 @@ func spaceMDCall(dir string, c assistantwire.SpaceMDCall) (assistantwire.SpaceMD
 		cur.Refused = why
 		return cur, nil
 	}
-	var next string
+	var edit spacedocadapt.Record
 	switch c.Op {
 	case assistantwire.SpaceMDGet:
 		return cur, nil
 	case assistantwire.SpaceMDPutHuman:
-		switch {
-		case len(c.Content) > spaceMDLimit:
-			return refused(assistantwire.SpaceMDTooLarge)
-		case c.BaseDigest != cur.Digest:
+		if c.BaseDigest != cur.Digest {
 			return refused(assistantwire.SpaceMDStale)
-		case !slices.Equal(managedParts(old), managedParts(c.Content)):
-			return refused(assistantwire.SpaceMDManaged)
 		}
-		next = c.Content
+		edit = spacedocadapt.ApplyHumanEdit(old, c.Content)
 	case assistantwire.SpaceMDPutState:
-		state := strings.TrimRight(c.State, "\r\n")
-		switch {
-		case len(state) > assistantwire.SpaceMDStateMax:
-			return refused(assistantwire.SpaceMDTooLarge)
-		case strings.Contains(state, managedMarker):
-			return refused(assistantwire.SpaceMDManaged)
-		}
-		inner, end, ok := stateBlock(old)
-		if !ok {
-			return refused(assistantwire.SpaceMDNoState)
-		}
-		if state != "" {
-			state += "\n"
-		}
-		next = old[:inner] + "\n" + state + old[end:]
-		if len(next) > spaceMDLimit {
-			return refused(assistantwire.SpaceMDTooLarge)
-		}
+		edit = spacedocadapt.ApplyStateUpdate(old, c.State)
 	default:
 		return assistantwire.SpaceMD{}, fmt.Errorf("assistant.space_md: unknown op %q", c.Op)
+	}
+	next := edit.Content
+	if edit.Refused != "" {
+		return refused(edit.Refused)
 	}
 	if next == old {
 		return cur, nil // nothing changes: no write, no backup
@@ -160,49 +134,8 @@ func readSpaceMDWhole(path string) (string, error) {
 
 // spaceMDOf is content as the manager is answered it.
 func spaceMDOf(content string) assistantwire.SpaceMD {
-	out := assistantwire.SpaceMD{Content: content, Digest: digestOf(content)}
-	if inner, end, ok := stateBlock(content); ok {
-		out.State = strings.TrimSuffix(strings.TrimPrefix(content[inner:end], "\n"), "\n")
-	}
-	return out
-}
-
-// stateBlock finds s's state block: the offset just after its begin marker and the offset of its end marker, ok only
-// when s has exactly one of each, in that order.
-func stateBlock(s string) (inner, end int, ok bool) {
-	if strings.Count(s, spaceStateBegin) != 1 || strings.Count(s, spaceStateEnd) != 1 {
-		return 0, 0, false
-	}
-	inner = strings.Index(s, spaceStateBegin) + len(spaceStateBegin)
-	end = strings.Index(s, spaceStateEnd)
-	return inner, end, end >= inner
-}
-
-// managedParts are what of s Persona manages, in order: each block whole, from its begin marker to the first end
-// marker of the same name after it, and each marker outside such a block. A write of the user's keeps them all, byte
-// for byte.
-func managedParts(s string) []string {
-	locs := managedMarkerRe.FindAllStringSubmatchIndex(s, -1)
-	var parts []string
-	for i := 0; i < len(locs); i++ {
-		l := locs[i]
-		name, kind := s[l[2]:l[3]], s[l[4]:l[5]]
-		if kind == "begin" {
-			j := i + 1
-			for ; j < len(locs); j++ {
-				if m := locs[j]; s[m[2]:m[3]] == name && s[m[4]:m[5]] == "end" {
-					break
-				}
-			}
-			if j < len(locs) {
-				parts = append(parts, s[l[0]:locs[j][1]])
-				i = j
-				continue
-			}
-		}
-		parts = append(parts, s[l[0]:l[1]])
-	}
-	return parts
+	r := spacedocadapt.Read(content)
+	return assistantwire.SpaceMD{Content: content, Digest: r.Digest, State: r.State}
 }
 
 // backupSpaceMD keeps old in dir's .space/history/ as SPACE-<UTC time>.md, then the latest spaceHistoryKeep only.

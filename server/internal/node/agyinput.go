@@ -361,68 +361,13 @@ func (n *Node) agyPaneStart(ctx context.Context, pane string, now time.Time) tim
 	var start time.Time
 	if pids, err := n.paneProcesses(ctx, pane); err == nil {
 		for _, pid := range pids {
-			if t, ok := agyProcessStart(pid); ok && (start.IsZero() || t.Before(start)) {
+			if t, ok := procinfo.StartTime(pid); ok && (start.IsZero() || t.Before(start)) {
 				start = t
 			}
 		}
 	}
 	n.cx.input.setStarted(pane, start, now)
 	return start
-}
-
-// agyProcessStart is when pid started, from the system's own record of it (procinfo.StartMark): seconds on macOS,
-// clock ticks since boot on Linux.
-func agyProcessStart(pid int) (time.Time, bool) {
-	mark := procinfo.StartMark(pid)
-	switch {
-	case strings.HasPrefix(mark, "darwin:"):
-		sec, usec, _ := strings.Cut(strings.TrimPrefix(mark, "darwin:"), ".")
-		s, err1 := strconv.ParseInt(sec, 10, 64)
-		u, err2 := strconv.ParseInt(usec, 10, 64)
-		if err1 != nil || err2 != nil {
-			return time.Time{}, false
-		}
-		return time.Unix(s, u*1000), true
-	case strings.HasPrefix(mark, "linux:"):
-		ticks, err := strconv.ParseInt(strings.TrimPrefix(mark, "linux:"), 10, 64)
-		boot, ok := agyBootTime()
-		if err != nil || !ok {
-			return time.Time{}, false
-		}
-		return agyLinuxProcessStart(boot, ticks)
-	}
-	return time.Time{}, false
-}
-
-// agyLinuxProcessStart computes a Linux process start time from system boot time and
-// /proc/<pid>/stat starttime clock ticks without overflowing time.Duration on hosts
-// with uptime above ~1,067.5 days.
-func agyLinuxProcessStart(boot time.Time, ticks int64) (time.Time, bool) {
-	if ticks < 0 {
-		return time.Time{}, false
-	}
-	sec := ticks / agyUserHZ
-	rem := ticks % agyUserHZ
-	return time.Unix(boot.Unix()+sec, int64(boot.Nanosecond())+rem*(int64(time.Second)/agyUserHZ)).In(boot.Location()), true
-}
-
-// agyUserHZ is USER_HZ, the unit of /proc/<pid>/stat's start time: 100 on every Linux Persona runs on.
-const agyUserHZ = 100
-
-// agyBootTime is when the system booted (/proc/stat's btime).
-func agyBootTime() (time.Time, bool) {
-	data, err := os.ReadFile("/proc/stat")
-	if err != nil {
-		return time.Time{}, false
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if rest, ok := strings.CutPrefix(line, "btime "); ok {
-			if s, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64); err == nil {
-				return time.Unix(s, 0), true
-			}
-		}
-	}
-	return time.Time{}, false
 }
 
 // agyInputCard is w's card, made once per id: the same CreatedAt and title on every list.

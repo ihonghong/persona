@@ -370,6 +370,11 @@ export interface TodoDecisionOption {
   label: string;
   leads_to: string;
   grants_execute?: boolean;
+  /**
+   * The owner's explicit option confirms an external deployment or release is live; used as an owner-attested
+   * deployment proof for the delivery gate.
+   */
+  attests_delivery?: boolean;
 }
 
 export interface TodoDecisionOrigin {
@@ -655,4 +660,22 @@ export interface TodoWriteDelta {
   count_revision?: string;
   /** On a PATCH that marked the to-do done from an app: what its Agent still runs (#25811). */
   still_running?: TodoStillRunning;
+}
+
+/**
+ * The owner's explicit, round-bound confirmation that an external deployment target the hub cannot inspect is live.
+ * Written only from an owner card answer.
+ */
+export interface TodoOwnerAttestation {
+  decision_id?: string;
+  ask_id: string;
+  option_label: string;
+  why_owner?: string;
+  completion_mode: string;
+  gate: string;
+  delivery_prs?: string[];
+  delivery_issues?: string[];
+  pr_heads?: Record<string, string>;
+  repo_revision?: number;
+  attested_at?: string;
 }

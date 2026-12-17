@@ -165,6 +165,9 @@ type MachinePlacementHeadroom struct {
 	Load1M               *float64 `json:"load_1m,omitempty"`
 	LoadPerCore          *float64 `json:"load_per_core,omitempty"`
 	SlotRatio            *float64 `json:"slot_ratio,omitempty"`
+	// FreeSlots is the dynamic-admission estimate of additional starts this machine can take. It is
+	// observational in shadow mode and is the enforced headroom line when dynamic slots are on.
+	FreeSlots *int `json:"free_slots,omitempty"`
 }
 
 // MachinePlacementRecommendation is one computer's placement recommendation entry, ordered from most
@@ -191,6 +194,7 @@ type PlacementRecommendRequest struct {
 	CandidateMachines []string `json:"candidate_machines,omitempty"`
 	Launcher          string   `json:"launcher,omitempty"`
 	Tier              string   `json:"tier,omitempty"`
+	Workload          string   `json:"workload,omitempty"`
 	Host              string   `json:"host,omitempty"`
 	Pool              string   `json:"pool,omitempty"`
 	Cwd               string   `json:"cwd,omitempty"`

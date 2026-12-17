@@ -115,6 +115,7 @@
   "service_restarted": "Background service restarted",
   "paired_ok": "Paired: this computer is “{name}” on the Persona server",
   "no_webview": "WebView2 Runtime is missing, so only the right-click menu works. Install Microsoft Edge WebView2 Runtime and open this again.",
+  "webview_open_failed": "Persona Link couldn't open the embedded window. The right-click menu still works; try again or restart Persona Link.",
   "error_no_service": "The background service isn't installed: click Install background service first.",
   "error_install_in_terminal": "Can't install from here: run persona-link install in a terminal.",
   "error_pair_unreachable": "Can't reach the Persona server ({hosts}). Check that it's running, that the address is right and that this computer is online, then try again.\n(Details: {detail})",

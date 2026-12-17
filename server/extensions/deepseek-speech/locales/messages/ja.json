@@ -1,0 +1,21 @@
+{
+  "asr": "音声認識",
+  "failed": "未接続",
+  "failed_with": "{service}：{why}",
+  "footer": "テストでは「好」の 1 文字だけを音声合成します（課金 2 文字で最も安い確認方法）。文字起こしも同じキーと同じサービスを使います。",
+  "latency": "{ms} ms",
+  "need_key": "上で DeepSeek API Key を入力して保存してください。保存時に一度接続をテストします。",
+  "ok": "接続済み",
+  "section_connection": "接続状態",
+  "steps": "https://platform.deepseek.com/api_keys で API Key を作成してコピーできます。同じキーが会議の文字起こし、音声入力、読み上げ、通話の DeepSeek モデルを担当します。",
+  "test": "接続をテスト",
+  "toast_failed": "テストに失敗しました：{why}",
+  "toast_ok": "接続できました",
+  "tts": "音声合成",
+  "untested": "未テスト",
+  "why_busy": "DeepSeek が混雑しているか、レート制限に達しています。少し待ってからもう一度お試しください。",
+  "why_failed": "DeepSeek がエラーを返しました。設定を確認して後でもう一度お試しください。",
+  "why_forbidden": "DeepSeek でこの API Key が拒否されました。DeepSeek のプラットフォームでキーをコピーし直して保存してください。",
+  "why_network": "DeepSeek に接続できません。Persona サーバーを動かしているコンピューターのネットワークを確認してください。",
+  "why_not_found": "DeepSeek の音声エンドポイントが見つかりません（HTTP 404）。後でもう一度お試しください。"
+}

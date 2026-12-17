@@ -37,10 +37,13 @@ import { useChosenManager, useKnownDefault, useShownManager, sameManager } from 
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
 import { useStore } from "../../lib/store";
 import { workspaceLabsSource } from "../../lib/labs-workspace";
+import { selectionAutofocusLabsSource } from "../../lib/labs-selection-autofocus";
 import { selectionMenuLabsSource } from "../../lib/labs-selection-menu";
 import { leaderTimelineLabsSource } from "./labs-leader-timeline";
+import { meetingAutoJoinLabsSource } from "./labs-meeting-auto-join";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Icon } from "../../ui/icons";
+import { StatusMark } from "../../ui/StatusMark";
 import { Button, cx, Dialog, Loading } from "../../ui/atoms";
 import { ConfigurationForm, ConfigurationFormView } from "./configuration/ConfigurationForm";
 import { CollaborationWorkspacePreview, type CollaborationWorkspacePreviewField } from "./CollaborationWorkspacePreviews";
@@ -65,7 +68,9 @@ const sideWorkspace = workspaceLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
 const graphNarrow = graphNarrowLabsSource();
 const selectionMenu = selectionMenuLabsSource();
+const selectionAutofocus = selectionAutofocusLabsSource();
 const leaderTimeline = leaderTimelineLabsSource();
+const meetingAutoJoin = meetingAutoJoinLabsSource();
 function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): string | undefined {
   if (group.title && group.title !== t("settings-labs.trial")) return group.title;
   if (group.fields.length === 1 && group.fields[0].title) return group.fields[0].title;
@@ -188,6 +193,105 @@ function TaskTabsPreview({ on }: { on: boolean }) {
           ) : <><span>{progress}</span><span>{criteria}</span><span>{notes}</span></>}
         </div>
       ))}
+    </div>
+  );
+}
+
+const DERIVED_NAV_PREVIEW_SURFACE = "mt-2 rounded-control border border-line bg-inset p-2.5 text-submeta leading-snug text-ink-2";
+const DERIVED_NAV_PREVIEW_SIDES = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr))" };
+
+/** Live Before / After miniature for "Separate chats and work in the sidebar" (#34228). */
+function SidebarDerivedNavPreview({ on }: { on: boolean }) {
+  return (
+    <div className={DERIVED_NAV_PREVIEW_SURFACE} data-settings-preview="sidebar-derived-nav" data-preview-value={on ? "on" : "off"}>
+      <p className="mb-1.5 font-medium">{t("settings-labs.preview")}</p>
+      <p className="sr-only">
+        {t(on ? "settings-labs.sidebar_derived_nav_preview_on" : "settings-labs.sidebar_derived_nav_preview_off")}
+      </p>
+      <div className="grid gap-2" style={DERIVED_NAV_PREVIEW_SIDES}>
+        {[false, true].map((after) => {
+          const current = after === on;
+          return (
+            <div
+              key={String(after)}
+              data-preview-side={current ? "current" : undefined}
+              data-preview-option={after ? "after" : "before"}
+              aria-current={current ? "true" : undefined}
+              className={cx(
+                "flex min-w-0 flex-col gap-1.5 rounded-control bg-surface p-2",
+                current ? "ring-1 ring-accent" : "border border-line",
+              )}
+            >
+              <span className={cx("text-submeta font-medium", current ? "text-accent-ink" : "text-ink-3")}>
+                {t(after ? "settings-labs.graph_preview_after" : "settings-labs.graph_preview_before")}
+              </span>
+              {after ? (
+                <div aria-hidden className="flex min-w-0 flex-col gap-1 rounded-control border border-line bg-inset p-1.5">
+                  <div className="flex min-w-0 items-center justify-between gap-1 rounded-chip border border-line bg-surface px-1.5 py-0.5">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <StatusMark state="working" size="sm" label={false} />
+                      <span className="min-w-0 truncate font-medium text-ink">{t("sidebar.main_chat")}</span>
+                    </span>
+                    <span className="shrink-0 rounded-chip bg-accent-tint/50 px-1 font-medium tabular-nums text-accent-ink">3</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-0.5 rounded-chip border border-line bg-surface p-0.5 text-center">
+                    <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_chats")}</span>
+                    <span className="truncate rounded-chip bg-accent-tint/50 px-1 py-0.5 font-medium text-accent-ink">{t("sidebar.camp_dispatched")}</span>
+                    <span className="truncate px-1 py-0.5 text-ink-3">{t("sidebar.camp_local")}</span>
+                  </div>
+                  <div className="flex items-center gap-2 border-b border-line px-1 pb-0.5 text-ink-3">
+                    <span className="border-b border-accent font-medium text-ink">{t("sidebar.task_tab_active")}</span>
+                    <span>{t("sidebar.task_tab_done")}</span>
+                  </div>
+                  <div className="flex min-w-0 items-center justify-between gap-1 rounded-chip bg-surface px-1.5 py-0.5">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <StatusMark state="working" size="sm" label={false} />
+                      <span className="min-w-0 truncate font-medium text-ink">{t("settings-labs.sidebar_derived_nav_preview_task")}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-0.5 rounded-chip border border-line px-1 text-ink-2">
+                      <span>{t("settings-labs.sidebar_derived_nav_preview_derived")}</span>
+                      <Icon name="chevronRight" size={9} />
+                    </span>
+                  </div>
+                  <div className="ml-2 flex min-w-0 flex-col gap-0.5 rounded-chip border border-accent/30 bg-surface px-1.5 py-1">
+                    <span className="flex min-w-0 items-center gap-1 font-medium text-accent-ink">
+                      <Icon name="arrowLeft" size={9} className="shrink-0" />
+                      <span className="min-w-0 truncate">{t("settings-labs.sidebar_derived_nav_preview_origin")}</span>
+                    </span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-ink-2">
+                      <StatusMark state="working" size="sm" label={false} />
+                      <span className="min-w-0 truncate">{t("settings-labs.sidebar_derived_nav_preview_agent")}</span>
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div aria-hidden className="flex min-w-0 flex-col gap-1 rounded-control border border-line bg-inset p-1.5">
+                  <span className="truncate font-medium text-ink-3">{t("sidebar.persona_chats")}</span>
+                  <div className="flex min-w-0 items-center gap-1.5 rounded-chip bg-surface px-1.5 py-0.5 text-ink">
+                    <StatusMark state="working" size="sm" label={false} />
+                    <span className="min-w-0 truncate font-medium">{t("sidebar.main_chat")}</span>
+                  </div>
+                  <div className="flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 text-ink-2">
+                    <span className="size-1.5 shrink-0 rounded-full bg-ink-3/50" />
+                    <span className="min-w-0 truncate">{t("settings-labs.sidebar_derived_nav_preview_chat")}</span>
+                  </div>
+                  <div className="mt-0.5 border-t border-line pt-1">
+                    <span className="block truncate font-medium text-ink-3">{t("agentspage.title")}</span>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 text-ink-2">
+                      <StatusMark state="working" size="sm" label={false} />
+                      <span className="min-w-0 truncate">{t("settings-labs.sidebar_derived_nav_preview_task")}</span>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-1.5 px-1.5 py-0.5 text-ink-2">
+                      <StatusMark state="idle" size="sm" label={false} />
+                      <span className="min-w-0 truncate">{t("settings-labs.sidebar_derived_nav_preview_agent")}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -351,6 +455,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     visual_answers: manager && <VisualAnswersLab key={manager} manager={manager} labCard={labCard} />,
     main_context_menu: manager && anchored("main-context-menu-lab", form(mainContextMenuLabsSource(manager), { fieldBadge: badge("main_context_menu") })),
     leader_timeline: anchored("leader-timeline-lab", form(leaderTimeline)),
+    meeting_auto_join: anchored("meeting-auto-join-lab", form(meetingAutoJoin)),
     hide_leader_view_bar: manager && anchored("hide-leader-view-bar-lab", form(hideLeaderViewBarLabsSource(manager), { fieldBadge: badge("hide_leader_view_bar") })),
     readable_work_rows: manager && anchored("readable-work-rows-lab", form(readableWorkRowsLabsSource(manager))),
     health_strength_atlas: healthManager && form(healthStrengthAtlasLabsSource(healthManager)),
@@ -372,13 +477,18 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     sidebar_keep_place: form(sidebarKeepPlaceLabsSource(manager), { fieldBadge: badge("sidebar_keep_place", "keep_place") }),
     kb_topic_tree: form(kbTopicTree),
     code_projects: form(codeProjectsLabsSource(manager), { fieldBadge: badge("code_projects", "enabled") }),
-    sidebar_derived_nav: form(sidebarDerivedNavLabsSource(manager)),
+    sidebar_derived_nav: form(sidebarDerivedNavLabsSource(manager), {
+      fieldExtra: (field, _ctl, state) => field.id === "derived_nav"
+        ? <SidebarDerivedNavPreview on={(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true} />
+        : undefined,
+    }),
     verify_drawer: anchored("verify-drawer-lab", form(verifyDrawerLabsSource(manager), { fieldBadge: badge("verify_drawer", "enabled") })),
     side_workspace: anchored("side-workspace-lab", form(sideWorkspace)),
     review_report: anchored("review-report-lab", form(reviewReportLabsSource(manager), { fieldBadge: badge("review_report") })),
     session_insights: anchored("session-insights-lab", form(sessionInsights)),
     graph_narrow: anchored("graph-narrow-lab", <GraphNarrowLab labCard={labCard} />),
     selection_menu: anchored("selection-menu-lab", form(selectionMenu)),
+    selection_autofocus: anchored("selection-autofocus-lab", form(selectionAutofocus)),
   };
 
   if (!labCard) {
@@ -393,11 +503,11 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
   const categoryCards: Partial<Record<V2CategoryId, readonly (keyof typeof cards)[]>> = {
     appearance: ["rpg_role_icons", "visual_answers", "readable_work_rows", "graph_narrow"],
     "interface-layout": ["focused_directions", "leader_timeline", "hide_leader_view_bar", "sidebar_keep_place", "code_projects", "sidebar_derived_nav", "side_workspace", "todo_detail_layout", "task_detail_tabs", "verify_drawer"],
-    assistant: ["timeline_highlights", "main_context_menu", "session_insights", "selection_menu"],
+    assistant: ["timeline_highlights", "main_context_menu", "session_insights", "selection_menu", "selection_autofocus"],
     knowledge: ["kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],
     agents: ["agents_highlights", "terminal", "terminal_local_output"],
-    integrations: ["health_main_chat", "health_workspace", "health_dashboard", "health_strength_atlas"],
+    integrations: ["meeting_auto_join", "health_main_chat", "health_workspace", "health_dashboard", "health_strength_atlas"],
   };
   return (
     <>

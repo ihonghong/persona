@@ -169,8 +169,10 @@ func (st *parkWatchIntegrationStore) setApprovedErr(err error) {
 
 type parkWatchIntegrationHub struct {
 	*autonomyTestHub
-	spawnMu  sync.Mutex
-	spawnSeq int
+	spawnMu   sync.Mutex
+	spawnSeq  int
+	sendMu    sync.Mutex
+	sentTexts []string
 }
 
 func (h *parkWatchIntegrationHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
@@ -183,7 +185,23 @@ func (h *parkWatchIntegrationHub) DeviceCall(ctx context.Context, call assistant
 		h.addSessions(sess)
 		return json.Marshal(map[string]any{"session": sess})
 	}
+	if call.Method == assistant.DeviceAssistantSend {
+		var p struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(call.Params, &p) == nil && p.Text != "" {
+			h.sendMu.Lock()
+			h.sentTexts = append(h.sentTexts, p.Text)
+			h.sendMu.Unlock()
+		}
+	}
 	return h.autonomyTestHub.DeviceCall(ctx, call)
+}
+
+func (h *parkWatchIntegrationHub) sentTextJoined() string {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	return strings.Join(h.sentTexts, "\n")
 }
 
 type parkWatchIntegrationDevices struct {
@@ -267,7 +285,7 @@ func (l *watchLogRecorder) has(sub string) bool {
 	return false
 }
 
-func seedParkWatchService(t *testing.T, tier string, autoApprove bool) (*assistant.Service, *parkWatchIntegrationStore, *parkWatchIntegrationDevices, *watchLogRecorder) {
+func seedParkWatchService(t *testing.T, tier string, autoApprove bool) (*assistant.Service, *parkWatchIntegrationStore, *parkWatchIntegrationDevices, *watchLogRecorder, *parkWatchIntegrationHub) {
 	t.Helper()
 	ctx := context.Background()
 	st := newParkWatchIntegrationStore()
@@ -305,7 +323,7 @@ func seedParkWatchService(t *testing.T, tier string, autoApprove bool) (*assista
 		Modules: []modapi.Module{},
 		Logf:    logs.logf,
 	})
-	return svc, st, devs, logs
+	return svc, st, devs, logs, hub
 }
 
 func setOrchestrationTier(t *testing.T, st *parkWatchIntegrationStore, tier string, autoApprove bool) {
@@ -496,7 +514,7 @@ func watchParkAtFromTodo(t *testing.T, svc *assistant.Service, id string) time.T
 
 func TestAutonomousParkWatchExecutionSweepManualAndRevertToGuided(t *testing.T) {
 	ctx := context.Background()
-	svc, st, devs, logs := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, logs, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
 
 	todoID, _ := spawnSupervisedTodo(t, svc, devs, "Verify deployment job 42")
 	helperID, _ := spawnSupervisedTodo(t, svc, devs, "Low-risk watch helper")
@@ -689,7 +707,7 @@ func TestAutonomousParkWatchExecutionSweepManualAndRevertToGuided(t *testing.T) 
 }
 
 func TestAutonomousParkWatchAgentRecordedByAndRevert(t *testing.T) {
-	svc, st, devs, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
 
 	todoID, workerSess := spawnSupervisedTodo(t, svc, devs, "Deploy service 99")
 	const agentCmd = "custom-cli deploy status 99"
@@ -742,7 +760,7 @@ func TestAutonomousParkWatchAgentRecordedByAndRevert(t *testing.T) {
 }
 
 func TestAutonomousParkWatchWaitUntilAgentWaitAndRevert(t *testing.T) {
-	svc, st, devs, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, _, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
 	if err := st.PutSetting(context.Background(), "assistant", map[string]any{
 		"machine_id":              "server",
 		"main":                    "main-sess",
@@ -800,7 +818,7 @@ func TestAutonomousParkWatchWaitUntilAgentWaitAndRevert(t *testing.T) {
 
 func TestAutonomousParkWatchForbiddenAndStoreErrorFailClosed(t *testing.T) {
 	ctx := context.Background()
-	svc, st, devs, logs := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
+	svc, st, devs, logs, _ := seedParkWatchService(t, settings.OrchestrationAutonomous, false)
 
 	todoID, _ := spawnSupervisedTodo(t, svc, devs, "Verify policy fail-closed")
 	until := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)

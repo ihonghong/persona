@@ -9,7 +9,17 @@ plugins {
 android {
     namespace = "persona.feature.assistant"
     // The history drawer is drawn on the JVM (Robolectric's native graphics) for its pictures (AssistantDrawerShotsTest).
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                // Match Chat to bound retained Robolectric resources across drawer and settings tests.
+                it.maxHeapSize = "1536m"
+                it.forkEvery = 40
+                it.jvmArgs("-XX:+ExitOnOutOfMemoryError")
+            }
+        }
+    }
 }
 
 dependencies {

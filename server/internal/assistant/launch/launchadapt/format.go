@@ -417,6 +417,10 @@ func FormatNotices(r assistantwire.ResolvedLaunchWire, langCode string) assistan
 			parts = append(parts, i18n.T(lang, "assistant-execution.notice_pair_switched_unhealthy", i18n.Args{
 				"skipped": skipped, "runtime": r.Runtime, "channel": r.Channel,
 			}))
+		case "pair_used_unhealthy":
+			parts = append(parts, i18n.T(lang, "assistant-execution.notice_pair_used_unhealthy", i18n.Args{
+				"runtime": r.Runtime, "channel": r.Channel,
+			}))
 		case "default_model_replaced":
 			parts = append(parts, i18n.T(lang, "assistant-execution.notice_default_model_replaced", i18n.Args{
 				"original": n.Original, "replacement": cmp.Or(n.Replacement, "default"),

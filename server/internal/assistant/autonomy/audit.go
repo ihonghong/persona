@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	rollbackTargetLayout          = "ui_placements"
 	rollbackTargetSettings        = "settings_fields"
 	rollbackTargetRepositoryAdd   = "repository_add"
 	rollbackTargetWatchSource     = "watch_source"
@@ -239,6 +240,7 @@ func (f ListFilter) WithReversible(v bool) ListFilter {
 
 // RollbackHooks binds target-specific dirty-write-checked rollback callbacks from the manager.
 type RollbackHooks struct {
+	restoreLayout func(context.Context, json.RawMessage) (string, error)
 	restoreSwitch interface {
 		RestoreScopedSwitch(context.Context, string, string, bool) error
 	}
@@ -250,6 +252,12 @@ type RollbackHooks struct {
 	restoreWatch           func(ctx context.Context, action, watchID, expectedAfterDigest string) error
 	restoreExternal        func(ctx context.Context, action string, beforeRaw, afterRaw json.RawMessage, expectedAfterDigest string) error
 	restoreSchedule        func(ctx context.Context, action, taskID string, beforeRaw json.RawMessage, expectedAfterDigest string) error
+}
+
+// WithLayout binds the public layout's revision-checked rollback.
+func (h RollbackHooks) WithLayout(restore func(context.Context, json.RawMessage) (string, error)) RollbackHooks {
+	h.restoreLayout = restore
+	return h
 }
 
 // NewRollbackHooks creates a RollbackHooks set. Nil handlers return ErrRollbackUnavailable for their target kind.
@@ -554,6 +562,11 @@ func executeRollback(ctx context.Context, p rollbackPayload, h RollbackHooks) (s
 			return "", err
 		}
 		return "Restored extension configuration", nil
+	case rollbackTargetLayout:
+		if h.restoreLayout == nil {
+			return "", ErrRollbackUnavailable
+		}
+		return h.restoreLayout(ctx, p.BeforeRaw)
 	case rollbackTargetSettings:
 		return executeSettingsRollback(ctx, p, h)
 	case rollbackTargetRepositoryAdd:

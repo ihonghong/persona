@@ -643,6 +643,9 @@ func migrateSet(ctx context.Context, conn migrationConn, layout migrationLayout,
 				if err := layout.useMigrationSchema(ctx, tx); err != nil {
 					return err
 				}
+				if part == "manager" && f.name == "20261216101009_assistant_search_incremental.sql" {
+					return upgradeSearchFingerprints(ctx, tx, string(sql))
+				}
 				_, err := tx.Exec(ctx, string(sql))
 				return err
 			})

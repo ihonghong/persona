@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -42,7 +43,7 @@ func TestTheVideoDialAsksForX264OnlyWhenOnForTheMac(t *testing.T) {
 			u := fmt.Sprintf("ws%s/api/v1/machines/m1/screen/video/connect?token=%s&pair=K", strings.TrimPrefix(srv.URL, "http"), url.QueryEscape(tok))
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			c, _, err := websocket.Dial(ctx, u, nil)
+			c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 			if err != nil {
 				t.Fatal(err)
 			}

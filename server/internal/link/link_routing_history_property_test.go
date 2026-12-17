@@ -142,7 +142,8 @@ func TestLinkRoutingHistory(t *testing.T) {
 					t.Fatal("unexpected direct route")
 				}
 				return true, nil
-			}, func() (bool, error) { t.Fatal("unexpected SSH route"); return false, nil }, func(error) bool { return false })
+			}, func() (bool, error) { t.Fatal("unexpected entry route"); return false, nil },
+				func() (bool, error) { t.Fatal("unexpected SSH route"); return false, nil }, func(error) bool { return false })
 			if (configured && (calls != 1 || err != nil)) || (!configured && (calls != 0 || !errors.Is(err, errProxyOnlyNone) || hubProbe(&c) != nil)) {
 				t.Fatalf("configured=%t calls=%d err=%v", configured, calls, err)
 			}

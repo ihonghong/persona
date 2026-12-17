@@ -13,7 +13,7 @@ Keeping a dashboard with a bound routine records the watch and eligible display 
 
 A display field is a component whose key appears once on the page (root or detail pages) and that has one of the closed
 data shapes below (#33627). The routine replaces it whole, with the same key and the same type, and only while the
-owner's grant covers that key:
+owner's grant covers that key. How components get their keys is under "Display field keys" below:
 
 | Type | Fields the routine may write |
 | --- | --- |
@@ -42,7 +42,8 @@ field at all, and a component that is offered can be sent back exactly as `get` 
 pass the page floor (`wire.ParseAgentPage`: 64 KB, 300 components a page). One schema
 (`server/internal/assistant/views/pages_slots_kinds.go`) decides both which stored components are display fields and
 what the routine's `page patch` accepts in their place; a refused item is explained by its own type's shape. The
-owner's menu names each field by its key and a word for its type ("spend (chart)").
+owner's menu names each field by its own words (a text, a label, a chart's title, a table's caption, the first stat's
+label) and a word for its type ("Spent (stats)"), or else as the nth field of its type ("chart 2"); never by its key.
 
 Grants record keys and types, not fields. A grant saved before these shapes (#33627) therefore keeps naming what it
 named: a NULL grant stays readings only, and a granted `metric` key can now also refresh its `detail`, its `tone`
@@ -50,9 +51,45 @@ named: a NULL grant stays readings only, and a granted `metric` key can now also
 `progress`, `stat_grid`, `chart`, `table` or `graph` until the owner grants it in **Choose what can refresh** (or keeps
 a new page with a bound routine).
 
-The manager locks the kept page and its grant together before using the existing reading and patch writers. Revocation and refresh are serialized. An already committed refresh remains visible. A refresh that reaches the lock after revocation, removal or pause cannot write. Use `expected_version` for a conditional refresh and `get` to inspect the currently authorized values.
+### Display field keys
 
-Each manual refresh gets a private database identifier. A display update completes only the request it cleared in the same transaction. If the request ends before its watcher starts, cleanup checks that identifier so it cannot discard a newer tap from the same device, even at the same timestamp. A replacement grant waits for the previous revocation to detach its watcher.
+Assistants draw dashboards without component keys, so the manager gives each component in a display field's shape that
+has no key one of its own, `persona.field.<random>`, when a page is created, updated or kept (`keyPageView` in
+`server/internal/assistant/views/pages_slots_keys.go`, #34121); a page its keys would take past the page floor gets
+none. A key names a component, not a place, and only the manager makes these keys. When the owning conversation
+updates a page:
+
+- a component it sends back with its key keeps the key, and the grant that names it, wherever it moves; a key it puts
+  on a component of another type, on two components, or on a new page is dropped and the component keyed anew;
+- a component it sends without a key keeps the key of the replaced page's component of the same type and the same
+  words (a text, a label, a chart's title, a table's caption, the first stat's label) when exactly one component on
+  each side has them; with other words, no words, or more than one match, it gets a new key;
+- on a kept page with a bound routine, an update that would drop a key the routine's grant names, on a component the
+  stored page has, while a component of that type comes without a key is refused (`keys_lost`): the conversation reads
+  the page with `page get` and sends the components back with their keys. Leaving a component out is not refused; its
+  grant ends with it, and a granted key whose component an earlier update removed never refuses a later update;
+- an update without a `version` expects the version the conversation's write read first, not the one read again after
+  the page's keys were filled, so a routine's patch in between is a `version_conflict`, never overwritten.
+
+A grant therefore lapses when its component goes; it never moves to one the owner did not choose. The `page` tool
+asks the assistant to get a kept page first and send each component back with its key.
+
+A page kept before this, its display fields without keys, held the grant Keep wrote then: one that names nothing (no
+readings, no field). The manager gives such a page its keys once, with the page and the grant locked, the first time
+its routine runs or reads it, the owner opens **Choose what can refresh** or taps **Refresh now**, or the owning
+conversation reads or updates it (the update then replaces the keyed page). Only on a page with no display field of
+the assistant's own key, and only while the page still shows the view the owner kept (its current version's history
+row exists and is dated no later than Keep; `keptViewGrant` in `server/internal/db/assistant_page_slots.go`), the
+same transaction rewrites that empty grant to name exactly the fields it just keyed: what the owner's Keep meant, said
+once (`FillPageKeys`), and logged. A page updated after Keep may hold components the owner never saw, and nothing tells
+them apart, so its keys are filled and the grant stays empty until the owner chooses in **Choose what can refresh**.
+Both dates come from the writers' clocks, not commit order; the check concerns only pages kept without keys and errs
+toward leaving the grant empty. The menu never offers an empty choice, so only Keep wrote such a grant. Everywhere
+else the empty grant stays what #33645 made it, a grant to nothing: on a page whose
+display fields carry the assistant's own keys (a chart page kept before charts could refresh) it is not rewritten even
+when a keyless component on it gets a key now, and a NULL grant or a grant that names fields is never rewritten.
+Giving keys changes neither the page's version nor its write counts; the current version's history row takes the keys
+too, so restoring that version keeps them.
 
 ## Who it serves
 
@@ -135,16 +172,22 @@ card and answers submitted to it stay in the conversation.
 | `main` | Whatever conversation is the main one now: a new main conversation takes over the old one's pages | The main conversation now |
 | `conversation` | The ordinary assistant conversation that drafted it, direction leaders included (its machine and public id, `logical_authority.go`) | That conversation; when it is gone, the main one, and the page says so |
 
-Who calls is only the MCP route's machine and conversation, never an argument. The tool is listed only to a
-conversation that may write (`guardTools`) and each call checks again. Refused, with a sentence saying why: Inbox
-handling chats (`inboxReadOnlyTools`), conversations that write to other people (`outwardOrigins`: Inbox, Lark /agent,
-an extension's, and any an extension's token opened), meeting guests, the background supervisor and its rounds
-(`roundToolNames` does not list `page`), a scheduled routine's own conversation,
-spaces (the Health space included), and every conversation of a manager other than the built-in one.
+The MCP route supplies the machine and conversation. With Dashboards on, the built-in assistant offers `page` to
+eligible conversations, including those in spaces such as Health. `PageCallerOf` checks the caller again on each
+ordinary conversation call. For these calls, `create`, `update` and `patch` go through the outbound privacy check.
+A sensitive space can require confirmation before the write. Keeping the draft is a separate choice.
 
-`page list` gives the pages the caller writes; the main conversation also reads the others' kept pages (read only), to
-answer what the owner keeps. `page get` gives the page, its version and its last 10 taps. `page remove` needs a reason,
-which the owner sees in Recently removed; removing a draft withdraws it (its card says so). Only the owner deletes a
+Inbox handling chats, conversations that write to others (including Lark /agent and conversations opened by an
+extension), meeting guests, the background supervisor and its rounds cannot make dashboards. A scheduled routine
+can only get or patch its bound page with a valid grant for the current run.
+
+`page list` shows the caller's drafts and kept pages. Main can also read other conversations' kept pages under
+`read_only`. For a page in a different, nonempty space, `pageOwnerSpaceHidden` excludes it from main's list and
+refuses `page get` if the space is unknown or its policy sets `DenyMainRead`. The conversation that drafted the
+page remains its writer. [RFC #33069](https://github.com/nwverse/persona/issues/33069) proposes space ownership.
+
+`page get` returns the page, its version and its last 10 taps. `page remove` needs a reason,
+which the owner sees in Recently removed. Removing a draft withdraws it (its card says so). Only the owner deletes a
 page for good. A deleted conversation's pages go to Recently removed in the deletion's own transaction
 (`db.RemoveConversationAssistantPagesTx` in `PutConversationDeletion`) and come back as the main conversation's when
 restored; its drafts go unlisted.

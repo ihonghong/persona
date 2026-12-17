@@ -17,9 +17,9 @@ func Space(c prompts.SpaceContext, slug, session, mode string, projects []string
 	text := prompts.RenderSpaceContext(c)
 	l := i18n.Lang(c.Language)
 	switch c.Language {
-	case "English":
+	case i18n.En.Name():
 		l = i18n.En
-	case "日本語":
+	case i18n.Ja.Name():
 		l = i18n.Ja
 	}
 	if len(projects) > 0 {

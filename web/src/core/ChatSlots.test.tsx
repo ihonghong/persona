@@ -4,11 +4,12 @@
 // module filling a slot it draws nothing.
 import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Interaction } from "../lib/types";
 import { getState, reset, subscribe } from "../lib/store";
-import { ChatTail, InteractionMarks, ModuleCard, useCardRenderer, useChatBar, useComposerAction } from "./ChatSlots";
-import { connectModuleHub, loadModule, MODULES_FEATURE, registerModule, resetModulesForTest, type ChatPageProps, type ChatSlotComponents, type ComposerAction, type ModuleCode, type ModuleDescriptor } from "./module-host";
+import { ChatTail, InteractionMarks, useChatBar, useComposerAction } from "./ChatSlots";
+import { ModuleCard, useCardRenderer } from "./ModuleCard";
+import { connectModuleHub, loadedModule, loadModule, MODULES_FEATURE, registerModule, resetModulesForTest, type ChatPageProps, type ChatSlotComponents, type ComposerAction, type ModuleCode, type ModuleDescriptor } from "./module-host";
 import { ModuleSettingsPage } from "./ModuleSettingsPage";
 import { forgetModuleSwitches, setModuleSwitchedOff } from "./module-switch";
 import { isModuleTab, navGroups, settingsAt, tabInfo, TABS } from "../views/settings/nav";
@@ -22,7 +23,7 @@ const card = { id: "c1", machine_id: "m", session_id: "s", kind: "garden-card" }
 let barTaken = false;
 const chat: ChatSlotComponents = {
   "composer.trailingAction": ({ offer, label }) => {
-    useLayoutEffect(() => offer({ placementId: "module/garden/water", icon: "heart", name: "Water", label: `Water ${label}`, primary: true, onClick: () => {} }), [offer, label]);
+    useLayoutEffect(() => offer({ placementId: "module/voice/call", icon: "heart", name: "Water", label: `Water ${label}`, primary: true, onClick: () => {} }), [offer, label]);
     return <span data-garden-dialog />;
   },
   "chat.tail": ({ sid }) => <span data-garden-tail>{sid}</span>,
@@ -97,6 +98,8 @@ afterEach(() => {
 });
 
 describe("chat slots", () => {
+  const chatModule = { ...garden, id: "voice", feature: "module.voice", settingsTabs: [] };
+
   it("draw nothing with no module filling them", async () => {
     act(() => root.render(<Chat />));
     await flush();
@@ -105,8 +108,11 @@ describe("chat slots", () => {
   });
 
   it("draw what a module fills, once its code is in", async () => {
-    registerModule(garden);
+    registerModule(chatModule);
     act(() => root.render(<Chat />));
+    await act(async () => {
+      await vi.waitFor(() => expect(loadedModule("voice")).toBeDefined());
+    });
     await flush();
     expect(host.querySelector("[data-garden-dialog]")).not.toBeNull();
     expect(seen.action).toMatchObject({ name: "Water", label: "Water Claude", primary: true });
@@ -119,28 +125,28 @@ describe("chat slots", () => {
 
   it("let a bar take the composer's place, and give it back when its module goes", async () => {
     barTaken = true;
-    registerModule(garden);
+    registerModule(chatModule);
     act(() => root.render(<Chat />));
     await flush();
     expect(host.querySelector("[data-garden-bar]")).not.toBeNull();
     expect(seen.taken).toBe(true);
-    act(() => void setModuleSwitchedOff("garden", true));
+    act(() => void setModuleSwitchedOff("voice", true));
     await flush();
     expect(seen).toEqual({ action: undefined, taken: false });
     expect(host.innerHTML).toBe('<div><p data-core-card="true"></p></div>');
   });
 
   it("leave out a module a hub that publishes module flags does not serve", async () => {
-    registerModule(garden);
+    registerModule(chatModule);
     Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE] });
     act(() => root.render(<Chat />));
     await flush();
     expect(host.innerHTML).toBe('<div><p data-core-card="true"></p></div>');
-    await expect(loadModule("garden")).rejects.toThrow(/not enabled/);
+    await expect(loadModule("voice")).rejects.toThrow(/not enabled/);
   });
 
   it("leave out a module's part that throws, not the page", async () => {
-    const broken: ModuleDescriptor = { ...garden, id: "yard", feature: undefined, chatSlots: ["chat.tail"], settingsTabs: [], cardRenderers: [], load: async () => ({ chat: { "chat.tail": () => { throw new Error("broken"); } } }) };
+    const broken: ModuleDescriptor = { ...chatModule, feature: undefined, chatSlots: ["chat.tail"], settingsTabs: [], cardRenderers: [], load: async () => ({ chat: { "chat.tail": () => { throw new Error("broken"); } } }) };
     registerModule(broken);
     const error = console.error;
     console.error = () => {};

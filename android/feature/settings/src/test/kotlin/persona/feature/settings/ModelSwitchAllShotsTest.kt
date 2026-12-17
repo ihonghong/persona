@@ -297,6 +297,60 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
         rule.onNodeWithTag("switch-all-replace-balanced-tiers").assertDoesNotExist()
     }
 
+    @Test fun olderManagerRequiresBackgroundSwitchConfirmation() {
+        var dark by mutableStateOf(false)
+        val hub = SwitchAllFakeHub().apply { backgroundOptInSupported = null }
+        val model = ModelSwitchAllModel(hub, { hub.revision }, {})
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                Box(Modifier.testTag("shot").fillMaxSize().background(PersonaTheme.palette.background)) { ModelSwitchAllPage(model) {} }
+            }
+        }
+        fun capture() {
+            for (night in listOf(false, true)) {
+                dark = night
+                Snapshot.sendApplyNotifications(); rule.waitForIdle()
+                val bitmap = rule.onNodeWithTag("shot").captureToImage().asAndroidBitmap()
+                File(out(), "android-switch-all-legacy-warning-$lang-${if (night) "dark" else "light"}.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("legacy-background-warning")
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-include-background").assertDoesNotExist()
+        rule.onNodeWithTag("switch-all-legacy-background-warning").assertExists()
+        rule.onNodeWithTag("switch-all-legacy-background-confirm").assertIsOff()
+        capture()
+        rule.onNodeWithTag("switch-all-source-launcher.claude").performClick()
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("actions")
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("actions")
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-apply").assertIsNotEnabled()
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("option-legacy-background-confirm")
+        rule.onNodeWithTag("switch-all-legacy-background-confirm").performClick()
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("actions")
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-preview").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasScrollToKeyAction()).performScrollToKey("actions")
+        rule.waitForIdle()
+        rule.onNodeWithTag("switch-all-apply").assertIsEnabled()
+        rule.onNodeWithTag("switch-all-apply").performClick()
+        rule.waitForIdle()
+        val requests = hub.requests.map {
+            persona.core.contracts.JsonCodec.encodeToString(
+                persona.core.contracts.generated.ModelSwitchAllRequest.serializer(), it,
+            )
+        }
+        org.junit.Assert.assertTrue(requests.isNotEmpty())
+        org.junit.Assert.assertTrue(requests.all { "include_background" !in it })
+    }
+
     private fun balancedModeLabel() = when (lang) { "ja" -> "バランス使用"; "zh" -> "平衡使用"; else -> "Balanced pool" } // i18n-ignore: the shown label
 
     private fun appSourceLabel() = when (lang) { "ja" -> "会話で選択"; "zh" -> "在对话里选的"; else -> "Chosen in the conversation" } // i18n-ignore: the shown label

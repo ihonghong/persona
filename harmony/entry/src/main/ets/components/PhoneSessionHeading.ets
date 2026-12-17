@@ -96,7 +96,19 @@ export struct PhoneSessionHeading {
   }
   @Builder emblem() {
     if (this.mark().includes('claude')) Image($r('app.media.project_agent_claude')).width(this.markSize()).height(this.markSize()).objectFit(ImageFit.Contain)
-    else if (this.mark().includes('codex') || this.mark()==='openai') Image($r('app.media.project_agent_openai')).width(this.markSize()).height(this.markSize()).objectFit(ImageFit.Contain)
+    else if (this.mark().includes('codex') || this.mark()==='openai') {
+      Stack() {
+        Image($r('app.media.project_agent_openai'))
+          .width(this.env.dark ? Math.max(10, this.markSize() - 2) : this.markSize())
+          .height(this.env.dark ? Math.max(10, this.markSize() - 2) : this.markSize())
+          .objectFit(ImageFit.Contain)
+      }
+      .width(this.env.dark ? this.markSize() + 4 : this.markSize())
+      .height(this.env.dark ? this.markSize() + 4 : this.markSize())
+      .borderRadius((this.markSize() + 4) / 2)
+      .backgroundColor(this.env.dark ? Colors.ink : Color.Transparent)
+      .accessibilityLevel('no')
+    }
     else SymbolGlyph(Symbols.agent).fontSize(Tokens.cappedFontVp('badge',this.env.fontScale,this.env.isCompactSlab)).fontColor([Colors.secondary])
   }
   private runtimeRows(): InfoLine[] {

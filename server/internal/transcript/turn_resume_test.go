@@ -145,3 +145,173 @@ func TestAssessTurnResumePreDispatchSeesContinuationPromptAsNewInput(t *testing.
 		t.Fatalf("existing continuation before claim reason=%q, want NewInput", reason)
 	}
 }
+
+func TestAssessTurnResumeClippedFinalAnswer(t *testing.T) {
+	t.Run("clipped owner reply counts as already answered", func(t *testing.T) {
+		items := append(resumeOwnerItems(), proto.Item{
+			ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText,
+			Text: "A long complete answer that was clipped for the page...", FullSize: 81920,
+		})
+		boundary, reason := AssessTurnResume(items, false, "owner-1")
+		if reason != TurnResumeAlreadyAnswered || !boundary.HasFinalAnswer() {
+			t.Fatalf("clipped owner reply: reason=%q hasFinal=%v, want AlreadyAnswered/true", reason, boundary.HasFinalAnswer())
+		}
+	})
+
+	t.Run("clipped continuation reply counts as already answered", func(t *testing.T) {
+		items := resumeToolBatch(resumeOwnerItems(), "mcp__persona__kb_search")
+		checkpoint := items[len(items)-1].Seq
+		prompt := prompts.RenderAssistantAnswerAgain(prompts.AssistantAnswerAgain{Language: "English", Interrupted: true})
+		items = append(items,
+			proto.Item{ID: "prompt#0", Seq: checkpoint + 1, Role: "user", Kind: proto.KindText, Text: prompt},
+			proto.Item{ID: "answer#0", Seq: checkpoint + 2, Role: "assistant", Kind: proto.KindText,
+				Text: "Long continuation report clipped for page display...", FullSize: 65536},
+		)
+		boundary, reason := AssessTurnResumeSettled(items, "owner-1", checkpoint, nil)
+		if reason != TurnResumeAlreadyAnswered || !boundary.HasFinalAnswer() {
+			t.Fatalf("clipped continuation reply: reason=%q hasFinal=%v, want AlreadyAnswered/true", reason, boundary.HasFinalAnswer())
+		}
+	})
+
+	t.Run("unclipped placeholder stays eligible", func(t *testing.T) {
+		items := append(resumeOwnerItems(), proto.Item{
+			ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "...", FullSize: 0,
+		})
+		if _, reason := AssessTurnResume(items, false, "owner-1"); reason != TurnResumeEligible {
+			t.Fatalf("placeholder reply: reason=%q, want Eligible", reason)
+		}
+	})
+}
+
+func TestAssessTurnResumeMultiItemOwnerPrompt(t *testing.T) {
+	t.Run("text and image owner prompt keeps tool calls and dangling calls in owner phase", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "inspect this screenshot", ClientMsgID: "owner-1"},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, ClientMsgID: "owner-1"},
+			{ID: "atool#0", Seq: 11, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t1", ToolName: "Bash"},
+		}
+		boundary, reason := AssessTurnResume(items, false, "owner-1")
+		if reason != TurnResumeEligible || boundary.ToolCalls() != 1 || len(boundary.DanglingCalls()) != 1 || boundary.LastSeq() != 11 {
+			t.Fatalf("multipart owner prompt with dangling tool: reason=%q boundary=%+v", reason, boundary)
+		}
+	})
+
+	t.Run("text and untagged trailing image recognizes final owner answer", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "inspect this screenshot", ClientMsgID: "owner-1"},
+			{ID: "u1#media0", Seq: 10, Role: "user", Kind: proto.KindImage},
+			{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Done inspecting the screenshot."},
+		}
+		boundary, reason := AssessTurnResume(items, false, "owner-1")
+		if reason != TurnResumeAlreadyAnswered || !boundary.HasFinalAnswer() {
+			t.Fatalf("multipart owner prompt with answer: reason=%q boundary=%+v", reason, boundary)
+		}
+	})
+
+	t.Run("multipart owner prompt killed before output checkpoints last owner part", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "inspect this", ClientMsgID: "owner-1"},
+			{ID: "u1#1", Seq: 10, Role: "user", Kind: proto.KindImage, ClientMsgID: "owner-1"},
+		}
+		boundary, reason := AssessTurnResume(items, false, "owner-1")
+		if reason != TurnResumeEligible || boundary.LastItemID() != "u1#1" || boundary.LastSeq() != 10 {
+			t.Fatalf("multipart pure model interruption: reason=%q boundary=%+v", reason, boundary)
+		}
+	})
+
+	t.Run("coalesced supervision wake on same seq still flips to inserted phase", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "line10#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "owner request", ClientMsgID: "owner-1"},
+			{ID: "line10#1", Seq: 10, Role: "user", Kind: proto.KindText, Text: "supervision wake",
+				Source: &proto.MessageSource{Kind: proto.SourceSupervision, ConversationID: "conv1"}},
+			{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Supervisor handled wake."},
+		}
+		boundary, reason := AssessTurnResume(items, false, "owner-1")
+		if reason != TurnResumeEligible || boundary.HasFinalAnswer() || boundary.LastItemID() != "line10#0" {
+			t.Fatalf("coalesced supervision wake: reason=%q boundary=%+v", reason, boundary)
+		}
+	})
+
+	t.Run("coalesced second owner message on same seq preempts resume", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "line10#0", Seq: 10, Role: "user", Kind: proto.KindText, Text: "first", ClientMsgID: "owner-1"},
+			{ID: "line10#1", Seq: 10, Role: "user", Kind: proto.KindText, Text: "second", ClientMsgID: "owner-2"},
+		}
+		if _, reason := AssessTurnResume(items, false, "owner-1"); reason != TurnResumeNewInput {
+			t.Fatalf("coalesced second owner send: reason=%q, want NewInput", reason)
+		}
+	})
+}
+
+func TestAssessTurnResumeIgnoresErrorCutoffRefusalAndQuietHeartbeatAnswers(t *testing.T) {
+	cases := []struct {
+		name string
+		item proto.Item
+	}{
+		{
+			name: "assistant error item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Upstream connection reset", IsError: true},
+		},
+		{
+			name: "clipped assistant error item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Upstream error details...", IsError: true, FullSize: 65536},
+		},
+		{
+			name: "API error cutoff text without IsError",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "API Error: 503 Service Unavailable"},
+		},
+		{
+			name: "clipped API error cutoff text",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "API Error: 500 internal server error...", FullSize: 40960},
+		},
+		{
+			name: "login refusal cutoff text",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Please run /login · API Error: 403"},
+		},
+		{
+			name: "model refusal item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Upstream refused the request",
+				ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_fallback"}},
+		},
+		{
+			name: "codex quiet heartbeat item",
+			item: proto.Item{ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "No alert to report.", CodexHeartbeatQuiet: true},
+		},
+	}
+	for _, tc := range cases {
+		t.Run("owner/"+tc.name, func(t *testing.T) {
+			items := append(resumeOwnerItems(), tc.item)
+			boundary, reason := AssessTurnResume(items, false, "owner-1")
+			if reason != TurnResumeEligible || boundary.HasFinalAnswer() {
+				t.Fatalf("owner %s: reason=%q hasFinal=%v, want Eligible/false", tc.name, reason, boundary.HasFinalAnswer())
+			}
+		})
+		t.Run("settled_continuation/"+tc.name, func(t *testing.T) {
+			items := resumeToolBatch(resumeOwnerItems(), "mcp__persona__kb_search")
+			checkpoint := items[len(items)-1].Seq
+			prompt := prompts.RenderAssistantAnswerAgain(prompts.AssistantAnswerAgain{Language: "English", Interrupted: true})
+			contItem := tc.item
+			contItem.ID = "cont-err#0"
+			contItem.Seq = checkpoint + 2
+			items = append(items,
+				proto.Item{ID: "prompt#0", Seq: checkpoint + 1, Role: "user", Kind: proto.KindText, Text: prompt},
+				contItem,
+			)
+			boundary, reason := AssessTurnResumeSettled(items, "owner-1", checkpoint, nil)
+			if reason != TurnResumeEligible || boundary.HasFinalAnswer() {
+				t.Fatalf("settled continuation %s: reason=%q hasFinal=%v, want Eligible/false", tc.name, reason, boundary.HasFinalAnswer())
+			}
+		})
+	}
+
+	t.Run("prose quoting API error still counts as answered", func(t *testing.T) {
+		items := append(resumeOwnerItems(), proto.Item{
+			ID: "a1#0", Seq: 11, Role: "assistant", Kind: proto.KindText,
+			Text: "The log recorded API Error: 503 earlier, and the retry succeeded.",
+		})
+		boundary, reason := AssessTurnResume(items, false, "owner-1")
+		if reason != TurnResumeAlreadyAnswered || !boundary.HasFinalAnswer() {
+			t.Fatalf("prose quoting API error: reason=%q hasFinal=%v, want AlreadyAnswered/true", reason, boundary.HasFinalAnswer())
+		}
+	})
+}

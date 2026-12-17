@@ -52,7 +52,7 @@ func (c *Component) NameDesktopStart(machine string, started assistantwire.Start
 			return
 		}
 		prefs, ok := c.host.NamingPrefs(ctx)
-		if !ok || !prefs.on {
+		if !ok || !prefs.on || c.SwitchedOff(ctx) {
 			return // switched off: the placeholder is the title
 		}
 		result := b.requests.DoChan(Key(machine, id), func() (any, error) {

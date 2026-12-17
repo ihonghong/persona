@@ -88,6 +88,9 @@ func HandleAssistantRequest[P, R any](ctx context.Context, _ buswire.Method[P, R
 }
 
 func (c *Component) purposeModelUsability(ctx context.Context, p assistantwire.ModelsUsableParams) (assistantwire.ModelsUsableResult, error) {
+	if c.PurposeDisabled(ctx, p.Purpose) { // switched off by the owner: it can't be asked (triage_operations.go)
+		return assistantwire.ModelsUsableResult{}, nil
+	}
 	b, err := c.ResolveModel(ctx, p.Purpose)
 	if err != nil {
 		return assistantwire.ModelsUsableResult{}, nil

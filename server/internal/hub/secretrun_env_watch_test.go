@@ -42,7 +42,7 @@ func secretRunWatchResolve(t *testing.T, h http.Handler, token, id, body, featur
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+id+"/resolve", strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:12345"
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	if features != "" {
 		req.Header.Set("X-Persona-Features", features)
 	}

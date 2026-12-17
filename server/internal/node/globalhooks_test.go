@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hooks"
-	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // Every test here works in a temporary directory; none reads or writes the real home or claude config.
@@ -435,7 +435,7 @@ func hookHub(t *testing.T, n *Node) *hookEvents {
 }
 
 func reportInput(event, sid, tool string) json.RawMessage {
-	b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: hookwire.SessionID(sid), ToolName: tool, Cwd: "/work/project", TranscriptPath: "/work/t.jsonl", Message: "m"})
+	b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: wireids.SessionID(sid), ToolName: tool, Cwd: "/work/project", TranscriptPath: "/work/t.jsonl", Message: "m"})
 	return b
 }
 
@@ -520,7 +520,7 @@ func TestReportOnlyDrivesTheTurnCounters(t *testing.T) {
 	n.hooks = newHookTurns()
 	rec := hookHub(t, n)
 	report := func(sid, event, reply string) {
-		b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: hookwire.SessionID(sid), LastAssistantMessage: reply})
+		b, _ := json.Marshal(hookInput{HookEventName: event, SessionID: wireids.SessionID(sid), LastAssistantMessage: reply})
 		_, _ = n.handleHook(context.Background(), sockRequest{Kind: "hook", Pane: "p_1", ReportOnly: true, Input: b})
 	}
 

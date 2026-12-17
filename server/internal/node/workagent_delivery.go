@@ -108,12 +108,12 @@ func (w *agySendWatch) took() bool {
 
 func (w *agySendWatch) isPrompt(line []byte) bool {
 	var step agyStep
-	if json.Unmarshal(line, &step) != nil || step.Type != "USER_INPUT" ||
-		step.Source != "" && step.Source != "USER_EXPLICIT" {
+	if json.Unmarshal(line, &step) != nil || step.Type() != "USER_INPUT" ||
+		step.Source() != "" && step.Source() != "USER_EXPLICIT" {
 		return false
 	}
 	if w.requireTime {
-		at, err := time.Parse(time.RFC3339Nano, step.CreatedAt)
+		at, err := time.Parse(time.RFC3339Nano, step.CreatedAt())
 		if err != nil || at.Before(w.after.Add(-time.Second)) {
 			return false
 		}
@@ -122,10 +122,10 @@ func (w *agySendWatch) isPrompt(line []byte) bool {
 		// echoWords intentionally drops attachment envelopes. An image-only message has no words to compare, but a
 		// newly appended explicit input with native media or attached image paths is still the matching user input.
 		var media []json.RawMessage
-		hasMedia := json.Unmarshal(step.Media, &media) == nil && len(media) != 0
-		return strings.TrimSpace(w.sent) != "" && (hasMedia || len(agyAttachedImagePaths(step.Content)) != 0)
+		hasMedia := json.Unmarshal(step.Media(), &media) == nil && len(media) != 0
+		return strings.TrimSpace(w.sent) != "" && (hasMedia || len(agyAttachedImagePaths(step.Content())) != 0)
 	}
-	return agySendTextMatches(agyNativeInputText(step.Content, w.sent), w.want)
+	return agySendTextMatches(agyNativeInputText(step.Content(), w.sent), w.want)
 }
 
 func agySendTextMatches(text string, want []rune) bool {

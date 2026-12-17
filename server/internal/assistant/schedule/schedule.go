@@ -163,8 +163,11 @@ type Task struct {
 
 	RunExecution *TaskExecution `json:"run_execution,omitempty"`
 	// ExecutionMachineID is independent of MachineID, which belongs to the source conversation.
-	ExecutionMachineID string         `json:"execution_machine_id,omitempty"`
-	Cwd                string         `json:"cwd,omitempty"`
+	ExecutionMachineID string `json:"execution_machine_id,omitempty"`
+	Cwd                string `json:"cwd,omitempty"`
+	// SpaceTargetWorkdir is this run's validated optional working directory for a Space task. It is resolved from Cwd
+	// and never stored or accepted from a client; TaskPrompt uses it only as a working-directory convention.
+	SpaceTargetWorkdir string         `json:"-"`
 	Execution          *TaskExecution `json:"execution,omitempty"` // resolved view, never trusted from clients
 	ExecutionError     string         `json:"execution_error,omitempty"`
 	// How claude runs, chosen in the app only (the assistant can't raise its own permissions): "" = the assistant's
@@ -447,6 +450,9 @@ type ScheduleRun struct {
 	// StreakTold: this run made its task's streak of runs that did not go through long enough to tell the user, who
 	// was told then (schedule_streak.go): the rest of that streak is not told again.
 	StreakTold bool `json:"streak_told,omitempty"`
+	// StreakDeferred is internal schedule state. Recovery crossed the threshold
+	// quietly, so the next eligible failure can still issue the single alert.
+	StreakDeferred bool `json:"streak_deferred,omitempty"`
 	// Ended: the task reached its end time and was turned off. Not a missed run: it does not count toward the
 	// streak of runs that did not go through, and it ends that streak (schedule_streak.go).
 	Ended bool `json:"ended,omitempty"`
@@ -2808,7 +2814,13 @@ func (c *Component) UpdateRunResult(r ScheduleRun, status, errText string, suppr
 // UpdateRunResultMissing can append an unknown outcome when bounded history no longer holds the original run.
 // Ordinary updateRun callers retain the old missing-run behavior.
 func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string, allowMissing bool, suppressPush ...bool) (bool, error) {
-	sc, err := c.LockedSchedule(context.Background())
+	return c.updateRunResult(context.Background(), r, status, errText, allowMissing, nil, suppressPush...)
+}
+
+// A history read can race another observation, a provider retry or a handover.
+// Validate the exact unconfirmed attempt while holding the schedule lock.
+func (c *Component) updateRunResult(ctx context.Context, r ScheduleRun, status, errText string, allowMissing bool, expected *ScheduleRun, suppressPush ...bool) (bool, error) {
+	sc, err := c.LockedSchedule(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -2824,6 +2836,12 @@ func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string
 		i = len(sc.Runs) - 1
 	}
 	previous := sc.Runs[i]
+	if expected != nil && (ctx.Err() != nil || sc.writerEpoch != writerEpoch(c.store()) || previous.Phase != assistantwire.ScheduleUnconfirmed ||
+		previous.DeliveryUnknown || previous.Retried || previous.RefID != expected.RefID || !previous.At.Equal(expected.At) ||
+		previous.MachineID != expected.MachineID || previous.SessionID != expected.SessionID) {
+		sc.Mu.Unlock()
+		return false, nil
+	}
 	if !sc.Runs[i].settle(r, status, errText) {
 		sc.Mu.Unlock()
 		return false, nil
@@ -2862,14 +2880,14 @@ func (c *Component) UpdateRunResultMissing(r ScheduleRun, status, errText string
 	var streakN int
 	var streak bool
 	if !r.transientRetrying {
-		streakTask, streakN, streak = StreakToldLocked(sc, i, wasOK) // a turn that ends in an error is a failed run too (schedule_streak.go)
+		streakTask, streakN, streak = recordStreakLocked(sc, i, wasOK, slices.Contains(suppressPush, true))
 	}
 	streakRun := sc.Runs[i]
 	saveErr := c.saveRunStateLocked(sc)
 	sc.Mu.Unlock()
 	c.host.SnapshotOld()
 	c.BroadcastSchedule()
-	return streak && !slices.Contains(suppressPush, true) && c.PushStreak(streakTask, streakN, streakRun), saveErr
+	return streak && c.PushStreak(streakTask, streakN, streakRun), saveErr
 }
 
 // ErrTaskBusy: the task's last run is still going; this one is skipped (and recorded) rather than queued behind it.
@@ -2966,7 +2984,7 @@ func (s *Component) resumeOwn(ctx context.Context, machine, sid string, params m
 // supervisor or main conversation keep pushing to the owner.
 func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run ScheduleRun, m *assistantwire.Device, body string) {
 	if t.PageID != "" {
-		c.pages.StatusChanged(t.PageID)
+		c.pageStatusChanged(t.PageID)
 		return
 	}
 	l := c.host.Lang(ctx)
@@ -2987,7 +3005,7 @@ func (c *Component) NotifyScheduleFailed(ctx context.Context, t Task, run Schedu
 // failure-notice book (schedule_failure_notices.go). A page routine has no push; that is handled before this call.
 func (c *Component) DeliverScheduleFailure(ctx context.Context, t Task, run ScheduleRun, m *assistantwire.Device, title, body, src string) (bool, error) {
 	if t.PageID != "" {
-		c.pages.StatusChanged(t.PageID)
+		c.pageStatusChanged(t.PageID)
 		return true, nil
 	}
 	if title == "" {
@@ -3268,6 +3286,11 @@ func (c *Component) startScheduledRunTracked(run ScheduleRun, t Task, m *assista
 		return
 	}
 	run.ID = id
+	if t.PageID != "" {
+		if host, ok := c.host.(pageRoutineRunRecordedHost); ok {
+			host.PageRoutineRunRecorded(db.Background(context.Background()), t.ID, run.ID, run.MachineID, run.SessionID)
+		}
+	}
 	c.RegisterFailureNoticeRun(t, run) // before the watcher: an earlier pending run orders a later outcome
 	var watch []ScheduledRunWatch
 	if dispatch != nil {
@@ -3286,6 +3309,49 @@ func (c *Component) startScheduledRunTracked(run ScheduleRun, t Task, m *assista
 		watch = []ScheduledRunWatch{{waitID: dispatch.waitID, token: dispatch.token, baseline: dispatch.baseline}}
 	}
 	go c.WatchScheduledRun(run, t, *m, watch...)
+}
+
+type pageRoutineRunRecordedHost interface {
+	PageRoutineRunRecorded(context.Context, string, string, string, string)
+}
+
+type pageRoutineRunEvidenceHost interface {
+	PageRoutineRunEvidence(context.Context, Task, ScheduleRun) (string, db.AssistantPageWriter, time.Time, int64)
+}
+
+func (c *Component) pageStatusChanged(id string) {
+	if c.pages != nil {
+		c.pages.StatusChanged(id)
+		return
+	}
+	// Direct scheduler hosts predate the page-routine feature port.
+	if host, ok := c.host.(interface{ PageStatusChanged(string) }); ok {
+		host.PageStatusChanged(id)
+	}
+}
+
+// pageRoutineRunEvidenceStatus requires the page's latest persisted effect to belong to this exact run. Missing host or
+// any non-current evidence fails closed and never retries the page write.
+func (c *Component) pageRoutineRunEvidenceStatus(ctx context.Context, t Task, run ScheduleRun, lastLog *string) string {
+	host, ok := c.host.(pageRoutineRunEvidenceHost)
+	if !ok {
+		key := "unreadable/evidence_port_missing"
+		if *lastLog != key {
+			*lastLog = key
+			c.host.Logf("scheduled page acceptance run_id=%s routine_id=%s page_id=%s session_id=%s write_status=unreadable reason=evidence_port_missing",
+				run.ID, t.ID, t.PageID, run.SessionID)
+		}
+		return "unreadable"
+	}
+	status, writer, at, version := host.PageRoutineRunEvidence(ctx, t, run)
+	key := fmt.Sprintf("%s/%s/%s/%s/%s/%s/%d", status, writer.Kind, writer.Machine, writer.Session, writer.RunID, at.UTC().Format(time.RFC3339Nano), version)
+	if *lastLog != key {
+		*lastLog = key
+		c.host.Logf("scheduled page acceptance run_id=%s routine_id=%s page_id=%s session_id=%s write_status=%s writer_kind=%s writer_machine=%s writer_session=%s writer_run_id=%s reading_at=%s version=%d",
+			run.ID, t.ID, t.PageID, run.SessionID, status, writer.Kind, writer.Machine, writer.Session, writer.RunID,
+			at.UTC().Format(time.RFC3339Nano), version)
+	}
+	return status
 }
 
 // recordScheduledWatchUnknown settles a delivered run whose watcher expired without observing a terminal turn. It
@@ -3325,7 +3391,12 @@ func (c *Component) noteWatchExtension(run ScheduleRun, deadline time.Time) {
 }
 
 func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.Device, opts ...ScheduledRunWatch) {
-	defer c.takeTaskStateDraft(t.StateRunKey)
+	preserveDraft := false
+	defer func() {
+		if !preserveDraft {
+			c.takeTaskStateDraft(t.StateRunKey)
+		}
+	}()
 	c.RegisterFailureNoticeRun(t, run) // a directly watched run (tests, an older path) is ordered too
 	var watch ScheduledRunWatch
 	if len(opts) > 0 {
@@ -3434,28 +3505,28 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		c.host.Logf("extended scheduled watch for run %s until %s", run.ID, deadline.UTC().Format(time.RFC3339))
 		return window.ctx
 	}
-	ended, ran := c.waitRunTurn(watchCtx, m.ID, run.SessionID, nil, watch.rebuilt, watch.baseline, working, func() context.Context {
-		return window.extend(false)
-	})
-	if !ended {
-		if baseCtx.Err() != nil {
-			c.EndRound(m.ID, run.SessionID, t.ID, run)
-			return // manager is shutting down: keep the watching record in delayed_waits for the next manager
+	lastSettlementLog := ""
+	lastPageAcceptanceLog := ""
+	logSettlement := func(d watchSettlement) {
+		key := fmt.Sprintf("%s/%s/%s/%t/%t/%d", d.exitReason, d.promptStatus, d.lastItemID, d.terminalEvidence, d.staged, d.items)
+		if key == lastSettlementLog {
+			return
 		}
-		c.logWatchSettlement(run, t.StateRunKey, watchSettlement{exitReason: "watch_timeout", promptStatus: promptStatusNotRead})
+		lastSettlementLog = key
+		c.logWatchSettlement(run, t.StateRunKey, d)
+	}
+	finishUnknown := func(reason string) {
+		logSettlement(watchSettlement{exitReason: reason, promptStatus: promptStatusNotRead})
 		outcomeCtx, outcomeCancel := context.WithTimeout(db.Background(context.Background()), 30*time.Second)
 		err := c.recordScheduledWatchUnknown(outcomeCtx, t, run, &m)
 		outcomeCancel()
 		if err != nil {
-			c.host.Logf("record expired scheduled watch for run %s: %v", run.ID, err)
+			c.host.Logf("record unknown scheduled run %s: %v", run.ID, err)
 		} else {
 			finishWatch()
 		}
 		c.EndRound(m.ID, run.SessionID, t.ID, run)
-		return
 	}
-	ctx, cancelVerify := context.WithTimeout(baseCtx, runWatchVerifyTimeout)
-	defer func() { cancelVerify() }()
 	unconfirmed := func() {
 		run.Phase = assistantwire.ScheduleUnconfirmed
 		if _, err := c.UpdateRunResult(run, RunOK, "", true); err == nil {
@@ -3468,85 +3539,198 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		}
 		c.EndRound(m.ID, run.SessionID, t.ID, run)
 	}
-	text := c.LastTurnAPIError(ctx, m.ID, run.SessionID)
-	failedSession, hasSession := c.ownSession(ctx, m.ID, run.SessionID)
-	if text == "" && hasSession {
-		text = failedSession.TurnError
-	}
-	if text != "" && run.Phase != "" {
-		// Never replay the schedule for an error belonging to a later input.
-		if items, read := c.host.LastTurnItems(ctx, m.ID, run.SessionID); read && len(items) > 0 && items[0].Role == "user" && items[0].Kind == proto.KindText && !matchesRun(items, run, t.StateRunKey) {
-			unconfirmed()
+	var (
+		text          string
+		failedSession proto.Session
+		hasSession    bool
+		ctx           context.Context
+		cancelVerify  context.CancelFunc
+		replayed      bool
+	)
+	defer func() {
+		if cancelVerify != nil {
+			cancelVerify()
+		}
+	}()
+	for {
+		ended, _ := c.waitRunTurn(window.ctx, m.ID, run.SessionID, nil, watch.rebuilt || replayed, watch.baseline, working, func() context.Context {
+			return window.extend(false)
+		})
+		replayed = true
+		if !ended {
+			if baseCtx.Err() != nil {
+				c.EndRound(m.ID, run.SessionID, t.ID, run)
+				return // manager is shutting down: keep the watching record in delayed_waits for the next manager
+			}
+			finishUnknown("watch_timeout")
 			return
 		}
-	}
-	run.emptyAnswer = text != "" && emptyAnswerFailure(failedSession, hasSession, text)
-	if text == "" {
-		// The model service answered 200 with nothing in it: no reply, no tool call, no error. The run stayed "ok"
-		// and the push said "done" over an empty morning briefing; it fails and is retried like an error (#3752, as tasks: #2349).
-		if items, read := c.host.LastTurnItems(ctx, m.ID, run.SessionID); read && silentRun(items, t, ran) && c.stillEnded(ctx, m.ID, run.SessionID, items) {
-			text = silentTurnErrorIn(c.host.Lang(ctx))
-			run.emptyAnswer = true
-			// Its failure is pushed below. noteAsked holds back the conversation's finished pushes for the next three
-			// minutes (notifyFinished), so the turn's own "Morning briefing · done" does not go out next to it.
-			c.host.NoteAsked(run.SessionID)
+		ctx, cancelVerify = context.WithTimeout(baseCtx, runWatchVerifyTimeout)
+		text = c.LastTurnAPIError(ctx, m.ID, run.SessionID)
+		failedSession, hasSession = c.ownSession(ctx, m.ID, run.SessionID)
+		if text == "" && hasSession {
+			text = failedSession.TurnError
 		}
-	}
-	if text == "" {
-		var settlement watchSettlement
-		if t.StateRunKey != "" && hasSession {
-			cancelVerify()
-			failedSession, settlement = c.finishTaskStateRun(baseCtx, &window, t, run, m.ID, failedSession)
-			ctx, cancelVerify = context.WithTimeout(baseCtx, runWatchVerifyTimeout)
-			c.logWatchSettlement(run, t.StateRunKey, settlement)
-		} else {
-			c.logWatchSettlement(run, t.StateRunKey, watchSettlement{exitReason: "turn_ended", promptStatus: promptStatusNotRead})
-		}
-		if baseCtx.Err() != nil {
-			cancelVerify()
-			c.EndRound(m.ID, run.SessionID, t.ID, run)
-			return // leave a durable watch for the next manager
-		}
-		var quiet quietRunCall
-		var verifiedQuiet bool
-		if hasSession {
-			quiet, verifiedQuiet = c.QuietRunTurn(ctx, m.ID, failedSession)
-			verifiedQuiet = verifiedQuiet && quiet.Task == t.ID
-		}
-		// A verified quiet tool result belongs to its live round even when
-		// automated messages joined that turn. Other turns need a native end.
-		if run.Phase != "" && (settlement.exitReason != "" && settlement.exitReason != "turn_ended" ||
-			!verifiedQuiet && (!hasSession || !c.runSucceeded(ctx, run, failedSession, t.StateRunKey))) {
-			unconfirmed()
-			cancelVerify()
-			return
-		}
-		c.UpdateRun(run, RunOK, "")
-		run.Phase = assistantwire.ScheduleSucceeded
-		if t.PageID != "" {
-			c.pages.StatusChanged(t.PageID)
-		}
-		if t.Facts && c.briefing != nil {
-			c.briefing.Reached(run.SessionID)
-		}
-		c.FinishScheduledTodo(ctx, t, run)
-		if verifiedQuiet {
-			c.RecordQuietRun(run, quiet, m.ID, failedSession)
-		} else {
-			c.relayConclusion(ctx, t, run, m.ID, failedSession, "")
-		}
-		if failureNoticeTracked(t, run) {
-			// NeedsYou and a session that can no longer be read are not completed successes.
-			if hasSession && failedSession.State != proto.StateNeedsYou {
-				c.SettleFailureNoticeSuccess(ctx, t, run)
-			} else {
-				c.SettleFailureNoticeNeutral(t, run)
+		if text != "" && run.Phase != "" {
+			// Never replay the schedule for an error belonging to a later input.
+			if items, read := c.host.LastTurnItems(ctx, m.ID, run.SessionID); read && len(items) > 0 && items[0].Role == "user" && items[0].Kind == proto.KindText && !matchesRun(items, run, t.StateRunKey) {
+				unconfirmed()
+				cancelVerify()
+				return
 			}
 		}
-		finishWatch()
-		c.EndRound(m.ID, run.SessionID, t.ID, run)
-		cancelVerify()
-		return
+		run.emptyAnswer = run.emptyAnswer || text != "" && emptyAnswerFailure(failedSession, hasSession, text)
+		hardStop := hasSession && schedulewatch.SessionHardStopped(failedSession)
+		if text == "" && hardStop && t.PageID != "" {
+			// A page routine never becomes OK by interruption/offline alone. Preserve the no-replay unknown outcome rather
+			// than skipping its write and Saved-state evidence or retrying a possibly completed patch.
+			finishUnknown("page_hard_stop")
+			cancelVerify()
+			return
+		}
+		terminalEvidence := false
+		var turnItems []proto.Item
+		if text == "" {
+			// WaitTurnEndTracked also serves page refreshes and retains its historical weak-terminal exits. A scheduled
+			// run additionally needs this run's own terminal output before it can fail as no_output or commit success. Every
+			// weak exit (working-to-idle, NeedsYou and bounded unknown reads) stays open here until the hard watch deadline.
+			if items, read := c.host.LastTurnItems(ctx, m.ID, run.SessionID); read {
+				turnItems = items
+				_, turn := splitLastTurn(items)
+				_, body := t.promptParts()
+				terminalEvidence = scheduledrun.CurrentRunSettled(turn, t.promptRunID, body)
+			}
+			// The model service answered 200 with nothing in it: no reply, no tool call, no error. The run stayed "ok"
+			// and the push said "done" over an empty morning briefing; it fails and is retried like an error (#3752, as tasks: #2349).
+			// CurrentRunEnded has already proved this is the current run's terminal snapshot.
+			if terminalEvidence && silentRun(turnItems, t) && c.stillEnded(ctx, m.ID, run.SessionID, turnItems) {
+				text = silentTurnErrorIn(c.host.Lang(ctx))
+				run.emptyAnswer = true
+				// Its failure is pushed below. noteAsked holds back the conversation's finished pushes for the next three
+				// minutes (notifyFinished), so the turn's own "Morning briefing · done" does not go out next to it.
+				c.host.NoteAsked(run.SessionID)
+			}
+		}
+		if text == "" {
+			var settlement watchSettlement
+			if t.StateRunKey != "" {
+				if !hasSession {
+					cancelVerify()
+					continue
+				}
+				cancelVerify()
+				failedSession, settlement = c.finishTaskStateRun(baseCtx, &window, t, run, m.ID, failedSession) // may wait for background work or a merged continuation
+				logSettlement(settlement)
+				if baseCtx.Err() != nil {
+					c.EndRound(m.ID, run.SessionID, t.ID, run)
+					return // leave a durable watch for the next manager
+				}
+				ctx, cancelVerify = context.WithTimeout(baseCtx, runWatchVerifyTimeout)
+				// A fresh superseding prompt is positive replacement evidence, not this run's outcome. Never save the
+				// replaced run's draft; receipt tracking keeps the old run unconfirmed and cannot replay it.
+				if settlement.exitReason == "prompt_superseded" {
+					unconfirmed()
+					cancelVerify()
+					return
+				}
+				if !hardStop {
+					// Concrete user waits and other authoritative settlement exits remain unconfirmed promptly. A weak exit
+					// with no current-run terminal evidence instead stays open until evidence arrives or the hard cap expires.
+					// #30012's sustained timer rules out a transient status, but a non-concrete needs-you row still is not
+					// current-run terminal evidence. Keep it open for every run until a concrete interaction or the hard cap.
+					// The slow-first-output and phased non-concrete needs-you tests cover this deliberate semantic adaptation.
+					needsYouSettled := settlement.exitReason == "needs_you" && schedulewatch.ConcreteUserWait(failedSession)
+					if needsYouSettled || settlement.exitReason == "hard_stop" || settlement.exitReason == "turn_error" {
+						unconfirmed()
+						cancelVerify()
+						return
+					}
+					if !terminalEvidence && !settlement.terminalEvidence {
+						cancelVerify()
+						continue
+					}
+					if settlement.exitReason != "turn_ended" {
+						unconfirmed()
+						cancelVerify()
+						return
+					}
+				}
+			} else {
+				if !hardStop && !terminalEvidence {
+					cancelVerify()
+					continue
+				}
+				logSettlement(watchSettlement{exitReason: "turn_ended", promptStatus: promptStatusNotRead})
+			}
+			if baseCtx.Err() != nil {
+				cancelVerify()
+				c.EndRound(m.ID, run.SessionID, t.ID, run)
+				return // leave a durable watch for the next manager
+			}
+			var quiet quietRunCall
+			var verifiedQuiet bool
+			if hasSession {
+				quiet, verifiedQuiet = c.QuietRunTurn(ctx, m.ID, failedSession)
+				verifiedQuiet = verifiedQuiet && quiet.Task == t.ID
+			}
+			// A verified quiet tool result belongs to its live round even when automated messages joined that turn. Every
+			// other phased run uses upstream's native exact-input confirmation or the strong current-key/output path for a
+			// merged turn. A terminal boundary alone, including placeholder or refusal output, never authorizes success.
+			if hardStop || run.Phase != "" && !verifiedQuiet && (!hasSession || !c.runSucceeded(ctx, run, failedSession, t.StateRunKey)) {
+				unconfirmed()
+				cancelVerify()
+				return
+			}
+			if t.PageID != "" && c.pageRoutineRunEvidenceStatus(ctx, t, run, &lastPageAcceptanceLog) != "current" {
+				finishUnknown("page_evidence_noncurrent")
+				cancelVerify()
+				return
+			}
+			// A run with staged state is successful only after that state (and, for a page routine, its verified reading)
+			// has been saved. Until then the record stays in flight and the original round and draft retain ownership.
+			if t.StateRunKey != "" {
+				err := c.FinishTaskState(ctx, t, run)
+				if err == nil || errors.Is(err, errTaskStateDraftChanged) {
+					// FinishTaskState has durably saved its snapshot and deleted only that exact draft. Do not let the
+					// watcher's general cleanup delete a newer value staged during or after that commit.
+					preserveDraft = true
+				}
+				if err != nil {
+					settlement.exitReason = "state_save_unknown"
+					logSettlement(settlement)
+					finishUnknown("state_save_unknown")
+					cancelVerify()
+					return
+				}
+			}
+			c.UpdateRun(run, RunOK, "") // terminal success: the record path resets the deterministic backoff
+			run.Phase = assistantwire.ScheduleSucceeded
+			if t.PageID != "" {
+				c.pageStatusChanged(t.PageID)
+			}
+			if t.Facts && c.briefing != nil {
+				c.briefing.Reached(run.SessionID)
+			}
+			c.FinishScheduledTodo(ctx, t, run)
+			if verifiedQuiet {
+				c.RecordQuietRun(run, quiet, m.ID, failedSession)
+			} else {
+				c.relayConclusion(ctx, t, run, m.ID, failedSession, "")
+			}
+			if failureNoticeTracked(t, run) {
+				// NeedsYou and a session that can no longer be read are not completed successes.
+				if hasSession && failedSession.State != proto.StateNeedsYou {
+					c.SettleFailureNoticeSuccess(ctx, t, run)
+				} else {
+					c.SettleFailureNoticeNeutral(t, run)
+				}
+			}
+			finishWatch()
+			c.EndRound(m.ID, run.SessionID, t.ID, run)
+			cancelVerify()
+			return
+		}
+		break
 	}
 	// Its turn failed: end the live round before any retry delay, so a later turn is not taken for this round.
 	run.Phase = assistantwire.ScheduleFailed
@@ -3562,6 +3746,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	c.logWatchSettlement(run, t.StateRunKey, watchSettlement{exitReason: failureExit, promptStatus: promptStatusNotRead})
 	c.EndRound(m.ID, run.SessionID, t.ID, run)
 	full := text
+	run.emptyAnswer = run.emptyAnswer || emptyAnswerFailure(failedSession, hasSession, full)
 	text = textfmt.Clip(textfmt.OneLine(text), 300)
 	if hasSession && failedSession.TurnError == "" {
 		failedSession.TurnError = full
@@ -3631,7 +3816,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	c.FinishScheduledTodo(ctx, t, run)
 	switch {
 	case t.PageID != "":
-		c.pages.StatusChanged(t.PageID)
+		c.pageStatusChanged(t.PageID)
 	case briefing && c.briefing != nil:
 		c.briefing.Fallback(ctx, run, t, m)
 	case failureNoticeTracked(t, run):
@@ -3822,14 +4007,14 @@ func (c *Component) LimitRetryWait(reset, now time.Time) time.Duration {
 //   - silentTurn: no reply, no tool call, not stopped by the user;
 //   - the turn is the run's: its prompt is the task's (the user may have sent the conversation another message
 //     since, and the node's last turn is then that one);
-//   - it is known to have ended: the watcher saw it working before it went idle (ran), or the turn has its end
-//     marker (turn_duration). A changed last item alone may be the prompt landing while the session's state still
-//     lags, and an assistant item may be thinking while the model goes on (#3777 review).
+//   - it is known to have ended: the current run's own turn has its end marker (turn_duration). Observed working,
+//     idle or NeedsYou states do not prove that boundary; a changed last item may only be the prompt landing while
+//     the session's state still lags, and an assistant item may be thinking while the model goes on (#3777 review).
 //
 // All of it is judged on the latest turn alone, from the prompt that started it: the node's one-turn page starts at
 // the last prompt it counts as a user's, and a run's prompt is an injected one it does not count, so in a chat the task
 // reuses the page also holds the previous run, whose reply would hide this run's silence (#8901).
-func silentRun(items []proto.Item, t Task, ran bool) bool {
+func silentRun(items []proto.Item, t Task) bool {
 	_, items = splitLastTurn(items)
 	_, body := t.promptParts()
 	// Older nodes can omit provenance on plain text. Preserve exact-prompt
@@ -3840,7 +4025,7 @@ func silentRun(items []proto.Item, t Task, ran bool) bool {
 			id = ""
 		}
 	}
-	return scheduledrun.SilentRun(items, id, body, ran)
+	return scheduledrun.SilentRun(items, id, body)
 }
 
 // TurnPollInterval is how often waitTurnEnd reads the turn (turnPoll shortens it in tests, for the same reason as
@@ -4090,7 +4275,8 @@ func TaskPrompt(t Task, due, now time.Time, loc *time.Location, manual, kb, cont
 	r := prompts.TaskRun{Label: t.Label(), TodoID: t.TodoID, Once: t.Repeat == RepeatOnce, Interval: t.Repeat == RepeatInterval, Due: due.In(loc),
 		Prompt: body, KBHint: kb && t.Calendar() && t.PageID == "", KnowledgeDir: t.kbDir, Continued: continued,
 		PushAsked: t.PushesOnlyAsked() && t.PageID == "", QuietOK: t.QuietOK, InboxWorthy: t.inboxWorthy(), InboxEvery: t.InboxEvery(),
-		Facts: t.FactsText, DirectionTodos: t.DirectionTodos, State: TaskStatePrompt(t), PageHeader: t.PageHeader, Wake: t.WakeText}
+		Facts: t.FactsText, DirectionTodos: t.DirectionTodos, State: TaskStatePrompt(t), PageHeader: t.PageHeader, Wake: t.WakeText,
+		SpaceTargetWorkdir: t.SpaceTargetWorkdir}
 	if r.Interval {
 		r.Every = EveryText(t.EveryMinutes)
 	}

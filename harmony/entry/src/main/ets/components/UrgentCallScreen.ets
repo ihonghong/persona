@@ -74,10 +74,18 @@ export struct UrgentCallScreen {
       .width(124)
       .height(124)
 
-      PersonaStatusPill({
-        label: tr(this.urgent.activeReviewId ? 'weekly_review_call_title' : 'urgent_call_badge'),
-        tone: this.urgent.activeReviewId ? 'working' : 'danger'
-      })
+      Row({ space: Tokens.spaceXs }) {
+        PersonaStatusPill({
+          label: tr(this.urgent.activeReviewId ? 'weekly_review_call_title' : 'urgent_call_badge'),
+          tone: this.urgent.activeReviewId ? 'working' : 'danger'
+        })
+        if (this.urgent.activeCall?.context_packet?.severity) {
+          PersonaStatusPill({
+            label: this.urgent.activeCall.context_packet.severity,
+            tone: this.urgent.activeCall.context_packet.severity === 'P0' ? 'danger' : 'working'
+          })
+        }
+      }
 
       Text(this.urgent.activeCall?.title || tr('urgent_call_default_caller'))
         .fontSize(Tokens.typeSize('pageTitle', this.env.isCompactSlab))
@@ -204,6 +212,14 @@ export struct UrgentCallScreen {
             .maxFontScale(Tokens.typeMaxScale('caption'))
             .fontWeight(FontWeight.Medium)
             .fontColor(this.urgent.activeReviewId ? Colors.link : Colors.danger)
+          if (this.urgent.callMode === 'walkie_talkie' && !!this.urgent.activeCall?.context_packet) {
+            Text(tr('urgent_call_fallback_badge'))
+              .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('label'))
+              .maxFontScale(Tokens.typeMaxScale('label'))
+              .fontColor(Colors.secondary)
+              .id('urgent.call.fallback.badge')
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -245,6 +261,14 @@ export struct UrgentCallScreen {
                   .minFontScale(Tokens.typeMinScale('bodyReading'))
                   .maxFontScale(Tokens.typeMaxScale('bodyReading'))
                   .fontColor(Colors.ink)
+                  .width('100%')
+              }
+              if (this.urgent.activeCall.context_packet?.source_ref) {
+                Text(this.urgent.activeCall.context_packet.source_ref)
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .fontColor(Colors.secondary)
                   .width('100%')
               }
             }

@@ -86,6 +86,14 @@ func (c *Connector) replyVisibilityPolicy() replyVisibilityPolicy {
 	return c.replyVisibilityPolicyLocked()
 }
 
+func (c *Connector) replyVisibilityPolicyFor(ctx context.Context) replyVisibilityPolicy {
+	p := c.replyVisibilityPolicy()
+	if connectorwire.GroupRead(ctx) {
+		p.enabled, p.direct = true, true
+	}
+	return p
+}
+
 func replyDirectChatType(chatType, chatMode string, isGroup adapter.ChatGroupFlag) (direct, known, consistent bool) {
 	direct, known = directChatType(chatType, chatMode)
 	switch isGroup {
@@ -199,8 +207,8 @@ func filterReplyChatsWithPolicy(page adapter.ChatList, policy replyVisibilityPol
 	return page
 }
 
-func (c *Connector) filterReplyChats(page adapter.ChatList) adapter.ChatList {
-	return filterReplyChatsWithPolicy(page, c.replyVisibilityPolicy())
+func (c *Connector) filterReplyChats(ctx context.Context, page adapter.ChatList) adapter.ChatList {
+	return filterReplyChatsWithPolicy(page, c.replyVisibilityPolicyFor(ctx))
 }
 
 func filterReplyMessagesWithPolicy(page adapter.MessagePage, policy replyVisibilityPolicy) adapter.MessagePage {
@@ -225,8 +233,8 @@ func (c *Connector) filterReplyMessages(page adapter.MessagePage) adapter.Messag
 // filterReplySearch is the connector-side result boundary. The manager repeats it before model delivery. Disabled
 // controls preserve the provider's bytes; enabled controls accept only the normalized message/chat envelopes and drop
 // every row whose chat cannot be verified. Malformed results fail the whole call rather than leaking an unfiltered row.
-func (c *Connector) filterReplySearch(kind string, raw json.RawMessage) (string, error) {
-	policy := c.replyVisibilityPolicy()
+func (c *Connector) filterReplySearch(ctx context.Context, kind string, raw json.RawMessage) (string, error) {
+	policy := c.replyVisibilityPolicyFor(ctx)
 	if !policy.enabled {
 		return string(raw), nil
 	}
@@ -257,7 +265,7 @@ func (c *Connector) checkReplyChat(ctx context.Context, chatID string) error {
 	_, listed := c.inboxExcludeChats[chatID]
 	_, managedListed := c.managedInboxExcludeChats[chatID]
 	listed = listed || managedListed
-	allDirect := c.inboxExcludeDirectChats || c.managedInboxExcludeDirectChats
+	allDirect := c.inboxExcludeDirectChats || c.managedInboxExcludeDirectChats || connectorwire.GroupRead(ctx)
 	invalid := c.managedInboxVisibilityInvalid
 	enabled := invalid || allDirect || len(c.inboxExcludeChats) > 0 || len(c.managedInboxExcludeChats) > 0
 	c.inboxMu.Unlock()

@@ -146,7 +146,7 @@ func TestM1CarrierAndComponentWithoutAssistant(t *testing.T) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 		requireNoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		resp, err := client.Do(req)
 		requireNoError(t, err)
 		t.Cleanup(func() { resp.Body.Close() })
@@ -187,7 +187,7 @@ func TestM1CarrierAndComponentWithoutAssistant(t *testing.T) {
 	dial := func(path, token string) *websocket.Conn {
 		t.Helper()
 		ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+path,
-			&websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Authorization": {"Bearer " + token}}})
+			&websocket.DialOptions{HTTPClient: client, HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 		requireNoError(t, err)
 		t.Cleanup(func() { _ = ws.CloseNow() })
 		return ws

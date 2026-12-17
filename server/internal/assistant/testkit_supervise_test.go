@@ -327,9 +327,7 @@ func findingTaskWithOpts(t *testing.T, st Store, opts Options) (*Service, *fakeH
 	s, f := newQuietServiceWithOpts(t, st, shortSuperviseTimings, opts)
 	holdDigest(s)
 	raw := json.RawMessage(`{"tasks":[{"title":"Investigate request problems","prompt":"Find and classify each error.","goal":"A list of findings","machine":"box","cwd":"/code/app","readonly":true,"multi_issue_report":true}]}`)
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
+	planAndStart(t, s, "conv1", raw)
 	waitFor(t, "investigation Agent linked", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	todo := onlyTodo(s)
 	if todo.Supervision == nil || todo.Supervision.Investigation == nil || todo.Supervision.Investigation.Version != 0 {
@@ -429,9 +427,7 @@ func reportingWithTask(t *testing.T) (*Service, *fakeHub) {
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "lark1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
 	s.markReporter(ctx, "server", "lark1")
-	if _, err := s.toolTaskPlan(ctx, "lark1", planArgs(true)); err != nil {
-		t.Fatal(err)
-	}
+	planAndStart(t, s, "lark1", planArgs(true))
 	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	return s, f
@@ -1168,9 +1164,7 @@ func reviewTestTask(t *testing.T, s *Service, f *fakeHub, over map[string]any, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
+	planAndStart(t, s, "conv1", raw)
 	var found Todo
 	waitFor(t, "the planned task's start result", func() bool {
 		for _, todo := range s.todosOf(context.Background(), "conv1") {
@@ -1392,10 +1386,7 @@ func newConversationPlanServiceOn(t *testing.T, st Store, conversation string, a
 		"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app", "readonly": true,
 		"why": "这个仓库最近在 box 上", "done_when": []string{"PR 合并到 main"}, "expect_minutes": 30,
 	}}})
-	res, err := s.toolTaskPlan(context.Background(), conversation, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	res := planAndStart(t, s, conversation, raw)
 	if !strings.Contains(res, "You supervise them") {
 		t.Fatalf("the leader conversation is not told who supervises: %s", res)
 	}
@@ -1520,9 +1511,7 @@ func startReviewPlanTask(t *testing.T, s *Service, self string, task PlanTask) T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.toolTaskPlan(ctx, self, raw); err != nil {
-		t.Fatal(err)
-	}
+	planAndStart(t, s, self, raw)
 	plans, err := s.conversationPlans(ctx, self)
 	if err != nil {
 		t.Fatal(err)
@@ -1552,6 +1541,33 @@ func startReviewPlanTask(t *testing.T, s *Service, self string, task PlanTask) T
 	return todo
 }
 
+func planAndStart(t *testing.T, s *Service, conv string, raw json.RawMessage) string {
+	t.Helper()
+	receipt, err := s.toolTaskPlan(t.Context(), conv, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(receipt, "needs the user's Start") {
+		if _, err := s.startPlan(t.Context(), planIDRe.FindString(receipt), nil, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return receipt
+}
+
+func reportCleanFindings(t *testing.T, s *Service, todo Todo, text ...string) {
+	t.Helper()
+	body := "Verified clean."
+	if len(text) > 0 && text[0] != "" {
+		body = text[0]
+	}
+	raw, _ := json.Marshal(map[string]any{"kind": "done", "text": body, "findings": []any{}})
+	a := todo.Agents[len(todo.Agents)-1]
+	if _, err := s.reportToSupervisor(t.Context(), a.MachineID, a.SessionID, raw, time.Now()); err != nil {
+		t.Fatalf("reportCleanFindings(%s): %v", todo.ID, err)
+	}
+}
+
 func ownerDeliveryAgentTurn(t *testing.T, s *Service, f *fakeHub, id string) time.Time {
 	t.Helper()
 	agent := todoNow(s, id).Agents[0]
@@ -1573,6 +1589,7 @@ func ownerDeliveryAgentTurn(t *testing.T, s *Service, f *fakeHub, id string) tim
 	setStatus(proto.StatusWorking, proto.StateWorking, "")
 	s.taskWorking(ctx, agent.MachineID, agent.SessionID, startRow{})
 	now := time.Now().UTC()
+	reportCleanFindings(t, s, todoNow(s, id))
 	items := ownerDeliveryReply(ownerDeliveryInput(now, false), now)
 	items[2].ID = now.Format(time.RFC3339Nano)
 	ownerDeliveryHistory(f, agent.SessionID, items...)
@@ -2118,15 +2135,7 @@ func newSupervisedServiceOnHub(t *testing.T, f *fakeHub, st Store, opts Options)
 		Title: "修登录崩溃", Prompt: "iPad 横屏时登录页崩溃，修好并补测试", Cwd: "/code/app", Role: "worker",
 		Why: "这个仓库最近在 box 上", DoneWhen: []string{"PR 合并到 master", " ", "浅色 / 深色截图贴进 PR", "PR 合并到 master"}, ExpectMinutes: 30,
 	}}})
-	receipt, err := s.toolTaskPlan(t.Context(), "conv1", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(receipt, "needs the user's Start") {
-		if _, err := s.startPlan(t.Context(), planIDRe.FindString(receipt), nil, false); err != nil {
-			t.Fatal(err)
-		}
-	}
+	planAndStart(t, s, "conv1", raw)
 	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 && s.taskStarting.Load() == 0 })
 	waitAgentTabNaming(t, s) // the start's detached tab naming asks agent.title: callers count model and node calls
 	f.setSessions("box", reviewWorker(proto.StatusOffline))

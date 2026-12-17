@@ -211,6 +211,7 @@ type AssistantPageWriter struct {
 	Kind    string
 	Machine string
 	Session string
+	RunID   string
 	Device  string
 	Note    string
 }
@@ -450,8 +451,8 @@ func writeAssistantPageVersion(ctx context.Context, tx pgx.Tx, p *AssistantPageR
 		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO assistant_page_versions (page_id, version, title, view, by_kind, by_machine,
-		by_session, by_device, note, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, p.ID, p.Version, p.Title,
-		[]byte(view), by.Kind, by.Machine, by.Session, by.Device, by.Note, at); err != nil {
+		by_session, by_run_id, by_device, note, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, p.ID, p.Version, p.Title,
+		[]byte(view), by.Kind, by.Machine, by.Session, by.RunID, by.Device, by.Note, at); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `DELETE FROM assistant_page_versions WHERE page_id = $1 AND version <= $2`,
@@ -645,8 +646,11 @@ func (d *DB) updateAssistantPage(ctx context.Context, u AssistantPageUpdate, pat
 // AssistantPageKeep is the owner's Keep on a draft's preview card.
 type AssistantPageKeep struct {
 	RoutineSlots func(*AssistantPageRow) json.RawMessage `json:"-"`
-	OfferView    string
-	Device       string
+	// FillKeys gives the page's display components their missing keys before RoutineSlots reads them (a draft
+	// written before drafts were given keys); nil leaves the view as it is.
+	FillKeys  PageKeyFill `json:"-"`
+	OfferView string
+	Device    string
 	// Pin also pins the page, unless AssistantPagesPinnedMost are pinned: it is then kept without.
 	Pin bool
 	// AlertOn enables the page's alert switch in the same tap as Keep.
@@ -713,6 +717,9 @@ func (d *DB) KeepAssistantPage(ctx context.Context, k AssistantPageKeep) (p *Ass
 			kept_at = $3, pinned = $4, pinned_at = CASE WHEN $4 THEN $3::timestamptz END, on_overview = $5,
 			alert = CASE WHEN $6 THEN $7::jsonb ELSE alert END, updated_at = $3
 			WHERE id = $1 RETURNING `+assistantPageColumns, id, k.Device, at, pin, k.OnOverview, alertUpdate, alertParam), true)
+		if err == nil && k.FillKeys != nil {
+			_, err = fillPageKeys(ctx, tx, p, nil, k.FillKeys)
+		}
 		if err == nil && p.RoutineID != "" && k.RoutineSlots != nil {
 			err = grantInitialPageRoutine(ctx, tx, p, cmp.Or(k.Device, "owner"), k.RoutineSlots(p), at)
 		}

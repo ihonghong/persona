@@ -77,7 +77,7 @@ func TestBetaSettingsPersistAndInvalidateTheOtherChannel(t *testing.T) {
 	call := func(body string) (int, updateView) {
 		req := httptest.NewRequest(http.MethodPut, "/api/v1/hub/update/settings", strings.NewReader(body))
 		req.RemoteAddr = net.JoinHostPort(netip.MustParseAddr("127.0.0.1").String(), "1")
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(w, req)
 		var view updateView
@@ -128,7 +128,7 @@ func TestBetaSettingsRejectCustomSourcesAndBusySwitches(t *testing.T) {
 		srv := httptest.NewServer(h.routes())
 		req := httptest.NewRequest(http.MethodPut, "/api/v1/hub/update/settings", strings.NewReader(`{"source":"beta"}`))
 		req.RemoteAddr = net.JoinHostPort(netip.MustParseAddr("127.0.0.1").String(), "1")
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(w, req)
 		srv.Close()
@@ -143,7 +143,7 @@ func TestBetaSettingsRejectCustomSourcesAndBusySwitches(t *testing.T) {
 	defer srv.Close()
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/hub/update/settings", strings.NewReader(`{"source":"release"}`))
 	req.RemoteAddr = net.JoinHostPort(netip.MustParseAddr("127.0.0.1").String(), "1")
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	srv.Config.Handler.ServeHTTP(w, req)
 	if w.Code != http.StatusConflict || h.upd.settings.Source != update.ChannelBeta {

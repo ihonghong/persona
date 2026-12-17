@@ -240,13 +240,13 @@
                   "type": "integer",
                   "minimum": -1,
                   "maximum": 2592000,
-                  "description": "Independent stall bound shorter than until; wake your supervisor if the wait lasts this long without a hit. 0 uses the hub default (4h); -1 disables."
+                  "description": "Stall bound below until: wake the supervisor after this long without a hit (0 = 4h, -1 = off)."
                 },
                 "stall_after_s": {
                   "type": "integer",
                   "minimum": -1,
                   "maximum": 2592000,
-                  "description": "Wake early when successive readings have the same output hash for this long. 0 uses the hub default (90m); -1 disables."
+                  "description": "Wake early once readings keep the same output hash this long (0 = 90m, -1 = off)."
                 },
                 "trigger": {
                   "type": "string",
@@ -351,7 +351,7 @@
         },
         "head": {
           "type": "string",
-          "description": "Pipeline stage only: full 40/64-char SHA produced (implement) or checked (review); review names the exact commit."
+          "description": "Pipeline stage only: full 40/64-char SHA produced (implement) or exact commit checked (review)."
         },
         "artifact_ref": {
           "type": "string",
@@ -382,11 +382,11 @@
             },
             "head": {
               "type": "string",
-              "description": "Handoff commit head, if any."
+              "description": "Commit head, if any."
             },
             "artifact_ref": {
               "type": "string",
-              "description": "Handoff artifact_ref for a non-code gate."
+              "description": "Ref for a non-code gate."
             },
             "check": {
               "type": "string"
@@ -395,7 +395,7 @@
         },
         "findings": {
           "type": "array",
-          "description": "Required on done for read-only or multi-issue tasks. Use [] for no findings. Keep stable IDs on updates.",
+          "description": "Required on done for read-only or multi-issue tasks ([] if none); keep stable IDs on updates.",
           "maxItems": 30,
           "items": {
             "type": "object",
@@ -563,23 +563,23 @@
       "properties": {
         "todo_id": {
           "type": "string",
-          "description": "the todo you work on; leave it out, or give the id you know it by (any other id is refused)"
+          "description": "omit or your current todo id (others refused)"
         },
         "channel": {
           "type": "string",
-          "description": "the channel the thread is on, by its channel id: feishu for a Feishu chat (not the app name written otherwise, not a guess)"
+          "description": "channel id: feishu for Feishu (not app name or guess)"
         },
         "chat_id": {
           "type": "string",
-          "description": "the chat the thread is in; for feishu the chat id (oc_…)"
+          "description": "chat id (feishu: oc_…)"
         },
         "thread_id": {
           "type": "string",
-          "description": "the thread in that chat; for feishu the thread_id of the message events (omt_…), not the root message's message_id (om_…)"
+          "description": "thread id (feishu: event thread_id omt_…, not root message_id om_…)"
         },
         "title": {
           "type": "string",
-          "description": "a short label for the thread, shown beside the todo"
+          "description": "short thread label shown beside the todo"
         }
       }
     }
@@ -598,12 +598,12 @@
       "properties": {
         "todo_id": {
           "type": "string",
-          "description": "Optional assertion of your currently assigned todo; any other todo is refused."
+          "description": "Optional check for your assigned todo (others refused)."
         },
         "expected_hash": {
           "type": "string",
           "minLength": 1,
-          "description": "The exact material_revision of the todo_decisions read behind this view; a stale one is rejected."
+          "description": "Exact material_revision from todo_decisions (stale rejected)."
         },
         "view": {
           "type": "object",
@@ -637,7 +637,7 @@
                             "string",
                             "object"
                           ],
-                          "description": "Required for type=text: non-empty text or a BindableString $expr object."
+                          "description": "Required for type=text: non-empty text or BindableString $expr."
                         }
                       }
                     }
@@ -650,7 +650,7 @@
         "summary": {
           "type": "string",
           "minLength": 1,
-          "description": "Current plain-text conclusion and next step; text_only shows it."
+          "description": "Plain-text conclusion and next step (shown in text_only)."
         }
       }
     }

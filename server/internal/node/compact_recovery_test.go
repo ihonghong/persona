@@ -17,7 +17,7 @@ import (
 func TestCompactRecoveryDeliveryRetryAndRestart(t *testing.T) {
 	n := assistantNode(t)
 	const id = "11111111-2222-3333-4444-555555555555"
-	n.state.put(id, sessionState{Launcher: "claude", Cwd: "/example", CompactProfile: compaction.Discussion(), CompactInstructions: "discussion"})
+	n.state.put(id, sessionState{Launcher: "claude", Cwd: "/example", CompactProfile: compaction.Discussion(), CompactInstructions: "discussion", DiscussionLedger: `{"version":1}`})
 	n.contextCompacted(id)
 	st, _ := n.state.get(id)
 	if st.RecoveryPending == "" {
@@ -41,7 +41,7 @@ func TestCompactRecoveryDeliveryRetryAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded := reloaded[id]
-	if loaded.CompactProfile != st.CompactProfile || loaded.CompactInstructions != st.CompactInstructions || loaded.RecoveryPending != st.RecoveryPending || loaded.RecoveryHookPending != st.RecoveryHookPending {
+	if loaded.DiscussionLedger != st.DiscussionLedger || loaded.CompactProfile != st.CompactProfile || loaded.CompactInstructions != st.CompactInstructions || loaded.RecoveryPending != st.RecoveryPending || loaded.RecoveryHookPending != st.RecoveryHookPending {
 		t.Fatalf("hub copy lost the checkpoint: %q/%v, want %q/%v", loaded.RecoveryPending, loaded.RecoveryHookPending, st.RecoveryPending, st.RecoveryHookPending)
 	}
 	n.state = newState()

@@ -3,8 +3,8 @@ package node
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/orcahost"
 )
 
 func (h *orcaHost) PinBox(ctx context.Context, pane host.PaneRef) (pinnedBox, error) {

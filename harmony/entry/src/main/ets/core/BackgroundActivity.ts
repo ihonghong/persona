@@ -3,6 +3,8 @@ import type { SupervisionActivity } from './SupervisionActivity.ts';
 import type { JsonObject, JsonValue, TranscriptItem } from './Domain';
 import { legacyContextTag, legacyProduct } from './WireCompatibility.ts';
 import { sanitizeMarkdownForSpeech } from './ReplySpeechText.ts';
+import { isNoopReviewReceipt, parseInternalCardReviewItem } from './InternalCardReview.ts';
+export * from './InternalCardReview.ts';
 
 export interface AuditTime {
   readonly at: number;
@@ -18,6 +20,7 @@ export interface BackgroundRound {
   readonly supervisionActivity?: SupervisionActivity;
   readonly sourceKind?: string;
   readonly sourceTitle?: string;
+  readonly internalCardReviewSource?: string;
 }
 
 export interface BackgroundSummary {
@@ -173,6 +176,7 @@ function completedSilent(items: readonly TranscriptItem[], results: ReadonlyMap<
       if (verdict === 'accepted' || verdict === 'needs_user') return false;
     }
     if (name === 'supervision_finish') {
+      if (isNoopReviewReceipt(result)) continue;
       const visibility = parsed(result.text || '')?.visibility;
       if (visibility === 'user') return false;
       if (visibility === 'silent') silent = true;
@@ -253,8 +257,10 @@ export function splitBackgroundRounds(
       const rawTitle = summaryText(source?.title ?? injected?.title);
       const sourceTitle = rawTitle && !['Persona', 'Supervision'].includes(rawTitle) ? rawTitle : undefined;
       const sourceKind = typeof source?.kind === 'string' ? source.kind : injected?.state === 'supervise' ? 'supervision' : undefined;
+      const cardReview = parseInternalCardReviewItem(input);
       rounds.push({ id: input.id, start: timeOf(input), until: end < items.length ? timeOf(items[end]) : undefined,
-        items: group, sourceKind, sourceTitle, summary: backgroundSummary(group, results, sourceTitle),
+        items: group, sourceKind, sourceTitle, internalCardReviewSource: cardReview ? cardReview.source : undefined,
+        summary: backgroundSummary(group, results, sourceTitle),
         ...(supervision ? { supervisionActivity: { ...supervision, ...supervisionRun(group, false) } } : {}) });
     } else {
       for (const item of group) timeline.push(item);

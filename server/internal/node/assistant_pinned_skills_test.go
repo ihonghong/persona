@@ -45,12 +45,12 @@ func TestAssistantPreparePinnedSkillInstructions(t *testing.T) {
 	if read(cwd, "CLAUDE.md") != claude || read(cwd, "AGENTS.md") != agents {
 		t.Fatal("the default prepare changed instruction bytes")
 	}
-	pins := assistantwire.PinnedSkillSelection{Names: []string{"review"}, Language: "en"}
+	pins := assistantwire.PinnedSkillSelection{Names: []string{"review", "persona-settings"}, Language: "en"} // settings_v2 omitted: provisioned
 	params["pinned_skills"] = pins
 	prepare()
 	actual := strings.TrimPrefix(read(cwd, "CLAUDE.md"), claude)
 	report := n.cliCapabilities(assistantwire.CLICapabilitiesRequest{Launcher: "codex", PinnedSkills: pins}).SkillSummaries
-	if report == nil || len(actual) != report.Bytes || !strings.Contains(actual, "Check the change's behavior.") ||
+	if report == nil || len(actual) != report.Bytes || !strings.Contains(actual, "Check the change's behavior.") || !strings.Contains(actual, "reset any Persona setting.") ||
 		strings.Contains(actual, "PRIVATE BODY") || read(cwd, "AGENTS.md") != agents+actual {
 		t.Fatal("prepared instructions disagree with the redacted byte report")
 	}

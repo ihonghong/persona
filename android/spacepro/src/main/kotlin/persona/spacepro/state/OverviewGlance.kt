@@ -53,22 +53,28 @@ data class OverviewGlance(
         const val MAX_DONE_ROWS = 3
         const val MAX_COMPUTER_ROWS = 4
 
-        fun from(state: SpatialUiState, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): OverviewGlance {
+        fun from(state: SpatialUiState, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): OverviewGlance =
+            from(state.toOverviewWindowSlice(), now, zone)
+
+        internal fun from(
+            slice: OverviewWindowSlice,
+            now: Instant = Instant.now(),
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): OverviewGlance {
             val today = now.atZone(zone).toLocalDate()
-            val parity = state.hubParity
-            val sessionsByKey = state.sessions.associateBy(Session::key)
-            val done = doneYesterday(parity.todos, today, zone)
-            val follow = followUps(parity.todos, today, zone) { key -> sessionsByKey[key] }
+            val sessionsByKey = slice.sessions.associateBy(Session::key)
+            val done = doneYesterday(slice.todos, today, zone)
+            val follow = followUps(slice.todos, today, zone) { key -> sessionsByKey[key] }
             return OverviewGlance(
-                connected = state.workspaceMode != WorkspaceMode.Unpaired,
+                connected = slice.connected,
                 doneYesterday = done.take(MAX_DONE_ROWS),
                 doneYesterdayCount = done.size,
                 followUps = follow.rows,
                 moreOverdueCount = follow.moreOverdue,
-                computers = computers(state.machines, parity),
-                tokensToday = parity.tokenUsage.recentDays.firstOrNull { it.date == today.toString() }?.total ?: 0L,
-                tokensYesterday = parity.tokenUsage.recentDays.firstOrNull { it.date == today.minusDays(1).toString() }?.total ?: 0L,
-                needsYouCount = state.needsYouCount,
+                computers = computers(slice.machines, slice.machineLoads),
+                tokensToday = slice.tokenUsage.recentDays.firstOrNull { it.date == today.toString() }?.total ?: 0L,
+                tokensYesterday = slice.tokenUsage.recentDays.firstOrNull { it.date == today.minusDays(1).toString() }?.total ?: 0L,
+                needsYouCount = slice.needsYouCount,
             )
         }
 
@@ -142,10 +148,16 @@ data class OverviewGlance(
         }
 
         /** Online computers first, by name; each with its latest CPU and memory. */
-        fun computers(machines: List<Machine>, parity: HubParitySnapshot): List<GlanceComputer> = machines
+        fun computers(machines: List<Machine>, parity: HubParitySnapshot): List<GlanceComputer> =
+            computers(machines, parity.machineLoads)
+
+        internal fun computers(
+            machines: List<Machine>,
+            machineLoads: Map<String, persona.core.contracts.MetricSample>,
+        ): List<GlanceComputer> = machines
             .sortedWith(compareBy<Machine>({ !it.online }, { it.displayName.lowercase() }))
             .map { m ->
-                val sample = parity.machineLoads[m.id]?.takeIf { m.online }
+                val sample = machineLoads[m.id]?.takeIf { m.online }
                 GlanceComputer(
                     id = m.id,
                     name = m.displayName,

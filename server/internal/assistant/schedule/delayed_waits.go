@@ -60,14 +60,55 @@ type fanoutWake struct {
 	NotBefore time.Time `json:"not_before,omitzero"`
 }
 
+type reconnectBatchMember struct {
+	SessionID    string    `json:"session_id"`
+	RowStatus    string    `json:"row_status,omitempty"`
+	RowRev       int64     `json:"row_rev,omitempty"`
+	RowUpdatedAt time.Time `json:"row_updated_at,omitzero"`
+}
+
 // receiptRecheck binds a delayed look to the exact task-agent association that needed it. A session later linked to
 // another task, or the same task reopened for another stretch, must not inherit the old look.
 type receiptRecheck struct {
-	MachineID  string     `json:"machine_id"`
-	SessionID  string     `json:"session_id"`
-	TodoID     string     `json:"todo_id"`
-	LinkedAt   time.Time  `json:"linked_at"`
-	ReopenedAt *time.Time `json:"reopened_at,omitempty"`
+	MachineID        string                 `json:"machine_id"`
+	SessionID        string                 `json:"session_id"`
+	TodoID           string                 `json:"todo_id"`
+	LinkedAt         time.Time              `json:"linked_at"`
+	ReopenedAt       *time.Time             `json:"reopened_at,omitempty"`
+	ReconnectConfirm bool                   `json:"reconnect_confirm,omitempty"`
+	ConnAt           time.Time              `json:"conn_at,omitzero"`
+	RowStatus        string                 `json:"row_status,omitempty"`
+	RowRev           int64                  `json:"row_rev,omitempty"`
+	RowUpdatedAt     time.Time              `json:"row_updated_at,omitzero"`
+	Batch            []reconnectBatchMember `json:"batch,omitempty"`
+	RetryCount       int                    `json:"retry_count,omitempty"`
+}
+
+// AddReconnectBatchMember records one member of a reconnect confirmation batch.
+func (r *receiptRecheck) AddReconnectBatchMember(sid, status string, rev int64, updatedAt time.Time) {
+	if r == nil || sid == "" {
+		return
+	}
+	r.Batch = append(r.Batch, reconnectBatchMember{
+		SessionID:    sid,
+		RowStatus:    status,
+		RowRev:       rev,
+		RowUpdatedAt: updatedAt,
+	})
+}
+
+// ReconnectBatchCount returns how many batch members r carries.
+func (r *receiptRecheck) ReconnectBatchCount() int {
+	if r == nil {
+		return 0
+	}
+	return len(r.Batch)
+}
+
+// ReconnectBatchAt returns the i-th reconnect batch member's identity and row snapshot.
+func (r *receiptRecheck) ReconnectBatchAt(i int) (sid, status string, rev int64, updatedAt time.Time) {
+	m := r.Batch[i]
+	return m.SessionID, m.RowStatus, m.RowRev, m.RowUpdatedAt
 }
 
 // FanoutWakeFor is the payload of a fanout wake from sender to target on machine.
@@ -204,7 +245,8 @@ func sameReceiptAgent(a, b DelayedWait) bool {
 
 func sameReceiptBinding(a, b DelayedWait) bool {
 	return sameReceiptAgent(a, b) && a.Receipt.TodoID == b.Receipt.TodoID &&
-		a.Receipt.LinkedAt.Equal(b.Receipt.LinkedAt) && sameOptionalTime(a.Receipt.ReopenedAt, b.Receipt.ReopenedAt)
+		a.Receipt.LinkedAt.Equal(b.Receipt.LinkedAt) && sameOptionalTime(a.Receipt.ReopenedAt, b.Receipt.ReopenedAt) &&
+		a.Receipt.ReconnectConfirm == b.Receipt.ReconnectConfirm && a.Receipt.ConnAt.Equal(b.Receipt.ConnAt)
 }
 
 func (s *Component) ClaimDelayedWait(ctx context.Context, id, token string, now time.Time) (claimed DelayedWait, ok bool, err error) {
@@ -619,6 +661,9 @@ func (s *Component) ReleaseReceiptRecheck(ctx context.Context, w DelayedWait, to
 		}
 		doc.Waits[index].Claim = ""
 		doc.Waits[index].At = nextAt
+		if doc.Waits[index].Receipt != nil {
+			doc.Waits[index].Receipt.RetryCount++
+		}
 		released = true
 		return true, nil
 	})

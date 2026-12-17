@@ -156,17 +156,14 @@ func selfSigned(t *testing.T, hosts ...string) (tls.Certificate, *x509.CertPool)
 // unroutable is a hub address the tests never reach directly: only a proxy, which sends every tunnel to its hub.
 const unroutable = "https://192.0.2.1:443"
 
+const proxyableTestHost = "hub.localhost"
+
 // proxyableLocalhost is a host name for this computer that a proxy is used for: Go's NO_PROXY rules never send
 // "localhost" or a loopback address through one, so the tests that also dial directly use a name under .localhost
-// (RFC 6761), which the system resolves to loopback.
+// (RFC 6761). TestMain maps it to 127.0.0.1 via UseDialerForTesting so tests never depend on external DNS.
 func proxyableLocalhost(t *testing.T) string {
 	t.Helper()
-	const host = "hub.localhost"
-	addrs, err := net.DefaultResolver.LookupHost(context.Background(), host)
-	if err != nil || !slices.Contains(addrs, "127.0.0.1") {
-		t.Skipf("%s does not resolve to 127.0.0.1 here (%v %v)", host, addrs, err)
-	}
-	return host
+	return proxyableTestHost
 }
 
 // dialProxy is the proxy route alone: c's candidates through its proxy (proxied).

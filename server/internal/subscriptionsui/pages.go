@@ -29,7 +29,7 @@ type Service interface {
 	Update(ctx context.Context, id string, p subscriptions.Patch, by subscriptions.Actor) (subscriptions.Subscription, error)
 	RunNow(ctx context.Context, id string, by subscriptions.Actor) (subscriptions.Subscription, error)
 	Delete(ctx context.Context, id string, withData bool, by subscriptions.Actor) error
-	// ModelOf is what a model purpose runs on now ("kb", "inbox.triage").
+	// ModelOf is what a model purpose runs on now ("kb", sortingItems).
 	ModelOf(ctx context.Context, purpose string) subscriptions.ModelInfo
 	// PreviewThings are a dry run's items as sub would hand them to the Inbox, for trying triage on them (#5278).
 	PreviewThings(sub subscriptions.Subscription, items []subscriptions.Preview) subscriptions.TriagePreview
@@ -285,3 +285,7 @@ func (p *pages) errorResult(err error) (wire.ActionResult, error) {
 	v := p.draw()
 	return wire.ActionResult{View: &v, Toast: msg}, nil
 }
+
+// sortingItems is the model use that sorts each new Inbox item (Sorting's single-item operation): the model the pages
+// name for a source's items. It follows Sorting's model unless the owner gave it one of its own.
+const sortingItems = "inbox.triage.item"

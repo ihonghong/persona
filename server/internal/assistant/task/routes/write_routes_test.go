@@ -125,7 +125,7 @@ func codeOf(t *testing.T, w *httptest.ResponseRecorder) string {
 
 func TestHandleTodoAndTaskServesBothEntriesAndScopesOnlyTheTaskItem(t *testing.T) {
 	h := newHost(t)
-	c := New(h)
+	c := New(h, assistantwire.AssistantID)
 	ran := 0
 	fn := func(w http.ResponseWriter, r *http.Request) { ran++ }
 	const (
@@ -209,7 +209,7 @@ func TestPutTaskQuiet(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHost(t)
 			h.loadErr, h.editErr = tc.loadErr, tc.editErr
-			New(h).HandleTask(assistantwire.RouteTaskQuiet, New(h).PutTaskQuiet)
+			New(h, assistantwire.AssistantID).HandleTask(assistantwire.RouteTaskQuiet, New(h, assistantwire.AssistantID).PutTaskQuiet)
 			w := serve(t, h, assistantwire.RouteTaskQuiet, "/api/v1/tasks/task-1/quiet", tc.role, tc.body)
 			if w.Code != tc.wantCode {
 				t.Fatalf("status %d %s, want %d", w.Code, w.Body, tc.wantCode)
@@ -247,7 +247,7 @@ func TestOwnerTaskID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHost(t)
 			h.findErr = tc.findErr
-			c := New(h)
+			c := New(h, assistantwire.AssistantID)
 			var got string
 			var ok bool
 			h.Handle("GET /api/v1/tasks/{id}/links", func(w http.ResponseWriter, r *http.Request) { got, ok = c.OwnerTaskID(w, r) })
@@ -311,7 +311,7 @@ func TestWriteLinkError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHost(t)
 			w := httptest.NewRecorder()
-			New(h).WriteLinkError(w, tc.err)
+			New(h, assistantwire.AssistantID).WriteLinkError(w, tc.err)
 			if w.Code != tc.wantCode {
 				t.Fatalf("status %d %s, want %d", w.Code, w.Body, tc.wantCode)
 			}

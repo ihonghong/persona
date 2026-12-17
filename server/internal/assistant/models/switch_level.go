@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/turnresume"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -135,6 +137,23 @@ func (d ExecDecl) canResumeAcrossChannels(runtime, fromChannel, toChannel string
 	return true
 }
 
+// LeavesPrivateProfile reports whether moving a Claude Code conversation in place from before, on a managed
+// connection, to after crosses the node's private profile boundary (canResumeAcrossChannels, node/assistant_config_dir.go):
+// after cannot resume the transcript in the managed private profile, so the move takes a handoff, as ClassifySwitch
+// says, never a pick saved in place that every send would refuse with assistant_launcher_profile_switch. A launcher
+// the declarations cannot read is no managed API-key connection, the only kind the node resumes such a transcript on.
+func (d ExecDecl) LeavesPrivateProfile(before, after ConversationExecution) bool {
+	from, ok := d.switchSpec(before)
+	if !ok || from.Runtime != "claude" || d.Channels[from.Channel].Kind != proto.ChannelManaged {
+		return false
+	}
+	to, ok := d.switchSpec(after)
+	if !ok {
+		return after.Launcher != "" && after.Launcher != before.Launcher
+	}
+	return to.Runtime == from.Runtime && to.Channel != from.Channel && !d.canResumeAcrossChannels(to.Runtime, from.Channel, to.Channel)
+}
+
 // NormalExecution is e as a fence compares it: its spec filled from its launcher and its model canonical, so a
 // session row (the wire model it ran) and a kept target (the canonical one) of the same execution compare equal.
 func (d ExecDecl) NormalExecution(e ConversationExecution) ConversationExecution {
@@ -163,4 +182,20 @@ func SameConversationExecution(a, b ConversationExecution) bool {
 	// An item planned before specs names no runtime or channel: its launcher alone says what it ran.
 	sameSpec := a.Runtime == "" || b.Runtime == "" || a.Runtime == b.Runtime && a.Channel == b.Channel
 	return a.Machine == b.Machine && sameSpec && a.Launcher == b.Launcher && a.Model == b.Model && a.Effort == b.Effort && permission(a.PermissionMode) == permission(b.PermissionMode)
+}
+
+// ExecutionNow is what a conversation runs on now: its logical conversation's active segment once it switched, else
+// what its row says (on machine when the row names none).
+func ExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) ConversationExecution {
+	if c != nil && c.Epoch > 1 {
+		if active, ok := c.Active(); ok {
+			route := c.Route(active.ID)
+			return ConversationExecution{Machine: active.MachineID, Runtime: route.Runtime, Channel: route.Channel, Launcher: active.Launcher, Model: active.Model, Effort: active.Effort, PermissionMode: active.PermissionMode}
+		}
+	}
+	model := row.Model
+	if row.RequestedModel != nil {
+		model = *row.RequestedModel
+	}
+	return ConversationExecution{Machine: cmp.Or(row.MachineID, machine), Launcher: cmp.Or(row.Launcher, turnresume.SessionEngineAgent(row)), Model: model, Effort: row.Effort, PermissionMode: row.PermissionMode}
 }

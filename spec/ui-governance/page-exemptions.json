@@ -1,3 +1,310 @@
 {
-  "pages": []
+  "pages": [
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets",
+      "rationale": "Standalone phone Agent settings page; it composes only local settings sections and core/design helpers, with no conversation shell, sidebar or slot-host dependency."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/LabsSettingsPage.ets",
+      "rationale": "Standalone Labs settings page for experimental toggles; it is a leaf settings screen built from core/design primitives and does not assemble the conversation or root shell."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/SshSettingsPage.ets",
+      "rationale": "Standalone SSH settings page; a self-contained form screen that reaches only models, core and design helpers."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/KnowledgeWorkspacePage.ets",
+      "rationale": "Standalone knowledge workspace page for recordings and notes; its imports are data models, core helpers and design primitives (including the import-free KBChatInbox parser), with no conversation UI or shell host."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/TodoKanbanBoard.ets",
+      "rationale": "Standalone todo kanban board; a self-contained board surface using core/design helpers rather than the chat or root shell."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/MeetingTapesPage.ets",
+      "rationale": "Standalone meeting recordings ('tapes') page; a leaf business screen built from core/design helpers without conversation-shell assembly."
+    },
+    {
+      "client": "harmony",
+      "path": "harmony/entry/src/main/ets/components/ProjectsPage.ets",
+      "rationale": "Standalone projects page; a leaf business screen that only uses design primitives and core data helpers."
+    }
+  ],
+  "page_roots": [
+    {
+      "client": "web",
+      "root": "web/src/pages/",
+      "rationale": "Canonical directory for new independent Web business pages and secondary settings pages. Files here are pure page bodies locked to the public core/ui-contracts boundary by the ESLint module rule and cannot import shell implementations or register global entries."
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/knowledge/",
+      "rationale": "Knowledge library and document workspace screens; verified as standalone business pages with no registered slot host, protected shell/conversation name or shared symbol. KBList owns a document.body filter popover portal and is carved out as a global-overlay host.",
+      "exclude": [
+        "web/src/views/knowledge/KBList.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/overview/",
+      "rationale": "Overview dashboard sections and pages; verified as independent read-only business surfaces with no shell host, protected name or shared conversation symbol."
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/machines/",
+      "rationale": "Computer and engine management pages and sections. The registered MachineDetail slot host and the protected chat-named OrcaChatStarts switch are carved out. AddComputerEntry is the add-computer launcher/empty-state shared by Sidebar, SidebarDerived, the terminal ShellPage and NewAgent; it opens the shared AddComputer dialog (also mounted directly by assistant Readiness), whose SSHSetup disclosure lazily renders SSHSetupForm. The whole add-computer launcher flow is shell/launcher UI rather than a standalone page, so AddComputerEntry, AddComputer, SSHSetup and SSHSetupForm stay governed. The remaining machine screens are independent page bodies.",
+      "exclude": [
+        "web/src/views/machines/MachineDetail.tsx",
+        "web/src/views/machines/OrcaChatStarts.tsx",
+        "web/src/views/machines/AddComputerEntry.tsx",
+        "web/src/views/machines/AddComputer.tsx",
+        "web/src/views/machines/SSHSetup.tsx",
+        "web/src/views/machines/SSHSetupForm.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/execution/",
+      "rationale": "Execution and run monitoring pages. ExecutionCheck is embedded in NewAgent and its route editor renders RouteFields; VerdictNote is embedded in the chat AssistantModelPanel; execution/hooks.ts supplies the shared catalog and verdict logic those chat and launcher controls use. These model/effort/runtime controls are mounted outside an execution page, so all four stay governed; the remaining execution screens are standalone.",
+      "exclude": [
+        "web/src/views/execution/ExecutionCheck.tsx",
+        "web/src/views/execution/RouteFields.tsx",
+        "web/src/views/execution/VerdictNote.tsx",
+        "web/src/views/execution/hooks.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/workspace-board/",
+      "rationale": "Workspace board pages; verified as independent business surfaces with no shell coupling or protected name."
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/subscriptions/",
+      "rationale": "Subscription management pages; the registered SubscriptionsPage slot host and the SourcesGraph bottom-sheet portal to document.body are global/overlay surfaces and are carved out, while the remaining graph pages stay independent.",
+      "exclude": [
+        "web/src/views/subscriptions/SubscriptionsPage.tsx",
+        "web/src/views/subscriptions/SourcesGraph.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/artifacts/",
+      "rationale": "Artifact list and published-pages business views; the two registered artifact slot hosts (ArtifactDraftCard and PublishedPages) are carved out and remain governed.",
+      "exclude": [
+        "web/src/views/artifacts/ArtifactDraftCard.tsx",
+        "web/src/views/artifacts/PublishedPages.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/mail/",
+      "rationale": "Mail business module pages. The module descriptor (routes/nav) and its mail-code ModuleCode registrar (mailbox compose, settings and inbox-switch contributions) are shell registration surfaces and stay governed; the isolated mail page bodies and dialogs behind them remain exempt.",
+      "exclude": [
+        "web/src/modules/mail/module.ts",
+        "web/src/modules/mail/mail-code.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/office/",
+      "rationale": "Office document preview and editing business pages; the module descriptor that declares the file-preview contribution is a shell registration surface and stays governed, while the OfficePreview page body is isolated.",
+      "exclude": [
+        "web/src/modules/office/module.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/personal-todos/",
+      "rationale": "Personal todos business pages; the module descriptor declares its route and sidebar destination and is a navigation registrar, so it stays governed while the PersonalTodosPage body remains exempt.",
+      "exclude": [
+        "web/src/modules/personal-todos/module.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/task-workspace/",
+      "rationale": "Task workspace business pages. The module descriptor is a registered slot host; code.tsx is the ModuleCode registrar for tasks.page/tasks.detail/settings, and TaskWorkspaceDetailContext is the tasks.detail implementation mounted inside the Core TaskDetailView. That host renders TaskWorkspaceOrchestration, the orchestration control panel, so the detail host and its orchestration controls are shell/detail surfaces. All four stay governed; the board and settings page bodies remain exempt. WorkspaceScopeContext is a render-free context and store bridge shared with the board and is not an interactive component, so it stays covered.",
+      "exclude": [
+        "web/src/modules/task-workspace/module.ts",
+        "web/src/modules/task-workspace/code.tsx",
+        "web/src/modules/task-workspace/TaskWorkspaceDetailContext.tsx",
+        "web/src/modules/task-workspace/TaskWorkspaceOrchestration.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/weekly-review/",
+      "rationale": "Weekly review business pages and its dedicated review-call page. The module descriptor declares routes, settings tabs, call kinds and deep-link/launch contributions and is a shell registrar, so it stays governed; the ReviewPage, ReviewSettings and the standalone call page remain exempt.",
+      "exclude": [
+        "web/src/modules/weekly-review/module.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/recording/",
+      "rationale": "Recording and meeting-library business pages. The meeting conversation thread (RecordingConversation) is a conversation surface and the module descriptor is a registered slot host; meetings/LiveRecording implements the shell.live panel mounted by the sidebar foot, folded rail and narrow strip, and it renders meetings/MeetingReminder (the quiet/long-recording prompt with End/Keep controls) inside that panel, so the reminder is a shared shell control even though the Meetings page also draws it. The remaining meeting helpers are non-JSX logic (recorder, meeting-parts) or page components reached only through the MeetingsPage body and its useRecording hook, not rendered by the shell panel; they stay covered. The remaining recording pages are independent.",
+      "exclude": [
+        "web/src/modules/recording/RecordingConversation.tsx",
+        "web/src/modules/recording/module.ts",
+        "web/src/modules/recording/meetings/LiveRecording.tsx",
+        "web/src/modules/recording/meetings/MeetingReminder.tsx"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/modules/health/",
+      "rationale": "Health dashboard and section pages. Health and HealthWorkspace are registered slot hosts that embed the conversation ChatView surface through useChatSurface and carry the protected ChatView symbol; the module descriptor declares routes, nav item and extension pages and is a shell registrar. These stay carved out permanently while the remaining Health pages and sections are independent.",
+      "exclude": [
+        "web/src/modules/health/Health.tsx",
+        "web/src/modules/health/HealthWorkspace.tsx",
+        "web/src/modules/health/module.ts"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/settings-v2/",
+      "rationale": "Secondary settings category pages and their helpers. The v2 shell and route entry, the layout workbench (sidebar/chat/messages preview scenes), the workbench's root-level layout model/catalog/history engine (used only by the excluded workbench and preview, never by a clean category page), protected message/sidebar-named cards, the fullscreen workbench portal and the shell/chat preview canvas are carved out and stay governed. The General category page is a clean secondary settings body after the 6C-1 contract cleanup.",
+      "exclude": [
+        "web/src/views/settings-v2/SettingsV2Shell.tsx",
+        "web/src/views/settings-v2/SettingsV2Entry.tsx",
+        "web/src/views/settings-v2/NotificationsMessagesCard.tsx",
+        "web/src/views/settings-v2/InterfaceLayoutPage.tsx",
+        "web/src/views/settings-v2/InterfaceLayoutPreview.tsx",
+        "web/src/views/settings-v2/interface-layout-catalog.ts",
+        "web/src/views/settings-v2/interface-layout-model.ts",
+        "web/src/views/settings-v2/interface-layout-history.ts",
+        "web/src/views/settings-v2/layout-workbench/"
+      ]
+    },
+    {
+      "client": "web",
+      "root": "web/src/views/settings/",
+      "rationale": "Secondary settings pages for individual categories and integrations. Protected chat/message/sidebar/shell-named surfaces, the imperative createRoot dialog/overlay hosts and the shell-named integration detail are carved out; the WhatsNewOverlay is the global createRoot host that lazy-renders the interactive WhatsNewDialog changelog, so both stay governed. AgentCommunicationScopes is mounted by chat SessionInfoDialog and TaskDetailView and lazy-loads StandingAuthorizations, the authorization editor it renders inside those chat/detail surfaces; OrchestratorPickers is mounted by NewAgent; and SettingsParts supplies Group/RowConfirm used by the chat Permission and CommandScreen cards. SettingsToc is the adaptive in-page table-of-contents navigation (layout plus chapter/context primitives) rendered by the SettingsV2 shell and consumed through SettingsParts, so it is navigation chrome rather than a category page. These shared chat/launcher/navigation/global-overlay controls stay governed. The Start page setting is a clean secondary body after the 6C-1 contract cleanup.",
+      "exclude": [
+        "web/src/views/settings/MessagesSettings.tsx",
+        "web/src/views/settings/OutboundMessages.tsx",
+        "web/src/views/settings/SentChatRules.tsx",
+        "web/src/views/settings/SidebarNavVisibility.tsx",
+        "web/src/views/settings/SidebarPages.tsx",
+        "web/src/views/settings/WebShellPicker.tsx",
+        "web/src/views/settings/SavedPromptDialog.tsx",
+        "web/src/views/settings/WhatsNewOverlay.tsx",
+        "web/src/views/settings/WhatsNewDialog.tsx",
+        "web/src/views/settings/integrations/DetailShell.tsx",
+        "web/src/views/settings/AgentCommunicationScopes.tsx",
+        "web/src/views/settings/StandingAuthorizations.tsx",
+        "web/src/views/settings/OrchestratorPickers.tsx",
+        "web/src/views/settings/SettingsParts.tsx",
+        "web/src/views/settings/SettingsToc.tsx"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/files/",
+      "rationale": "Files feature screens and viewers, isolated as a Gradle feature module; the FilesNavigation scaffold is protected by its navigation name and is carved out.",
+      "exclude": [
+        "android/feature/files/src/main/kotlin/persona/feature/files/FilesNavigation.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/machines/",
+      "rationale": "Machines and computer management screens in an isolated Gradle feature module; the SidebarUsage shell-coupled row is protected by its sidebar name and MachinesEntries is the navigation3 entry provider registering the Machines, MachineDetail and AddComputer routes, so both are carved out and stay governed.",
+      "exclude": [
+        "android/feature/machines/src/main/kotlin/persona/feature/machines/SidebarUsage.kt",
+        "android/feature/machines/src/main/kotlin/persona/feature/machines/MachinesEntries.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/settings/",
+      "rationale": "Secondary settings screens and rows in the isolated settings Gradle feature module; the first-level SettingsScreen scaffold, settings home/entries/navigation and chat/message/sidebar-named surfaces are carved out, and SettingsDetailEntries is the navigation3 detail entry provider wiring engine, model-purpose, connector and ExtensionUiRoute conversations from Root, so it stays governed.",
+      "exclude": [
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsScreen.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsEntries.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsDetailEntries.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomeGroups.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomePage.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsNavigation.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/ConversationPlacementSettings.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionConversationPage.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/KnowledgeChatSources.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/MessagesConnector.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/OrcaChatStarts.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarConversationTreeOption.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarDirectionsOption.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarPagesSettingsPage.kt",
+        "android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarVisibility.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/feature/terminal/",
+      "rationale": "Terminal feature screens in an isolated Gradle module; TerminalEntries is the navigation3 entry provider (plus the Hilt terminal services entry point) registering the Terminal and TerminalPanes routes, so it is carved out and stays governed; the terminal screen bodies remain exempt.",
+      "exclude": [
+        "android/feature/terminal/src/main/kotlin/persona/feature/terminal/TerminalEntries.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/module/knowledge-ui/",
+      "rationale": "Knowledge UI module screens and components in an isolated Gradle module. KnowledgeModule is the PersonaModule registrar (places/navEntries) and KnowledgeEntries is the navigation3 provider for the Knowledge/Kind/Map/Detail routes; both registration surfaces are carved out. The recording package's MeetingRecordTileService is the system Quick Settings tile and MeetingRecordShortcuts publishes the dynamic home-screen shortcut together with its co-located MeetingRecordLaunchActivity trampoline, so these are system launcher entry points rather than knowledge pages and are carved out too. MeetingRecordingService is the foreground recording service; its buildNotification installs the system notification content Intent and a one-tap Stop action through a PendingIntent, a system interaction surface rather than an in-app knowledge page, so it is carved out as well. Their runtime collaborators are a foreground Service and coordinator logic rather than rendered UI, and the tile opens the clean recordings route through a deep link; the knowledge screens and composables remain exempt.",
+      "exclude": [
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeModule.kt",
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/KnowledgeEntries.kt",
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordTileService.kt",
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordShortcuts.kt",
+        "android/module/knowledge-ui/src/main/kotlin/persona/module/knowledge/recording/MeetingRecordingService.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/module/task-workspace/",
+      "rationale": "Task workspace module screens in an isolated Gradle module; TaskWorkspaceModule is the PersonaModule registrar declaring the TaskWorkspace place, services and navigation entries, so it is carved out and stays governed while the board and detail screens remain exempt.",
+      "exclude": [
+        "android/module/task-workspace/src/main/kotlin/persona/module/taskworkspace/TaskWorkspaceModule.kt"
+      ]
+    },
+    {
+      "client": "android",
+      "root": "android/module/weekly-review/",
+      "rationale": "Weekly review module screens in an isolated Gradle module; WeeklyReviewModule is the PersonaModule registrar declaring the settings and full-screen review places and services, so it is carved out and stays governed while the review screens remain exempt.",
+      "exclude": [
+        "android/module/weekly-review/src/main/kotlin/persona/module/weeklyreview/WeeklyReviewModule.kt"
+      ]
+    },
+    {
+      "client": "apple",
+      "root": "apple/Modules/Health/",
+      "rationale": "Health feature module views and sections. HealthView reaches the chat shell's readableWidth layout symbol and is carved out; HealthModule is the PersonaModule registrar that installs the health shell page, so it is also carved out. The remaining Health pages and sections are independent.",
+      "exclude": [
+        "apple/Modules/Health/HealthView.swift",
+        "apple/Modules/Health/HealthModule.swift"
+      ]
+    },
+    {
+      "client": "apple",
+      "root": "apple/Modules/ScreenShare/",
+      "rationale": "Screen share module views. ScreenShareModule is the PersonaModule registrar for launch, chat-menu, chat-footer, tool-call, settings and capability surfaces, and ScreenViewer defines the ScreenWindow global UIWindow plus the chat ScreenMenu and ComputerActivityPill controls; both are global/chat entry points and are carved out. The VNC/video and screen-link page bodies remain independent.",
+      "exclude": [
+        "apple/Modules/ScreenShare/ScreenShareModule.swift",
+        "apple/Modules/ScreenShare/ScreenViewer.swift"
+      ]
+    },
+    {
+      "client": "apple",
+      "root": "apple/Modules/WeeklyReview/",
+      "rationale": "Weekly review module views. WeeklyReviewModule is the PersonaModule registrar for the settings entry, launch hook, deep-link URL handler and review-call provider, so it is carved out; the review, settings, presenter and call views remain independent screen bodies.",
+      "exclude": [
+        "apple/Modules/WeeklyReview/WeeklyReviewModule.swift"
+      ]
+    }
+  ]
 }

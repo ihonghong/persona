@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
+	"github.com/nwverse/persona/server/internal/meetingwire"
 )
 
 // Joining a Feishu meeting the owner picks (#32149, docs/protocol/protocol.md "Joining a Feishu meeting the owner
@@ -94,7 +95,7 @@ func (h *Manager) postLarkMeetingJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), larkMeetingJoinRequestTimeout)
 	defer cancel()
-	out, err := h.larkMeeting().JoinByNumber(ctx, req)
+	out, err := h.joinLarkMeeting(ctx, req)
 	if err != nil {
 		writeLarkMeetingJoinErr(w, err)
 		return
@@ -102,6 +103,74 @@ func (h *Manager) postLarkMeetingJoin(w http.ResponseWriter, r *http.Request) {
 	h.auditBot(r.Context(), botRecord{action: auditBotMeetingJoin, detail: map[string]any{"state": string(out.State),
 		"reason": string(out.Reason), "calendar": req.EventID != ""}})
 	writeJSON(w, out)
+}
+
+// joinLarkMeeting joins the meeting req names through the meetings layer's hold (JoinThrough), so the assistant is in
+// one meeting at a time across this route, the meetings routes and the bookings: while another meeting holds it, the
+// answer is a failed join (bot_busy) and Feishu is not asked. The hold follows the join (its wait, its meeting) until
+// the bot lets it go, and a wait or a meeting of an older joining generation is the meetings layer's to revoke. A build
+// whose meeting service is no meeting provider joins as before.
+func (h *Manager) joinLarkMeeting(ctx context.Context, req larkmeetingwire.LarkMeetingJoinRequest) (larkmeetingwire.LarkMeetingJoin, error) {
+	svc := h.larkMeeting()
+	p := svc.MeetingProvider()
+	if p == nil {
+		return svc.JoinByNumber(ctx, req)
+	}
+	no, ok := larkmeetingwire.ParseMeetingNo(req.MeetingNo)
+	if !ok {
+		return larkmeetingwire.LarkMeetingJoin{}, larkmeetingwire.ErrBadMeetingNo
+	}
+	var (
+		out    larkmeetingwire.LarkMeetingJoin
+		askErr error
+		asked  bool
+	)
+	ask := func(ctx context.Context, order meetingwire.JoinOrder) (meetingwire.MeetingJoin, error) {
+		asked = true
+		out, askErr = svc.JoinByNumberFor(ctx, req, order)
+		switch {
+		case askErr == nil:
+			return meetingwire.MeetingJoin{Provider: p.ID(), JoinID: meetingwire.MeetingJoinID(out.RecordingID),
+				State: meetingwire.MeetingJoinState(out.State), GiveUpAt: out.GiveUpAt}, nil
+		case errors.Is(askErr, larkmeetingwire.ErrJoinOff):
+			return meetingwire.MeetingJoin{}, meetingwire.ErrOff
+		case errors.Is(askErr, larkmeetingwire.ErrBadMeetingNo), errors.Is(askErr, larkmeetingwire.ErrBadPassword):
+			return meetingwire.MeetingJoin{}, meetingwire.ErrBadInput
+		}
+		return meetingwire.MeetingJoin{}, askErr
+	}
+	what := meetingwire.JoinOrder{Meeting: no, Event: meetingwire.MeetingEventID(req.EventID)}
+	busy, err := h.meetings().JoinThrough(ctx, p.ID(), what, ask)
+	if !asked && errors.Is(err, meetingwire.ErrNotReady) && svc.WaitRestored(ctx) {
+		// The bot was still restoring what it kept before a restart (a pick then always waited for it): asked again.
+		busy, err = h.meetings().JoinThrough(ctx, p.ID(), what, ask)
+	}
+	switch {
+	case asked:
+		return out, askErr // the join's own answer, as the route always gave it
+	case errors.Is(err, meetingwire.ErrNotFound):
+		return svc.JoinByNumber(ctx, req) // the meetings layer has no such provider: nothing else holds the assistant
+	case errors.Is(err, meetingwire.ErrOff):
+		return larkmeetingwire.LarkMeetingJoin{}, larkmeetingwire.ErrJoinOff
+	case busy:
+		return h.larkJoinRefused(ctx, larkmeetingwire.LarkMeetingJoinReasonBotBusy), nil
+	case err != nil:
+		// Joining moved on, cannot tell yet, or the hold could not be kept: Feishu is not asked.
+		h.logf("meetings: holding the assistant for a Feishu join: %v", err)
+		return h.larkJoinRefused(ctx, larkmeetingwire.LarkMeetingJoinReasonJoinFailed), nil
+	}
+	return out, nil
+}
+
+// larkJoinRefused is the failed join of reason (bot_busy or join_failed) the route answers when Feishu was not asked.
+func (h *Manager) larkJoinRefused(ctx context.Context, reason larkmeetingwire.LarkMeetingJoinReason) larkmeetingwire.LarkMeetingJoin {
+	lang := i18n.From(ctx).Or(h.userLang())
+	key := "hub-meeting_join.reason_join_failed"
+	if reason == larkmeetingwire.LarkMeetingJoinReasonBotBusy {
+		key = "hub-meeting_join.reason_bot_busy"
+	}
+	return larkmeetingwire.LarkMeetingJoin{State: larkmeetingwire.LarkMeetingJoinStateFailed, Reason: reason,
+		Message: i18n.T(lang, key), Retryable: true, Action: larkmeetingwire.LarkMeetingJoinActionNone}
 }
 
 // getLarkMeetingJoin is GET /api/v1/meetings/lark/join/{id}.

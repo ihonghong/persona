@@ -244,7 +244,7 @@ esac
 				t.Fatal(err)
 			}
 			n := remoteTestNode(t)
-			n.hosts = host.NewRegistry(&tmuxHost{c: tmux.Client{Bin: bin}})
+			n.hosts = host.NewRegistry(newTmuxHostWithClient(tmux.Client{Bin: bin}))
 
 			oldRead := readCodexWriterProcess
 			oldFG := checkTmuxWriterForeground
@@ -301,7 +301,7 @@ esac
 			t.Fatal(err)
 		}
 		n := remoteTestNode(t)
-		n.hosts = host.NewRegistry(&tmuxHost{c: tmux.Client{Bin: bin}})
+		n.hosts = host.NewRegistry(newTmuxHostWithClient(tmux.Client{Bin: bin}))
 		oldRead := readCodexWriterProcess
 		oldFG := checkTmuxWriterForeground
 		readCodexWriterProcess = func(pid int) (codexProcess, bool) {

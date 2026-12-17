@@ -19,11 +19,6 @@ import { LiveCall } from "./LiveCall";
 export const chat: ChatSlotComponents = {
   "composer.trailingAction": function VoiceEntry({ mid, sid, owner, session, label, canSend, items, offer }) {
     const o = useMemo(() => ({ mid, sid, owner }), [mid, sid, owner]);
-    // the page takes back a call to this conversation that left with another page, and lets it go on as it leaves
-    useEffect(() => {
-      voiceCalls.adopt(o);
-      return () => voiceCalls.leave(o);
-    }, [o]);
     const entry = useVoiceEntry({ ...o, session, items, label, off: !canSend });
     useOffer(entry.offer, offer);
     return entry.dialog;
@@ -34,6 +29,12 @@ export const chat: ChatSlotComponents = {
   },
   "chat.bar": function VoiceCallBar({ mid, sid, owner, session, cards, label, persona, onStopAgent, place, take }) {
     const o = useMemo(() => ({ mid, sid, owner }), [mid, sid, owner]);
+    // The live bar owns the call even when the optional Start entry is hidden.
+    useEffect(() => {
+      if (place !== "composer") return;
+      voiceCalls.adopt(o);
+      return () => voiceCalls.leave(o);
+    }, [o, place]);
     const state = useVoiceState(o);
     const call = useVoiceCall(o);
     // a call pressed on the new-conversation page, until this page starts it

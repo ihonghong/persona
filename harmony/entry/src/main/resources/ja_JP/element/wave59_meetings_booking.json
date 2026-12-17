@@ -1,0 +1,160 @@
+{
+  "string": [
+    {
+      "name": "meetings_booking_section_title",
+      "value": "オンライン会議の参加と予約"
+    },
+    {
+      "name": "meetings_refresh_action",
+      "value": "更新"
+    },
+    {
+      "name": "meetings_calendar_access_title",
+      "value": "カレンダー"
+    },
+    {
+      "name": "meetings_calendar_grant_needed",
+      "value": "予定されているオンライン会議の読み取りを Persona に許可"
+    },
+    {
+      "name": "meetings_calendar_grant_pending",
+      "value": "認証が進行中です — リンクを再度開いて完了してください"
+    },
+    {
+      "name": "meetings_calendar_allow",
+      "value": "許可"
+    },
+    {
+      "name": "meetings_calendar_open_link",
+      "value": "リンクを開く"
+    },
+    {
+      "name": "meetings_mode_join_now",
+      "value": "今すぐ参加"
+    },
+    {
+      "name": "meetings_mode_book_ahead",
+      "value": "事前予約"
+    },
+    {
+      "name": "meetings_input_placeholder",
+      "value": "会議リンクまたは会議番号"
+    },
+    {
+      "name": "meetings_start_placeholder",
+      "value": "開始時刻（RFC 3339 例: 2026-12-18T09:00:00Z）"
+    },
+    {
+      "name": "meetings_passcode_placeholder",
+      "value": "パスコード（任意）"
+    },
+    {
+      "name": "meetings_join_now_button",
+      "value": "参加"
+    },
+    {
+      "name": "meetings_book_now_button",
+      "value": "予約"
+    },
+    {
+      "name": "meetings_book_once_button",
+      "value": "この回を予約"
+    },
+    {
+      "name": "meetings_book_series_button",
+      "value": "シリーズを予約"
+    },
+    {
+      "name": "meetings_join_state_waiting",
+      "value": "開始待ち"
+    },
+    {
+      "name": "meetings_join_state_joined",
+      "value": "会議に参加中"
+    },
+    {
+      "name": "meetings_join_state_failed",
+      "value": "参加に失敗しました"
+    },
+    {
+      "name": "meetings_join_state_cancelled",
+      "value": "待機をキャンセルしました"
+    },
+    {
+      "name": "meetings_join_waiting_until",
+      "value": "{time} まで再試行します"
+    },
+    {
+      "name": "meetings_stop_waiting",
+      "value": "待機を停止"
+    },
+    {
+      "name": "meetings_open_recording",
+      "value": "録音を開く"
+    },
+    {
+      "name": "meetings_open_provider_settings",
+      "value": "プロバイダ設定"
+    },
+    {
+      "name": "meetings_booked_heading",
+      "value": "予約済みの会議"
+    },
+    {
+      "name": "meetings_upcoming_heading",
+      "value": "予定されている会議"
+    },
+    {
+      "name": "meetings_repeat_once",
+      "value": "1回のみ"
+    },
+    {
+      "name": "meetings_repeat_series",
+      "value": "定期シリーズ"
+    },
+    {
+      "name": "meetings_source_owner",
+      "value": "自分"
+    },
+    {
+      "name": "meetings_source_chat",
+      "value": "アシスタント"
+    },
+    {
+      "name": "meetings_source_rule",
+      "value": "自動参加ルール"
+    },
+    {
+      "name": "meetings_booking_skip_next",
+      "value": "次回をスキップ"
+    },
+    {
+      "name": "meetings_booking_cancel_once",
+      "value": "予約をキャンセル"
+    },
+    {
+      "name": "meetings_booking_cancel_series",
+      "value": "シリーズをキャンセル"
+    },
+    {
+      "name": "meetings_booking_passcode_unreadable",
+      "value": "パスコードが読み取れません — パスコード付きで再予約して修復してください"
+    },
+    {
+      "name": "meetings_booking_overlap_deferred",
+      "value": "先行する予約と重複しています — Persona は同時に1つの会議にのみ参加します"
+    },
+    {
+      "name": "meetings_private_fallback_title",
+      "value": "非公開の会議"
+    },
+    {
+      "name": "meetings_load_more",
+      "value": "さらに読み込む"
+    },
+    {
+      "name": "meetings_try_again",
+      "value": "再試行"
+    }
+  ]
+}

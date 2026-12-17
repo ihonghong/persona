@@ -126,8 +126,9 @@ type ConditionalSwitch struct {
 }
 
 type switchAuthorization struct {
-	target                                   models.ConversationExecution
-	listed, reset, fresh, autoFresh, offline bool
+	target                          models.ConversationExecution
+	listed, reset, fresh, autoFresh bool
+	offline                         *ConversationSwitchMachineFallback
 }
 
 func (item ConversationSwitchItem) conditional(batch *ConversationSwitchBatch, source SwitchSnapshot, decl models.ExecDecl) ConditionalSwitch {
@@ -140,7 +141,7 @@ func (item ConversationSwitchItem) conditional(batch *ConversationSwitchBatch, s
 		before: item.Before, automaticReturn: batch.FirstTurn && batch.RestoreOf != "",
 		candidate: decl.NormalExecution(target),
 		authorization: switchAuthorization{target: target, listed: item.ListedPick, reset: item.ResetPick,
-			fresh: item.FreshSegment, autoFresh: batch.AutoFresh != nil, offline: batch.MachineFallback != nil},
+			fresh: item.FreshSegment, autoFresh: batch.AutoFresh != nil, offline: batch.MachineFallback},
 	}
 }
 
@@ -157,7 +158,7 @@ func offlineRow(ref assistantwire.SessionRef, e models.ConversationExecution) pr
 
 // SourceRow preserves the already checked offline source when the hub has no cached row.
 func (q ConditionalSwitch) SourceRow(row proto.Session, known bool) (proto.Session, error) {
-	if !known && !row.IsDeleted() && q.authorization.offline {
+	if !known && !row.IsDeleted() && q.authorization.offline != nil {
 		return offlineRow(q.key.ref, q.source.execution), nil
 	}
 	if !known || !row.Assistant || row.PaneID != "" || row.IsDeleted() {
@@ -172,6 +173,9 @@ func (q ConditionalSwitch) Check(ctx context.Context, m SwitchModels, now Switch
 		q.source.physical != now.physical || q.source.segment != now.segment ||
 		q.source.pick != now.pick || !q.source.pickedAt.Equal(now.pickedAt) ||
 		!m.SameExecutionNow(ctx, q.source.execution, q.before) || !m.SameExecutionNow(ctx, now.execution, q.before) {
+		return errChanged
+	}
+	if mf := q.authorization.offline; mf != nil && (now.physical.MachineID != mf.SourceMachine || q.before.Machine != mf.SourceMachine || q.candidate.Machine != mf.TargetMachine) {
 		return errChanged
 	}
 	if now.pending.id != "" {
@@ -223,7 +227,7 @@ func (q ConditionalSwitch) Handoff() LogicalSwitchRequest {
 	}
 	return LogicalSwitchRequest{ExpectedPickRevision: revision, OperationID: q.key.id, ExpectedEpoch: q.key.epoch, MachineID: t.Machine,
 		Runtime: t.Runtime, Channel: t.Channel, Launcher: t.Launcher, Model: t.Model, Effort: t.Effort, PermissionMode: t.PermissionMode,
-		AllowOfflineSource: a.offline, AutoFreshSegment: a.autoFresh}
+		AllowOfflineSource: a.offline != nil, MachineFallback: a.offline, AutoFreshSegment: a.autoFresh}
 }
 
 // Receipt is a projection of one operation, never its stored request or private handoff.
@@ -260,6 +264,21 @@ func Started(id, phase string, epoch int64) *Receipt {
 
 func (k OperationKey) CancelLost() Receipt {
 	return Receipt{id: k.id, epoch: k.epoch, phase: "rejected"}
+}
+
+// ReplayNewSegment compares only the original rotation intent. The store
+// scopes the operation to the public machine and conversation. The target
+// execution was selected by the manager and can change after activation.
+func (p LogicalSwitchRequest) ReplayNewSegment(old *db.ConversationSwitch) (*Receipt, error) {
+	var saved LogicalSwitchRequest
+	if json.Unmarshal(old.Request, &saved) != nil || !saved.FreshSegment || !saved.Carry.Valid() {
+		return nil, db.ErrConversationEpoch
+	}
+	intent := LogicalSwitchRequest{OperationID: saved.OperationID, ExpectedEpoch: saved.ExpectedEpoch, FreshSegment: true, Carry: saved.Carry}
+	if p != intent {
+		return nil, db.ErrConversationEpoch
+	}
+	return Started(old.OperationID, old.Phase, 0), nil
 }
 
 // Replay compares the exact durable request. Older clients omit the manager-resolved profile.

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
@@ -464,7 +466,7 @@ func TestHerdrCoreOldCoreHasNoTerminalStream(t *testing.T) {
 	n, _ := hcSession(t)
 	watchHerdrCore(t, n.hosts.Get(host.HerdrCore).(host.Watcher))
 	// herdr can stream here (the default-binary cache terminal tests use): only herdr-core cannot.
-	observeSupport.set("", true)
+	observeSupport.Set("", true)
 	_, err := request(t, n, "terminal.watch", map[string]any{"session_id": sidA})
 	if err == nil || !strings.HasPrefix(err.Error(), "unsupported") {
 		t.Fatalf("terminal.watch = %v", err)
@@ -558,7 +560,7 @@ func TestHerdrCoreAbsentOrGone(t *testing.T) {
 		logged = append(logged, fmt.Sprintf(format, args...))
 		mu.Unlock()
 	}}
-	n.hosts.Set(&herdrCoreHost{c: c})
+	n.hosts.Set(newHerdrCoreHost(c))
 	start := time.Now()
 	for range 3 {
 		if err := n.refreshHosts(context.Background()); err != nil {
@@ -598,49 +600,6 @@ func TestHerdrCoreSkipsANestedHerdr(t *testing.T) {
 }
 
 // herdr-core opens Windows PowerShell by default on Windows: its terminal is a shell to start in and to type into.
-func TestHerdrCoreWindowsPowerShellIsAShell(t *testing.T) {
-	for _, name := range []string{"powershell.exe", `C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`, "pwsh.exe", "PowerShell.EXE", "zsh", "-bash"} {
-		if !hcShell(name) {
-			t.Errorf("hcShell(%q) = false", name)
-		}
-	}
-	for _, name := range []string{"claude.exe", "node", "cmd.exe", ""} {
-		if hcShell(name) {
-			t.Errorf("hcShell(%q) = true", name)
-		}
-	}
-	fg := herdrcore.Foreground{Pid: 1, Name: "powershell.exe", Argv: []string{`C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe`, "-NoExit"}}
-	if !isShell(&fg) {
-		t.Errorf("isShell(%+v) = false", fg)
-	}
-}
-
-// On Windows herdr-core names the first program below the shell as in front: a start's claude runs three bash deep.
-// The nearest agent below it is found in the process table, and its terminal is claude's (#11214).
-func TestHerdrCoreAgentBelowTheReportedForeground(t *testing.T) {
-	procs := map[int]proc{
-		10: {cmd: "powershell.exe"},
-		20: {ppid: 10, cmd: "bash.exe"}, 21: {ppid: 20, cmd: "bash.exe"}, 22: {ppid: 21, cmd: "bash.exe"},
-		30: {ppid: 22, cmd: "claude.exe"}, 31: {ppid: 30, cmd: "claude.exe"}, 32: {ppid: 30, cmd: "bash.exe"},
-		40: {ppid: 10, cmd: "node.exe"},
-	}
-	children := procChildren(procs)
-	if got := agentBelow(procs, children, 20); got != 30 {
-		t.Errorf("agentBelow(20) = %d, want 30 (the nearest claude)", got)
-	}
-	if got := agentBelow(procs, children, 40); got != 0 {
-		t.Errorf("agentBelow(40) = %d, want none", got)
-	}
-	cycle := map[int]proc{1: {ppid: 2, cmd: "bash.exe"}, 2: {ppid: 1, cmd: "bash.exe"}}
-	if got := agentBelow(cycle, procChildren(cycle), 1); got != 0 {
-		t.Errorf("agentBelow in a cycle = %d", got)
-	}
-	tm := herdrcore.Terminal{Address: "t3", State: "live", Foreground: &herdrcore.Foreground{Pid: 30, Name: "claude.exe", Argv: []string{"claude.exe"}}}
-	if a := fromTerminal(tm); a.Agent != "claude" {
-		t.Errorf("claude.exe in front: agent %q", a.Agent)
-	}
-}
-
 // On Linux and macOS herdr-core reports the foreground process-group leader. A non-exec shell wrapper (e.g. a bash
 // script with an EXIT trap) or a launcher wrapper (e.g. node) hides the real agent beneath it (#18630), while an idle
 // interactive shell or nested classic herdr client must stay untouched.
@@ -755,8 +714,14 @@ func TestHerdrCoreHostBindsWrappedClaudeSession(t *testing.T) {
 			wrapperPID + 1: {ppid: wrapperPID, cmd: "bwrap"},
 			agentPID:       {ppid: wrapperPID + 1, cmd: cmd},
 		}
-		return &herdrCoreHost{c: &herdrcore.Client{Socket: hc.sock},
-			listProcs: func(context.Context) (map[int]proc, error) { return procs, nil }}
+		lister := func(context.Context) (map[int]hostproc.Proc, error) {
+			out := make(map[int]hostproc.Proc, len(procs))
+			for pid, p := range procs {
+				out[pid] = hostproc.NewProc(p.ppid, p.tty, p.cmd)
+			}
+			return out, nil
+		}
+		return herdr.NewCoreHost(&herdrcore.Client{Socket: hc.sock}, herdr.WithProcLister(lister))
 	}
 	hch := wrapped("claude")
 	n.hosts = host.NewRegistry(hch)

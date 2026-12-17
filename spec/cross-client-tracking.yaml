@@ -23,8 +23,8 @@ items:
         status: gap
         note: Sends the action without files; no document picker yet.
       harmony:
-        status: gap
-        note: Sends the action without files; no document picker yet.
+        status: experiment
+        note: "Native multipart upload coordinator, file-picker integration, and action streaming contract landed with Host/HAP verification (#29546, #34080); awaiting server deployment."
     exit_bar: Verify and ship server and Web; add the native document pickers and the native stream path.
     evidence:
       issues: [29546]
@@ -32,6 +32,8 @@ items:
         - server/internal/extmgr/extension_uploads.go
         - web/src/lib/extension-upload.ts
         - docs/extensions/extensions.md
+        - harmony/entry/src/main/ets/core/ExtensionPageUploads.ts
+        - harmony/entry/src/main/ets/components/ExtensionPage.ets
   - id: extension-side-panel
     title: Extension side panel pages
     priority: P2
@@ -55,8 +57,8 @@ items:
         status: gap
         note: Ignores the placement; no side panel host for extension pages yet.
       harmony:
-        status: gap
-        note: Ignores the placement; no side panel host for extension pages yet.
+        status: experiment
+        note: "Side-panel placement coordinator, state model, and ArkUI host landed for wide and compact layouts with Host/HAP verification (#29519, #34080); awaiting server deployment."
     exit_bar: Verify and ship server and Web; decide the iPad and Android tablet presentation.
     evidence:
       issues: [29519]
@@ -64,6 +66,8 @@ items:
         - server/internal/extension/ui.go
         - web/src/views/extensions/ExtensionSidePanel.tsx
         - docs/extensions/extensions.md
+        - harmony/entry/src/main/ets/core/ExtensionSidePanel.ts
+        - harmony/entry/src/main/ets/components/ExtensionSidePanelHost.ets
   - id: scheduled-run-outcomes
     title: Distinguish scheduled run receipts from execution outcomes
     priority: P1
@@ -97,8 +101,8 @@ items:
           source chats openable in en, zh and ja; verified with MockWebServer, Compose/Robolectric tests and 360dp
           light/dark captures (pending live hub rollout).
       harmony:
-        status: gap
-        note: Verify support for the additive history and summary fields.
+        status: experiment
+        note: "Decodes additive execution phases, outcome history, and receipt-vs-outcome summaries without auto-resending uncertain runs (#34027); verified with Host/HAP tests."
     exit_bar: Verify receipt, delayed completion, failure, uncertainty and chat navigation with mixed client versions.
     evidence:
       issues: [30116, 30117, 31559, 31885]
@@ -122,6 +126,7 @@ items:
         - apple/Persona/Features/Overview/OverviewSectionsView.swift
         - apple/Persona/Views/Inbox/InboxHistoryRows.swift
         - apple/Persona/Views/Inbox/InboxHistoryList.swift
+        - harmony/entry/src/main/ets/core/ScheduledRunOutcomes.ts
   - id: scheduled-task-tags
     title: Scheduled task tags and tag filtering
     priority: P2
@@ -346,8 +351,8 @@ items:
         status: experiment
         note: Assistant governance exposes the switch with en/zh-Hans/ja resources; translation check passes. JDK 21/Gradle compilation and visual verification remain.
       harmony:
-        status: gap
-        note: No native switch yet; the shared server setting remains available through `persona_settings` and other clients.
+        status: experiment
+        note: "Native default-off switch wired in PhoneAgentSettingsPage and Settings V2 registry alongside shared server settings (#26458, #34037); awaiting hub deployment."
     exit_bar: Deploy the server setting, verify App/Web/Android controls in light and dark, and either add the Harmony control or record its product decision.
     evidence:
       issues: [26458]
@@ -357,6 +362,8 @@ items:
         - web/src/views/settings-v2/AutomationPage.tsx
         - apple/Persona/Views/Assistant/AgentFollowUp.swift
         - android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/AssistantGovernanceSections.kt
+        - harmony/entry/src/main/ets/core/AutomationGovernanceGuards.ts
+        - harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets
   - id: task-dependencies-and-one-todo-home
     title: Task dependencies by title, and one home for every to-do
     priority: P1
@@ -381,8 +388,8 @@ items:
         status: gap
         note: Android shows to-dos through the legacy list; prerequisites by title and the routing rule come with the Tasks split.
       harmony:
-        status: gap
-        note: The task page still draws gates as kind, raw target and state; replace with Blocked by and Blocks.
+        status: experiment
+        note: "CoreTasksView is the single default to-do home (#32403) and renders Blocked by and Blocks sections by prerequisite title and status with a task blocker picker via TasksKernel (#34120); verified in Host/HAP and HarmonyOS 7 emulator suites (#34223)."
     exit_bar: Every client shows a task's prerequisites by title with a link, lets the owner add one by picking a task, and opens every to-do where its list shows it.
     evidence:
       issues: [26743, 26774, 26775, 26928]
@@ -392,6 +399,8 @@ items:
         - web/src/views/tasks/TaskBlockers.tsx
         - apple/Persona/Features/TasksKernel/CoreTaskBlockers.swift
         - server/internal/assistant/todo_pieces.go
+        - harmony/entry/src/main/ets/core/TasksKernel.ts
+        - harmony/entry/src/main/ets/components/CoreTasksView.ets
   - id: automatic-memory-organization
     title: Automatic memory organization status, history, and undo
     priority: P2
@@ -416,8 +425,8 @@ items:
         status: gap
         note: The Assistant profile's Memory settings show the shared status and history. Pending release.
       harmony:
-        status: gap
-        note: Memory settings show the shared status and history. Native visual acceptance and release are pending.
+        status: experiment
+        note: "Memory settings show automatic organization toggle, shared status, earlier runs, before/after diffs, source links, and undo; verified on HarmonyOS 7 Phone and Foldable emulators in light and dark modes (#26247, #34223, #34240), pending hub rollout."
     exit_bar: Ship the shared status and undo contract with compatible clients, and verify the Memory entry, source visibility, and safe undo on each supported client.
     evidence:
       issues: [26247]
@@ -428,6 +437,7 @@ items:
         - apple/Persona/Views/Settings/MemoryDreamHistory.swift
         - android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/MemoryDreamFeedback.kt
         - harmony/entry/src/main/ets/components/MemoryDreamHistoryPanel.ets
+        - harmony/entry/src/ohosTest/ets/test/Wave56VisualAcceptance.test.ets
   - id: agent-communication-grants
     title: Owner-confirmed scoped Agent communication
     priority: P1
@@ -548,8 +558,8 @@ items:
           right axes and units, and missing-point gaps with dash readouts and touch inspection. Legacy single-axis
           charts keep JChart unchanged.
       harmony:
-        status: gap
-        note: Receives fitted charts until the renderer advertises UI v17.
+        status: shipped
+        note: "Native Canvas renderer draws mixed bar/line/area series, dual axes, reference lines/bands, missing-point gaps, and touch readouts while advertising UI v17 with older-hub fallback (#34072); verified on HarmonyOS 7 Phone and Foldable emulators in light and dark modes (#34223, #34240)."
     exit_bar: Each renderer draws the optional chart fields and verifies the fallback with older hubs before advertising UI v17.
     evidence:
       issues: [30085]
@@ -558,6 +568,8 @@ items:
         - sdk/go/wire/viewcheck17.go
         - server/internal/extension/ui_v17.go
         - docs/protocol/rolling-upgrade-compatibility.md
+        - harmony/entry/src/main/ets/core/AssistantChartV17.ts
+        - harmony/entry/src/main/ets/components/AssistantChartV17View.ets
   - id: labeled-task-deliverables
     title: Multiple labeled links on task conclusion and decision cards
     priority: P1
@@ -581,8 +593,8 @@ items:
         status: gap
         note: Draft models and shared link actions cover task asks, stored briefings, decision queues and escalated cards; focused contract, projection, Compose action and chat compilation tests pass on the merged tree, with no device or deployed acceptance.
       harmony:
-        status: gap
-        note: "`CardLinks.ts`, `CardLinksView.ets`, `DelegateNotes`, `DelegatedCard` (`Conversation.ets`), `AssistantCards.ets`, `InteractionDecisionForm.ets`, `TodoDecisionsSection.ets`, `PhoneTodoDetailForm.ets`, `CoreTasksView.ets`, and `VerifyDrawer.ts` / `VerifyDrawerSheet.ets` implement labeled deliverables across tasks, briefings, escalated/delegated prompts, and decisions (#24259) with Host/HAP verification; pending on-device acceptance."
+        status: experiment
+        note: "CardLinks and CardLinksView render multiple labeled deliverable links across CoreTasksView, AssistantCards, InteractionDecisionForm, DelegateNotes, TodoDecisionsSection, and VerifyDrawerSheet (#24259); verified on HarmonyOS 7 Phone and Foldable emulators in light and dark modes (#34223, #34240), pending deployed hub acceptance."
     exit_bar: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
     evidence:
       issues: [22595, 24259]
@@ -591,6 +603,8 @@ items:
         - server/internal/assistant/card_links.go
         - web/src/views/assistant/EvidenceLink.tsx
         - apple/Persona/Views/Interactions/DelegateViews.swift
+        - harmony/entry/src/main/ets/core/CardLinks.ts
+        - harmony/entry/src/main/ets/components/CardLinksView.ets
   - id: settings-v2
     title: Settings v2 general availability
     priority: P2
@@ -2197,7 +2211,7 @@ items:
       issues: [27102, 30859]
       paths:
         - server/internal/proto/interaction.go
-        - server/internal/node/t3codebridge_questions.go
+        - server/internal/agentexec/t3code/t3codebridge_questions.go
         - web/src/views/chat/Interactions.tsx
         - docs/protocol/protocol.md
         - harmony/entry/src/main/ets/models/InteractionDecision.ets
@@ -2273,8 +2287,8 @@ items:
         status: n/a
         note: Android has no Published pages screen.
       harmony:
-        status: gap
-        note: "`mapWebPublishConflict` maps the code to the generic action-failed text (#27909)."
+        status: shipped
+        note: "mapWebPublishConflict maps 403 owner_enrollment_required to localized explanation copy and Retry across all locales in WebPublishPage (#27909, #34037)."
     exit_bar: Every client with a Published pages screen explains `owner_enrollment_required` with who can allow the device and a Retry, in its own localized text.
     evidence:
       issues: [27892, 27909]
@@ -2285,6 +2299,8 @@ items:
         - web/src/views/artifacts/ArtifactSignIn.tsx
         - docs/server/web-publishing.md
         - harmony/entry/src/main/ets/core/WebPublish.ts
+        - harmony/entry/src/main/ets/components/WebPublishPage.ets
+        - harmony/tests/wave47-automation-guards-enrollment.test.mjs
   - id: meeting-bot-attendance-switch
     title: Switch Persona between Participant and Listener on a live meeting-bot recording
     priority: P2
@@ -2346,17 +2362,19 @@ items:
         status: experiment
         note: Wire capabilities, ChatQueueStrip gating, DiscoveredTools screen and permission/model settings; Robolectric/Compose tests run in GitHub Actions because no Android SDK exists on the Linux build box.
       harmony:
-        status: gap
-        note: No Cursor ACP integration or native settings yet.
+        status: experiment
+        note: "Cursor ACP queue/permission handling, blocked launcher fleet health, and safe Switch-all model contract landed in SettingsPage and ComposerTopStrip (#34046) with Host/HAP tests."
     exit_bar: Land on main and pass upstream CI on every platform; device-level Android/iOS acceptance and usage/quota metering remain follow-up work.
     evidence:
       issues: [199, 20082]
       paths:
-        - server/internal/node/cursoracp_bridge.go
-        - server/internal/node/cursoracp_protocol.go
-        - server/internal/node/cursoracp_route.go
+        - server/internal/agentexec/cursor/cursoracp_bridge.go
+        - server/internal/agentexec/cursor/cursoracp_protocol.go
+        - server/internal/agentexec/cursor/cursoracp_route.go
         - android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt
         - apple/Shared/Models.swift
+        - harmony/entry/src/main/ets/core/LauncherFleetHealth.ts
+        - harmony/tests/wave48-cursor-acp-model-health.test.mjs
   - id: accept-landing-guards
     title: Deterministic goal-vs-delivery and structured-handoff acceptance guards
     priority: P2
@@ -2380,8 +2398,8 @@ items:
         status: gap
         note: No native switch yet; same shared-server availability as iOS.
       harmony:
-        status: gap
-        note: No native switch yet; same shared-server availability.
+        status: experiment
+        note: "Native default-off acceptance guard switches wired in PhoneAgentSettingsPage and AutomationGovernanceGuards with en/zh-Hans/ja copy (#30002, #34037); awaiting hub deployment."
     exit_bar: Merge the server+Web PR, deploy the hub, enable the switches, then add native Apple/Android/Harmony rows or record a product decision for shared-settings-only delivery.
     evidence:
       issues: [30002]
@@ -2394,6 +2412,7 @@ items:
         - web/src/views/settings-v2/AutomationPage.tsx
         - web/src/views/settings/AssistantSettings.tsx
         - docs/operations/config.md
+        - harmony/entry/src/main/ets/core/AutomationGovernanceGuards.ts
   - id: collaboration-role-contract
     title: Configurable collaboration-role policy and runtime read-only contract
     priority: P2
@@ -2542,8 +2561,8 @@ items:
         status: gap
         note: "NewChatPage has no call button and voice speaks protocol 1 (#31272, #31058)."
       harmony:
-        status: gap
-        note: "The Persona tab offers no call before a main conversation exists (#31273)."
+        status: experiment
+        note: "Call-first starter dialer starts voice calls from the new-conversation screen and preserves slow handoffs over 20s via StarterCallCoordinator and ConversationVoiceHost (#31273, #34101); awaiting live hub audio acceptance."
     exit_bar: Every client calls from the new-conversation screen and the call connects in a listed conversation, also when its start takes over 20 seconds.
     evidence:
       issues: [31254, 31271, 31272, 31273]
@@ -2555,6 +2574,8 @@ items:
         - web/src/modules/voice/dialing.ts
         - web/src/views/PersonaAssistant.tsx
         - docs/assistant/voice.md
+        - harmony/entry/src/main/ets/core/StarterCallCoordinator.ts
+        - harmony/entry/src/main/ets/components/ConversationVoiceHost.ets
   - id: lark-bot-token-source
     title: Lark bot tokens from an extension instead of the App Secret
     priority: P2
@@ -2579,8 +2600,8 @@ items:
         status: gap
         note: "No token source choice; has_secret stays true in extension mode, so the bot still shows as set up (#31924)."
       harmony:
-        status: gap
-        note: "No Lark bot credentials page and no token source choice (#31925)."
+        status: experiment
+        note: "Lark bot token source selection, extension-backed setup detection, and turn-off warnings landed in LarkBotTokenSource and SettingsPage (#31925, #34056); awaiting hub deployment."
     exit_bar: Every client shows and switches the token source, and a bot on an extension counts as set up everywhere.
     evidence:
       issues: [31910, 31924, 31925, 32121]
@@ -2589,6 +2610,76 @@ items:
         - server/internal/extmgr/token_providers.go
         - web/src/views/settings/integrations/FeishuBotTokenSource.tsx
         - docs/extensions/lark-token-providers.md
+        - harmony/entry/src/main/ets/core/LarkBotTokenSource.ts
+  - id: meetings-booking
+    title: Join and book online meetings at any provider, one meeting or a whole series
+    priority: P2
+    kind: feature
+    client_changes:
+      - Offer the upcoming meetings (next 14 days, grouped by day, more on demand) while hello carries meetings_join, with one action per meeting (join now when live, book when future, this meeting or every occurrence for a repeating one) and the provider as a small label.
+      - Paste a link or number with an optional start; show the bookings with their next meeting, source and overlaps, with skip and cancel; show joining, waiting, in the meeting, failed with the hub's words, and the calendar authorization link.
+    impact: The owner books tomorrow's, next week's and every weekly meeting once instead of picking each just before it starts, without the flow being tied to one meeting provider.
+    rollout: Additive provider-neutral routes and hello feature; an older hub omits meetings_join and clients keep the Feishu-only flow (lark_meeting_join). Not deployed; series instances, moved occurrences and occurrence ids are to be confirmed on a live calendar.
+    clients:
+      server:
+        status: experiment
+        note: "Provider-neutral meetings layer with persisted bookings, series following, overlap rule and the Feishu provider behind the meetingwire.Provider seam (#33037)."
+      web:
+        status: gap
+        note: "The booking interface follows in a separate change; the Feishu meeting option keeps working on the Feishu-only routes."
+      ios:
+        status: gap
+        note: "Follows in a separate task."
+      android:
+        status: gap
+        note: "Not started (#33038)."
+      harmony:
+        status: gap
+        note: "Generated MeetingsWire.ets, MeetingsBooking domain contract, MeetingsBookingModel state layer, 4-locale strings, and read-only Recordings summary section landed (#33039); interactive join/book/skip/cancel buttons await Core UI Governance placement binding or standalone page audit."
+    exit_bar: Every client offers upcoming meetings, joining now, booking one meeting or a series, and the bookings list against the generic API.
+    evidence:
+      issues: [33037, 33038, 33039]
+      paths:
+        - schema/wire/meetings.schema.json
+        - server/internal/meetings/bookings.go
+        - server/internal/meetingwire/provider.go
+        - server/internal/modules/lark/meetingbot/meeting_provider.go
+        - harmony/entry/src/main/ets/models/MeetingsWire.ets
+        - harmony/entry/src/main/ets/core/MeetingsBooking.ts
+        - harmony/entry/src/main/ets/models/MeetingsBookingModel.ets
+        - harmony/entry/src/main/ets/components/MeetingsBookingSection.ets
+  - id: meetings-auto-join-rules
+    title: Owner rules that make the assistant join meetings automatically
+    priority: P2
+    kind: feature
+    client_changes:
+      - Under the Feishu bot's Join online meetings, show the owner's auto-join rules from GET /api/v1/meetings/rules (organizer, title words, accepted; every rule off until turned on) with the exclusions (title words, skip private, skip not answered) and send the whole set with PUT /api/v1/meetings/rules; inactive with the reason while joining is off.
+      - List the meetings the rules booked (source rule) with when and why, each with Skip; say when none matches yet or the calendar cannot be read.
+    impact: The owner stops picking the meetings they always want the assistant in (the ones they organize, a recurring review), and still skips any one of them.
+    rollout: Additive routes and wire fields on the meetings layer; every rule is off by default, so nothing joins unless the owner turns a rule on. Not deployed; the Feishu answer status (self_rsvp_status) is to be confirmed on a live calendar.
+    clients:
+      server:
+        status: experiment
+        note: "Rule sets per provider account in the bookings store, evaluated by the meetings sweep into rule bookings; owner bookings win overlaps; skips and cancels stick (#34154)."
+      web:
+        status: experiment
+        note: "Rules, exclusions and the coming-up list with Skip in the Feishu bot's Advanced tuning, behind the optional placement module/lark/meeting-auto-join (hidden by default, turned on in Settings › Labs); en, zh-Hans and ja strings (#34154)."
+      ios:
+        status: gap
+        note: "Not started."
+      android:
+        status: gap
+        note: "Not started (#34164)."
+      harmony:
+        status: gap
+        note: "Not started (#34165)."
+    exit_bar: Every client sets the rules and skips a match against the generic API.
+    evidence:
+      issues: [34154, 34164, 34165]
+      paths:
+        - schema/wire/meetings.schema.json
+        - server/internal/meetings/rules.go
+        - web/src/views/settings/integrations/MeetingRules.tsx
   - id: lark-meeting-join
     title: Send the Feishu meeting bot into a meeting the owner picks
     priority: P2
@@ -2612,8 +2703,8 @@ items:
         status: gap
         note: "No Feishu meeting choice yet (#32151)."
       harmony:
-        status: gap
-        note: "No Feishu meeting choice yet (#32152)."
+        status: experiment
+        note: "Feishu meeting join by number or calendar event with capability gating and state tracking landed in LarkMeetingJoin, LarkMeetingJoinModel, and SettingsPage (#32152, #34056); awaiting live meeting verification."
     exit_bar: Every client with a Meetings page sends the bot into a picked meeting by number or calendar event, shows each state, and never sends it unasked.
     evidence:
       issues: [32149, 32151, 32152]
@@ -2625,3 +2716,43 @@ items:
         - apple/Persona/Recording/LarkMeetingJoinModel.swift
         - apple/Persona/Recording/LarkMeetingJoinViews.swift
         - docs/protocol/protocol.md
+        - harmony/entry/src/main/ets/core/LarkMeetingJoin.ts
+        - harmony/entry/src/main/ets/models/LarkMeetingJoinModel.ets
+
+  - id: live-swarm-board
+    title: Read-only Live Swarm Board for Antigravity Swarms
+    priority: P2
+    kind: feature
+    client_changes:
+      - Show a compact native top-bar Swarm entry (with live status dot and worker count) only when a Coding Agent session or Persona Assistant conversation has Swarm state; render zero chrome when absent.
+      - Open a read-only Live Swarm Board view showing goal/threads, member roster (with jump-to-worker session navigation), and incremental board.jsonl message feed via GET /api/v1/sessions/{machine_id}/{session_id}/swarm and GET /api/v1/assistant/conversations/{id}/swarm.
+    impact: People running multi-agent Antigravity Swarms can follow goals, worker progress, and live board messages directly from Persona without switching to a terminal TUI.
+    rollout: Additive read-only endpoints and optional SessionInfo.swarm summary alongside existing swarm_workers; older hubs omit Swarm endpoints and clients gracefully hide the entry.
+    clients:
+      server:
+        status: shipped
+        note: "Typed proto Swarm Board contracts, multi-account Antigravity discovery in server/internal/node/agyswarm, and read-only session & assistant Swarm routes (#34448)."
+      web:
+        status: shipped
+        note: "Lazy-loaded Live Swarm Board dialog and native header entry across ChatView, SplitStage, TaskPanel, SubagentPanel, and Messages; en, zh-Hans, and ja catalogs (#34448)."
+      ios:
+        status: gap
+        note: "Not yet implemented on Apple clients; planned as a follow-up using the same read-only Swarm Board routes."
+      android:
+        status: shipped
+        note: "Native Compose Live Swarm Board sheet, multi-hub GroupTranslation routing, and top-bar entry across :feature:chat and :feature:assistant; en, zh, and ja resources (#34448)."
+      harmony:
+        status: gap
+        note: "Not yet implemented on HarmonyOS."
+    exit_bar: Every client supporting Coding Agent sessions and Assistant conversations exposes the read-only Live Swarm Board with consistent member states and incremental message sync.
+    evidence:
+      issues: [34448]
+      paths:
+        - server/internal/proto/swarm.go
+        - server/internal/node/agyswarm/swarm.go
+        - server/internal/hub/swarmhttp/swarmhttp.go
+        - server/internal/assistant/swarmboard/routes.go
+        - web/src/lib/swarm-board.ts
+        - web/src/views/chat/SwarmBoardDialog.tsx
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/SwarmBoard.kt
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/SwarmBoardSheet.kt

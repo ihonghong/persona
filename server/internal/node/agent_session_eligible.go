@@ -92,12 +92,12 @@ func (n *Node) claudeAgentEligible(c eligCtx, id, path string, st os.FileInfo, m
 	if isLauncherCheckRun(path, m) {
 		return "", "", false // a launcher health check's run, a hundred a day on each computer (#2959)
 	}
-	if m.surface == transcript.SurfaceDesktop && !c.keep[id] && !c.forked[id] && c.desktop.gone(id, st.ModTime()) {
+	if m.surface == transcript.SurfaceDesktop && !c.keep[id] && !c.forked[id] && c.desktop.Gone(id, st.ModTime()) {
 		return "", "", false // a session deleted in the desktop app: its entry is gone, its transcript stays (#8314)
 	}
 	title, cwd = m.title, m.cwd
-	if about, ok := c.desktop.about[id]; ok {
-		title, cwd = cmp.Or(title, about.title), cmp.Or(cwd, about.cwd)
+	if about, ok := c.desktop.About[id]; ok {
+		title, cwd = cmp.Or(title, about.Title), cmp.Or(cwd, about.Cwd)
 	}
 	cwd = n.assistantHome(id, cwd)
 	if assistant && !identity.IsAssistantDir(cwd) && !identity.InSpace(cwd) {

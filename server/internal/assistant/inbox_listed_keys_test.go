@@ -62,6 +62,7 @@ var listedDrops = map[string]string{
 	"suggestion.reply_instruction":         "#11901: binds authorization to the exact instructed generated text",
 	"suggestion.reply_publication_failed":  "#11901: fail-closed unpublished-model-text tombstone, not client content",
 	"suggestion.telemetry_lint_report":     "#28372: the voice gate's raw report for sent_as_user.lint_hits telemetry; clients get lint_report",
+	"suggestion.compose_annotated":         "UI-only compose hints on lint_report; keeps telemetry pure, never listed",
 	"suggestion.tone_card":                 "#28985: the tone card the reply was written with, for the sent-as-user ledger",
 	// A send attempt's identity and frozen payload (inbox_suggestion_attempt.go: listedSuggestionAttempts).
 	"suggestion_attempts[].client_id":       "the attempt's send identity",
@@ -157,8 +158,7 @@ func TestInboxVisibilityReview12ListedRedactsVisibilityContentRefs(t *testing.T)
 	}
 }
 
-// filledInboxItem is an item with every exported field set, at every depth (TestListedKeys), plus the few values
-// listed() reads to decide what it writes.
+// filledInboxItem sets every exported field at every depth (TestListedKeys) plus values listed() reads.
 func filledInboxItem(t *testing.T) *InboxItem {
 	t.Helper()
 	it := &InboxItem{}

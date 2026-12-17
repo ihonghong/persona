@@ -43,7 +43,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		}
 	}
 
-	// --- Built-in prompts.ToolNames(): AudienceHumanExternal (9) ---
+	// --- Built-in prompts.ToolNames(): AudienceHumanExternal (10) ---
 	add(NewToolPolicy("agent_communication", AudienceHumanExternal,
 		WithFormat(FormatPlain), WithVisibleTextFields([]string{"text"})))
 	add(NewToolPolicy("bot_group_reply", AudienceHumanExternal,
@@ -62,6 +62,8 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		WithFormat(FormatPlain), WithVisibleTextFields([]string{"subject", "text", "html"})))
 	add(NewToolPolicy("message_send", AudienceHumanExternal,
 		WithFormat(FormatPlain), WithVisibleTextFields([]string{"text"})))
+	add(NewToolPolicy("propose_external_actions", AudienceHumanExternal,
+		WithFormat(FormatPlain), WithVisibleTextFields([]string{"items[].text"})))
 
 	// --- Built-in prompts.ToolNames(): AudienceReadOnly ---
 	addAll(AudienceReadOnly,
@@ -179,7 +181,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"task_complete", "task_create", "task_decisions", "task_delete", "task_reopen", "task_update",
 		"concern_report", "todo_complete", "todo_create", "todo_decision_add",
 		"bgjob_register", "bgjob_update", "bgjob_ack", "todo_delete", "todo_merge", "todo_reopen", "todo_split", "todo_update", "todo_visual",
-		"avatar_expression", "change_look",
+		"avatar_expression", "avatar_motion", "change_look",
 	)
 
 	// --- Built-in phone tools (phoneConfirmedTools + phone_notify + foreground tools) ---

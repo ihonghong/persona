@@ -503,16 +503,16 @@ func TestInboxConnectorEventCarriesTheNewestMessageFullTextOnce(t *testing.T) {
 		h := newInboxHub(t)
 		h.Service.inbox.externalCapture = true
 		thing := connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Title: "Ops chat", Preview: clipRunesTo(long, 200),
-			LastText: lastText, Last: "om_1", At: time.Now(), Tags: []connector.Tag{{Key: connector.TagChat, Value: "oc_example"}}}
+			LastText: lastText, Mentioned: true, Last: "om_1", At: time.Now(), Tags: []connector.Tag{{Key: connector.TagChat, Value: "oc_example"}}}
 		h.Service.inbox.mu.Lock()
 		h.Service.inbox.applyConnector("larkx", "LarkX", []connector.InboxThing{thing}, time.Now())
 		it := h.Service.inbox.items[connectorInboxItemID("larkx", thing.Thread, thing.Last)]
 		h.Service.inbox.mu.Unlock()
-		if it == nil || len(it.externalMoves) != 1 || it.externalMoves[0].Body != lastText || it.externalMoves[0].Summary != thing.Preview {
-			t.Fatalf("item %+v; want one event with body %q and the preview as summary", it, lastText)
+		if it == nil || len(it.externalMoves) != 1 || it.externalMoves[0].Body != lastText || it.externalMoves[0].Summary != thing.Preview || !slices.Equal(it.externalMoves[0].Mentions, []string{w.ExternalMentionMe}) {
+			t.Fatalf("item %+v; want one event with body %q, the preview as summary and the owner's mention", it, lastText)
 		}
-		if it.lastText != "" || it.lastTextOf != "" {
-			t.Fatal("the item still holds the full text after its message's event was built")
+		if it.lastText != "" || it.lastTextOf != "" || it.lastMentioned {
+			t.Fatal("the item still holds the full text or the mention flag after its message's event was built")
 		}
 	}
 }
@@ -523,18 +523,18 @@ func TestInboxExternalUpdateSendsFullTextOnlyForItsOwnMessage(t *testing.T) {
 	fills := map[string]func(*InboxItem, connector.InboxThing){"connector": fillConnectorItem, "migrated": fillMigrated}
 	for name, fill := range fills {
 		it, extra := &InboxItem{ID: "larkx:oc_example:om_1", Source: "larkx"}, &connector.ThingExtra{}
-		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_2", Extra: extra,
+		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_2", Extra: extra, Mentioned: true,
 			LastText: strings.Repeat("\n", inboxLastTextMax) + "Please review it"})
-		if body := inboxExternalUpdate(it).Body; body != "Please review it" {
-			t.Fatalf("%s: event body %q, want the newest message's full text", name, body)
+		if ev := inboxExternalUpdate(it); ev.Body != "Please review it" || ev.Kind != KindGroup || !slices.Equal(ev.Mentions, []string{w.ExternalMentionMe}) {
+			t.Fatalf("%s: event body %q, kind %q and mentions %q, want the newest message's full text, kind %q and the owner's mention", name, ev.Body, ev.Kind, ev.Mentions, KindGroup)
 		}
 		it.Last = "om_1"
-		if body := inboxExternalUpdate(it).Body; body != "" {
-			t.Fatalf("%s: an event of the earlier message carried the newer message's text %q", name, body)
+		if ev := inboxExternalUpdate(it); ev.Body != "" || len(ev.Mentions) != 0 {
+			t.Fatalf("%s: an event of the earlier message carried the newer message's text %q or mentions %q", name, ev.Body, ev.Mentions)
 		}
 		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_3", Extra: extra})
-		if body := inboxExternalUpdate(it).Body; it.lastText != "" || body != "" {
-			t.Fatalf("%s: a thing without last_text kept %q and sent %q", name, it.lastText, body)
+		if ev := inboxExternalUpdate(it); it.lastText != "" || it.lastMentioned || ev.Body != "" || len(ev.Mentions) != 0 {
+			t.Fatalf("%s: a thing without last_text or mentioned kept %q and sent %q with mentions %q", name, it.lastText, ev.Body, ev.Mentions)
 		}
 	}
 }

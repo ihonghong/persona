@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { linkHref } from "../lib/links";
 import { Markdown, MermaidDiagram } from "./Markdown";
 import { loadReplyImages } from "./reply-images-lazy";
 
@@ -104,6 +105,29 @@ describe("Markdown stream completion", () => {
     await act(async () => root.render(<Markdown text={text} streaming skipFade />));
     await act(async () => root.render(<Markdown text={text} skipFade />));
     expect(host.querySelector("a")?.textContent).toBe(label);
+  });
+
+  it.each([
+    ["quote", "> [guide]: /guide", "guide", "/guide"],
+    ["list", "- [guide]: https://example.com/guide", "guide", "https://example.com/guide"],
+    ["multiline label", "[guide\nbook]: https://example.com/book", "guide book", "https://example.com/book"],
+  ])("resolves a %s definition from a distant paragraph of an oversized reply", async (_, definition, label, url) => {
+    const text = [`See [the guide][${label}].`, "Long paragraph. ".repeat(4100), definition].join("\n\n");
+    await act(async () => root.render(<Markdown text={text} virtualSessionKey="chat" virtualSegmentKey="reply" />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const link = host.querySelector("a");
+    expect(link?.textContent).toBe("the guide");
+    // The ordinary link policy still decides which relative destinations can be opened.
+    expect(link?.getAttribute("href")).toBe(linkHref(url) ?? null);
+  });
+
+  it("renders repeated footnote references and a single notes section in a finished oversized chat reply", async () => {
+    const text = ["First[^note].", "Long paragraph. ".repeat(4100), "Again[^note].", "[^note]: Shared detail."].join("\n\n");
+    await act(async () => root.render(<Markdown text={text} virtualSessionKey="chat" virtualSegmentKey="reply" />));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelectorAll("sup a")).toHaveLength(2);
+    expect(host.querySelectorAll("[data-footnotes]")).toHaveLength(1);
+    expect(host.querySelector("[data-footnotes]")?.textContent).toContain("Shared detail.");
   });
 
   it("keeps pictures in adjacent Markdown paragraphs in one run", async () => {

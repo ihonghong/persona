@@ -41,12 +41,10 @@ func plannedTask(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	f.mu.Unlock()
 	raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
 		"title": "Fix the login crash", "prompt": "The login page crashes on an iPad in landscape: fix it and add tests",
-		"machine": "box", "cwd": "/code/app", "readonly": true, "why": "the repository is on box",
+		"machine": "box", "cwd": "/code/app", "why": "the repository is on box",
 		"done_when": []string{"PR merged", "light and dark screenshots in the PR"}, "expect_minutes": 30,
 	}}})
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", raw); err != nil {
-		t.Fatal(err)
-	}
+	planAndStart(t, s, "conv1", raw)
 	waitFor(t, "the link", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	todo := onlyTodo(s)
 	if todo.Agents[0].SessionID != longAgent || todo.PlanID == "" || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {

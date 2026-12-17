@@ -389,7 +389,7 @@ func (s *Service) recallExtensionMemory(ctx context.Context, session, tag, proje
 // recallExtensionMemoryFor recalls extension memory entries for session (scene 2), applying visibility checks, unchanged memoryRecallMax byte budget, and thin delegation to memrecall (legacy linear scoring by default, or tiered SNR/quota selection when PERSONA_MEMRECALL_SNR is enabled).
 func (s *Service) recallExtensionMemoryFor(ctx context.Context, session string, q memrecall.Query, projectSlug, projectName string) []recalledMemory {
 	f := s.assembleForConversation(ctx, session, assembleRecall)
-	if !f.Scene.Narrow(q.Domain(), q.Layers(), projectSlug) {
+	if !f.Scene.NarrowRecall(q, projectSlug) {
 		return nil
 	}
 	f.Scene = f.Scene.WithQuery(q.Tag())

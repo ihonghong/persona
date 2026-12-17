@@ -51,7 +51,7 @@ func channelSelector(id string) string {
 }
 
 func modelWord(word string) string {
-	if rest, ok := strings.CutPrefix(word, "/／"); ok {
+	if rest, ok := strings.CutPrefix(word, "/／"); ok { // i18n-ignore: user input prefix with full-width slash
 		return "/" + rest
 	}
 	if strings.HasPrefix(word, "//") {

@@ -19,9 +19,23 @@ func AuditPayload(action, reason string, turn assistantwire.LarkxDMGuestTurn, se
 		SenderID: turn.SenderID, Request: turn.RequestID, Session: session}
 }
 
-// SendPayload builds the channel send params for a reviewed DM answer.
-func SendPayload(chatID, requestID, text string) map[string]any {
-	return map[string]any{"channel": "larkx", "ref": "larkxdm:" + requestID, "text": text, "kind": "answer", "reply_to": requestID}
+// Send classes separate the reviewed draft from the one-time hold placeholder so the extension's per-ref send
+// ledger never collapses the two into one delivery.
+const (
+	SendClassAnswer     = "answer"
+	SendClassHoldNotice = "hold_notice"
+)
+
+// SendPayload builds the channel send params for a reviewed DM answer or the one-time hold notice. The class picks a
+// distinct ref so the extension's per-ref send ledger never collapses the placeholder into the approved draft; the
+// extension resolves the visitor chat from reply_to (the original guest request id).
+func SendPayload(chatID, requestID, text, class string) map[string]any {
+	ref := "larkxdm:" + requestID
+	if class == SendClassHoldNotice {
+		ref = "larkxdm-hold:" + requestID
+	}
+	return map[string]any{"channel": "larkx", "ref": ref, "text": text,
+		"kind": "answer", "reply_to": requestID}
 }
 
 // DecisionCaller is the owner-decision caller identity for larkx DM drafts.

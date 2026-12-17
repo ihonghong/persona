@@ -40,7 +40,7 @@ func TestRuntimeTaskPlanDeliversCompletionToCompatibleSupervisor(t *testing.T) {
 			reviewer := persona.SessionID
 			worker := task.Agents[0]
 			const report = "Build finished successfully."
-			if _, err := s.reportToSupervisor(ctx, worker.MachineID, worker.SessionID, json.RawMessage(`{"kind":"done","text":"`+report+`"}`), time.Now()); err != nil {
+			if _, err := s.reportToSupervisor(ctx, worker.MachineID, worker.SessionID, json.RawMessage(`{"kind":"done","text":"`+report+`","findings":[]}`), time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "the worker's report with policy at the reviewer", func() bool {
@@ -224,7 +224,7 @@ func TestRuntimeSupervisedStockTaskGoesToOwnSupervisor(t *testing.T) {
 				}
 				worker := task.Agents[0]
 				const report = "Build finished successfully."
-				if _, err := s.reportToSupervisor(ctx, worker.MachineID, worker.SessionID, json.RawMessage(`{"kind":"done","text":"`+report+`"}`), time.Now()); err != nil {
+				if _, err := s.reportToSupervisor(ctx, worker.MachineID, worker.SessionID, json.RawMessage(`{"kind":"done","text":"`+report+`","findings":[]}`), time.Now()); err != nil {
 					t.Fatal(err)
 				}
 				waitFor(t, "the worker's report at the route's reviewer", func() bool {
@@ -344,6 +344,7 @@ func TestCapableRuntimeWithoutMainSupervisesOwnTasks(t *testing.T) {
 	if task.Origin != side.SessionID || task.Supervision == nil || task.Supervision.Supervisor != side.SessionID {
 		t.Fatalf("capable runtime without main lost its own supervision: %q, %+v", task.Origin, task.Supervision)
 	}
+	reportCleanFindings(t, s, task)
 	if _, err := runJSON(t, s, side.SessionID, "task_review", map[string]any{
 		"todo_id": task.ID, "verdict": "accepted", "note": "verified without main",
 	}); err != nil {
@@ -370,6 +371,7 @@ func TestCapableRuntimeSideChatSurvivesRehome(t *testing.T) {
 	if got := todoNow(s, task.ID).Supervision; got == nil || got.Supervisor != side.SessionID {
 		t.Fatalf("rehome rewrote the explicit capable-runtime topology: %+v", got)
 	}
+	reportCleanFindings(t, s, task)
 	if _, err := runJSON(t, s, side.SessionID, "task_review", map[string]any{
 		"todo_id": task.ID, "verdict": "accepted", "note": "verified after rehome",
 	}); err != nil {
@@ -404,7 +406,7 @@ func TestCapableRuntimeSideChatSupervisesOwnTasks(t *testing.T) {
 	}
 	worker := task.Agents[0]
 	const report = "Build finished cleanly."
-	if _, err := s.reportToSupervisor(ctx, worker.MachineID, worker.SessionID, json.RawMessage(`{"kind":"done","text":"`+report+`"}`), time.Now()); err != nil {
+	if _, err := s.reportToSupervisor(ctx, worker.MachineID, worker.SessionID, json.RawMessage(`{"kind":"done","text":"`+report+`","findings":[]}`), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the worker report with policy at the capable runtime side chat", func() bool {

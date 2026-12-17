@@ -2,7 +2,9 @@ package urgentcall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -40,20 +43,24 @@ var builtinUrgentRules = []string{urgentMoneyLoss, urgentHarm, urgentAgentDisast
 
 // Limits of the settings.
 const (
-	urgentCapDefault = 3
-	urgentCapMax     = 10
-	RetryDefault     = 3 // minutes after a missed ring
-	urgentRetryMax   = 30
-	RulesMax         = 20
-	RuleTextMax      = 200 // runes
+	urgentCapDefault        = 3
+	urgentCapMax            = 10
+	RetryDefault            = 3 // minutes after a missed ring
+	urgentRetryMax          = 30
+	RulesMax                = 20
+	RuleTextMax             = 200 // runes
+	OncallPushWindowMin     = 2
+	OncallPushWindowDefault = 3
+	OncallPushWindowMax     = 5
 )
 
 // Rule is one "what counts as urgent" rule. A built-in one without Text uses its definition in the prompt
 // (prompts/assistant/urgent_rule_<id>.md); editing it stores the owner's words.
 type Rule struct {
-	ID      string `json:"id"`
-	Text    string `json:"text,omitempty"`
-	Builtin bool   `json:"builtin,omitempty"`
+	ID       string `json:"id"`
+	Text     string `json:"text,omitempty"`
+	Builtin  bool   `json:"builtin,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 // Quiet is the urgent calls' own quiet hours ("HH:MM", the owner's time zone): no call rings inside them.
@@ -64,15 +71,18 @@ type Quiet struct {
 
 // CallSettings is assistant.urgent_call.
 type CallSettings struct {
-	Enabled      bool   `json:"enabled"`
-	Rules        []Rule `json:"rules"`
-	DailyCap     int    `json:"daily_cap"`
-	Quiet        *Quiet `json:"quiet"`
-	RetryMinutes int    `json:"retry_minutes"`
+	Enabled            bool                                                                        `json:"enabled"`
+	Rules              []Rule                                                                      `json:"rules"`
+	Triggers           map[assistantwire.UrgentCallTriggerID]assistantwire.UrgentCallTriggerConfig `json:"triggers,omitempty"`
+	OncallP0BreakQuiet bool                                                                        `json:"oncall_p0_break_quiet"`
+	DailyCap           int                                                                         `json:"daily_cap"`
+	Quiet              *Quiet                                                                      `json:"quiet"`
+	RetryMinutes       int                                                                         `json:"retry_minutes"`
 	// RingComputers: a call rings the computers too (the Persona pages open that ring, the browsers with Web Push
 	// that do), besides the phones; nil is on (the default, and every setting saved before it). A client that does not
 	// know it leaves it out of what it saves, and the saved value stays (putUrgentSettings).
-	RingComputers *bool `json:"ring_computers,omitempty"`
+	RingComputers   *bool                                 `json:"ring_computers,omitempty"`
+	AutoTightenings []assistantwire.UrgentCallAutoTighten `json:"auto_tightenings,omitempty"`
 }
 
 // ringsComputers: the computers ring too (on unless the owner turned it off).
@@ -80,8 +90,39 @@ func (set CallSettings) ringsComputers() bool {
 	return set.RingComputers == nil || *set.RingComputers
 }
 
+func defaultOncallTrigger() assistantwire.UrgentCallTriggerConfig {
+	return assistantwire.UrgentCallTriggerConfig{
+		Enabled:           false,
+		PushWindowMinutes: OncallPushWindowDefault,
+		MinSeverity:       connectorwire.OncallSeverityP1,
+	}
+}
+
+func defaultTriggers() map[assistantwire.UrgentCallTriggerID]assistantwire.UrgentCallTriggerConfig {
+	return map[assistantwire.UrgentCallTriggerID]assistantwire.UrgentCallTriggerConfig{
+		assistantwire.UrgentTriggerOncall: defaultOncallTrigger(),
+	}
+}
+
+// OncallTrigger returns the normalized oncall trigger configuration.
+func (set CallSettings) OncallTrigger() assistantwire.UrgentCallTriggerConfig {
+	cfg := defaultOncallTrigger()
+	if set.Triggers != nil {
+		if stored, ok := set.Triggers[assistantwire.UrgentTriggerOncall]; ok {
+			cfg = stored
+			if cfg.PushWindowMinutes == 0 {
+				cfg.PushWindowMinutes = OncallPushWindowDefault
+			}
+			if cfg.MinSeverity == "" {
+				cfg.MinSeverity = connectorwire.OncallSeverityP1
+			}
+		}
+	}
+	return cfg
+}
+
 func defaultSettings() CallSettings {
-	set := CallSettings{DailyCap: urgentCapDefault, RetryMinutes: RetryDefault}
+	set := CallSettings{DailyCap: urgentCapDefault, RetryMinutes: RetryDefault, Triggers: defaultTriggers()}
 	for _, id := range builtinUrgentRules {
 		set.Rules = append(set.Rules, Rule{ID: id, Builtin: true})
 	}
@@ -125,7 +166,72 @@ func (set *CallSettings) Check() error {
 		rules = append(rules, r)
 	}
 	set.Rules = rules
+	if set.Triggers != nil {
+		normalized := defaultTriggers()
+		for id, cfg := range set.Triggers {
+			if !id.Valid() {
+				// S8: preserve unknown future trigger IDs (e.g., agent_stuck across rollbacks) without disabling urgent calls.
+				normalized[id] = cfg
+				continue
+			}
+			if cfg.PushWindowMinutes == 0 {
+				cfg.PushWindowMinutes = OncallPushWindowDefault
+			}
+			if cfg.PushWindowMinutes < OncallPushWindowMin || cfg.PushWindowMinutes > OncallPushWindowMax {
+				return errUrgentSettings
+			}
+			if cfg.MinSeverity == "" {
+				cfg.MinSeverity = connectorwire.OncallSeverityP1
+			}
+			if !cfg.MinSeverity.Known() {
+				return errUrgentSettings
+			}
+			senders, serr := validateStringList(cfg.TrustedSenders, 32, 80, true)
+			if serr != nil {
+				return errUrgentSettings
+			}
+			chats, cerr := validateStringList(cfg.TrustedChats, 32, 80, false)
+			if cerr != nil {
+				return errUrgentSettings
+			}
+			cfg.TrustedSenders = senders
+			cfg.TrustedChats = chats
+			normalized[id] = cfg
+		}
+		set.Triggers = normalized
+	}
 	return nil
+}
+
+// validateStringList rejects empty items, overlong items, excessive list lengths, and (when rejectHumanOpenID is set)
+// human Feishu open_ids (ou_...), returning a deduplicated non-nil slice so empty lists serialize as [] instead of null (L-3).
+func validateStringList(in []string, maxItems, maxRunes int, rejectHumanOpenID bool) ([]string, error) {
+	if len(in) == 0 {
+		return []string{}, nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return nil, errors.New("list entries must not be empty")
+		}
+		if utf8.RuneCountInString(s) > maxRunes {
+			return nil, fmt.Errorf("list entries must be at most %d characters", maxRunes)
+		}
+		if rejectHumanOpenID && strings.HasPrefix(s, "ou_") {
+			return nil, errors.New("human user open_id (ou_...) cannot be added as a trusted oncall bot")
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+		if len(out) > maxItems {
+			return nil, fmt.Errorf("at most %d entries are allowed", maxItems)
+		}
+	}
+	return out, nil
 }
 
 // clockMinutes reads "HH:MM" as minutes after midnight.
@@ -154,7 +260,9 @@ func (q *Quiet) InQuiet(at time.Time) bool {
 	return now >= start || now < end
 }
 
-// Settings is the stored setting, or the default (off) before the owner changed it.
+// Settings is the stored setting, or the default (off) before the owner changed it. A stored document that does not
+// decode or pass Check reads as the default too, so calls stay off while Settings still opens and the owner's PUT
+// replaces it (replaceSettings); only a store that cannot be read is an error.
 func (c *Component) Settings(ctx context.Context) (CallSettings, error) {
 	set := defaultSettings()
 	st := c.host.Store()
@@ -163,6 +271,10 @@ func (c *Component) Settings(ctx context.Context) (CallSettings, error) {
 	}
 	var stored CallSettings
 	found, err := st.Setting(ctx, SettingsKey, &stored)
+	if undecodable(found, err) {
+		c.host.Logf("assistant: %s does not decode: urgent calls stay off", SettingsKey)
+		return set, nil
+	}
 	if err != nil || !found {
 		return set, err
 	}
@@ -171,6 +283,15 @@ func (c *Component) Settings(ctx context.Context) (CallSettings, error) {
 		return set, nil
 	}
 	return stored, nil
+}
+
+// undecodable: the store found the stored document and could not decode it as CallSettings. db.DB's Setting and
+// SettingWithRevision report found with the JSON error then, and a failed query as not found; the error type is
+// checked as well, so a store that reports found with a read error is still an error.
+func undecodable(found bool, err error) bool {
+	var typeErr *json.UnmarshalTypeError
+	var syntaxErr *json.SyntaxError
+	return found && (errors.As(err, &typeErr) || errors.As(err, &syntaxErr))
 }
 
 // On: the owner turned urgent calls on (a store that cannot be read counts as off).
@@ -193,6 +314,153 @@ func (c *Component) Language(ctx context.Context) string {
 	return answerlang.Of(c.host.Hello(ctx).Locale)
 }
 
+// FormatRulesSummary formats the current urgent-call rules list for persona_settings get.
+func (c *Component) FormatRulesSummary(ctx context.Context) (string, error) {
+	set, err := c.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	if set.Enabled {
+		b.WriteString("Urgent calls are on. What counts as urgent (id: rule):\n")
+	} else {
+		b.WriteString("Urgent calls are off (the owner turns them on in Settings › Urgent calls). The rules would be (id: rule):\n")
+	}
+	language := c.Language(ctx)
+	for _, r := range set.Rules {
+		fmt.Fprintf(&b, "- %s: %s\n", r.ID, RuleText(r, language))
+	}
+	return b.String(), nil
+}
+
+// mutateSettings performs a safe read-modify-write on SettingsKey using SettingWithRevision + CompareSettingRevision
+// CAS when supported so concurrent rule edits, auto-tightening, and Settings PUTs never overwrite each other (R10).
+// A stored document this version does not accept refuses the edit: the edit would build on values it cannot read.
+func (c *Component) mutateSettings(ctx context.Context, edit func(*CallSettings) (bool, error)) (CallSettings, error) {
+	return c.writeSettings(ctx, false, edit)
+}
+
+// replaceSettings is mutateSettings for the owner's PUT of the whole document. A stored document that does not decode
+// or pass Check (one a newer version wrote before a rollback, say) does not refuse it, or nothing but the database could
+// turn calls back on: edit starts from the defaults, which Settings and GET show for such a document, the write still
+// compares the revision it read, and the log says the stored value was replaced.
+func (c *Component) replaceSettings(ctx context.Context, edit func(*CallSettings) (bool, error)) (CallSettings, error) {
+	return c.writeSettings(ctx, true, edit)
+}
+
+func (c *Component) writeSettings(ctx context.Context, replace bool, edit func(*CallSettings) (bool, error)) (CallSettings, error) {
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	st := c.host.Store()
+	if st == nil {
+		return CallSettings{}, errors.New("no database on this hub")
+	}
+	revStore, hasCAS := st.(revisionedSettingStore)
+	for {
+		if err := ctx.Err(); err != nil {
+			return CallSettings{}, err
+		}
+		var stored CallSettings
+		var rev int64
+		var found bool
+		var err error
+		if hasCAS {
+			rev, found, err = revStore.SettingWithRevision(ctx, SettingsKey, &stored)
+		} else {
+			found, err = st.Setting(ctx, SettingsKey, &stored)
+		}
+		// A document that does not decode is invalid like one that fails Check; any other error is the store's.
+		if err != nil && !undecodable(found, err) {
+			return CallSettings{}, err
+		}
+		set, invalid := defaultSettings(), false
+		if found {
+			if err == nil {
+				err = stored.Check()
+			}
+			switch {
+			case err == nil:
+				set = stored
+			case replace:
+				invalid = true
+			default:
+				c.host.Logf("assistant: %s stored settings invalid: refusing overwrite", SettingsKey)
+				return CallSettings{}, err
+			}
+		}
+		changed, err := edit(&set)
+		if err != nil {
+			return CallSettings{}, err
+		}
+		if !changed {
+			return set, nil
+		}
+		if err := set.Check(); err != nil {
+			return CallSettings{}, err
+		}
+		if hasCAS {
+			_, swapped, cerr := revStore.CompareSettingRevision(ctx, SettingsKey, rev, set)
+			if cerr != nil {
+				return CallSettings{}, cerr
+			}
+			if !swapped {
+				continue
+			}
+		} else if err := st.PutSetting(ctx, SettingsKey, set); err != nil {
+			return CallSettings{}, err
+		}
+		if invalid {
+			c.host.Logf("assistant: %s stored settings were invalid: the owner's settings replaced them", SettingsKey)
+		}
+		return set, nil
+	}
+}
+
+// EditRules validates and persists a rule-list mutation in CallSettings using revision CAS.
+func (c *Component) EditRules(ctx context.Context, edit func([]Rule) ([]Rule, error), done string) (string, error) {
+	_, err := c.mutateSettings(ctx, func(set *CallSettings) (bool, error) {
+		rules, err := edit(slices.Clone(set.Rules))
+		if err != nil {
+			return false, err
+		}
+		set.Rules = rules
+		if err := set.Check(); err != nil {
+			return false, errors.New("the rule list would not be valid")
+		}
+		return true, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return done, nil
+}
+
+// AddRule appends a custom rule id with text to CallSettings.
+func (c *Component) AddRule(ctx context.Context, id, text string) (string, error) {
+	return c.EditRules(ctx, func(rules []Rule) ([]Rule, error) {
+		return append(rules, Rule{ID: id, Text: text}), nil
+	}, fmt.Sprintf("Added rule %s: %s", id, text))
+}
+
+// UpdateRule changes rule id's text in CallSettings.
+func (c *Component) UpdateRule(ctx context.Context, id, text string) (string, error) {
+	return c.EditRules(ctx, func(rules []Rule) ([]Rule, error) {
+		i := slices.IndexFunc(rules, func(r Rule) bool { return r.ID == id })
+		if i < 0 {
+			return nil, fmt.Errorf("rule %s is gone", id)
+		}
+		rules[i].Text = text
+		return rules, nil
+	}, fmt.Sprintf("Rule %s now says: %s", id, text))
+}
+
+// RemoveRule deletes rule id from CallSettings.
+func (c *Component) RemoveRule(ctx context.Context, id string) (string, error) {
+	return c.EditRules(ctx, func(rules []Rule) ([]Rule, error) {
+		return slices.DeleteFunc(rules, func(r Rule) bool { return r.ID == id }), nil
+	}, fmt.Sprintf("Removed rule %s.", id))
+}
+
 // Prompt is the urgent-call block of the assistant's instructions; nil while urgent calls are off, so an
 // assistant without them sees nothing of them.
 func (c *Component) Prompt(ctx context.Context) *prompts.UrgentCall {
@@ -203,6 +471,9 @@ func (c *Component) Prompt(ctx context.Context) *prompts.UrgentCall {
 	out := &prompts.UrgentCall{}
 	language := c.Language(ctx)
 	for _, r := range set.Rules {
+		if r.Disabled {
+			continue
+		}
 		out.Rules = append(out.Rules, prompts.UrgentCallRule{ID: r.ID, Text: RuleText(r, language)})
 	}
 	return out
@@ -240,9 +511,11 @@ func (c *Component) Routes() {
 	c.host.Handle("GET /api/v1/assistant/urgent-call", c.getUrgentSettings)
 	c.host.Handle("PUT /api/v1/assistant/urgent-call", c.putUrgentSettings)
 	c.host.Handle("POST /api/v1/assistant/urgent-call/test", c.postUrgentTest)
+	c.host.Handle("POST /api/v1/assistant/urgent-call/undo-tighten", c.postUrgentUndoTighten)
 	c.host.Handle("GET /api/v1/assistant/calls", c.listUrgentCalls)
 	c.host.Handle("GET /api/v1/assistant/calls/{id}", c.getUrgentCall)
 	c.host.Handle("POST /api/v1/assistant/calls/{id}/state", c.postUrgentCallState)
+	c.host.Handle("POST /api/v1/assistant/calls/{id}/feedback", c.postUrgentCallFeedback)
 }
 
 func urgentErr(w http.ResponseWriter, status int, code string) {
@@ -257,9 +530,19 @@ func (c *Component) writeUrgentSettings(w http.ResponseWriter, r *http.Request, 
 			today = countedMatters(calls)
 		}
 	}
+	if set.Triggers == nil {
+		set.Triggers = defaultTriggers()
+	}
 	on := set.ringsComputers()
 	set.RingComputers = &on // said either way, so a client shows the switch as it is
-	apierr.WriteJSON(w, map[string]any{"settings": set, "builtin": builtinUrgentRules, "today": today, "can_write": requestrole.Full(r)})
+	rt, _ := c.loadRuntime(r.Context())
+	apierr.WriteJSON(w, map[string]any{
+		"settings":          set,
+		"builtin":           builtinUrgentRules,
+		"today":             today,
+		"can_write":         requestrole.Full(r),
+		"oncall_candidates": rt.Candidates,
+	})
 }
 
 func (c *Component) getUrgentSettings(w http.ResponseWriter, r *http.Request) {
@@ -290,20 +573,33 @@ func (c *Component) putUrgentSettings(w http.ResponseWriter, r *http.Request) {
 		urgentErr(w, 400, "invalid")
 		return
 	}
-	before, _ := c.Settings(r.Context())
-	if set.RingComputers == nil {
-		set.RingComputers = before.RingComputers // a client that does not know it keeps what was saved
-	}
-	if err := st.PutSetting(r.Context(), SettingsKey, set); err != nil {
+	var beforeEnabled bool
+	// The whole document: it replaces a stored one this version cannot read (replaceSettings).
+	saved, err := c.replaceSettings(r.Context(), func(cur *CallSettings) (bool, error) {
+		beforeEnabled = cur.Enabled
+		next := set
+		if next.RingComputers == nil {
+			next.RingComputers = cur.RingComputers // a client that does not know it keeps what was saved
+		}
+		if next.Triggers == nil {
+			next.Triggers = cur.Triggers
+			next.OncallP0BreakQuiet = cur.OncallP0BreakQuiet
+		}
+		// Auto-tightenings are managed only by auto-tighten and undo-tighten so PUT never wipes undo records silently (S7).
+		next.AutoTightenings = cur.AutoTightenings
+		*cur = next
+		return true, nil
+	})
+	if err != nil {
 		urgentErr(w, 503, "store")
 		return
 	}
-	if before.Enabled != set.Enabled {
+	if beforeEnabled != saved.Enabled {
 		c.host.ToolsChanged() // the urgent_call tool comes and goes with the switch
 	}
 	// The rules are in the assistant's instructions: instructionsLoop writes them within a minute, and the node starts
 	// the conversation again with them (and the tool list) on its next idle message.
-	c.writeUrgentSettings(w, r, set)
+	c.writeUrgentSettings(w, r, saved)
 }
 
 // urgentCallView is a call as the phone and the conversation's record row show it.
@@ -376,9 +672,10 @@ func (s *Component) listUrgentCalls(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := []map[string]any{}
+	rt, _ := s.loadRuntime(r.Context())
 	for _, c := range calls {
 		if c.Conversation == conv && c.Why != WhyTest {
-			out = append(out, urgentCallView(c))
+			out = append(out, s.enrichCallView(r.Context(), urgentCallView(c), c, rt))
 		}
 	}
 	if len(out) > urgentListMax {
@@ -404,7 +701,8 @@ func (s *Component) getUrgentCall(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		urgentErr(w, 404, "not_found")
 	default:
-		apierr.WriteJSON(w, urgentCallView(c))
+		rt, _ := s.loadRuntime(r.Context())
+		apierr.WriteJSON(w, s.enrichCallView(r.Context(), urgentCallView(c), c, rt))
 	}
 }
 

@@ -5,12 +5,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -26,13 +26,9 @@ import (
 func freshSegmentSwitchToolCall(t *testing.T, s *Service, arguments string) convswitch.ConversationSwitchReport {
 	t.Helper()
 	text, err := s.runTool(ownerConfirmed(context.Background()), "server", "main-chat", "conversations_switch", json.RawMessage(arguments))
-	if err != nil {
-		t.Fatalf("conversations_switch: %v", err)
-	}
+	mustDo(t, err)
 	var report convswitch.ConversationSwitchReport
-	if err := json.Unmarshal([]byte(text), &report); err != nil {
-		t.Fatalf("decode conversations_switch response %q: %v", text, err)
-	}
+	mustDo(t, json.Unmarshal([]byte(text), &report))
 	if len(report.Items) != 1 {
 		t.Fatalf("conversation switch items: %+v", report)
 	}
@@ -56,9 +52,7 @@ func TestConversationSwitchRejectsClientAutomaticSectionMarker(t *testing.T) {
 				Code  string `json:"code"`
 				Error string `json:"error"`
 			}
-			if err := json.Unmarshal(r.Body.Bytes(), &response); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, json.Unmarshal(r.Body.Bytes(), &response))
 			if response.Code != "bad_request" || response.Error != tc.message {
 				t.Fatalf("error = %+v, want bad_request with %q", response, tc.message)
 			}
@@ -125,8 +119,7 @@ func TestConversationSwitchFreshSegmentQueuesOnActiveMainAgy(t *testing.T) {
 	if err != nil || logical == nil || logical.Epoch != 2 || len(logical.Segments) != 2 || len(visibleSegments(logical)) != 2 {
 		t.Fatalf("same-execution rotation did not retain two segments at epoch 2: %+v, %v", logical, err)
 	}
-	active, ok := logical.Active()
-	if !ok || active.ID == logical.Segments[0].ID || active.Launcher != "gem-agy" || active.Model != "test-model" || logical.Switch != nil {
+	if active, ok := logical.Active(); !ok || active.ID == logical.Segments[0].ID || active.Launcher != "gem-agy" || active.Model != "test-model" || logical.Switch != nil {
 		t.Fatalf("fresh target is not the active same-execution segment: %+v", logical)
 	}
 	preparations := conversationSwitchTestPreparations(r)
@@ -138,23 +131,11 @@ func TestConversationSwitchFreshSegmentQueuesOnActiveMainAgy(t *testing.T) {
 	}
 	conversationSwitchTestNoSyntheticMessage(t, r)
 
-	var mu sync.Mutex
-	var sent []map[string]any
-	r.f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
-		var p map[string]any
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, err
-		}
-		mu.Lock()
-		sent = append(sent, p)
-		mu.Unlock()
-		return map[string]any{"ok": true, "session_id": p["session_id"]}, nil
-	})
 	to := func(id string) []map[string]any {
-		mu.Lock()
-		defer mu.Unlock()
+		r.f.mu.Lock()
+		defer r.f.mu.Unlock()
 		var out []map[string]any
-		for _, p := range sent {
+		for _, p := range r.f.agentSent {
 			if p["session_id"] == id {
 				out = append(out, p)
 			}
@@ -163,9 +144,7 @@ func TestConversationSwitchFreshSegmentQueuesOnActiveMainAgy(t *testing.T) {
 	}
 	send := func(text, id string) {
 		t.Helper()
-		if err := r.s.call(ctx, "server", DeviceSessionSend, map[string]any{"session_id": "main-chat", "text": text, "client_msg_id": id}, nil); err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, r.s.call(ctx, "server", DeviceSessionSend, map[string]any{"session_id": "main-chat", "text": text, "client_msg_id": id}, nil))
 	}
 	send("continue with the current request", "fresh-owner-1")
 	waitFor(t, "the first input on the fresh agy segment", func() bool {
@@ -288,19 +267,15 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 		r := newFreshAgyRig(t, checkpointSummary)
 		ctx := t.Context()
 		// Seed Postgres conversation_histories with SummaryKnown=true and empty summary (as recorded before agy checkpoint extraction).
-		if err := r.d.PutConversationPage(ctx, db.ConversationPage{
+		mustDo(t, r.d.PutConversationPage(ctx, db.ConversationPage{
 			MachineID: "server", SessionID: "agy-chat", History: "h1", Revision: 100,
 			FromSeq: 0, ThroughSeq: 2, Tail: true,
 			Items: []proto.Item{
 				{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "earlier question"},
 				{ID: "a1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "earlier answer"},
 			},
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.d.PutConversationSummary(ctx, "server", "agy-chat", "h1", 100, ""); err != nil {
-			t.Fatal(err)
-		}
+		}))
+		mustDo(t, r.d.PutConversationSummary(ctx, "server", "agy-chat", "h1", 100, ""))
 		started := freshSegmentSwitchToolCall(t, r.s, `{"conversation_ids":["agy-chat"],"launcher":"gem-agy","model":"test-model","fresh_segment":true}`)
 		conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"agy-chat": convswitch.Switched})
 		status := freshSegmentSwitchToolCall(t, r.s, `{"batch_id":"`+started.BatchID+`"}`)
@@ -316,9 +291,7 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 			t.Fatalf("no active segment: %+v", logical)
 		}
 		rawHandoff, err := r.d.ConversationPendingHandoff(ctx, "server", "agy-chat", active.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, err)
 		var saved mainHandoff
 		if err := json.Unmarshal(rawHandoff, &saved); err != nil || saved.Summary != checkpointSummary || saved.SummarySource != proto.HandoffSummaryRuntime {
 			t.Fatalf("saved handoff did not keep live checkpoint summary: %+v (err=%v)", saved, err)
@@ -342,9 +315,7 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 		r.setTurn(proto.StatusIdle)
 		text, err := r.s.runTool(ownerConfirmed(context.Background()), "server", "main-chat", "conversations_switch",
 			json.RawMessage(`{"conversation_ids":["fresh-chat"],"launcher":"sub","model":"old-model","effort":"high"}`))
-		if err != nil {
-			t.Fatalf("conversations_switch: %v", err)
-		}
+		mustDo(t, err)
 		if strings.Contains(text, `"summary_source"`) || strings.Contains(text, `"summary_fallback"`) {
 			t.Fatalf("in-place switch must omit handoff summary fields: %s", text)
 		}
@@ -353,9 +324,7 @@ func TestConversationSwitchSummarySourceAndFallbackReceipt(t *testing.T) {
 
 func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
 	file, ctx, now := filepath.Join(t.TempDir(), "manager.json"), context.Background(), time.Now().UTC()
-	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"idle_minutes":20,"min_compactions":2,"session_ids":["lead-a","lead-b"],"exclude_session_ids":["lead-b"]}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"idle_minutes":20,"min_compactions":2,"session_ids":["lead-a","lead-b"],"exclude_session_ids":["lead-b"]}}}`), 0o600))
 	s := newTestService(t, newFakeHub().withMachine())
 	if s.autoFreshSegmentPolicy().Enabled() {
 		t.Fatal("default manager config must leave auto_fresh_segment disabled")
@@ -365,12 +334,7 @@ func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
 	if targets := s.autoFresh().Targets(ctx, p); !p.Enabled() || p.IdleMinutes() != 20 || p.MinCompactions() != 2 || p.MaxItems() != segmentrotate.DefaultMaxItems || len(targets) != 1 || targets[0].Session() != "lead-a" {
 		t.Fatalf("unexpected auto_fresh_segment policy/targets: %+v %+v", p, targets)
 	}
-	if st := (convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{{CreatedAt: now.Add(-10 * time.Minute), Items: []convswitch.ConversationSwitchItem{{Machine: "server", ConversationID: "lead-a", Outcome: convswitch.Switched}}, AutoFresh: &convswitch.ConversationSwitchAutoFresh{Settled: true}}}}); !s.autoFresh().PersistedCoolingDown(st, "server", "lead-a", now, p) || s.autoFresh().PersistedCoolingDown(st, "server", "lead-a", now.Add(2*time.Hour), p) {
-		t.Fatal("persisted AutoFresh cooldown check mismatch")
-	}
-	if err := os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"min_compactions":0,"max_items":0}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, os.WriteFile(file, []byte(`{"assistant":{"auto_fresh_segment":{"enabled":true,"min_compactions":0,"max_items":0}}}`), 0o600))
 	if _, err := readOwnConfig(file); err == nil || s.autoFreshSegmentPolicy().Enabled() {
 		t.Fatal("invalid manager.json must be rejected and fail closed")
 	}
@@ -381,5 +345,37 @@ func TestAutoFreshSegmentManagerConfigAndBoundedRender(t *testing.T) {
 	rendered := renderLogicalHandoff("en", mainHandoff{Summary: `<persona-context kind="compaction-recovery" title="Compaction recovery" checkpoint="cp-1">old</persona-context>` + strings.Repeat("多字节🚀", 4000), OpenTodos: ptrs}, "keep user text")
 	if prefix := strings.TrimSuffix(rendered, "keep user text"); len(ptrs) == 0 || len(ptrs) > segmentrotate.OpenTodosMaxBytes || !strings.Contains(ptrs, "todo_open") || !strings.Contains(ptrs, "blocker: review") || strings.Contains(ptrs, "todo_done") || strings.Contains(ptrs, "todo_other") || s.handoffOpenTodos(ctx, "lead-empty") != "" || !utf8.ValidString(rendered) || !strings.HasSuffix(rendered, "\nkeep user text") || len(prefix) > segmentrotate.BlockMaxBytes || strings.Count(prefix, "<persona-context") != 1 || strings.Contains(prefix, "Compaction recovery") || !strings.Contains(prefix, "todo_open") {
 		t.Fatalf("handoff/open-todos invariant violated: ptrs=%q bytes=%d tags=%d", ptrs, len(prefix), strings.Count(prefix, "<persona-context"))
+	}
+}
+
+func TestAutoFreshInputWinsAtActivation(t *testing.T) {
+	r := newFreshAgyRig(t, "")
+	ctx, now := t.Context(), time.Now()
+	const sid = "main-chat"
+	row := proto.Session{MachineID: "server", SessionID: sid, Assistant: true, Agent: "agy", Launcher: "gem-agy", Model: "test-model",
+		Status: proto.StatusIdle, State: proto.StateIdle, ContextTokens: 100, Rev: 100, UpdatedAt: now.Add(-time.Hour)}
+	r.f.setSessions("server", row)
+	sw := r.s.convswitch()
+	policy := segmentrotate.NewPolicy(true, 10, 0, 0, 60, 30, true, false).WithTaskBoundary(0, 50)
+	sw.Rotations().SetOverridePolicy(&policy)
+	if sw.Rotations().Sweep(ctx, r.s.autoFresh(), now) != 1 {
+		t.Fatal("expected one automatic rotation")
+	}
+	r.f.beforeNodeCall("assistant.segment.retire", func(ctx context.Context, _ DeviceCall) error {
+		r.f.beforeNodeCall("assistant.segment.retire", nil)
+		return r.d.EnqueueConversationInput(ctx, "server", sid, "owner", 1, json.RawMessage(`{"method":"assistant.send","params":{"session_id":"main-chat","text":"new input","client_msg_id":"owner"}}`))
+	})
+	source, err := r.d.LogicalConversation(ctx, "server", sid)
+	mustDo(t, err)
+	if err := r.s.advanceLogicalConversation(ctx, r.d, source); !errors.Is(err, db.ErrConversationEpoch) {
+		t.Fatalf("input did not cancel activation: %v", err)
+	}
+	state, err := sw.Refresh(ctx)
+	mustDo(t, err)
+	c, err := r.d.LogicalConversation(ctx, "server", sid)
+	mustDo(t, err)
+	pending, err := r.d.ConversationInputPending(ctx, "server", sid)
+	if err != nil || !pending || c.Epoch != 1 || c.Switch != nil || state.Batches[0].Items[0].Outcome != convswitch.Refused {
+		t.Fatalf("expected input on original segment, pending=%v epoch=%d batch=%+v err=%v", pending, c.Epoch, state.Batches, err)
 	}
 }

@@ -8,7 +8,7 @@
 // named for the meeting. In the desktop app the call rings the app too (#21403): its notification's Answer and Decline
 // act as this card's.
 import { useEffect, useRef, useState } from "react";
-import { takeAnsweredCall } from "../../core/module-host";
+import { takeAnsweredCall } from "../../core/module-page-slots";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { conversationRoute } from "../../lib/conversation-page";
@@ -16,9 +16,10 @@ import type { DesktopRingAction } from "../../lib/desktop-types";
 import { closeNotification, postNotification } from "../../lib/notify";
 import { navigate } from "../../lib/router";
 import { getState, onHubEvent } from "../../lib/store";
-import { requestVoiceCall } from "../../lib/voice-request";
+import { requestVoiceCall, type OutboundCallContextPacket } from "../../lib/voice-request";
 import { Button } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { DEFAULT_REALTIME_FALLBACK_MS, launchOutboundCall } from "./outbound-call";
 
 /** GET /api/v1/assistant/calls/{id}: what the card reads of a call. */
 export interface IncomingCallView {
@@ -26,8 +27,11 @@ export interface IncomingCallView {
   title: string;
   state: string;
   kind?: string;
+  body?: string;
+  happening?: string;
   machine_id?: string;
   conversation_id?: string;
+  context_packet?: OutboundCallContextPacket;
 }
 
 /** ringing; answering (this page's answer is on its way); elsewhere (another device answered). */
@@ -42,7 +46,7 @@ export function callTitle(c: Pick<IncomingCallView, "kind">): string {
   return c.kind === "review" ? t("assistant-urgentcall.incoming_review") : t("assistant-urgentcall.incoming_urgent");
 }
 
-export function IncomingCall({ id, onGone }: { id: string; onGone: () => void }) {
+export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: () => void; onFallback?: (call: IncomingCallView) => void }) {
   const [call, setCall] = useState<IncomingCallView | null>(null);
   const [phase, setPhase] = useState<Phase>("ringing");
   const gone = useRef(onGone);
@@ -122,7 +126,18 @@ export function IncomingCall({ id, onGone }: { id: string; onGone: () => void })
     }
     const s = getState();
     if (call.machine_id && call.conversation_id) {
-      requestVoiceCall(call.machine_id, call.conversation_id);
+      const fallbackAfterMs = call.context_packet?.fallback_after_ms ?? DEFAULT_REALTIME_FALLBACK_MS;
+      // Start the 2 s fallback deadline immediately at answer time through the reusable outbound block (M6).
+      void launchOutboundCall({
+        callID: call.id,
+        machineID: call.machine_id,
+        conversationID: call.conversation_id,
+        contextPacket: call.context_packet,
+        timeoutMs: fallbackAfterMs,
+        requestRealtime: (mid, sid, outbound) => requestVoiceCall(mid, sid, undefined, outbound),
+      }).then((mode) => {
+        if (mode === "walkie_talkie") onFallback?.(call);
+      });
       navigate(conversationRoute(call.machine_id, call.conversation_id, s.sessions, s.assistant));
     }
     gone.current();

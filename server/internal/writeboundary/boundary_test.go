@@ -684,6 +684,11 @@ func TestCheckCommandGrepGitGhAndDateReadOnlyForms(t *testing.T) {
 		`date -z UTC +%Y-%m-%d`,
 		`date -j -f "%Y-%m-%d" "2026-01-01" +%s`,
 		`date -ju -f "%Y-%m-%d" "2026-01-01" +%s`,
+		`date -jf "%Y-%m-%d" "2026-01-01" +%s`,
+		`date -ujf "%Y-%m-%dT%H:%M:%SZ" "2026-01-01T00:00:00Z" +%s`,
+		`date -jv-1d +%Y-%m-%d`,
+		`date -uR`,
+		`date -uIseconds`,
 	}
 	for _, cmd := range allowed {
 		t.Run("allow/"+cmd, func(t *testing.T) {
@@ -716,6 +721,9 @@ func TestCheckCommandGrepGitGhAndDateReadOnlyForms(t *testing.T) {
 		`date --set="2026-01-01"`,
 		`date 010100002026`,
 		`date -f "%Y-%m-%d" "2026-01-01" +%s`,
+		`date -j -f "%Y-%m-%d" +%s`,
+		`date -js "2026-01-01"`,
+		`date -j -f "%Y-%m-%d" "2026-01-01" extra +%s`,
 		`date -d`,
 		`date --date=`,
 		`date -r`,
@@ -1186,6 +1194,196 @@ func TestCheckCommandGitSubmoduleReflogTagRgSortFalsePositives(t *testing.T) {
 		"git submodule update --init",
 		"rg --passthru --pre=sh needle README.md",
 		"sort --ignore-nonprinting -o " + f.repo + "/out.txt README.md",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}
+
+func TestCheckCommandTreeYqLsofFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"tree --inodes --device --nolinks -L 2 .",
+		"yq -o=json '.name' README.md",
+		"yq eval -r -P '.version' README.md",
+		"lsof -wnPl -i TCP@127.0.0.1:8080,8443 -s TCP:LISTEN,ESTABLISHED",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	for _, cmd := range []string{
+		"tree --inodes -o " + f.repo + "/out.txt .",
+		"yq -i '.name' README.md",
+		"yq -o=shell '.name' README.md",
+		"lsof -i @example.com:80",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}
+
+func TestCheckCommandFileFlagsFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"rm --dir empty_dir",
+		"cp -u note.md note.copy",
+		"cp --update --no-dereference note.md note.copy",
+		"cp --remove-destination note.md note.copy",
+		"mv -u note.md note.moved",
+		"mv --update note.md note.moved",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	for _, cmd := range []string{
+		"rm --dir " + f.repo + "/dir",
+		"cp -u note.md " + f.repo + "/out",
+		"cp --no-dereference note.md " + f.repo + "/out",
+		"mv -u note.md " + f.repo + "/out",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}
+
+func TestCheckCommandSedRangeDiffRgBoolFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"sed -z 's/a/b/g' README.md",
+		"sed --null-data '1p' README.md",
+		"sed --posix -n '1,5p' README.md",
+		"sed --sandbox 's/a/b/g' README.md",
+		"sed -zn '1p' README.md",
+		"git range-diff origin/main..old origin/main..new",
+		"git range-diff --dual-color --creation-factor=60 A...B",
+		"git range-diff --left-only --no-dual-color A..B C..D",
+		"rg --no-follow -- --pre=sh README.md",
+		"rg --no-column -e --pre=sh README.md",
+		"rg --no-crlf -- --pre=sh README.md",
+		"rg --stop-on-nonmatch -- --pre=sh README.md",
+		"rg --no-stats -- --pre=sh README.md",
+		"rg --no-ignore-messages -- --pre=sh README.md",
+		"rg --no-ignore-files -e --pre=sh README.md",
+		"rg --no-ignore-exclude -- --pre=sh README.md",
+		"rg --type-list -- --pre=sh",
+		"rg --unicode -- --pre=sh README.md",
+		"sort --debug -n README.md",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	// In-place sed with -z / --null-data / --posix / --sandbox inside writable root.
+	for _, cmd := range []string{
+		"sed -z -i 's/a/b/g' note.md",
+		"sed --null-data --in-place 's/a/b/g' note.md",
+		"sed --posix -i 's/a/b/g' note.md",
+		"sed --sandbox -i 's/a/b/g' note.md",
+		"sed -zi 's/a/b/g' note.md",
+	} {
+		t.Run("allow-writable/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass inside writable root, got %+v", cmd, got)
+			}
+		})
+	}
+
+	// Guards must remain intact.
+	for _, cmd := range []string{
+		"sed -z -i 's/a/b/g' " + f.repo + "/README.md",
+		"sed --null-data=1 '1p' README.md",
+		"sed --sandbox=1 '1p' README.md",
+		"sed --posix=1 '1p' README.md",
+		"sed --sandbox 's/a/b/e' README.md",
+		"sed -iz 's/a/b/g' note.md",
+		"git range-diff --output=" + f.repo + "/out.diff A...B",
+		"git range-diff --ext-diff A...B",
+		"git range-diff --textconv A...B",
+		"rg --no-follow --pre=sh needle README.md",
+		"rg --no-column --pre-glob=*.txt needle README.md",
+		"sort --debug=1 README.md",
+		"sort --debug -o " + f.repo + "/out.txt README.md",
+	} {
+		t.Run("refuse/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.assistant, cmd); got.Action() != Deny {
+				t.Errorf("%q should be denied, got %+v", cmd, got)
+			}
+		})
+	}
+}
+
+func TestCheckCommandSortTreeAndGHReadOnlyFalsePositives(t *testing.T) {
+	f := setup(t)
+	b := f.boundary(ModeEnforce)
+
+	for _, cmd := range []string{
+		"sort --random-sort README.md",
+		"sort --check=quiet README.md",
+		"sort --check=silent README.md",
+		"sort --check=diagnose-first README.md",
+		"tree --sort mtime .",
+		"tree --sort=size .",
+		"tree --filelimit 50 .",
+		"tree --filelimit=50 .",
+		"tree --charset ascii .",
+		"tree --timefmt=%Y-%m-%d .",
+		"gh project list --owner @me",
+		"gh project view 1 --owner @me",
+		"gh project item-list 1 --owner @me -L 20",
+		"gh project field-list 1 --owner @me",
+		"gh ruleset list -o nwverse",
+		"gh ruleset view 42 -o nwverse",
+		"gh ruleset check main",
+		"gh cache list -R owner/repo",
+		"gh alias list",
+		"gh extension list",
+		"gh api repos/o/r/pulls/1 -H 'Accept: application/vnd.github.diff'",
+	} {
+		t.Run("allow/"+cmd, func(t *testing.T) {
+			if got := b.CheckCommand(f.repo, cmd); got.Action() != Pass {
+				t.Errorf("%q should pass, got %+v", cmd, got)
+			}
+		})
+	}
+
+	for _, cmd := range []string{
+		"sort --check=invalid README.md",
+		"sort --random-sort -o " + f.repo + "/out.txt README.md",
+		"tree --sort=size -o " + f.repo + "/out.txt .",
+		"tree --filelimit=50 -R .",
+		"gh project create --owner @me",
+		"gh project list --web",
+		"gh ruleset list -w",
+		"gh cache delete 123",
+		"gh alias set pv 'pr view'",
+		"gh extension install owner/gh-ext",
+		"gh api repos/o/r -H 'Authorization: Bearer secret'",
 	} {
 		t.Run("refuse/"+cmd, func(t *testing.T) {
 			if got := b.CheckCommand(f.repo, cmd); got.Action() != Deny {

@@ -1,9 +1,29 @@
 package taskapp
 
 import (
+	"strings"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
+
+// ObservedDeliveryPRHeads collects non-empty trimmed head OIDs keyed by normalized PR key.
+func ObservedDeliveryPRHeads(prs []string, normalize, headOf func(string) string) map[string]string {
+	var heads map[string]string
+	for _, pr := range prs {
+		key := normalize(pr)
+		if key == "" {
+			continue
+		}
+		if head := strings.TrimSpace(headOf(pr)); head != "" {
+			if heads == nil {
+				heads = map[string]string{}
+			}
+			heads[key] = head
+		}
+	}
+	return heads
+}
 
 const (
 	DeliveryGateOff    = "off"

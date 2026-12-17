@@ -103,7 +103,7 @@ func TestAgyExternalBackgroundAfterCLIExit(t *testing.T) {
 	input := agyExitTestTranscript
 	transcript := agyTestFile(t, root, agyTestID, input)
 	meta, ok := n.agyTranscriptMeta(agyTestID)
-	if !ok || meta.turn.finalSeq != 3 || len(meta.background.running) != 1 {
+	if !ok || meta.Turn().FinalSeq() != 3 || len(meta.background.running) != 1 {
 		t.Fatalf("expected completed turn with one unfinished task, got %+v", meta)
 	}
 

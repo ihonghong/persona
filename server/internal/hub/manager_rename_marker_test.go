@@ -39,8 +39,7 @@ func TestBuiltinAssistantRenameMarkerKeepsOwnerChoice(t *testing.T) {
 	getBuiltinName := func(lang string) string {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/managers", nil)
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Accept-Language", lang)
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Accept-Language": {lang}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -76,8 +75,7 @@ func TestBuiltinAssistantRenameMarkerKeepsOwnerChoice(t *testing.T) {
 	// The owner explicitly saves the seed literal as the built-in's name.
 	patchBody, _ := json.Marshal(map[string]string{"name": defaultBuiltinMgrName})
 	req, _ := http.NewRequest(http.MethodPatch, srv.URL+"/api/v1/managers/"+assistantwire.AssistantID, bytes.NewReader(patchBody))
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

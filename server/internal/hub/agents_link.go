@@ -119,13 +119,18 @@ func (h *Hub) requireStartCapability(w http.ResponseWriter, ctx context.Context,
 // Capture capability and connection together. A status update can change either
 // while an HTTP request is in flight.
 func (h *Hub) startConnection(owner, capability string) (*busConn, bool) {
+	c, caps := h.startPeer(owner)
+	return c, slices.Contains(caps, capability)
+}
+
+func (h *Hub) startPeer(owner string) (*busConn, []string) {
 	h.bus.mu.Lock()
 	defer h.bus.mu.Unlock()
 	c := h.bus.current[owner]
 	if c == nil || c.replaced {
-		return nil, false
+		return nil, nil
 	}
-	return c, slices.Contains(c.presence.Capabilities, capability)
+	return c, c.presence.Capabilities
 }
 
 // The pool belongs to the request's manager, even if another manager owns
@@ -174,17 +179,21 @@ func (h *Hub) releaseExecutionPoolSlot(owner string, id assistantwire.ExecutionP
 // settle out of Starting (matches the manager's reservation TTL).
 var poolSlotSettleWait = 4 * time.Minute
 
-// releasePoolSlotOnceSettled mirrors modelUsedOnceStarted for async starts: holds the pool reservation until the node's
-// session leaves Starting (running or failed) or poolSlotSettleWait elapses, then releases it.
-func (h *Hub) releasePoolSlotOnceSettled(owner, machine, sid string, id assistantwire.ExecutionPoolReservationID) {
-	defer h.releaseExecutionPoolSlot(owner, id)
-	for end := time.Now().Add(poolSlotSettleWait); time.Now().Before(end); time.Sleep(startSettlePoll) {
+// Pool reservations and legacy model notifications both wait for a terminal row.
+func (h *Hub) settledStart(machine, sid string, wait time.Duration) (proto.Session, bool) {
+	for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(startSettlePoll) {
 		if m := h.localMachine(machine); m != nil {
 			if s, ok := m.session(sid); ok && !s.Starting {
-				return
+				return s, true
 			}
 		}
 	}
+	return proto.Session{}, false
+}
+
+func (h *Hub) releasePoolSlotOnceSettled(owner, machine, sid string, id assistantwire.ExecutionPoolReservationID) {
+	h.settledStart(machine, sid, poolSlotSettleWait)
+	h.releaseExecutionPoolSlot(owner, id)
 }
 
 // attachSessionLinks has the manager keep the links a start asked for (POST /api/v1/sessions parent and links): all of
@@ -209,16 +218,19 @@ func (h *Hub) attachSessionLinks(ctx context.Context, owner, machineID, sessionI
 
 // agentStartParams selects the protocol once, on the connection that will take
 // the request. The manager cannot replace the admitted input in a typed plan.
-func (h *Hub) agentStartParams(ctx context.Context, owner string, m *Machine, p sessionStartRequest, params map[string]any, nameFrom string) (note string, err error) {
+func (h *Hub) agentStartParams(ctx context.Context, owner string, m *Machine, p sessionStartRequest, params map[string]any, nameFrom string) (note string, results *busConn, err error) {
 	if !h.waitManagerOf(ctx, owner) {
-		return "", errManagerOffline
+		return "", nil, errManagerOffline
 	}
-	conn, negotiated := h.startConnection(owner, assistantwire.CapabilityAgentStartPlan)
+	conn, caps := h.startPeer(owner)
 	if conn == nil || h.machineOwner(m.cfg.ID) != owner {
-		return "", errManagerOffline
+		return "", nil, errManagerOffline
 	}
 	req := assistantwire.AgentStartParams{MachineID: m.cfg.ID, NameFrom: nameFrom, Lang: string(h.contextLang(ctx))}
-	if negotiated && p.TodoID == "" {
+	if p.TodoID == "" && slices.Contains(caps, assistantwire.CapabilityAgentStartPlan) {
+		if slices.Contains(caps, assistantwire.CapabilityAgentStartResults) {
+			results = conn
+		}
 		req.Plan = &assistantwire.AgentStartIntent{
 			AgentStartSelection: assistantwire.AgentStartSelection{
 				Launcher: p.Launcher, Model: p.Model, Effort: p.Effort, AgentType: assistantwire.AgentRuntime(p.AgentType),
@@ -268,11 +280,11 @@ func (h *Hub) agentStartParams(ctx context.Context, owner string, m *Machine, p 
 	var re *rpc.Error
 	switch {
 	case errors.As(err, &re) && re.Code == assistantwire.CodeBadRequest:
-		return "", &startRefused{re.Message}
+		return "", nil, &startRefused{re.Message}
 	case errors.Is(err, errBusOffline):
-		return "", fmt.Errorf("%s: %w", m.cfg.ID, errManagerOffline)
+		return "", nil, fmt.Errorf("%s: %w", m.cfg.ID, errManagerOffline)
 	}
-	return note, err
+	return note, results, err
 }
 
 // startRefused is the manager's refusal of a start (the request itself is wrong: 400).
@@ -327,25 +339,10 @@ const (
 	startSettlePoll = 250 * time.Millisecond
 )
 
-// modelUsedOnceStarted is modelUsed for a start the node answered before it ran (async, node/starting.go): the
-// launcher's model check (a launcher that fixes its own --model, an agent that takes none) and the agent coming up
-// happen after the answer. The model is told once the session is listed as started, and not when its start failed
-// (listed with its error) or it never showed in time.
-func (h *Hub) modelUsedOnceStarted(machine, sid, launcher, model string) {
-	for end := time.Now().Add(startSettleWait); time.Now().Before(end); time.Sleep(startSettlePoll) {
-		var s proto.Session
-		ok := false
-		if m := h.localMachine(machine); m != nil { // looked up each time: the machine may reconnect meanwhile
-			s, ok = m.session(sid)
-		}
-		switch {
-		case !ok || s.Starting:
-			continue // not listed yet, or still starting
-		case s.StartError != "":
-			return
-		}
-		h.modelUsed(h.machineOwner(machine), machine, launcher, model)
-		return
+// Older managers still rely on the Hub to wait before sending models.used.
+func (h *Hub) modelUsedOnceStarted(owner, machine, sid, launcher, model string) {
+	if s, ok := h.settledStart(machine, sid, startSettleWait); ok && s.StartError == "" && s.StartErrorCode == "" {
+		h.modelUsed(owner, machine, launcher, model)
 	}
 }
 

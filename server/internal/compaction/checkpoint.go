@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/compaction/discussion"
 )
 
 const lifetime = 30 * 24 * time.Hour
@@ -72,10 +74,10 @@ func cacheOK(dir string, create bool) bool {
 }
 
 // Skip an entire oversized attachment and resume at the next physical line.
-func scan(ctx context.Context, f io.Reader, id string, p CompactionProfile) []byte {
+func scan(ctx context.Context, f io.Reader, id string, p CompactionProfile) *discussion.Ledger {
 	const maxLine = 16 << 20
 	r := bufio.NewReaderSize(f, 64<<10)
-	var l ledger
+	var l discussion.Ledger
 	var line []byte
 	skip := false
 	seq := 0
@@ -95,10 +97,10 @@ func scan(ctx context.Context, f io.Reader, id string, p CompactionProfile) []by
 		}
 		seq++
 		if !skip && len(line) > 0 {
-			l.collect(ctx, line, id, seq, p.Budget())
+			l.Collect(ctx, line, id, seq, p)
 		}
 		if err == io.EOF {
-			return l.fit(p)
+			return &l
 		}
 		line = line[:0]
 		skip = false
@@ -106,8 +108,32 @@ func scan(ctx context.Context, f io.Reader, id string, p CompactionProfile) []by
 	return nil
 }
 
+// CaptureForHook stops waiting at the hook's shorter deadline even if a
+// filesystem call is still in flight. CaptureSession checks that same
+// context before replacing the cache and publishing the session update.
+func CaptureForHook(ctx context.Context, capture func(context.Context) bool) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	result := make(chan bool, 1)
+	go func() { result <- capture(ctx) }()
+	select {
+	case ok := <-result:
+		return ok && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // Capture serializes a session's scan, atomic replacement and validation.
 func Capture(parent context.Context, dir, id, transcript string, p CompactionProfile) bool {
+	return CaptureSession(parent, dir, id, transcript, p, nil, nil)
+}
+
+// CaptureSession holds the same stripe through read, merge, durable cache
+// replacement and publication. Only a verified fresh scan may authorize idle
+// compaction. A previous ledger alone never satisfies that condition.
+func CaptureSession(parent context.Context, dir, id, transcript string, p CompactionProfile, load func() string, save func(string) bool) bool {
 	if dir == "" || id == "" || filepath.Base(transcript) != id+".jsonl" || parent.Err() != nil {
 		return false
 	}
@@ -123,8 +149,19 @@ func Capture(parent context.Context, dir, id, transcript string, p CompactionPro
 	if f == nil {
 		return false
 	}
-	data := scan(ctx, f, id, p)
+	fresh := scan(ctx, f, id, p)
 	f.Close()
+	if fresh == nil || ctx.Err() != nil {
+		return false
+	}
+	var data []byte
+	var saved string
+	if p == Discussion() && load != nil && save != nil {
+		saved = discussion.Update(id, load(), *fresh)
+		data = []byte(saved)
+	} else {
+		data = fresh.Encode(p.Budget())
+	}
 	if len(data) == 0 || ctx.Err() != nil || !cacheOK(dir, true) {
 		return false
 	}
@@ -143,7 +180,10 @@ func Capture(parent context.Context, dir, id, transcript string, p CompactionPro
 	if closeErr := tmp.Close(); err != nil || closeErr != nil || ctx.Err() != nil || os.Rename(tmp.Name(), dest) != nil {
 		return false
 	}
-	return Restore(read(dest), p) != "" && ctx.Err() == nil
+	if got := read(dest); got != string(data) || Restore(discussion.Cached(id, got, p), p) == "" || ctx.Err() != nil {
+		return false
+	}
+	return saved == "" || save(saved)
 }
 
 func read(name string) string {
@@ -164,7 +204,21 @@ func read(name string) string {
 	return string(b)
 }
 
+// Recovery prefers session state even after the node cache has expired.
+func Recovery(dir, id string, p CompactionProfile, saved string) string {
+	if p == Discussion() {
+		if raw := discussion.Read(id, saved); raw != "" {
+			return discussion.ForRecovery(raw, p)
+		}
+	}
+	return discussion.ForRecovery(discussion.Cached(id, load(dir, id), p), p)
+}
+
 func Load(dir, id string) string {
+	return discussion.Cached(id, load(dir, id), Discussion())
+}
+
+func load(dir, id string) string {
 	if dir == "" || id == "" || !cacheOK(dir, false) {
 		return ""
 	}

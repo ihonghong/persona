@@ -34,7 +34,7 @@ func TestAndroidAppRoutes(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/app/android/"+path, nil)
 		r.RemoteAddr = net.JoinHostPort(netip.AddrFrom4([4]byte{127, 0, 0, 1}).String(), "1")
 		if credential != "" {
-			r.Header.Set("Authorization", "Bearer "+credential)
+			r.Header = http.Header{"Authorization": {"Bearer " + credential}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		}
 		r.Header.Set("Range", byteRange)
 		w := httptest.NewRecorder()
@@ -129,7 +129,7 @@ func TestAndroidAPKGzipCopy(t *testing.T) {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/v1/app/android/"+path, nil)
 		r.RemoteAddr = net.JoinHostPort(netip.AddrFrom4([4]byte{127, 0, 0, 1}).String(), "1")
-		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		for i := 0; i+1 < len(headers); i += 2 {
 			r.Header.Set(headers[i], headers[i+1])
 		}

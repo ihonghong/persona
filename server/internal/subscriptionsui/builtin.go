@@ -395,7 +395,7 @@ func (p *pages) builtinSwitchVia(values map[string]string) (wire.ActionResult, e
 // builtinConfirm is what turning a built-in source's destination on asks: as a subscription's, what it reads and
 // which model sorts it; nothing is pulled on a schedule the pages set.
 func (p *pages) builtinConfirm(dest string, b Builtin) string {
-	purpose, every := "inbox.triage", b.InboxEvery
+	purpose, every := sortingItems, b.InboxEvery
 	if dest == "to_kb" {
 		purpose, every = "kb", b.ArchiveEvery
 	}

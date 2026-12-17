@@ -1,0 +1,23 @@
+{
+  "forbidden": "Persona を会議に参加させられるのは、あなたがサインインしているデバイスだけです。",
+  "err_off": "このサーバーでは今、Persona をオンライン会議に参加させられません。会議サービスを接続し、その設定で会議への参加をオンにしてください。",
+  "err_input": "Persona が参加できる会議のリンクや番号ではないか、予約の情報が足りません。確認してもう一度試してください。",
+  "err_not_found": "その会議または予約はもうありません。更新してもう一度試してください。",
+  "err_calendar": "カレンダーを読み込めませんでした。しばらくしてからもう一度試すか、会議のリンクを貼り付けてください。",
+  "err_grant_unavailable": "このサーバーではカレンダーの読み込みを設定できません。会議のリンクを貼り付けてください。",
+  "meeting_titled": "「{title}」",
+  "meeting_number": "会議 {number}",
+  "booking_skipped_overlap": "{meeting} はスキップしました。先に始まる {other} と時間が重なっていて、Persona は一度に 1 つの会議にしか参加できません。",
+  "booking_skipped_rule": "自動参加ルールで選ばれた{meeting}には参加しません。あなたが自分で予約した{other}と時間が重なっていて、Persona は一度に 1 つの会議にしか参加できません。",
+  "booking_series_ended": "{meeting} はカレンダーで繰り返されなくなりました（終了、削除、または退出）。Persona はその予約を削除しました。",
+  "booking_event_gone": "{meeting} はカレンダーにもうないため、Persona はその予約を削除しました。参加しません。",
+  "err_unavailable": "Persona サーバーは今、予約を読み込めないか保存できません。または会議のアカウントが変わりつつあります。何も変更されていません。少ししてからもう一度お試しください。",
+  "err_changed": "この予約は表示された後に変わりました。もう一度確認してから取り消してください。",
+  "err_limit": "保存されている予約、または同じシリーズでスキップした会議が多すぎます。先にいくつか取り消してください。",
+  "join_busy": "Persona はすでに別の会議を待っているか参加中で、一度に参加できるのは一つだけです。先にそちらを止めてください。",
+  "booking_skipped_busy": "Persona は{meeting}をスキップしました。その時すでに{other}に参加しており、一度に参加できる会議は一つだけです。",
+  "booking_passcode_unreadable": "Persona は{meeting}に参加しませんでした。保存されたパスコードを読めなくなりました。パスコードを付けてもう一度予約してください。",
+  "booking_not_joinable": "Persona は{meeting}に参加しませんでした。その会議リンクまたは会議番号には Persona が参加できません。",
+  "booking_no_answer": "Persona は{meeting}に参加しませんでした。会議が終わるまで会議サービスから応答がありませんでした。",
+  "meeting_unnamed": "あなたの会議"
+}

@@ -15,6 +15,8 @@ import type { WorkLineStyle } from "../../lib/work-groups";
 export const ApprovalHostChat = createContext<{ mid: string; sid: string } | null>(null);
 
 export interface ChatContextValue {
+  /** A bounded preview while loading the transcript window. Avoid opening interactive cards twice. */
+  preparingWindow?: boolean;
   tasks: TaskIndex;
   /** The session's subagents, by the tool_use_id of the call that launched them. */
   subagents: Subagent[];
@@ -43,16 +45,6 @@ export interface ChatContextValue {
   /** The child sessions drawn as cards in this chat (#5120, lib/child-cards.ts), by the exchange each sits in. The same
    *  map while none moved: a child's own updates redraw only its card. */
   children?: ReadonlyMap<string, ChildPlace[]>;
-  /** A long chat mounts its finished off-screen exchanges near the viewport instead of all at once. Live exchanges and
-   *  the final two never get ChatView's `offscreen` watcher, so their immediate rendering path is unchanged. */
-  windowHistory?: boolean;
-  /** A deferred body just replaced its estimated placeholder. ChatView compensates it now and advances its observer
-   *  baseline; the old height was read before that commit. */
-  windowDrawn?: (section: HTMLElement, was: number) => void;
-  /** Suppresses eager `flushSync` mounting of deferred segments while a fast jump-to-bottom skips over them. */
-  suppressWindowMount?: { readonly current: boolean };
-  /** Registers a callback run once a fast jump settles so truly near-viewport deferred segments mount then. */
-  registerJumpSettled?: (fn: () => void) => () => void;
   /** The chat is drawn inside another page's panel (the Team panel's worker, ChatView `embedded`): what would open in
    *  the side panel opens in place instead, since that panel is the one it is drawn in (a workflow card, #5421). */
   embedded?: boolean;

@@ -20,7 +20,6 @@ import persona.core.designsystem.ModelPillWidth
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.UIPlacementEntryVariantTarget
 import persona.core.moduleapi.UIPlacementFormFactor
-import persona.core.moduleapi.UIPlacementRegion
 import persona.core.moduleapi.entryVariantTarget
 import persona.core.moduleapi.moveBefore
 import persona.core.moduleapi.restoreRegion
@@ -29,12 +28,11 @@ import persona.feature.chat.ChatActionPlacement
 import persona.feature.chat.ComposerModelVariant
 import persona.feature.chat.ComposerTool
 import persona.feature.chat.ConversationHeaderAction
-import persona.feature.chat.ConversationHeaderPlacement
+import persona.feature.chat.ConversationShell
 import persona.feature.chat.LocalSavedPromptPlacements
 import persona.feature.chat.LocalSavedPrompts
 import persona.feature.chat.MessageFooterAction
 import persona.feature.chat.SavedPromptPlacement
-import persona.feature.chat.chatActionsSnapshot
 import persona.feature.settings.ConversationPlacements
 import persona.feature.settings.PlacementRow
 import persona.feature.settings.PlacementSection
@@ -45,7 +43,7 @@ import persona.feature.settings.layoutLabel
 internal object AppConversationPlacements : ConversationPlacements {
     @Composable
     override fun header(state: UIPlacementEditorState, form: UIPlacementFormFactor): PlacementSection {
-        val layout = remember(state.snapshot, form) { ConversationHeaderPlacement(state.snapshot, form) }
+        val layout = remember(state, form) { ConversationShell(state, form) }.header
         val rows = ConversationHeaderAction.entries.map { action ->
             PlacementRow(action.id, stringResource(action.label), layout.choice(action), layout.target(action))
         }
@@ -71,24 +69,26 @@ internal object AppConversationPlacements : ConversationPlacements {
 
     @Composable
     override fun messages(state: UIPlacementEditorState, form: UIPlacementFormFactor) =
-        tools(state, form, MessageFooterAction.region) { layout ->
+        tools(state, form, ConversationShell::messages) { layout ->
             MessageFooterAction.entries.map { PlacementRow(it.id, stringResource(it.label), layout.choice(it)) } +
                 SecondaryPlacementRegion.MessageFooter.actions.map { PlacementRow(it.id, stringResource(it.layoutLabel), layout.choice(it)) }
         }
 
     @Composable
     override fun composer(state: UIPlacementEditorState, form: UIPlacementFormFactor) =
-        tools(state, form, ComposerTool.region) { layout ->
+        tools(state, form, ConversationShell::composer) { layout ->
             ComposerTool.entries.map { PlacementRow(it.id, stringResource(it.label), layout.choice(it)) }
         }
 
     @Composable
     private fun tools(
-        state: UIPlacementEditorState, form: UIPlacementFormFactor, region: UIPlacementRegion,
+        state: UIPlacementEditorState, form: UIPlacementFormFactor, select: (ConversationShell) -> ChatActionPlacement,
         actions: @Composable (ChatActionPlacement) -> List<PlacementRow>,
     ): PlacementSection {
-        val preview = state.chatActionsSnapshot()
-        val layout = remember(preview, form, region) { ChatActionPlacement(preview, form, region) }
+        val shell = remember(state, form) { ConversationShell(state, form) }
+        val preview = shell.actionSnapshot
+        val layout = select(shell)
+        val region = layout.region
         val rows = layout.order(actions(layout)) { it.id }.map { row ->
             val display = if (row.id == ComposerTool.Model.id) preview?.entryVariantTarget(region, form, row.id) else null
             row.copy(target = preview?.visibilityTarget(region, form, row.id), modelDisplay = display?.let { target ->

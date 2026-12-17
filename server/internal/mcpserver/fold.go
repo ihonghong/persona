@@ -128,7 +128,7 @@ func foldGroup(name string) string {
 	case name == "file_transfer" || name == "web_publish":
 		return "files"
 	case name == "report_to_supervisor" || name == "supervision_finish" || name == "interaction_answer" ||
-		name == "ask_user" || name == "ask_user_withdraw" || name == "notify_user" || name == "ask_escalate" ||
+		name == "propose_external_actions" || name == "ask_user" || name == "ask_user_withdraw" || name == "notify_user" || name == "ask_escalate" ||
 		name == "bot_group_reply" || name == "expand_event":
 		return "assistant"
 	case name == "search_knowledge" || name == "list_agents" || name == "send_to_agent" ||
@@ -142,21 +142,22 @@ func foldGroup(name string) string {
 // foldState is the per-list in-process search snapshot. It is rebuilt on every successful tools/list and never sent
 // to a client; the advertised tool slice in toolSnapshot stays the small core+meta list.
 type foldState struct {
-	entries []toolfold.Entry
-	byName  map[string]toolfold.Entry
+	readHints []string
+	entries   []toolfold.Entry
+	byName    map[string]toolfold.Entry
 	// core names are the non-deferred tools advertised directly in this snapshot; a meta call naming one is refused
 	// so clients keep calling core tools by their own names (the client-side per-name rule is not bypassed).
 	core map[string]bool
 }
 
-func newFoldState(entries []toolfold.Entry, core map[string]bool) *foldState {
+func newFoldState(entries []toolfold.Entry, core map[string]bool, hints ...string) *foldState {
 	byName := make(map[string]toolfold.Entry, len(entries))
 	for _, e := range entries {
 		if _, exists := byName[e.Name()]; !exists {
 			byName[e.Name()] = e // first occurrence wins; the reply is already visibility-filtered
 		}
 	}
-	return &foldState{entries: entries, byName: byName, core: core}
+	return &foldState{readHints: hints, entries: entries, byName: byName, core: core}
 }
 
 // foldMetaTool builds one advertised meta-tool definition from its prompt file (the single source of the
@@ -389,6 +390,9 @@ func foldCallRoute(ctx context.Context, metaName string, rawArgs json.RawMessage
 	}
 	// ③ The inner name must be in this session's permitted folded set.
 	entry, ok := st.byName[inner]
+	if !ok && slices.Contains(st.readHints, assistantwire.ReadHint(inner)) {
+		return foldRoute{matched: true, answer: toolResult(proto.TextResult("Read-only tool "+inner+" is not granted to this worker. Ask your supervisor for read_scopes on a new task. Do not search local credentials or scripts.", true))}
+	}
 	if !ok {
 		return foldRoute{matched: true, answer: toolResult(proto.TextResult(
 			"Unknown folded tool "+inner+": it is not in this session's permitted folding set. Use persona_tools_search to discover available tools.", true))}

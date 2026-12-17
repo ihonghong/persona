@@ -62,7 +62,7 @@ func TestLiveFirstPrompt(t *testing.T) {
 				t.Fatal(err)
 			}
 			pane, id := created.RootPane.ID, newUUID()
-			h := &firstPromptLiveHost{herdrHost: &herdrHost{c: c}, pasteOnly: pasteOnly}
+			h := &firstPromptLiveHost{herdrHost: newTestHerdrHost(c, nil), pasteOnly: pasteOnly}
 			n.hosts = host.NewRegistry(h)
 			n.paths[id] = filepath.Join(config, "projects", nonAlnum.ReplaceAllString(cwd, "-"), id+".jsonl")
 			// Isolated profile/settings: no production hooks or MCPs, and no settings/default writes to the real profile.

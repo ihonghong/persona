@@ -3,13 +3,12 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Interrupted receipts after the fact (docs/assistant/unified-entry.md "Interrupted receipts"): a receipt for a turn the
@@ -45,22 +44,12 @@ const (
 	causeModelRoute  = "model_route"  // the model name is not one the service knows
 	causeNoOutput    = "no_output"    // the turn answered nothing (#2349)
 	causeStopped     = "stopped"      // Persona's Stop interrupted it before it had any output, with its conversation (#10187)
+	causeUserStopped = "user_stopped" // native turn interruption (Claude Code Esc / Codex turn_aborted)
 )
 
 // interruptCause is the cause of a cut-off turn by its error text (silent: the turn had no output at all).
 func interruptCause(errText string, silent bool) string {
-	if silent {
-		return causeNoOutput
-	}
-	switch turnErrorCode(errText) {
-	case proto.TurnErrorRateLimited:
-		return causeRateLimited
-	case proto.TurnErrorNotLoggedIn, proto.TurnErrorAuthFailed:
-		return causeAuth
-	case proto.TurnErrorModelRoute, proto.TurnErrorModelFallbackUnavailable:
-		return causeModelRoute
-	}
-	return causeModelError
+	return taskapp.InterruptCause(turnErrorCode(errText), silent)
 }
 
 // receiptBatch is what a batch's head says of the whole batch.
@@ -116,14 +105,7 @@ func (b *interruptBook) remember(conv, id, body string) string {
 }
 
 // normalJSON is an object as json.Marshal writes a map of it (keys sorted), to compare a stored body with a derived one.
-func normalJSON(raw json.RawMessage) string {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
-		return string(raw)
-	}
-	out, _ := json.Marshal(m)
-	return string(out)
-}
+func normalJSON(raw json.RawMessage) string { return taskapp.NormalJSON(raw) }
 
 // follow has the refreshes look at conversation conv's interrupted receipts from at on.
 func (b *interruptBook) follow(conv string, at time.Time) {
@@ -246,12 +228,7 @@ func (s *Service) resolveInterruptions(ctx context.Context, conversation string,
 			items[i].Body = body
 		}
 	}
-	slices.SortStableFunc(items, func(a, b FeedItem) int {
-		if c := a.At.Compare(b.At); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
+	taskapp.SortFeedItemsStable(items, func(it FeedItem) time.Time { return it.At }, func(it FeedItem) string { return it.ID })
 	s.interrupts.follow(conversation, from)
 	return items
 }
@@ -280,128 +257,22 @@ func (s *Service) feedFrom(ctx context.Context, conv string, at time.Time) ([]Fe
 
 // mergeFeedByID is a with b's items it lacks, by id.
 func mergeFeedByID(a, b []FeedItem) []FeedItem {
-	seen := make(map[string]bool, len(a))
-	out := append([]FeedItem(nil), a...)
-	for _, it := range a {
-		seen[it.ID] = true
-	}
-	for _, it := range b {
-		if !seen[it.ID] {
-			out = append(out, it)
-		}
-	}
-	return out
+	return taskapp.MergeUniqueByID(a, b, func(it FeedItem) string { return it.ID })
 }
 
 // deriveInterruptions is the new body of every interrupted receipt among items, by id: resolution on all, batch on
 // the heads of batches with more than one receipt. items are one conversation's, in any order.
 func (s *Service) deriveInterruptions(items []FeedItem) map[string]json.RawMessage {
-	var cuts []*cut
-	later := map[string]time.Time{} // todo id → its latest receipt of any kind
-	for _, it := range items {
-		if it.Kind == feedReceipt && it.Ref != "" && it.At.After(later[it.Ref]) {
-			later[it.Ref] = it.At
-		}
-		if rb, ok := interruptedBody(it); ok {
-			cuts = append(cuts, &cut{item: it, body: rb})
-		}
-	}
-	if len(cuts) == 0 {
-		return nil
-	}
-	slices.SortFunc(cuts, func(a, b *cut) int {
-		if c := a.item.At.Compare(b.item.At); c != 0 {
-			return c
-		}
-		return strings.Compare(a.item.ID, b.item.ID)
-	})
 	loaded := s.todosLoaded()
-	for _, c := range cuts {
-		c.res = s.receiptResolution(c.item, loaded, later[c.item.Ref].After(c.item.At))
-	}
-	members := map[string][]*cut{}
-	for _, c := range cuts {
-		head := c.body.Group
-		if head == "" {
-			head = c.item.ID
-		}
-		members[head] = append(members[head], c)
-	}
-	out := make(map[string]json.RawMessage, len(cuts))
-	for _, c := range cuts {
-		var raw map[string]json.RawMessage
-		_ = json.Unmarshal(c.item.Body, &raw)
-		if raw == nil {
-			raw = map[string]json.RawMessage{}
-		}
-		raw["resolution"], _ = json.Marshal(c.res)
-		if c.body.Cause == "" {
-			raw["cause"], _ = json.Marshal(interruptCause(c.body.Error, false))
-		}
-		delete(raw, "batch")
-		if c.body.Group != "" && distinctTasks(members[c.body.Group]) < 2 {
-			delete(raw, "group") // its "batch" is one task cut off twice: no card to be drawn in, so it stands on its own
-		}
-		if group := members[c.item.ID]; c.body.Group == "" && len(group) > 1 && distinctTasks(group) > 1 {
-			raw["batch"], _ = json.Marshal(batchOf(group))
-		}
-		out[c.item.ID], _ = json.Marshal(raw)
-	}
-	return out
-}
-
-// cut is an interrupted receipt being resolved: the item, its body and how it was dealt with.
-type cut struct {
-	item FeedItem
-	body receiptBody
-	res  string
-}
-
-// distinctTasks is how many tasks group's receipts are of.
-func distinctTasks(group []*cut) int {
-	seen := map[string]bool{}
-	for _, c := range group {
-		seen[c.item.Ref] = true
-	}
-	return len(seen)
-}
-
-// batchOf is the batch of group (its receipts in the order they were cut off, the head first).
-func batchOf(all []*cut) receiptBatch {
-	// One entry per task: a task cut off twice within the window (Continue, then cut off again) counts once, as its
-	// latest receipt says; the earlier one reads resumed anyway (a later receipt exists).
-	latest := map[string]int{}
-	for i, c := range all {
-		latest[c.item.Ref] = i
-	}
-	group := make([]*cut, 0, len(all))
-	for i, c := range all {
-		if latest[c.item.Ref] == i {
-			group = append(group, c)
-		}
-	}
-	cause := all[0].body.Cause
-	if cause == "" {
-		cause = interruptCause(all[0].body.Error, false) // a receipt from before causes were written: read off its error
-	}
-	b := receiptBatch{Cause: cause, Total: len(group), Tasks: make([]batchEntry, 0, len(group))}
-	same := true
-	for _, c := range group {
-		b.Tasks = append(b.Tasks, batchEntry{Receipt: c.item.ID, TodoID: c.item.Ref, Title: c.body.Title, Resolution: c.res,
-			At: c.item.At.UTC().Format(time.RFC3339Nano)})
-		if c.res == resolutionPending {
-			b.Pending++
-		} else {
-			b.Resolved++
-		}
-		if c.body.Machine != group[0].body.Machine {
-			same = false
-		}
-	}
-	if same {
-		b.Machine = group[0].body.Machine
-	}
-	return b
+	return taskapp.DeriveInterruptions(
+		len(items),
+		func(i int) (string, string, string, time.Time, json.RawMessage) {
+			it := items[i]
+			return it.ID, it.Kind, it.Ref, it.At, it.Body
+		},
+		func(i int, wentOn bool) string { return s.receiptResolution(items[i], loaded, wentOn) },
+		interruptCause,
+	)
 }
 
 // receiptResolution is how the task of interrupted receipt it was dealt with since; pending while it was not. wentOn:
@@ -413,36 +284,22 @@ func (s *Service) receiptResolution(it FeedItem, loaded, wentOn bool) string {
 	}
 	t, ok := s.todoNow(it.Ref)
 	if !ok {
-		return resolutionCancelled // the task is gone: removed by hand
-	}
-	at := it.At
-	if t.Cancelled() {
-		if s.rerouted(t, at) {
-			return resolutionRerouted
-		}
 		return resolutionCancelled
 	}
-	if t.DoneAt != nil {
-		if t.DoneBy == db.DoneByReview || t.Supervision != nil && t.Supervision.state(t) == reviewAccepted {
-			return resolutionAccepted
-		}
-		return resolutionDone
-	}
+	at := it.At
+	newLinked := false
 	for _, a := range t.Agents {
 		if a.LinkedAt.After(at) && a.ReleasedAt == nil && a.DismissedAt == nil {
-			return resolutionRerouted // another agent took the task over
+			newLinked = true
+			break
 		}
-	}
-	if wentOn {
-		return resolutionResumed
 	}
 	s.tasks.mu.Lock()
 	working := s.tasks.working[t.ID]
 	s.tasks.mu.Unlock()
-	if working.After(at) {
-		return resolutionResumed
-	}
-	return resolutionPending
+	accepted := t.DoneBy == db.DoneByReview || t.Supervision != nil && t.Supervision.state(t) == reviewAccepted
+	return taskapp.ReceiptResolution(true, true, true, t.Cancelled(), t.Cancelled() && s.rerouted(t, at),
+		t.DoneAt != nil, accepted, newLinked, wentOn, working.After(at))
 }
 
 // rerouted: cancelled task t was dispatched again after at, as a new task with the same title from the same

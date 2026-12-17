@@ -68,8 +68,8 @@ func (n *Node) directSession(session string) bool {
 // covers what always asks: a gate write, a call past its boundary, the gateway's owner approval, a space, remote or
 // guest conversation, and the Inbox.
 func directDynamicName(cfg proto.AssistantLark, v larkVerdict, command string, held bool) bool {
-	return !held && v.dynamic && v.deny == "" && !v.unparsed && !v.unsure && !v.cliWrite && !v.suspectOutbound &&
-		len(v.calls) == 0 && len(v.unread) == 0 && !v.nonCallMentionsGateOrCLI && !v.executableEnv &&
+	return !held && v.Dynamic && v.Deny == "" && !v.Unparsed && !v.Unsure && !v.CliWrite && !v.SuspectOutbound &&
+		len(v.Calls) == 0 && len(v.Unread) == 0 && !v.NonCallMentionsGateOrCLI && !v.ExecutableEnv &&
 		!textMentionsGateOrCLI(cfg.Gates, command) && !shellDisallowsDirectDynamic(command)
 }
 

@@ -3,13 +3,16 @@ package logicalhistory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -77,5 +80,220 @@ func TestStarredInputsStopAtFrozenEnd(t *testing.T) {
 	want := []proto.UserInputPosition{{ID: "segment:two:reply", Seq: 2}}
 	if got.Total != 1 || !slices.EqualFunc(got.Inputs, want, proto.UserInputPosition.Equal) {
 		t.Fatalf("frozen index %s, want only the position at the boundary", raw)
+	}
+}
+
+type narrowPageHost struct {
+	fakeHost
+	pages map[string]string
+}
+
+func (h narrowPageHost) HistoryAnswer(_ context.Context, _ string, method string, raw json.RawMessage) (json.RawMessage, bool, error) {
+	if method != assistantwire.DeviceSessionItems {
+		return nil, false, nil
+	}
+	var p durablehistory.Params
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, false, err
+	}
+	page, ok := h.pages[p.SessionID]
+	if !ok {
+		return nil, false, nil
+	}
+	return json.RawMessage(page), true, nil
+}
+
+type narrowLogicalStore struct {
+	ports.LogicalConversationStore
+	conv       *db.LogicalConversation
+	observed   []string
+	rotations  int
+	equivalent int
+}
+
+func (s *narrowLogicalStore) LogicalConversation(context.Context, string, string) (*db.LogicalConversation, error) {
+	clone := *s.conv
+	clone.Segments = append([]logwire.Segment(nil), s.conv.Segments...)
+	return &clone, nil
+}
+
+func (s *narrowLogicalStore) ObserveConversationSource(_ context.Context, machine, session, history string) error {
+	s.observed = append(s.observed, machine+"/"+session+"="+history)
+	for i := range s.conv.Segments {
+		seg := &s.conv.Segments[i]
+		if seg.MachineID != machine || seg.SessionID != session {
+			continue
+		}
+		if seg.SourceHistory == history {
+			return nil
+		}
+		if db.EquivalentSourceHistory(seg.SourceHistory, history) {
+			seg.SourceHistory = history
+			return nil
+		}
+		s.rotations++
+		s.conv.History = "logical:rotated-" + history
+		s.conv.ProjectionVersion++
+		s.conv.Revision++
+		seg.SourceHistory = history
+		return nil
+	}
+	return nil
+}
+
+func (s *narrowLogicalStore) ObserveConversationSourceEquivalent(_ context.Context, machine, session, history string) error {
+	s.equivalent++
+	s.observed = append(s.observed, "equivalent:"+machine+"/"+session+"="+history)
+	for i := range s.conv.Segments {
+		seg := &s.conv.Segments[i]
+		if seg.MachineID == machine && seg.SessionID == session {
+			seg.SourceHistory = history
+		}
+	}
+	return nil
+}
+
+func logicalPageJSON(history string, from, to int, items []proto.Item) string {
+	raw, err := json.Marshal(durablehistory.Page{
+		History: history,
+		FromSeq: &from,
+		ToSeq:   &to,
+		Items:   items,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+
+func TestLogicalPageEquivalentSourceUpdateKeepsFrozenPrefixAndExposesRewindBoundary(t *testing.T) {
+	base := "agy:raw:full:api-errors:content-v4:branch:abc"
+	frozen := 2
+	frozenHistory := base + ":cut:0:revision:old"
+	activeHistory := base + ":revision:new:cut:2"
+	conv := &db.LogicalConversation{
+		MachineID: "server",
+		SessionID: "main-chat",
+		History:   "logical:h1",
+		Segments: []logwire.Segment{
+			{ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "old", Engine: "antigravity", SourceHistory: frozenHistory, Offset: 0, FrozenEnd: &frozen, State: "retired"},
+			{ID: "seg-2", Ordinal: 2, MachineID: "server", SessionID: "live", Engine: "antigravity", SourceHistory: activeHistory, Offset: 2, State: "active"},
+		},
+	}
+	host := narrowPageHost{
+		fakeHost: fakeHost{platformtest.NewBase(t)},
+		pages: map[string]string{
+			"old": logicalPageJSON(frozenHistory+":native-errors:1", 0, 2, []proto.Item{
+				{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "frozen q"},
+				{ID: "a1", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "frozen a"},
+			}),
+			"live": logicalPageJSON(base+":revision:new:cut:2:native-read-failed", 0, 2, []proto.Item{
+				{ID: "u2", Seq: 1, Role: "user", Kind: proto.KindText, Text: "live q"},
+				{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "live a"},
+			}),
+		},
+	}
+	stored := *conv
+	stored.Segments = append([]logwire.Segment(nil), conv.Segments...)
+	st := &narrowLogicalStore{conv: &stored}
+	component := New(host)
+
+	page, err := component.Page(t.Context(), st, conv, durablehistory.Params{SessionID: "main-chat", Turns: 2})
+	if err != nil {
+		t.Fatalf("equivalent source update failed logical read: %v", err)
+	}
+	if page.History != conv.History {
+		t.Fatalf("equivalent source update changed logical history: got %q want %q", page.History, conv.History)
+	}
+	if got := []string{page.Items[0].Text, page.Items[1].Text, page.Items[2].Text, page.Items[3].Text}; !slices.Equal(got, []string{"frozen q", "frozen a", "live q", "live a"}) {
+		t.Fatalf("unexpected page items: %v", got)
+	}
+	for _, obs := range st.observed {
+		if strings.HasPrefix(obs, "equivalent:") && strings.Contains(obs, "/old=") {
+			t.Fatalf("retired frozen segment generation was rewritten by a read: %q", obs)
+		}
+		if strings.Contains(obs, "/old=") {
+			t.Fatalf("retired frozen segment was observed as a mutable source: %q", obs)
+		}
+	}
+	if st.equivalent != 1 || st.rotations != 0 {
+		t.Fatalf("expected one narrow equivalent update and zero rotations, got narrow=%d rotations=%d observed=%v", st.equivalent, st.rotations, st.observed)
+	}
+	if active, ok := st.conv.Active(); !ok || active.SourceHistory != base+":revision:new:cut:2:native-read-failed" {
+		t.Fatalf("active literal token was not recorded: %+v", st.conv.Segments)
+	}
+
+	// A real rewind changes the cut structurally: the read refuses the stale snapshot and the
+	// refreshed conversation serves only the retained prefix, never the retracted tail.
+	host.pages["live"] = logicalPageJSON(base+":revision:new:cut:1", 0, 1, []proto.Item{
+		{ID: "u2", Seq: 1, Role: "user", Kind: proto.KindText, Text: "live q"},
+	})
+	if _, err := component.Page(t.Context(), st, conv, durablehistory.Params{SessionID: "main-chat", Turns: 2}); !errors.Is(err, db.ErrConversationHistoryChanged) {
+		t.Fatalf("real rewind read error = %v, want %v", err, db.ErrConversationHistoryChanged)
+	}
+	latest, err := st.LogicalConversation(t.Context(), "server", "main-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.History == conv.History || st.rotations != 1 {
+		t.Fatalf("real rewind did not rotate logical history: %+v rotations=%d", latest, st.rotations)
+	}
+	rewoundPage, err := component.Page(t.Context(), st, latest, durablehistory.Params{SessionID: "main-chat", Turns: 2})
+	if err != nil {
+		t.Fatalf("rewound read failed: %v", err)
+	}
+	if rewoundPage.History != latest.History {
+		t.Fatalf("rewound page history = %q, want %q", rewoundPage.History, latest.History)
+	}
+	got := make([]string, 0, len(rewoundPage.Items))
+	for _, item := range rewoundPage.Items {
+		got = append(got, item.Text)
+	}
+	if !slices.Equal(got, []string{"frozen q", "frozen a", "live q"}) {
+		t.Fatalf("rewound page exposed retracted tail or dropped prefix: %v", got)
+	}
+}
+
+func TestObserveReadSourceRotatesOnOldRevisionRewriteAndWake(t *testing.T) {
+	base := "agy:raw:full:api-errors:content-v4:branch:abc:cut:2"
+	for _, tc := range []struct {
+		name             string
+		stored, reported string
+		rotated          bool
+	}{
+		{"same old revision with transport probe", base + ":revision:aaa", base + ":revision:aaa:native-errors:1", false},
+		{"old node revision rewrite", base + ":revision:aaa", base + ":revision:bbb", true},
+		{"wake notice added", base + ":revision:aaa", base + ":revision:aaa:wake:feed", true},
+		{"wake witness changed", base + ":revision:aaa:wake:feed", base + ":revision:aaa:wake:beef", true},
+		{"wake with transport probe", base + ":revision:aaa:wake:feed", base + ":revision:aaa:wake:feed:native-read-failed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stored := &db.LogicalConversation{
+				MachineID: "server",
+				SessionID: "main-chat",
+				History:   "logical:h1",
+				Segments: []logwire.Segment{{
+					ID: "seg-1", Ordinal: 1, MachineID: "server", SessionID: "live",
+					Engine: "antigravity", SourceHistory: tc.stored, State: "active",
+				}},
+			}
+			st := &narrowLogicalStore{conv: stored}
+			component := New(narrowPageHost{fakeHost: fakeHost{platformtest.NewBase(t)}})
+			if err := component.ObserveReadSource(t.Context(), st, stored.Segments[0], tc.reported); err != nil {
+				t.Fatalf("ObserveReadSource: %v", err)
+			}
+			if tc.rotated {
+				if st.rotations != 1 || st.equivalent != 0 {
+					t.Fatalf("rotations=%d equivalent=%d, want a structural rotation", st.rotations, st.equivalent)
+				}
+				if active, ok := st.conv.Active(); !ok || active.SourceHistory != tc.reported {
+					t.Fatalf("reported history not recorded: %+v", st.conv.Segments)
+				}
+				return
+			}
+			if st.equivalent != 1 || st.rotations != 0 {
+				t.Fatalf("equivalent=%d rotations=%d, want the narrow equivalent update", st.equivalent, st.rotations)
+			}
+		})
 	}
 }

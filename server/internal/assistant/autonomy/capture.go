@@ -256,7 +256,7 @@ func ExecutePreparedCard(
 
 	switch gate.ActionKind() {
 	case assistantwire.AutonomousActionPersonaSettings, assistantwire.AutonomousActionPersonaSettingsBatch:
-		if hooks.snapshotSettings != nil {
+		if op.LayoutRestore == nil && hooks.snapshotSettings != nil {
 			if raw, tr, err := hooks.snapshotSettings(ctx); err == nil {
 				beforeSettings, beforeTrust, haveSettings = raw, tr, true
 			}
@@ -322,7 +322,9 @@ func ExecutePreparedCard(
 
 	switch gate.ActionKind() {
 	case assistantwire.AutonomousActionPersonaSettings, assistantwire.AutonomousActionPersonaSettingsBatch:
-		if haveSettings && hooks.snapshotSettings != nil {
+		if op.LayoutRestore != nil {
+			spec = &RollbackSpec{payload: rollbackPayload{TargetKind: rollbackTargetLayout, BeforeRaw: op.LayoutRestore}}
+		} else if haveSettings && hooks.snapshotSettings != nil {
 			if afterSettings, afterTrust, err := hooks.snapshotSettings(ctx); err == nil {
 				if rb, bs, as, diffErr := NewSettingsRollbackSpec(beforeSettings, afterSettings, beforeTrust, afterTrust); diffErr == nil {
 					spec, beforeSum, afterSum = rb, bs, as

@@ -1,9 +1,6 @@
 {
   "bad_labs_seen_id": "Use 1–64 lowercase letters, digits, hyphens or underscores for each experiment ID. Start with a letter or digit.",
   "too_many_labs_seen": "The seen list holds up to 64 Labs experiments.",
-  "integrations_v2_graduated": "Integrations & Extensions is now a standard feature and stays on.",
-  "settings_v2_graduated": "Settings v2 is now always enabled.",
-  "todos_v2_graduated": "The new To-dos layout is now standard and stays on.",
   "tasks_kernel_graduated": "Tasks are now a standard feature and stay on.",
   "bad_readonly_mode": "Read-only task protection must be sandbox or prompt.",
   "bad_extension_instructions_mode": "Extension instructions mode must be inline or indexed.",

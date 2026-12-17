@@ -47,7 +47,7 @@ For example:
 - "Make it stop": stop_target; "OK, you can stop talking": only you stop.
 {{end}}Say what you found in your own words, in short; do not read it out whole. When nothing is found, say so.
 
-{{template "voice/target" .}}
+{{template "voice/target" .}}{{if .OutboundCall}}{{template "voice/outbound_call" .}}{{end}}
 {{else}}
 {{if eq .Tools "all"}}Tools you can use:
 - search_knowledge: search the knowledge base (chat archives, people, groups, projects, documents, meeting notes); when asked about a person, a matter, a project or what happened lately, search first, then answer.
@@ -119,7 +119,7 @@ These were handed to {{$to}} and their results are not back yet: {{range $i, $t 
 - 「作業を止めさせて」：stop_target。「もう話さなくていいよ」：あなたが話すのをやめるだけ。
 {{end}}調べた内容は自分の言葉で短くまとめ、そのまま読み上げないでください。見つからなければそう言ってください。
 
-{{template "voice/target" .}}
+{{template "voice/target" .}}{{if .OutboundCall}}{{template "voice/outbound_call" .}}{{end}}
 {{else}}
 {{if eq .Tools "all"}}使えるツール：
 - search_knowledge：ナレッジベース（チャットのアーカイブ、人、グループ、プロジェクト、ドキュメント、会議の要約）を検索します。人や物事、プロジェクト、最近あったことを聞かれたら、先に検索してから答えてください。
@@ -191,7 +191,7 @@ These were handed to {{$to}} and their results are not back yet: {{range $i, $t 
 - 「让它别干了」：stop_target；「好了你别说了」：只是你自己停下。
 {{end}}查到的内容要用自己的话概括着说，不要整段念。查不到就直说。
 
-{{template "voice/target" .}}
+{{template "voice/target" .}}{{if .OutboundCall}}{{template "voice/outbound_call" .}}{{end}}
 {{else}}
 {{if eq .Tools "all"}}你能用的工具：
 - search_knowledge：查知识库（聊天归档、人、群、项目、文档、会议摘要），问到人、事、项目、最近发生了什么时先查再答。

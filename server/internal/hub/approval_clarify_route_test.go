@@ -91,8 +91,7 @@ func TestClarifyRetryReusesGeneratedClientMessageID(t *testing.T) {
 	const opID = "00000000-0000-4000-8000-000000011310"
 	post := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/interactions/"+interactionID+"/clarify", strings.NewReader(`{"text":"Why?"}`))
-		r.Header.Set("Authorization", "Bearer "+ownerToken)
-		r.Header.Set("X-Persona-Op-Id", opID)
+		r.Header = http.Header{"Authorization": {"Bearer " + ownerToken}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {opID}}
 		r = r.WithContext(context.WithValue(r.Context(), principalKey{}, principal{ID: "clarify-owner", Role: roleFull}))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)

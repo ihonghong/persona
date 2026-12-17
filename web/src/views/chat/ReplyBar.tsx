@@ -23,6 +23,8 @@ import { mediaMatches, NARROW } from "../../lib/viewport";
 import { getPanel, openPanel } from "../../lib/panel";
 import type { ForwardPick } from "../../lib/forward";
 import type { Action } from "./MessageActions";
+import { indexFooterActions } from "./message-action-model";
+import { showsTurnUsage } from "./message-display-mode";
 import { messageMoreVisibility, type MessageFooterEntryID, type ResolvedMessageFooterPlacements } from "./message-footer-placements";
 import { TurnUsage } from "./TurnUsage";
 import type { ReplyTranslation } from "../../lib/reply-translation";
@@ -462,23 +464,6 @@ function messageOverflowActions(
   };
 }
 
-const FOOTER_KEY_TO_PLACEMENT: Readonly<Record<string, MessageFooterEntryID>> = {
-  copy: "core/message.copy",
-  fork: "core/message.fork",
-  quote: "core/message.quote",
-  translate: "core/message.translate",
-  pin: "core/message.pin",
-  forward: "core/message.forward",
-  "share-image": "core/message.share-image",
-  star: "core/message.star",
-  "save-prompt": "core/message.save-as-prompt",
-  edit: "core/message.edit",
-  select: "core/message.select-text",
-  "scroll-to-top": "core/message.scroll-to-top",
-  context: "core/message.use-as-context",
-  delete: "core/message.delete",
-};
-
 /** Menu-only actions and their live disabled reasons load with the existing reply controls, not the transcript. */
 export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, rewindText, messageId, isUser, onDelete, more, onSelectText, onScrollToTop, pick, star, pin, loadStar, ts, beforeCompact, retiredSegment, imageOnly, inPlaceEdit, placements }: {
   anchor: HTMLElement | { x: number; y: number };
@@ -539,8 +524,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
         { key: "select", label: t("chat-messageactions.select_text"), icon: "read", onSelect: onSelectText }
       )
       : undefined;
-    const managedById = new Map<MessageFooterEntryID, Action>();
-    for (const a of [
+    const managedById = indexFooterActions([
       ...basePrimary,
       ...shareActions,
       ...(pinControl ? [pinControl.action] : []),
@@ -550,10 +534,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
       ...(scrollAction ? [scrollAction] : []),
       ...(selectAction ? [selectAction] : []),
       ...delActions,
-    ]) {
-      const pid = FOOTER_KEY_TO_PLACEMENT[a.key];
-      if (pid && !managedById.has(pid)) managedById.set(pid, a);
-    }
+    ]);
     const orderIds = more ? placements.more : placements.order.filter((id) => placements.visibility[id] !== "hidden");
     const orderIndex = new Map<MessageFooterEntryID, number>(orderIds.map((id, idx) => [id, idx]));
     const rewindBase = rewindActions(
@@ -909,7 +890,7 @@ export function TouchReplyBar({ text = "", copy, menuOpen, onMore, ts, itemId, i
   const forwardAction = actions.find((a) => a.key === "forward");
   const contextAction = actions.find((a) => a.key === "context");
   const editAction = actions.find((a) => a.key === "edit");
-  const showTurnUsage = placements.visibility["core/message.turn-usage"] === "pinned";
+  const showTurnUsage = showsTurnUsage(placements);
   const renderPinnedTouch = (id: MessageFooterEntryID) => {
     switch (id) {
       case "core/message.copy":
@@ -1053,18 +1034,11 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
   const copyLabel = t("chat-messageactions.copy_message");
   const moreLabel = t("chat-replybar.more_actions");
 
-  const managedActions = new Map<MessageFooterEntryID, Action>();
+  const managedActions = indexFooterActions(actions);
   managedActions.set("core/message.copy",
     // copy menu row keyed by the footer placement ID
     { key: "copy", label: t("chat-messageactions.copy"), icon: "copy", onSelect: runCopy });
   if (branch) managedActions.set("core/message.fork", branch);
-  for (const a of actions) {
-    if (a.key === "quote") managedActions.set("core/message.quote", a);
-    else if (a.key === "translate") managedActions.set("core/message.translate", a);
-    else if (a.key === "forward") managedActions.set("core/message.forward", a);
-    else if (a.key === "edit") managedActions.set("core/message.edit", a);
-    else if (a.key === "context") managedActions.set("core/message.use-as-context", a);
-  }
   if (pinControl) managedActions.set("core/message.pin", pinControl.action);
   if (shareActions[0]) managedActions.set("core/message.share-image", shareActions[0]);
   if (starActions[0]) managedActions.set("core/message.star", starActions[0]);
@@ -1131,7 +1105,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
 
   const time = relativeTime(ts, now);
   const fade = visible || menu || card ? "opacity-100" : "pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100";
-  const showTurnUsage = !placements?.live || placements.visibility["core/message.turn-usage"] === "pinned";
+  const showTurnUsage = showsTurnUsage(placements);
 
   const renderManagedInline = (id: MessageFooterEntryID) => {
     switch (id) {

@@ -168,17 +168,13 @@ func TestInboxRuleTierIsRetriedAfterAModelError(t *testing.T) {
 		t.Fatalf("%d call(s) during the backoff", n)
 	}
 	// The backoff over and still failing: asked once, then the wait doubles.
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.ruledRetryAt = time.Now().Add(-time.Second)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.pace.EndRuledWait()
 	h.collectInbox(context.Background(), roundFull)
 	waitTriage(h)
 	h.collectInbox(context.Background(), roundFull)
 	waitTriage(h)
-	h.Service.inbox.mu.Lock()
-	wait, fails := time.Until(h.Service.inbox.ruledRetryAt), h.Service.inbox.ruledFails
-	h.Service.inbox.mu.Unlock()
-	if n := len(model.asked()); n != 2 || wait < ruledBackoffMin-time.Minute || fails != 1 {
+	wait, fails := h.Service.inbox.pace.RuledWait(time.Now())
+	if n := len(model.asked()); n != 2 || wait < 9*time.Minute || fails != 1 {
 		t.Fatalf("after the backoff: %d call(s), next retry in %v, %d failed pass(es)", n, wait, fails)
 	}
 	if tier, _, triaged, ruleOf := state(); tier != TierNoise || triaged || ruleOf != "1" {
@@ -187,18 +183,14 @@ func TestInboxRuleTierIsRetriedAfterAModelError(t *testing.T) {
 
 	// The model is back: the next retry sorts it by the model.
 	model.mode.Store("ok")
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.ruledRetryAt = time.Now().Add(-time.Second)
-	h.Service.inbox.mu.Unlock()
+	h.Service.inbox.pace.EndRuledWait()
 	h.collectInbox(context.Background(), roundFull)
 	waitTriage(h)
 	if tier, reason, triaged, ruleOf := state(); tier != TierAction || reason != "示例" || !triaged || ruleOf != "" || len(model.asked()) != 3 {
 		t.Fatalf("after the model is back: tier %q reason %q triaged %v rule_of %q, %d call(s)", tier, reason, triaged, ruleOf, len(model.asked()))
 	}
-	h.Service.inbox.mu.Lock()
-	fails, at := h.Service.inbox.ruledFails, h.Service.inbox.ruledRetryAt
-	h.Service.inbox.mu.Unlock()
-	if fails != 0 || !at.IsZero() {
+	at, fails := h.Service.inbox.pace.RuledWait(time.Now())
+	if fails != 0 || at > 0 {
 		t.Fatalf("backoff not reset by the answer: %d, %v", fails, at)
 	}
 }

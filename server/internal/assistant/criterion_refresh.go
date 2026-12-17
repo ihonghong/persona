@@ -14,7 +14,7 @@ import (
 
 // Only task-bound forge links can be refreshed; arbitrary provider URLs are never fetched.
 func (s *Service) criterionEvidenceRefreshRoutes() {
-	s.handle("POST /api/v1/todos/{id}/evidence/refresh", func(w http.ResponseWriter, r *http.Request) {
+	taskRoutesOf(s).HandleWave0S1("POST /api/v1/todos/{id}/evidence/refresh", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("full device role required"))
 			return

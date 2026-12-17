@@ -21,11 +21,15 @@ import (
 // translateBusyAnswer is a relay's answer for an account at its concurrency limit: the connection is held as busy.
 const translateBusyAnswer = `{"error":{"type":"service_unavailable","code":"account_concurrency_full","message":"account concurrency is full"}}`
 
-// busyTranslateModel is a translation model whose first busy answers are busy, then reply; sent counts the requests.
+// busyTranslateModel returns busy for the first busy /v1/messages calls, then reply; sent counts them.
 func busyTranslateModel(t *testing.T, h *inboxHub, busy int32, reply string) (sent *atomic.Int32) {
 	t.Helper()
 	sent = &atomic.Int32{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" || r.Header.Get("x-api-key") != "k" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if sent.Add(1) <= busy {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(translateBusyAnswer))
@@ -40,9 +44,7 @@ func busyTranslateModel(t *testing.T, h *inboxHub, busy int32, reply string) (se
 	return sent
 }
 
-// A busy answer holds the translation model's connection for a few seconds (ai/limit.go). Someone who clicked
-// Translate then got 502 internal with the pause's raw words, which every client shows as its generic "try again
-// later" (#20110). A translation someone waits for now sits out a short pause and is sent once more, on each route.
+// A busy answer holds the translation model's connection for a few seconds (ai/limit.go); wait out a short pause once (#20110).
 func TestTranslateWaitsOutAShortBusyPause(t *testing.T) {
 	ai.SetBusyPauseForTest(t, 50*time.Millisecond)
 	for _, c := range []struct{ path, body, reply, field, want string }{

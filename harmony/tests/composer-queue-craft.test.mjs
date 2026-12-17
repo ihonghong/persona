@@ -75,7 +75,9 @@ test('extractComposerQueue aligns with Hub queued_relayed, capabilities.queue_se
       ownCount: 0,
       relayedCount: 0,
       preview: '',
-      steersQueue: false
+      steersQueue: false,
+      editableQueue: true,
+      reordersQueue: false
     });
   }
 
@@ -271,10 +273,11 @@ test('ComposerTopStrip, Conversation, MarkdownText, WorkStepsCard, and localized
   assert.ok(conversation.includes('extractComposerQueue'));
   assert.ok(conversation.includes('this.model.conversations'));
   assert.ok(conversation.includes('this.model.sessions'));
+  const convBundle = conversation + '\n' + read('components/ConversationControllers.ets');
   assert.ok(conversation.includes('queueSendNowTarget'));
-  assert.ok(conversation.includes('/queue/send-now'));
-  assert.ok(conversation.includes('owner.reportError(error as Error)'));
-  assert.ok(conversation.includes('toastCenter.error(tr('));
+  assert.ok(convBundle.includes('/queue/send-now'));
+  assert.ok(convBundle.includes('owner.reportError(error as Error)'));
+  assert.ok(convBundle.includes('toastCenter.error(tr('));
 
   // MarkdownText: async pasteboard + disposed guard + wrappedCodeKeys cleanup/pruning
   assert.ok(markdown.includes('wrappedCodeKeys'));

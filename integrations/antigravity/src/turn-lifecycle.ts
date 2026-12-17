@@ -99,9 +99,18 @@ export function replyMatchesStep(step: TurnStep, reply: string, displayOnly = fa
   return (displayOnly || bytes === Buffer.byteLength(reply)) && reply.startsWith(head) && reply.endsWith(tail);
 }
 
+function normalizeStepStatus(status: string | undefined): string {
+  return typeof status === "string" ? status.trim().toUpperCase().replace(/^CORTEX_STEP_STATUS_/, "") : "";
+}
+
+function isDoneStepStatus(status: string | undefined): boolean {
+  const norm = normalizeStepStatus(status);
+  return norm === "DONE" || norm === "FINISHED";
+}
+
 function hasForegroundWork(turn: Pick<TurnActivity, "activeThoughtStep" | "pendingThought" | "liveSteps">): boolean {
   return turn.activeThoughtStep != null || !!turn.pendingThought.trim() ||
-    turn.liveSteps.some((step) => step.status === "RUNNING" && !!step.tool_calls?.length);
+    turn.liveSteps.some((step) => normalizeStepStatus(step.status) === "RUNNING" && !!step.tool_calls?.length);
 }
 
 function canSettle(turn: TurnActivity): boolean {
@@ -228,7 +237,7 @@ export function scanLiveWakes(turn: {
     if (index <= turn.exportedBaseMax) continue;
     if (isPrompt && inputs > turn.inputCount) break;
     if (isPrompt && turn.priorPending.length && inputs !== turn.inputCount) continue;
-    if (step.type === "SYSTEM_MESSAGE") {
+    if (step.type === "SYSTEM_MESSAGE" || step.type === "CORTEX_STEP_TYPE_SYSTEM_MESSAGE") {
       if (delivered && index > turn.wakeCheckedMax) {
         lastWake = { reply: delivered, sys: step, idx: index, hasWork: false };
         wakes.push(lastWake);
@@ -265,7 +274,7 @@ type CompletionEvidence = { idle: string; full?: never; edges?: never } | { idle
 export function turnCompletionEvidence(history: string, last: TurnStep | undefined): CompletionEvidence | null {
   if (!last) return null;
   const index = last.step_index;
-  if (last.type === "GENERIC" && last.status === "DONE" && Number.isInteger(index)) {
+  if (last.type === "GENERIC" && isDoneStepStatus(last.status) && Number.isInteger(index)) {
     return { idle: idleHash(history, last) };
   }
   if (!completedReply(last)) return null;
@@ -352,9 +361,9 @@ export function createTurnCompletions(markers: MarkerAccess) {
       return;
     }
     if (!turn.toolActivity) return;
-    const toolResults = turn.liveSteps.filter((step) => step.type === "GENERIC" && step.status === "DONE").length;
+    const toolResults = turn.liveSteps.filter((step) => step.type === "GENERIC" && isDoneStepStatus(step.status)).length;
     if (toolResults === 0 || toolResults < turn.liveToolsById.size) return;
-    if (exported && last?.type === "GENERIC" && last.status === "DONE" && alignedStep(last, exported, receipt) &&
+    if (exported && last?.type === "GENERIC" && isDoneStepStatus(last.status) && alignedStep(last, exported, receipt) &&
         countGenericAfter(exported.steps, receipt.baseMaxIndex) === toolResults) {
       markers.write(rawId, `idle:${idleHash(exported.history, last)}`);
       receipt.persistedKey = `${exported.history}|${last.step_index}`;
@@ -400,7 +409,7 @@ export function createTurnCompletions(markers: MarkerAccess) {
         }
         return "done";
       }
-      if (settled.kind === "idle" && last.type === "GENERIC" && last.status === "DONE" &&
+      if (settled.kind === "idle" && last.type === "GENERIC" && isDoneStepStatus(last.status) &&
           countGenericAfter(transcript.steps, settled.baseMaxIndex) === settled.toolResults &&
           (!settled.persistedKey || settled.persistedKey === key)) {
         if (!settled.persistedKey) {
@@ -413,5 +422,40 @@ export function createTurnCompletions(markers: MarkerAccess) {
     return readTurnCompletion(rawId, () => turnCompletionEvidence(transcript.history, last));
   }
 
-  return { settledTurns, readTurnCompletion, rememberSettledTurn, rememberForeground, rememberCancelledTurn, matchesSettledTurn };
+  function matchesSettledMeta(rawId: string, meta: {
+    history: string;
+    branch: string;
+    lastRelevant: TurnStep | undefined;
+    explicitInputCount: number;
+    genericAfterBase?: (baseMaxIndex: number) => number | undefined;
+  }): CompletionStatus {
+    const settled = settledTurns.get(rawId);
+    const last = meta.lastRelevant;
+    if (settled && last?.step_index !== undefined && Number.isInteger(last.step_index) &&
+        last.step_index > settled.baseMaxIndex && meta.branch === settled.branch &&
+        meta.explicitInputCount === settled.inputCount) {
+      const key = `${meta.history}|${last.step_index}`;
+      if (settled.kind === "cancelled") return "idle";
+      if (settled.kind === "done" && (settled.index === undefined || settled.index === last.step_index) &&
+          completedReply(last) && replyMatchesStep(last, settled.replyText)) {
+        if (settled.persistedKey !== key) {
+          writeSettledMarker(rawId, meta.history, last.step_index, settled.replyText);
+          settled.persistedKey = key;
+        }
+        return "done";
+      }
+      if (settled.kind === "idle" && last.type === "GENERIC" && isDoneStepStatus(last.status) &&
+          meta.genericAfterBase?.(settled.baseMaxIndex) === settled.toolResults &&
+          (!settled.persistedKey || settled.persistedKey === key)) {
+        if (!settled.persistedKey) {
+          markers.write(rawId, `idle:${idleHash(meta.history, last)}`);
+          settled.persistedKey = key;
+        }
+        return "idle";
+      }
+    }
+    return readTurnCompletion(rawId, () => turnCompletionEvidence(meta.history, last));
+  }
+
+  return { settledTurns, readTurnCompletion, rememberSettledTurn, rememberForeground, rememberCancelledTurn, matchesSettledTurn, matchesSettledMeta };
 }

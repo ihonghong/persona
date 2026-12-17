@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { personaMcpServers } from '../lib/mcp.js'
 
 function configFile(t, content) {
-  const dir = mkdtempSync('/tmp/ppaseo-mcp-')
+  const dir = mkdtempSync(join(tmpdir(), 'ppaseo-mcp-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const path = join(dir, 'mcp.json')
   writeFileSync(path, typeof content === 'string' ? content : JSON.stringify(content))

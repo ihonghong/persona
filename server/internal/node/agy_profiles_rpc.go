@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/node/agyprofile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -27,7 +27,7 @@ func init() {
 }
 
 func agyProfilesRefusal(code, message string) error {
-	return agyprofile.Refusal(code, message)
+	return profile.Refusal(code, message)
 }
 
 func (n *Node) agyProfilesCall(method string, raw json.RawMessage) (any, error) {
@@ -37,8 +37,8 @@ func (n *Node) agyProfilesCall(method string, raw json.RawMessage) (any, error) 
 			change.DisplayName != nil && !validAgyProfileName(*change.DisplayName) {
 			return nil, agyProfilesRefusal("invalid_request", "Invalid Antigravity profile ID or display name.")
 		}
-		if err := agyprofile.MapError(n.changeAgyProfiles(method, change)); err != nil {
-			if errors.Is(err, agyprofile.ErrDrainAfterCommit) && n.peer != nil {
+		if err := profile.MapError(n.changeAgyProfiles(method, change)); err != nil {
+			if errors.Is(err, profile.ErrDrainAfterCommit) && n.peer != nil {
 				_ = n.peer.Notify("launchers.changed", map[string]any{})
 			}
 			var refusal *rpc.Error
@@ -59,12 +59,12 @@ func (n *Node) agyProfilesCall(method string, raw json.RawMessage) (any, error) 
 }
 
 func (n *Node) changeAgyProfiles(method string, change assistantwire.AgyProfileChange) error {
-	if err := agyprofile.ValidateChange(method, change, validAgyProfileID); err != nil {
+	if err := profile.ValidateChange(method, change, validAgyProfileID); err != nil {
 		return err
 	}
 	switch method {
 	case assistantwire.AgyProfilesAddRPC:
-		return AddAgyProfile(n.home, string(change.ID), agyprofile.Label(change.DisplayName), 0)
+		return AddAgyProfile(n.home, string(change.ID), profile.Label(change.DisplayName), 0)
 	case assistantwire.AgyProfilesPatchRPC:
 		return patchAgyProfiles(n.home, change, n.drainAgyProfile)
 	case assistantwire.AgyProfilesDeleteRPC:
@@ -102,7 +102,7 @@ func clearAgyProfileSignInAndIndex(root *os.Root, id string) error {
 func patchAgyProfiles(home string, change assistantwire.AgyProfileChange, drain func(string) error) error {
 	root, err := openAgyProfileRegistry(home, change.PoolMode != "")
 	if change.PoolMode == "" && errors.Is(err, os.ErrNotExist) {
-		return agyprofile.ErrNotFound
+		return profile.ErrNotFound
 	}
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ func patchAgyProfiles(home string, change assistantwire.AgyProfileChange, drain 
 	if err != nil {
 		return err
 	}
-	return agyprofile.ApplyPatch(
+	return profile.ApplyPatch(
 		profiles, change,
 		func(p agyProfile) string { return p.ID },
 		func(p *agyProfile, name string) { p.DisplayName = name },

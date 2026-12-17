@@ -168,7 +168,7 @@ func TestExtensionLooks(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/personas/aurora/looks/aurora/avatar.svg?rev="+aurora["rev"].(string), nil)
-	req.Header.Set("Authorization", "Bearer "+master)
+	req.Header = http.Header{"Authorization": {"Bearer " + master}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

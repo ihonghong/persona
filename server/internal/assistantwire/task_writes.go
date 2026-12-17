@@ -63,7 +63,28 @@ var TaskWriteRoutes = []string{
 
 func init() {
 	TaskWriteRoutes = append(TaskWriteRoutes, TaskInboxRoutes...)
-	Routes = append(Routes, TaskWriteRoutes...)
+	// Domain files may extend TaskWriteRoutes from their own init and already have appended those patterns to
+	// Routes (task_wave0_routes.go, task_wave0_s2_routes.go); dedupe so no pattern is registered twice with the
+	// hub's ServeMux.
+	Routes = appendRoutesUnique(Routes, TaskWriteRoutes...)
+}
+
+// appendRoutesUnique appends routes not already present, preserving order. Route tables feed the hub's ServeMux,
+// where registering one pattern twice panics, so roster and domain inits that overlap go through it.
+func appendRoutesUnique(dst []string, routes ...string) []string {
+	for _, route := range routes {
+		exists := false
+		for _, existing := range dst {
+			if existing == route {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			dst = append(dst, route)
+		}
+	}
+	return dst
 }
 
 // IsTaskItemRoute reports whether the task ID comes from the matched pattern.

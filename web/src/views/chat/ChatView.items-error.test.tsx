@@ -156,8 +156,13 @@ afterEach(async () => {
 const banner = () => host.querySelector<HTMLElement>('[data-testid="chat-items-load-error"]');
 const retryBtn = () => host.querySelector<HTMLButtonElement>('[data-testid="chat-items-retry"]');
 const scroller = () => host.querySelector<HTMLElement>("[data-chat-scroll]");
+// A newest-tail read is either the plain first page (`turns=`) or, since #33768, the cached-cursor reconcile
+// (`after_seq=<covered>`) used when reopening a conversation that already has a cached page. Older-page reads carry
+// `before_seq=` and are not tail failures.
 const isNewestPageRead = (url: string, sid = SID) =>
-  url.includes(`/sessions/${MID}/${sid}/items?`) && url.includes("turns=") && !url.includes("before_seq=");
+  url.includes(`/sessions/${MID}/${sid}/items?`) &&
+  !url.includes("before_seq=") &&
+  (url.includes("turns=") || url.includes("after_seq="));
 
 describe("ChatView /items load error visibility and recovery", () => {
   it("shows pinned timeout banner + Retry above scroller even when assistant_feed cards are rendered, and clears on manual Retry", async () => {

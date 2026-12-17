@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
+	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -47,6 +48,7 @@ func (s *Service) queuedPlanReceipt(t PlanTask) string {
 // planTaskIn is a task as task_plan's arguments have it. Its todo_id is the todo to run on (PlanTask.ReuseTodo); the
 // plan's own todo_id, the todo a started task became, is the hub's to set, and the shallower field wins in JSON.
 type planTaskIn struct {
+	ReadScopes json.RawMessage `json:"read_scopes"`
 	PlanTask
 	taskContractInput
 	TodoID        string   `json:"todo_id"`
@@ -135,9 +137,10 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		a.Tasks = tasks
 	} else {
 		var in struct {
-			Tasks          []planTaskIn `json:"tasks"`
-			Supervisor     string       `json:"supervisor"`
-			PreviewParents bool         `json:"preview_parents"`
+			ReadScopes     json.RawMessage `json:"read_scopes"`
+			Tasks          []planTaskIn    `json:"tasks"`
+			Supervisor     string          `json:"supervisor"`
+			PreviewParents bool            `json:"preview_parents"`
 		}
 		if err := json.Unmarshal(args, &in); err != nil {
 			return "", fmt.Errorf("tasks: %v", err)
@@ -156,6 +159,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			t.PlanTask.ReuseTodo = strings.TrimSpace(t.TodoID)
 			t.PlanTask.Parent = "" // the hub's, set only for a task leader's workers
 			t.PlanTask.Supervisor = lead
+			t.PlanTask.readSelector = toolscope.Select(in.ReadScopes, t.ReadScopes)
 			t.PlanTask.WriteScope = nil
 			if len(t.WritePrefixes) > 0 || len(t.ChangedFiles) > 0 {
 				t.PlanTask.WriteScope = &planWriteScope{WritePrefixes: t.WritePrefixes, ChangedFiles: t.ChangedFiles, ForceParallel: t.ForceParallel}
@@ -176,6 +180,18 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return "", fmt.Errorf("todos are unavailable: %v", err)
+	}
+	caller := sessionID
+	if scope != nil {
+		caller = scope.agent.SessionID
+	}
+	for i := range a.Tasks {
+		task := &a.Tasks[i]
+		task.DelegatedReadScopes, err = readAccess(s).Grant(ctx, s.canonical(machine), caller, scope == nil, task.readSelector)
+		task.readSelector = nil
+		if err != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, err)
+		}
 	}
 	if previewParents {
 		return s.previewPlanParents(ctx, machine, sessionID, a.Tasks)
@@ -1035,7 +1051,7 @@ func samePendingWork(pending, release PlanTask) bool {
 		pending.Supervisor == release.Supervisor && pending.Role == release.Role && pending.PartOf == release.PartOf &&
 		pending.Launcher == release.Launcher && pending.Model == release.Model && pending.Tier == release.Tier &&
 		pending.Effort == release.Effort && pending.Speed == release.Speed && reflect.DeepEqual(pending.Ultracode, release.Ultracode) &&
-		reflect.DeepEqual(pending.AgyMode, release.AgyMode) &&
+		reflect.DeepEqual(pending.DelegatedReadScopes, release.DelegatedReadScopes) && reflect.DeepEqual(pending.AgyMode, release.AgyMode) &&
 		slices.Equal(pending.After, release.After) && reflect.DeepEqual(pending.BlockedByPR, release.BlockedByPR) &&
 		reflect.DeepEqual(pending.Workspace, release.Workspace)
 }

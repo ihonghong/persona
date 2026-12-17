@@ -223,10 +223,10 @@ func TestDeliveryVerifierInputHasNoCommand(t *testing.T) {
 
 func writeDeliveryScript(t *testing.T, dir, name, body string) string {
 	t.Helper()
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err == nil {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}
+	_ = os.Chmod(dir, 0o700)
 	path := filepath.Join(dir, name)
 	if strings.HasPrefix(body, "#!") {
 		return fakeexe.Write(t, path, body) // <name>.exe on Windows (#32726)

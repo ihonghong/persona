@@ -259,7 +259,7 @@ func TestOnlyADeviceThatShowsTheHandoffCardApprovesIt(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/api/v1/interactions/"+id+"/resolve", strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		for i := 0; i+1 < len(header); i += 2 {
 			req.Header.Set(header[i], header[i+1])
 		}
@@ -549,7 +549,7 @@ func TestPairingTokenAndCrossFeatureUnknownCardsRefused(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "/api/v1/interactions/"+id+"/resolve", strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:12345"
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		if features != "" {
 			req.Header.Set(featuresHeader, features)
 		}

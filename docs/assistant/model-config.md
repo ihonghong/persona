@@ -404,23 +404,33 @@ and undo. Settings clients use a full device credential and name the Manager in 
 ### Switch all models
 
 Settings › Models offers one **Switch all models** action when the inheritance catalog includes `switch_all: true`
-(both the Hub and the selected Manager support it). It changes the **defaults only**: the conversation and Agent
-defaults (`assistant`, `agent.new`), plus background processing (`kb`) only when opted in (`include_background`), and on
-request the explicit overrides under the defaults being switched, the scheduled tasks' own model fields and the active
-profile's Agent presets. Background processing (`kb` and any explicit overrides rooted under it such as `inbox.triage`,
-`agent.delegate`, `translate`, `meeting.minutes`, `owner_words.triage` and extension API purposes) stays unchanged by
-default because its high-frequency calls can trigger rate limits or risk controls on sign-in subscription launchers.
-Uses that inherit follow without a write. Voice plugins, the independent review models and per-conversation picks are
-never written by the switch itself. The shared types and samples live in `schema/wire/model-switch-all.schema.json` and
+(both the Hub and the selected Manager support it). On Managers that advertise `background_opt_in: true`, it changes
+the **defaults only**: the conversation and Agent defaults (`assistant`, `agent.new`), plus background processing
+(`kb`) only when opted in (`include_background`), and on request the explicit overrides under the defaults being
+switched, the scheduled tasks' own model fields and the active profile's Agent presets. Background processing (`kb`
+and any explicit overrides rooted under it such as `inbox.triage`, `agent.delegate`, `translate`, `meeting.minutes`,
+`owner_words.triage` and extension API purposes) stays unchanged by default because its high-frequency calls can trigger
+rate limits or risk controls on sign-in subscription launchers. Uses that inherit follow without a write. Voice plugins,
+the independent review models and per-conversation picks are never written by the switch itself. The shared types and
+samples live in `schema/wire/model-switch-all.schema.json` and
 `spec/fixtures/model-switch-all/commands.json`.
 
 - `GET /api/v1/model-config/switch-sources` lists the sources the switch can name, grouped as `launcher` (a launcher
   on your computers), `managed` (a launcher or channel added in Persona) and `api` (a direct API or extension
-  connection), with each source's models and thinking levels, and sets `balanced: true` when the Manager accepts
-  balanced-pool switches (`sources`). `health` comes from the provider's saved status only; nothing is probed.
+  connection), with each source's models and thinking levels, sets `balanced: true` when the Manager accepts
+  balanced-pool switches (`sources`), and sets `background_opt_in: true` when the Manager keeps background processing
+  (`kb`) unchanged by default and accepts `include_background` to opt in. `health` comes from the provider's saved status
+  only; nothing is probed. A Manager that omits `background_opt_in` is an older Manager: it may switch `kb` and its
+  overrides along with the other defaults even when `include_background` is omitted. All clients disclose this legacy
+  behavior and require an explicit confirmation before Apply; they still omit `include_background` so strict older
+  Managers accept the request. Confirmation resets when the Manager or page changes or sources are reloaded.
 - `POST /api/v1/model-config/switch-all` takes `provider`, an optional `model` and `effort`, optional `sources`
   (2–3 distinct `{provider, model?, effort?}` entries with at least two launcher or managed sources for a balanced
-  pool), `include_background` (off by default; older clients omitting it leave `kb` and `kb`-rooted overrides untouched),
+  pool), `include_background` (off by default; clients omit it unless the Manager advertises `background_opt_in: true`
+  and the user opts in, so older Managers decoding strictly with `RejectUnknownMembers` continue to work during rolling
+  upgrades. If that capability is absent, clients warn that the older Manager may switch `kb` and its overrides, and
+  require explicit confirmation before applying. Older clients omitting the field on a Manager that supports the
+  capability leave `kb` and `kb`-rooted overrides untouched),
   `include_overrides`, `include_tiers`, `tiers_mode`, `follow_defaults`, `clear_routine_overrides`, `dry_run`
   and `expected_revision` from the inheritance catalog. It uses the same full device credential and `X-Persona-Manager`
   header as the override commands. Each target is checked the way a single edit is (the model ID, the final screening
@@ -468,13 +478,18 @@ never written by the switch itself. The shared types and samples live in `schema
   switch.
 - **Clients.** The web offers it on the Everyday models card (`web/e2e/switch-all-models.mjs`). Android offers it in
   Settings › Model configuration under what runs now (`ModelSwitchAllPage.kt`, shots in `ModelSwitchAllShotsTest`).
-  Both show the hub's changes and skipped rows before applying, keep every option off by default, read the catalog again
+  All three clients show the hub's changes and skipped rows before applying, keep every option off by default, read the catalog again
   after a `409` so the next preview carries the new revision, and say a failed Undo where Undo was, taking Undo away
   when the receipt expired (`410`) or the rows changed since (`409`). An older Hub or Manager hides the entry.
-  Both also say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen,
+  They also say each source's health (`health_note`) and remaining quota (`quota_left_percent`) where it is chosen,
   offer a Single source / Balanced pool mode switch when `switch-sources` advertises `balanced: true` (picking 2–3
   sources with at least two launchers or managed sources, showing the auto-created profile notice and balanced pool
-  candidates in the preview), offer an off-by-default "Also replace balanced pools" sub-option (`tiers_mode: "all"`,
+  candidates in the preview), show the off-by-default "Also switch background processing models" option only when
+  `switch-sources` advertises `background_opt_in: true` and omit `include_background` from request JSON whenever it
+  is unsupported or not opted in. When the flag is absent, show the legacy-behavior warning and a default-off
+  confirmation required before Apply. Reset that confirmation on Manager changes, page close and source reload. The
+  web also discards preview/apply responses from an earlier request generation after closing, changing Manager or
+  changing the selection, and requires a valid current source and preview before Apply. Offer an off-by-default "Also replace balanced pools" sub-option (`tiers_mode: "all"`,
   otherwise `keep_balanced`) under "Also switch the active profile's Agent presets" in single-source mode (enabled
   only when Agent presets are checked, omitted in Balanced pool mode, and noted in the preview when preset changes
   will replace balanced pools), fold out the preview's `conversations` with their role, model, pick `source` and
@@ -501,8 +516,9 @@ a pin nothing below runs.
   of the space's dispatch defaults, the `agent.new` default and a balanced pool. A start that chose any of them keeps
   its choice.
 - **The lead itself.** A message from the lead with no model picked runs on the pin when the conversation has no model
-  of its own and the pin runs the same kind of agent it already runs. A pin on another kind of agent applies to the
-  Agents it starts only: moving the lead would take a handoff, which pins never do.
+  of its own and the pin runs the same kind of agent it already runs. A pin on another kind of agent, or one that would
+  move the lead out of the managed private profile it runs in ("The hub keeps conversations inside a managed private
+  profile" below), applies to the Agents it starts only: moving the lead would take a handoff, which pins never do.
 - **Switch all models** lists each pinned lead as skipped (`pinned_direction`) and never changes it, and
   `follow_defaults` leaves its own model alone.
 - A pin of a conversation that is no longer a lead is kept but not applied.
@@ -643,11 +659,90 @@ compatibility and the effective model the card showed.
 
 `test` takes the same provider ID string, for example `{"action":"test","key":"model_config.kb","value":"launcher.example"}`. It reuses the existing bounded Direct API or computer-launcher connection check and returns its structured result without creating an approval card or changing the model-group record. It is intentionally separate from `set`: Model Settings permits saving an unverified or offline provider, so a successful probe is not a new save requirement. Neither `get` nor `test` returns credentials, sealed credentials, tokens, or secret header values.
 
+## Sorting's operations
+
+Sorting (`inbox.triage`) used to be the one purpose behind many small background calls, so its usage told the owner
+nothing about which of them cost what, and none of them could be re-modelled or stopped on its own. Seven of them are
+now uses of their own under Sorting, in the catalog's `group_triage` group (`assistantwire.TriageOperations`):
+
+| Purpose | What it does | Can be switched off |
+|---|---|---|
+| `inbox.triage.item` | Sorts one Inbox item: tier, summary, reason | No |
+| `inbox.triage.group` | Relates a conversation's new messages to its events (up to 4 tool calls and one correction a batch) | Yes |
+| `inbox.triage.recheck` | Rechecks an open "Needs you" event against what came after it ("Handled elsewhere") | Yes |
+| `inbox.triage.promise` | Judges whether the owner's own reply promised a follow-up | Yes |
+| `inbox.triage.title` | Names a row merged from several | Yes |
+| `inbox.triage.route` | Routes external updates to the Inbox and to the Agents watching them | No |
+| `agent.naming` | Names an Agent session from its dialogue | Yes |
+
+They are child purposes rather than an operation column in `model_usage`: the purpose is already the key of every
+control that matters (model records and overrides, `assistant.purpose_fallbacks`, the error-rate circuit, the spending
+cap's `purpose:<id>` source, the usage the catalog shows), so one id gives each operation counting and control at once,
+with no migration of the usage table and nothing new for clients to learn. The free-form `operation` stays in the
+`model_usage` log line.
+
+- **Upgrade keeps behaviour.** With nothing saved for it, an operation resolves to exactly Sorting's effective binding
+  (provider, model, effort), follows Sorting's fallbacks (they are looked up by the category, `ModelCategoryID`), and
+  falls under the same global spending cap and connection holds. The terminal model cooldown stays shared by
+  connection and model.
+- **One circuit while on Sorting's model** (`models/triage_circuit.go`). Each operation keeps an error-rate window of
+  its own, for failures that are its own (an answer cut short, a request the provider refuses as it is). While it runs
+  on Sorting's own provider and model it goes by Sorting's circuit first, as Sorting's own calls do:
+  - Sorting's circuit open, or its half-open probe already out: the call goes to Sorting's fallbacks, or fails fast or
+    passes through as Sorting's do. The fallback route is counted on Sorting's circuit, which the operation's row then
+    shows;
+  - Sorting's open time over: one call, Sorting's or an operation's, takes Sorting's probe to the primary and the rest
+    go to the fallbacks meanwhile. A held connection (a quota or busy pause) or an offline computer puts the probe off
+    until the hold ends and sends the call to the fallbacks. The probe's success closes Sorting's circuit, a provider
+    failure opens it again, and a failure that is the request's own gives the probe back. A probe that never came back
+    is taken again once overdue;
+  - Sorting's circuit closed: the operation's own circuit decides, and its calls, its own probes included, count in
+    Sorting's window too when they succeed or fail for a reason that says something about the provider (upstream
+    errors, timeouts, refused keys, rate limits), so an outage opens the circuit for Sorting and every operation after
+    as many failures as before the split.
+
+  An operation the owner gave a model of its own has only its own circuit.
+- **Override.** Each operation has its own record, edited like any other purpose
+  (`PATCH /api/v1/model-config/purposes/{id}`). One set to a connection of its own with no effort does not think, as
+  Sorting does not. Clearing the override follows Sorting again. Single items and routing are what plugins that need
+  screening run on, so, as for Sorting, an edit, a reset or an undo that would leave them on a model that can't be called is
+  refused with 422 `triage_model_in_use` while such plugins are installed.
+- **Switching off.** `{"revision": n, "disabled": true}` switches an operation off, `false` or `null` back on. A request
+  that changes nothing else only saves the switch and is not validated, so a connection removed since the operation's
+  override was saved does not keep the owner from switching it off. The set is stored in `assistant.purposes_disabled`
+  and written in one transaction with the record's next revision, checked against both rows as they were read: a
+  failed or conflicting write saves neither. A switched-off operation's calls fail at once as having no model
+  (`ai.IsNotConfigured`, `models.IsPurposeDisabled`): nothing is sent, counted or fed to the circuit, and its catalog
+  row carries no warnings about how it would run. Each caller stops before the work that only fed the model:
+  - grouping goes by the connector's own grouping, and a connector without one has the batch come in as one event,
+    as under scoped routing;
+  - the "Handled elsewhere" pass does not run, so open events stay open and their conversations are not read;
+  - a follow-up only the model would confirm is not raised, and a merged row keeps its title;
+  - Agent session naming stops before it reads a dialogue: the background pass and a desktop start leave the ledger as
+    it is (no lease, no failure counted), so switched back on, sessions are named as before, and a requested name
+    answers 409 `model_switched_off`.
+
+  Sorting one item cannot be switched off: it is what the Inbox is for, and without it a connector's item with no rule
+  fallback would wait for a model on every round. Routing cannot either: external updates would wait to be routed and
+  never reach the Inbox or the Agents watching them. `disabled: true` on these or any other purpose answers 400;
+  `false` or `null` is accepted, as there is nothing to switch back on.
+- **Counting.** Each operation's calls are counted under its own id in `model_usage`, the spending cap's per-source
+  breakdown and the `model_usage` log line. The inheritance catalog (`?view=inheritance`) lists each operation with its
+  own `usage`, so the operations and Sorting's remaining calls can be read apart. The legacy catalog still lists Sorting
+  alone and adds its operations' calls to its row, so apps that draw it show the same totals as before. Rows from before
+  the upgrade stay under `inbox.triage`.
+- **Knowledge base.** The knowledge base's engine used to hold Sorting's model as its default. Its steps run on their
+  own purposes (`kb.compress`, `kb.items`, …), and the default is now Information processing's (`kb`), so no knowledge
+  base call can be counted as Sorting.
+
+Sorting's other calls (reply policy, folder suggestions, guest research, approval explanations and the rest) stay on
+`inbox.triage` itself.
+
 ## Lark /agent override (#5921)
 
 `lark.agent` is an editable headless launcher purpose with `parent: "assistant"` and `category_id: "assistant"` since #25834 (older catalogs said `agent.new`), not one of the six profile slots. It supports the provider (including launcher providers), model, effort and permission fields of a background assistant conversation. Nonempty fields override the Conversation defaults binding; choosing a different provider drops the inherited model and effort before applying this purpose's selections. The permission mode is the exception: with none saved on `lark.agent` itself it still follows Agents (`agent.new`), as before #25834 (`models.PermissionParent`). Moving the model to the Conversation defaults did not change what Lark /agent may do without asking: Agents on `plan` starts Lark /agent in `plan`, not in the Conversation defaults' `bypassPermissions`. A provider of its own other than Agents' drops the inherited mode, as it did before, and the row's permission source names Agents. With an empty binding, separately opened `larkx` `/agent` and self-mention conversations inherit Conversation defaults, including subsequent changes there. The main chat's own `assistant.main` override, ordinary new chats, other channels and scheduled tasks do not read this record. An explicit `target: {kind: "main"}` Lark turn stays on the main chat.
 
-The current binding applies to new conversations and to an existing Lark-origin topic conversation on its next input; it does not interrupt a running turn or change its permission mode. A different execution engine uses the durable logical-switch flow: the original input is queued behind the switch and carries its context handoff, rather than silently running on the old model. An explicit launcher or model on one message still takes precedence (#14750).
+The current binding applies to new conversations and to an existing Lark-origin topic conversation on its next input; it does not interrupt a running turn or change its permission mode. A different execution engine uses the durable logical-switch flow: the original input is queued behind the switch and carries its context handoff, rather than silently running on the old model. A launcher of the same engine that would move the conversation out of the managed private profile it runs in is not followed: the conversation keeps its connection, since a Lark conversation has no picker or Clear to recover from a send the node refuses (#33900). An explicit launcher or model on one message still takes precedence (#14750).
 
 GET `/api/v1/model-config/purposes/lark.agent` returns this purpose's own revision, override, effective binding, and writable fields. PUT and the compatibility PATCH endpoint share sparse updates and optimistic locking. To restore following Conversation defaults, send the current revision and explicit `null` for `provider`, `model`, and `effort`; omitting fields leaves them unchanged. `persona_settings` exposes the same record as `model_config.lark.agent`: `get` returns the effective binding and revision, while an approved `set` accepts a provider ID or a sparse `{"provider"?, "model"?, "effort"?}` object; `null` clears the whole override. Stale revisions return 409 without overwriting a draft.
 
@@ -935,6 +1030,16 @@ model is chosen and scanned by a name for people; the name a gateway or runtime 
 The model panel of a Persona chat switches that conversation to another launcher, model or reasoning effort, and the choice stays with the conversation: its next messages run on it, on every device, until the user switches again or goes back to the default (the user's ask on 2026-11-12). Model configuration › Main chat stays the default: a conversation without a pick follows it (the main chat, a scheduled task's own conversation, a leader conversation and the background supervisor) or keeps what it runs (the others), as before.
 
 - **Private-profile launcher switches** (#10453): a Claude conversation whose newest transcript is still in another catalogued managed connection's private assistant profile cannot resume on the selected launcher there. The node refuses before replacing its existing process or delivering input, including a model ID from the previous provider. It does not copy sign-in credentials, move transcripts or silently substitute a model. Choose the previous connection to continue, or start a new conversation with the desired connection and one of its models. The hub's saved pick remains visible and can be changed back. Continuing on the same launcher, legacy shell-launcher profiles, and resuming a transcript already moved to the user's profile retain the existing rules. The guard needs the managed catalog; it does not infer ownership of a removed or unknown connection.
+- **The hub keeps conversations inside a managed private profile** (#33900): it applies the node's rule above before
+  anything reaches the node (`models.LeavesPrivateProfile`, from the transcript's managed connection to another Claude Code
+  connection that can't resume it, such as native `claude` or a signed-in managed profile; API-key connections resume
+  each other). An in-place pick and a launcher named on one message are refused with `explicit_switch_required`, which
+  asks for a switch with a handoff, whether or not the conversation switched segments; nothing is saved or sent. A
+  default the conversation follows (main chat, direction lead, task, Lark /agent) and a direction pin keep the current
+  connection instead. A pick saved before this check is refused before the node, naming the connection to pick again.
+  When such a pick left a segment on a connection whose new-conversation profile is signed out, Clear starts the new
+  segment on the connection the conversation last ran on, says so in the conversation, and moves a direction pin on the
+  signed-out connection there too.
 - **Shell launchers' private profiles** (#11694): a conversation whose newest transcript is in another, non-managed launcher's private profile (`<PERSONA_HOME>/profiles/<launcher>`, for example a shell function that sets a gateway and its token in its environment) resumes on a selected launcher that sets no profile of its own only where that launcher is signed in. When `claude auth status`, run as the start runs it, says the launcher is signed out of that profile, the node copies the transcript and its directory (subagents, tool results) into the first profile where it says signed in, Persona's own profile of the launcher, then the user's own setup (`claude_start_dir`, the service's or login shell's `CLAUDE_CONFIG_DIR`, else `~/.claude`), and resumes there. The original copy stays, so picking the previous launcher again resumes the newest copy as any switch does. Signed in where it is, a state Claude Code can't tell, no signed-in profile, or a live process that has the conversation keep the resume where it is. Answers are kept per launcher and profile (10 minutes signed in, otherwise a minute). Code: `server/internal/node/assistant_resume_signin.go`.
 - **Which conversations** (#9248): every assistant conversation may have a pick: the main one, a leader, the background supervisor, a scheduled task's and a one-off conversation (#6911 had limited it to the main one so that a pick nobody saw could not lock a leader onto a small model; the pick is now published as `model_pick` on its conversation, so what the apps show is what runs). A conversation that is no assistant conversation (an Agent, an unknown id) is refused (`err_not_assistant`). A pick an older build had stored for a side conversation applies again, and shows. The web draws the picker on all of them. Without a pick it shows what the next message runs on: Model configuration › Main chat for the main conversation, a leader and every conversation a scheduled task started (origin `task`; the hub follows Main chat for all of them, also once the task moved on to a new one, `startedByTask`); the background supervisor's own purpose (`assistant.supervise`, read with `?purpose=assistant.supervise`) for the supervisor, which the hub uses for a message typed to it as for the ones it relays; what it started with for the others. The hub's own messages to a conversation (supervision, notices, another conversation's) run on its pick like typed ones (`RelayOnPick`); one the pick can't run is sent on what the conversation ran last and the reason goes to the log. iOS and Android still draw it on the main chat only (not yet changed).
 - **Kept on the hub side** (`assistant/models/model_pick.go`): `PUT /api/v1/assistant/conversations/{id}/model` `{launcher, model?, effort?}` keeps the pick in the manager's settings `assistant.model_picks` (Postgres, by session id with its computer; at most 512, the oldest go first but never the main conversation's; a change is computed under the book's lock and written outside it, so reading the picks never waits on the database); `DELETE` on the same path goes back to the default. Assistant conversations are never deleted (they archive, and `DELETE /api/v1/sessions/{mid}/{sid}` refuses them), so an archived one keeps its pick for when it comes back. Every device sees it as `model_pick` on the conversation (absent: it follows the default), so a client can tell "the default" from "picked for this chat" and offer a reset. Feature `assistant_model_pick`; an older hub keeps nothing, and the apps send the pick with each message there as before. API details: `docs/protocol/protocol.md`, "REST (App → hub)".
@@ -1129,7 +1234,9 @@ Extensions can supply their own purposes (`extension.<id>`, see "Extensions' own
 `Purpose` includes `id`, `name`, `group`, `kind` and the localized `description` for built-in purposes.
 `fields` and `provider_ids` constrain the editor. `override` and `revision` describe the saved choice.
 `effective`, `effective_resolved`, and `inherited_from` describe what the next call will use and where that choice comes from.
-`status` and `limit` describe availability (see “Upstream rate limits”). Responses contain no secrets.
+`status` and `limit` describe availability (see “Upstream rate limits”). `can_disable` marks a purpose the owner may
+switch off on its own and `disabled` one that is (“Sorting's operations”); the inheritance view reports such a purpose's
+`model_state` as `disabled`. Responses contain no secrets.
 
 Each category has its own `category_id` and a `uses` list. For compatibility, Information screening, Question delegation,
 and Translation omit `parent` and use their own IDs as `category_id`. The existing source jump under `effective_resolved`
@@ -1151,10 +1258,12 @@ Saving one item:
 }
 ```
 
-Only `assistant` may write `config_dir` (`"private"` or `"legacy"`, see “Main chat's profile for new conversations”). A `runtime` an older client sends is accepted and ignored on every purpose (“How the main chat runs (#9799)”).
+`disabled` (`true`, `false` or `null`) switches a purpose that has `can_disable` off or back on; `disabled: true` on
+any other purpose answers 400. A request that changes nothing but the switch is not validated. Only `assistant` may write `config_dir` (`"private"` or `"legacy"`, see “Main chat's profile for new conversations”). A `runtime` an older client sends is accepted and ignored on every purpose (“How the main chat runs (#9799)”).
 
 Plugins using Inbox screening without a fallback require a callable Information screening model. Edits to Information
-processing or screening and Model Profile apply or rollback check the screening binding that would take effect.
+processing or screening and Model Profile apply or rollback check the screening binding that would take effect, as do
+edits and resets of Sorting's single-item and routing operations (“Sorting's operations”).
 If it would be uncallable and a dependent plugin is enabled, the write returns HTTP 422 `triage_model_in_use` with
 plugin names in `plugins[]`. An unavailable plugin inventory returns HTTP 503 when the manager needs it to decide.
 An Information processing edit can proceed when screening has a separate binding that the edit leaves intact.

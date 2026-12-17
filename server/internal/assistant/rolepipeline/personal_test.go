@@ -127,3 +127,63 @@ func TestPersonalTurnGuardAndHotSwap(t *testing.T) {
 		t.Fatal("terminal stage guard")
 	}
 }
+
+type personalStartReader struct {
+	off   bool
+	p     *assistantwire.RolePipeline
+	err   error
+	loads int
+}
+
+func (r *personalStartReader) On(context.Context) bool { return !r.off }
+func (r *personalStartReader) Load(context.Context) (*assistantwire.RolePipeline, error) {
+	r.loads++
+	return r.p, r.err
+}
+
+func TestPersonalStagePlanRecoveryBeforeSend(t *testing.T) {
+	readErr := errors.New("read failed")
+	for _, tc := range []struct {
+		name         string
+		off, missing bool
+		err          error
+		current      int
+		state        assistantwire.RolePipelineState
+		turn         *assistantwire.RolePersonalTurn
+		keep         bool
+	}{
+		{name: "disabled", off: true, keep: true},
+		{name: "read error", err: readErr},
+		{name: "missing pipeline", missing: true},
+		{name: "before claim"},
+		{name: "awaiting owner", turn: &assistantwire.RolePersonalTurn{}, keep: true},
+		{name: "delivery unconfirmed", turn: &assistantwire.RolePersonalTurn{ID: "sent"}, keep: true},
+		{name: "investigating", turn: &assistantwire.RolePersonalTurn{ID: "sent", SessionKey: "research"}, keep: true},
+		{name: "rework before claim", state: assistantwire.RolePipelineStateRework},
+		{name: "blocked", state: assistantwire.RolePipelineNeedsUser, keep: true},
+		{name: "cancelled", state: assistantwire.RolePipelineCancelled, keep: true},
+		{name: "terminal stage", current: 1, turn: &assistantwire.RolePersonalTurn{ID: "old"}},
+		{name: "negative stage", current: -1},
+		{name: "past last stage", current: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testPipeline(t, 2)
+			p.Stages[0].PersonalAgent = &assistantwire.RolePersonalAgent{AccountID: "a"}
+			p.Current, p.PersonalTurn = tc.current, tc.turn
+			if tc.state != "" {
+				p.State = tc.state
+			}
+			if tc.missing {
+				p = nil
+			}
+			r := &personalStartReader{p: p, off: tc.off, err: tc.err}
+			keep, err := PreservePersonalStart(t.Context(), r)
+			if keep != tc.keep || !errors.Is(err, tc.err) {
+				t.Fatalf("got keep=%t err=%v, want keep=%t err=%v", keep, err, tc.keep, tc.err)
+			}
+			if tc.off && r.loads != 0 || !tc.off && r.loads != 1 {
+				t.Fatalf("Labs off=%t, loaded %d times", tc.off, r.loads)
+			}
+		})
+	}
+}

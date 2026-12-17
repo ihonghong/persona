@@ -10,8 +10,8 @@ import { outboxMessage } from "../../lib/outbox";
 import { getState } from "../../lib/store";
 import { EASE, Loading } from "../../ui/atoms";
 import { t } from "../../i18n";
-import type { Outgoing } from "../chat/Composer";
-import { MOVE_MS } from "../PersonaAssistant";
+import type { Outgoing } from "../../lib/composer-outgoing";
+import { SETTLE_MS as MOVE_MS } from "../../ui/motion";
 import { UserBubble } from "../chat/SegmentView";
 import { DayLine } from "./Tasks";
 

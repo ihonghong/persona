@@ -456,7 +456,7 @@ func TestCursorACPResumeReloadAndLegacyRecovery(t *testing.T) {
 	if bridge == nil {
 		t.Fatal("cursorACPBridge not active")
 	}
-	bridge.refresh(true)
+	bridge.RefreshForTest(true)
 
 	if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": legacySID, "text": "hello legacy"}); err != nil {
 		t.Fatalf("session.send legacy: %v", err)
@@ -543,20 +543,20 @@ func TestCursorACPTwoSessionsUseSeparateSubprocesses(t *testing.T) {
 	if bridge == nil {
 		t.Fatal("cursorACPBridge not active")
 	}
-	s1, err := bridge.getOrDiscoverSession(res1.Session.SessionID)
+	s1, err := bridge.GetOrDiscoverSessionForTest(res1.Session.SessionID)
 	if err != nil {
 		t.Fatalf("getOrDiscoverSession 1: %v", err)
 	}
-	s2, err := bridge.getOrDiscoverSession(res2.Session.SessionID)
+	s2, err := bridge.GetOrDiscoverSessionForTest(res2.Session.SessionID)
 	if err != nil {
 		t.Fatalf("getOrDiscoverSession 2: %v", err)
 	}
-	s1.mu.Lock()
-	p1, m1, e1 := s1.proc, s1.model, s1.effort
-	s1.mu.Unlock()
-	s2.mu.Lock()
-	p2, m2, e2 := s2.proc, s2.model, s2.effort
-	s2.mu.Unlock()
+	s1.MuLockForTest()
+	p1, m1, e1 := s1.ProcForTest(), s1.ModelForTest(), s1.EffortForTest()
+	s1.MuUnlockForTest()
+	s2.MuLockForTest()
+	p2, m2, e2 := s2.ProcForTest(), s2.ModelForTest(), s2.EffortForTest()
+	s2.MuUnlockForTest()
 	if p1 == nil || p2 == nil || p1 == p2 || !p1.Alive() || !p2.Alive() {
 		t.Fatalf("expected two distinct alive subprocesses, got p1=%v p2=%v", p1, p2)
 	}

@@ -639,7 +639,7 @@ func bypassClassifiedOwnerMessageSend(t *testing.T, command string, gates []prot
 	})
 	extraPATH := func() []string { return []string{"/opt/login/bin"} }
 	v := classifyLarkRelaxedWithPolicy(command, cfg.Gates, t.TempDir(), risk, extraPATH, true, larkDownloadOpts{})
-	return larkCallsHaveUserMessageSend(v.calls)
+	return larkCallsHaveUserMessageSend(v.Calls)
 }
 
 // assertAssistantBypassClassification checks a command in a local Full access Assistant conversation.

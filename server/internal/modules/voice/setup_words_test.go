@@ -13,8 +13,9 @@ func TestVoiceSetupWords(t *testing.T) {
 		for _, key := range []string{"setup_" + SetupURLAndKey, "setup_" + SetupKey, "setup_" + SetupURL,
 			"setup_" + SetupPipelineSTT, "setup_" + SetupPipelineTTS, "setup_" + SetupPipelineSTTAndTTS,
 			"warn_" + WarnFormIDTaken, "warn_" + WarnFormNoKey, "warn_" + WarnDefaultUnknown,
-			"warn_" + WarnSTTURL, "warn_" + WarnSTTModel, "warn_" + WarnPipelineNoSTT, "warn_" + WarnPipelineNoTTS,
-			"warn_" + WarnTTSURL, "warn_" + WarnTTSModel, "warn_" + WarnTTSDefaultVoice, "warn_" + WarnTTSSampleRate,
+			"warn_" + WarnSTTURL, "warn_" + WarnSTTModel, "warn_" + WarnSTTFormat, "warn_" + WarnPipelineNoSTT, "warn_" + WarnPipelineNoTTS,
+			"warn_" + WarnTTSURL, "warn_" + WarnTTSModel, "warn_" + WarnTTSFormat, "warn_" + WarnTTSDefaultVoice, "warn_" + WarnTTSSampleRate,
+			"warn_" + WarnChatHeaders, "warn_" + WarnChatExtra,
 			"warn_" + WarnAvatarURL, "warn_" + WarnAvatarDialect, "warn_" + WarnAvatarID, "warn_" + WarnAvatarRoom,
 			"warn_" + WarnAvatarKeys, "warn_" + WarnAvatarVideo} {
 			if k := "hub-voice_extension." + key; i18n.T(l, k) == k {

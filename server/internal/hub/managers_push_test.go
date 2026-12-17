@@ -188,8 +188,7 @@ func TestPrefsMutedManagersAPI(t *testing.T) {
 	do := func(method, body string) map[string]any {
 		t.Helper()
 		req, _ := http.NewRequest(method, srv.URL+"/api/v1/devices/d1/prefs", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -273,8 +272,7 @@ func TestPrefsMutedManagersWhenTheRosterCannotAnswer(t *testing.T) {
 	put := func(body string) []any {
 		t.Helper()
 		req, _ := http.NewRequest("PUT", srv.URL+"/api/v1/devices/d1/prefs", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -310,8 +308,7 @@ func TestPrefsMutedManagersWhenTheRosterCannotAnswer(t *testing.T) {
 func fullNotify(t *testing.T, h *Hub, url, body string) int {
 	t.Helper()
 	req, _ := http.NewRequest("POST", url+"/api/v1/notify", strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

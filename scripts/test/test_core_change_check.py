@@ -60,6 +60,27 @@ class RuleTests(unittest.TestCase):
         ok, message = self.ok([CORE], ("core-change",), WHY)
         self.assertIn("core change with label and reason", message)
 
+    def test_message_carries_extension_first_ladder_and_three_questions(self):
+        # #34326 PR1: every Core-touching advisory names the marketplace-first ladder and the three falsifiable questions,
+        # in both the missing-meta and the complete branches, while the first line stays the stable notice prefix.
+        for labels, body, first_prefix in (
+            ((), "", "core-change-check: this PR changes Persona Core"),
+            (("core-change",), WHY, "core-change-check: core change with label and reason."),
+        ):
+            ok, message = self.ok([CORE], labels, body)
+            self.assertTrue(ok)
+            self.assertTrue(message.splitlines()[0].startswith(first_prefix), message.splitlines()[0])
+            self.assertIn("nwverse/persona-extensions", message)
+            self.assertIn("experimental", message)
+            self.assertIn("builtin_standard", message)
+            self.assertIn("server/extensions/<id>", message)
+            for question in ccc.CORE_REASON_QUESTIONS:
+                self.assertIn(question, message)
+        # The questions stay advisory guidance: a real reason still satisfies the check and evaluate never blocks.
+        ok, message = self.ok([CORE], ("core-change",), WHY)
+        self.assertTrue(ok)
+        self.assertIn("Extension-first triage (#34326)", message)
+
     def test_core_paths_named_even_without_label(self):
         ok, message = self.ok(["web/src/views/chat/ChatView.tsx", "web/src/lib/model-config.ts"])
         self.assertTrue(ok)

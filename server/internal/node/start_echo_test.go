@@ -24,7 +24,7 @@ func TestStartEchoCorrelatesItsFirstInput(t *testing.T) {
 		t.Fatal("first transcript input did not receive the start correlator")
 	}
 	rec, ok := n.echoes.record(startID, "inline-first")
-	if !ok || rec.Text != echoClip(prompt+"\n\n"+attachments) || rec.AfterSeq != 0 {
+	if !ok || !rec.StartInput || rec.Text != echoClip(prompt+"\n\n"+attachments) || rec.AfterSeq != 0 {
 		t.Fatalf("record %+v present=%v", rec, ok)
 	}
 }

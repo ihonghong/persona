@@ -20,8 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The todos (todos.go, todo_decisions.go, todo_sessions.go) as the apps reach them: their routes as the hub relays
-// them, the machines' session lists as sessions.changed, what the hub shows as the snapshot's report.
+// The todos (todos.go, todo_decisions.go, todo_sessions.go) as the apps reach them and as the hub snapshot reports them.
 
 func TestTodosCRUDAndPatch(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
@@ -67,8 +66,7 @@ func TestTodosCRUDAndPatch(t *testing.T) {
 	})
 }
 
-// An agent works for one todo at a time: linked to another, it moved (the first lists it as having worked for it);
-// a done todo is on no session, back when reopened; removed by hand, it is off.
+// An agent works for one todo at a time: linked to another it moved; a done todo is on no session, reopened it is back.
 func TestTodoAgentLinkTransferAndUnlink(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
 		e.f.setSessions("macbook", proto.Session{MachineID: "macbook", SessionID: "s1", Title: "测试 Agent", Cwd: "/code/weather", Agent: "claude"})
@@ -154,8 +152,7 @@ func TestTodoSnapshotAsyncUpdateAndDedupe(t *testing.T) {
 	}
 }
 
-// A working agent's terminal title turns its status mark several times a second. The frames are one title: the link
-// is written once, with the title without its mark, and the lists that follow neither write nor push the to-dos.
+// A working agent's title flickers its status mark: the link is written once without the mark, later lists push nothing.
 func TestTodoSnapshotIgnoresTitleStatusMarks(t *testing.T) {
 	database := todoTestDB(t)
 	cStore := &countingStore{DB: database}
@@ -232,8 +229,7 @@ func TestTodoRoutesReadOnlyForbidden(t *testing.T) {
 	}
 }
 
-// The hub asks before an agent is handed work for a todo (assistant.todo_handoff) and links it after
-// (assistant.todo_link).
+// The hub asks before an agent is handed work (assistant.todo_handoff) and links it after (assistant.todo_link).
 func TestTodoHandoffAndLink(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	ctx := context.Background()
@@ -261,8 +257,7 @@ func TestTodoHandoffAndLink(t *testing.T) {
 	}
 }
 
-// What the hub shows: the open todos' links (a task's marked), the agents of quiet tasks — those done more than
-// quietKeep ago left out, and one that now works for a todo that is not quiet.
+// What the hub shows: the open todos' links, the agents of quiet tasks (done past quietKeep left out, working for a non-quiet todo spared).
 func TestTodoReport(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	long := time.Now().Add(-quietKeep - time.Hour)
@@ -278,6 +273,11 @@ func TestTodoReport(t *testing.T) {
 	}
 	if len(r.Quiet) != 1 || r.Quiet[0].SessionID != "s3" {
 		t.Fatalf("quiet = %+v", r.Quiet)
+	}
+	setSettings(t, e.s, func(v *Settings) { v.Main, v.MainMachineID = "s9", "box" }) // main is never quiet (#33115)
+	putTodo(e.s, Todo{ID: "t_main", Title: "主对话任务", Origin: "main", Quiet: true, DoneAt: &recent, Agents: []TodoAgent{{MachineID: "box", SessionID: "s9"}}})
+	if r := e.s.todoReport(context.Background()); len(r.Quiet) != 1 || r.Quiet[0].SessionID != "s3" {
+		t.Fatalf("main conversation marked quiet = %+v", r.Quiet)
 	}
 	e.s.publish(context.Background())
 	if snap := e.f.lastSnapshot(); snap.Partial || snap.Todos == nil || len(snap.Todos.Links) != 2 {

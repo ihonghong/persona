@@ -3,6 +3,7 @@ package connectorwire
 import (
 	"math"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -165,7 +166,9 @@ func (h SyncHealth) AfterReconnect() SyncHealth {
 	return h
 }
 
-var knowledgeChannel = regexp.MustCompile("^[a-z0-9_-]{1,64}$")
+var knowledgeChannel = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("^[a-z0-9_-]{1,64}$")
+})
 
 // ForKnowledge accepts only public status codes and channel slugs. Unknown
 // measurements stay absent, distinct from an observed zero.
@@ -175,7 +178,7 @@ func (h SyncHealth) ForKnowledge() (SyncHealth, bool) {
 	default:
 		return SyncHealth{}, false
 	}
-	if h.Channel != "" && !knowledgeChannel.MatchString(h.Channel) {
+	if h.Channel != "" && !knowledgeChannel().MatchString(h.Channel) {
 		return SyncHealth{}, false
 	}
 	if h.Pending != nil && *h.Pending < 0 {

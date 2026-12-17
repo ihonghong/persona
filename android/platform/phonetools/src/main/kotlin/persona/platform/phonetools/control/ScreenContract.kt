@@ -131,6 +131,21 @@ interface ScreenPort {
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 320L): ActionOutcome
     suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionOutcome
     suspend fun inputText(ref: String?, snapshotId: String?, text: String, clearFirst: Boolean = true, authorize: (ActionRiskContext) -> Boolean): ActionOutcome
+
+    /**
+     * Pastes the clipboard clip whose SHA-256 matches [expectedSha256] (and optional write-ledger
+     * [expectedNonce]) into the named/focused non-sensitive field. Implementations must verify the
+     * clip provenance/integrity before writing and never return clip text. The default keeps
+     * older/fake ports safe; production [AndroidScreenController] overrides it.
+     */
+    suspend fun pasteVerified(
+        ref: String?,
+        snapshotId: String?,
+        expectedSha256: String,
+        expectedNonce: String?,
+        authorize: (ActionRiskContext) -> Boolean,
+    ): ActionOutcome = ActionOutcome.Failed("Unsupported action: paste")
+
     suspend fun pressBack(): ActionOutcome
     suspend fun pressHome(): ActionOutcome
     suspend fun pressRecents(): ActionOutcome

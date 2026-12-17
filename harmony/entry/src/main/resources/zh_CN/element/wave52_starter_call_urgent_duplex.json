@@ -1,0 +1,88 @@
+{
+  "string": [
+    {
+      "name": "starter_call_opening",
+      "value": "正在打开对话…"
+    },
+    {
+      "name": "starter_call_still_opening",
+      "value": "仍在打开对话…"
+    },
+    {
+      "name": "starter_call_hanging_up",
+      "value": "正在挂断…"
+    },
+    {
+      "name": "starter_call_calling_label",
+      "value": "正在呼叫 {label}…"
+    },
+    {
+      "name": "urgent_call_screen_only_approval",
+      "value": "为保证安全，该项审批仅支持在屏幕上确认。"
+    },
+    {
+      "name": "urgent_call_fallback_badge",
+      "value": "已切回对讲模式"
+    },
+    {
+      "name": "urgent_call_rule_paused_badge",
+      "value": "已自动暂停"
+    },
+    {
+      "name": "urgent_call_oncall_header",
+      "value": "Oncall 触发"
+    },
+    {
+      "name": "urgent_call_oncall_status_label",
+      "value": "飞书 P0/P1 告警"
+    },
+    {
+      "name": "urgent_call_status_on",
+      "value": "已开启"
+    },
+    {
+      "name": "urgent_call_status_off",
+      "value": "未开启"
+    },
+    {
+      "name": "urgent_call_oncall_summary",
+      "value": "最低级别 {severity} · 推送等待 {minutes} 分钟 · {count} 个受信任机器人"
+    },
+    {
+      "name": "urgent_call_oncall_inactive_disabled",
+      "value": "Oncall 来电触发已关闭。"
+    },
+    {
+      "name": "urgent_call_oncall_inactive_no_senders",
+      "value": "请先添加受信任的 Oncall 机器人再启用升级来电。"
+    },
+    {
+      "name": "urgent_call_oncall_candidates",
+      "value": "最近检测到 {count} 个候选 Oncall 机器人待确认"
+    },
+    {
+      "name": "urgent_call_auto_tighten_header",
+      "value": "自动收紧记录"
+    },
+    {
+      "name": "urgent_call_auto_tighten_summary",
+      "value": "已有 {count} 条规则自动收紧，随时可在对话中让 Persona 撤销。"
+    },
+    {
+      "name": "urgent_call_error_oncall_window",
+      "value": "推送等待时间需在 2 到 5 分钟之间。"
+    },
+    {
+      "name": "urgent_call_error_oncall_severity",
+      "value": "最低 Oncall 级别必须为 P0 或 P1。"
+    },
+    {
+      "name": "urgent_call_error_oncall_list",
+      "value": "受信任列表每项不能为空，最多 32 项且不超过 80 个字符。"
+    },
+    {
+      "name": "urgent_call_error_oncall_sender",
+      "value": "受信任 Oncall 机器人不能使用个人用户 open_id（ou_...）。"
+    }
+  ]
+}

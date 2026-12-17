@@ -27,6 +27,7 @@ function drawSide(element, side) {
   element.append(mark(side.category), count);
 }
 
+/** @param {import("./island-model.js").IslandRow} item */
 function row(item) {
   const button = document.createElement("button");
   button.type = "button";
@@ -80,6 +81,7 @@ function drawLiveSide(element, live) {
   }
 }
 
+/** @param {import("./island-model.js").IslandLiveRow} item */
 function liveRow(item) {
   const box = document.createElement("div");
   box.className = "row live";
@@ -104,13 +106,13 @@ function liveRow(item) {
   open.addEventListener("click", () => window.islandShell.live("open"));
   const acts = document.createElement("span");
   acts.className = "acts";
-  for (const b of item.buttons) {
+  for (const { action, label, tone } of item.buttons) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "act";
-    button.dataset.tone = b.tone;
-    button.textContent = b.label;
-    button.addEventListener("click", () => window.islandShell.live(b.action));
+    button.dataset.tone = tone;
+    button.textContent = label;
+    button.addEventListener("click", () => window.islandShell.live(action));
     acts.append(button);
   }
   box.append(open, acts);

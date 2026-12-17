@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modelretry"
+	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -168,7 +169,7 @@ func classifyTaskTurnFailure(s *proto.Session) {
 // (TurnErrorUser, no automatic Continue or retry; #13045, #24951).
 func claudeTurnFailure(isError bool, result string, kinds []string) (text, kind string) {
 	r := strings.TrimSpace(result)
-	if r == "" || interruptedResult(r) {
+	if r == "" || steerrest.InterruptedResult(r) {
 		return "", ""
 	}
 	if !isError && !assistantwire.ErrorOnlyText(r) {
@@ -182,15 +183,4 @@ func claudeTurnFailure(isError bool, result string, kinds []string) (text, kind 
 		return text, proto.TurnErrorUser
 	}
 	return text, ""
-}
-
-// interruptedResult: a result that says the user (or Persona on their behalf) stopped the turn.
-func interruptedResult(r string) bool {
-	t := strings.ToLower(r)
-	for _, w := range []string{"interrupted by user", "request was aborted", "aborted by user", "user aborted"} {
-		if strings.Contains(t, w) {
-			return true
-		}
-	}
-	return false
 }

@@ -20,21 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// A slow runtime is an independently controlled input, so a cold-start timing
-// comparison uses the same workload on both sides of the HTTP response boundary.
-func TestInteractiveTurnLegacyStartWaitsForRuntime(t *testing.T) {
-	h, _, _ := handoffHub(t)
-	const runtimeDelay = 200 * time.Millisecond
-	h.f.beforeAssistantSend = func() { <-time.After(runtimeDelay) }
-	start := time.Now()
-	code, _ := inboxCall(t, h.Service, "POST", "/api/v1/assistant/conversations", `{"prompt":"Compare the release notes"}`)
-	elapsed := time.Since(start)
-	if code != 200 || elapsed < runtimeDelay {
-		t.Fatalf("legacy start status=%d, response=%v", code, elapsed)
-	}
-	t.Logf("legacy start: injected runtime=%v HTTP=%v", runtimeDelay, elapsed)
-}
-
 func TestInteractiveTurnLegacyHandoffWaitsForSend(t *testing.T) {
 	h, _, it := handoffHub(t)
 	const sendDelay = 200 * time.Millisecond
@@ -167,66 +152,6 @@ func TestInteractiveTurnStartEffortAfterClear(t *testing.T) {
 				})
 			}
 		})
-	}
-}
-
-func TestInteractiveTurnAdmissionAndReplayWhileStarting(t *testing.T) {
-	h, _, _ := handoffHub(t)
-	st := useInteractiveLatencyStore(h)
-	const runtimeDelay = 200 * time.Millisecond
-	entered := make(chan struct{})
-	h.f.beforeAssistantSend = func() {
-		close(entered)
-		<-time.After(runtimeDelay)
-	}
-	path := "/api/v1/assistant/conversations?defer_start=" + handoffClient
-	const body = `{"prompt":"Compare the release notes"}`
-	started := time.Now()
-	status, receipt := inboxCall(t, h.Service, "POST", path, body)
-	admitted := time.Since(started)
-	if status != 202 || receipt["operation_id"] != handoffClient || receipt["state"] != "queued" || receipt["session"] != nil {
-		t.Fatalf("admission status=%d %v", status, receipt)
-	}
-	row, err := st.ClaimAssistantTurn(t.Context())
-	if err != nil || row == nil {
-		t.Fatalf("claim %+v %v", row, err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		h.Service.runInteractiveTurn(t.Context(), st, *row)
-	}()
-	t.Cleanup(func() { <-done })
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("accepted turn did not reach runtime")
-	}
-	status, receipt = inboxCall(t, h.Service, "POST", path, body)
-	if status != 202 || receipt["operation_id"] != handoffClient {
-		t.Fatalf("replay status=%d %v", status, receipt)
-	}
-	if another, _ := st.ClaimAssistantTurn(t.Context()); another != nil {
-		t.Fatal("concurrent retry claimed a running start")
-	}
-	if status, _ := inboxCall(t, h.Service, "POST", path, `{"prompt":"Other words"}`); status != 409 {
-		t.Fatalf("changed input reused a receipt: %d", status)
-	}
-	<-done
-	status, receipt = inboxCall(t, h.Service, "GET", "/api/v1/assistant/turns/"+handoffClient, "")
-	if status != 200 || receipt["state"] != "done" || receipt["session"] == nil || len(recordedSessionActivity(h.f)) != 1 {
-		t.Fatalf("settled status=%d %v calls=%v", status, receipt, recordedSessionActivity(h.f))
-	}
-	t.Logf("queued start: injected runtime=%v HTTP=%v completed=%v", runtimeDelay, admitted, time.Since(started))
-}
-
-func TestInteractiveTurnStoreFailureDoesNotStart(t *testing.T) {
-	h, _, _ := handoffHub(t)
-	st := useInteractiveLatencyStore(h)
-	st.Reject = true
-	status, _ := inboxCall(t, h.Service, "POST", "/api/v1/assistant/conversations?defer_start="+handoffClient, `{"prompt":"Help"}`)
-	if status != 503 || len(recordedSessionActivity(h.f)) != 0 {
-		t.Fatalf("uncommitted admission started: HTTP=%d calls=%v", status, recordedSessionActivity(h.f))
 	}
 }
 

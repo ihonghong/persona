@@ -615,7 +615,7 @@ func (n *Node) ccPluginSetSettings(ctx context.Context, id, model, effort string
 			return true, ctx.Err()
 		}
 	}
-	if claudeDesktopOpens && readClaudeDesktopIndex(n.home).about[id].local != "" && n.desktopPluginReady() {
+	if claudeDesktopOpens && readClaudeDesktopIndex(n.home).About[id].Local != "" && n.desktopPluginReady() {
 		if ctx.Err() != nil {
 			return true, ctx.Err()
 		}

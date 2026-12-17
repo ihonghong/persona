@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
 
@@ -171,6 +172,13 @@ func (p *overridePlan) planRestore(undo overrideUndo) (assistantwire.ModelOverri
 	if _, triage := p.changes["inbox.triage"]; triage {
 		if err := p.next.checkFinalTriage(p.live, true); err != nil {
 			return out, err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(p.changes)) {
+		if id != "inbox.triage" && screeningPurpose(id) {
+			if err := p.next.requireUsableScreening(id); err != nil {
+				return out, err
+			}
 		}
 	}
 	for _, entry := range undo.Rows {

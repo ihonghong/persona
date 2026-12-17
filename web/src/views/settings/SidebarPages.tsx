@@ -12,7 +12,7 @@ import {
 import { useStartPageSynced } from "../../lib/start-page";
 import { Button, cx, IconButton, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { useNavPages } from "../Sidebar";
+import { useNavPages } from "../SidebarParts";
 import { resetPagesWithUndo } from "../SidebarPageList";
 import { NavPageIcon } from "../extensions/NavPageIcon";
 import { Group, Switch } from "./SettingsParts";

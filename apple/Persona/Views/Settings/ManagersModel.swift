@@ -37,6 +37,8 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     var countsView: Bool?
     /// Whether this manager advertises `tasks_inbox_v1` task-link governance (`GET /api/v1/managers`).
     var tasksInbox: Bool?
+    /// Whether this manager advertises the Core Task write routes (`tasks_write_routes_v1`).
+    var tasksWriteRoutes: Bool? = nil
     var tasksContracts: Bool?
     /// Whether this manager advertises `capabilities_catalog_v1` (`GET /api/v1/assistant/capabilities`).
     var capabilitiesCatalogV1: Bool?
@@ -58,6 +60,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         case machineUID = "machine_uid"
         case countsView = "counts_view"
         case tasksInbox = "tasks_inbox_v1"
+        case tasksWriteRoutes = "tasks_write_routes_v1"
         case tasksContracts = "tasks_contracts_v1"
         case capabilitiesCatalogV1 = "capabilities_catalog_v1"
         case moduleFeatures = "module_features"
@@ -92,6 +95,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         inboxNeedsYou = try c.decodeIfPresent(Int.self, forKey: .inboxNeedsYou)
         countsView = try c.decodeIfPresent(Bool.self, forKey: .countsView)
         tasksInbox = try c.decodeIfPresent(Bool.self, forKey: .tasksInbox)
+        tasksWriteRoutes = try c.decodeIfPresent(Bool.self, forKey: .tasksWriteRoutes)
         tasksContracts = try c.decodeIfPresent(Bool.self, forKey: .tasksContracts)
         capabilitiesCatalogV1 = try c.decodeIfPresent(Bool.self, forKey: .capabilitiesCatalogV1)
         moduleFeatures = try c.decodeIfPresent([String].self, forKey: .moduleFeatures)

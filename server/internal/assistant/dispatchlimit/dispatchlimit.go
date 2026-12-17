@@ -7,7 +7,11 @@
 //persona:layer library
 package dispatchlimit
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/nwverse/persona/server/internal/assistant/loadadmit"
+)
 
 // DefaultLimit is the cap used when the deployment configuration does not set
 // agents.dispatch.max_active. It matches DispatchConfig.Limit in assistantwire.
@@ -43,3 +47,17 @@ func Advertised(configured int) int {
 	}
 	return configured
 }
+
+// AdvertisedHeadroom resolves the per-conversation dispatch cap from the configured floor and the
+// fleet's total new admission slots. The second result is the published basis: "configured" while
+// the floor binds and "fleet_headroom" once spare capacity raises the cap.
+func AdvertisedHeadroom(configured, fleetFreeSlots int) (int, string) {
+	limit, basis := loadadmit.DispatchLimit(configured, fleetFreeSlots)
+	return limit, basis
+}
+
+// BasisConfigured and BasisFleetHeadroom are the advertised dispatch_limit_basis values.
+const (
+	BasisConfigured    = loadadmit.BasisConfigured
+	BasisFleetHeadroom = loadadmit.BasisFleetHeadroom
+)

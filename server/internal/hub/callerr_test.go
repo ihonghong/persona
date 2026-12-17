@@ -69,7 +69,7 @@ func testGETReadCancellation(t *testing.T, h *Hub, path string, failureStatus in
 			}
 			r := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 			r.RemoteAddr = "127.0.0.1:12345"
-			r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+			r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, r)
 			if w.Code != tc.status {

@@ -392,6 +392,7 @@ func TestIMessageHandoffArchiveFence(t *testing.T) {
 	})
 	startTestExtensions(t, h)
 	setUpBuiltinIMessageRow(t, h, []string{"mac"}, true)
+	waitConnectorOK(t, h, imessagewire.ID)
 	read := func() (assistantwire.ChangesResult, error) {
 		params := json.RawMessage(`{"id":"imessage","cursor":"17","fence_version":1}`)
 		raw, _, err := h.AppCall(ctx, assistantwire.AppCall{AppID: assistantwire.AppConnectors, Method: assistantwire.ConnectorsChanges, Params: params})

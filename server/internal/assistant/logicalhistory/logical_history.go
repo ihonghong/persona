@@ -51,15 +51,39 @@ func HistorySegments(c *db.LogicalConversation, includeBeforeClear bool) []logwi
 	return segs
 }
 
+// equivalentSourceHistoryStore is the optional narrow hook a store may implement to record
+// an equivalent transport-only source history token without rotating the logical
+// conversation's history. Stores without it simply ignore the equivalent observation on
+// the read path; the authoritative sweep still updates the literal token later.
+type equivalentSourceHistoryStore interface {
+	ObserveConversationSourceEquivalent(ctx context.Context, machine, session, history string) error
+}
+
 // ObserveReadSource records a newly discovered source history generation during a read path.
 // Unchanged generations skip Postgres entirely to avoid needless transactions and NOWAIT locks;
 // transient ErrConversationSwitchBusy contention during read-path metadata updates is treated
 // as non-fatal because CheckRead enforces snapshot consistency at the end of the read.
+// Equivalent transport-only suffix changes are recorded without rotating the conversation
+// history, and a retired frozen segment's pinned generation is never rewritten by a live
+// source observation.
 func (c *Component) ObserveReadSource(ctx context.Context, st ports.LogicalConversationStore, seg logwire.Segment, history string) error {
 	if history == "" {
 		return c.host.Refusal(ctx, "missing_generation")
 	}
 	if seg.SourceHistory == history {
+		return nil
+	}
+	if seg.FrozenEnd != nil && seg.State == "retired" && seg.SourceHistory != "" && db.EquivalentSourceHistory(seg.SourceHistory, history) {
+		return nil
+	}
+	if db.EquivalentSourceHistory(seg.SourceHistory, history) {
+		if narrow, ok := st.(equivalentSourceHistoryStore); ok {
+			err := narrow.ObserveConversationSourceEquivalent(ctx, seg.MachineID, seg.SessionID, history)
+			if errors.Is(err, db.ErrConversationSwitchBusy) {
+				return nil
+			}
+			return err
+		}
 		return nil
 	}
 	err := st.ObserveConversationSource(ctx, seg.MachineID, seg.SessionID, history)

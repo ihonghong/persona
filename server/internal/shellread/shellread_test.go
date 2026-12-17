@@ -560,3 +560,79 @@ func TestLoopFileOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestRgPassthruBeforeEndOfOptions(t *testing.T) {
+	for _, cmd := range []string{
+		`rg --passthru -- --pre foo .`,
+		`rg --no-follow -- --pre foo .`,
+		`rg --no-column -e --pre foo .`,
+		`rg --no-crlf -- --pre foo .`,
+		`rg --stop-on-nonmatch -- --pre foo .`,
+		`rg --no-stats -- --pre foo .`,
+		`rg --no-ignore-messages -- --pre foo .`,
+		`rg --no-ignore-files -e --pre foo .`,
+		`rg --no-ignore-exclude -- --pre foo .`,
+		`rg --type-list -- --pre`,
+		`rg --unicode -- --pre foo .`,
+	} {
+		if !Command(cmd) {
+			t.Errorf("Command(%q) = false, want true", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`rg --passthru --pre cat foo .`,
+		`rg --no-follow --pre cat foo .`,
+		`rg --no-column --hostname-bin evil foo .`,
+	} {
+		if Command(cmd) {
+			t.Errorf("Command(%q) = true, want false", cmd)
+		}
+	}
+}
+
+func TestDateLongFlagFalsePositives(t *testing.T) {
+	for _, cmd := range []string{
+		`date --date=yesterday +%Y-%m-%d`,
+		`date --date "2026-12-11" -u +%s`,
+		`date --date "-1 hour" +%s`,
+		`date -v-1d +%Y-%m-%d`,
+		`date -v -1s +%Y-%m-%d`,
+		`date -v-1s +%Y-%m-%d`,
+		`date -v 1d +%Y-%m-%d`,
+		`date -j -u +%s`,
+		`date -ju +%s`,
+		`date -jv-1d +%s`,
+	} {
+		if !Command(cmd) {
+			t.Errorf("Command(%q) = false, want true", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		`date --date= +%s`,
+		`date --date`,
+		`date --set=2026-01-01`,
+		`date -v`,
+		`date -v '' +%s`,
+		`date -s 2026-01-01`,
+		`date -js 2026-01-01`,
+		`date -v-1d 202612170000`,
+	} {
+		if Command(cmd) {
+			t.Errorf("Command(%q) = true, want false", cmd)
+		}
+	}
+}
+
+func TestChecksumAndFreePlainReadersFalsePositives(t *testing.T) {
+	for _, cmd := range []string{
+		`sha224sum README.md`,
+		`sha384sum README.md`,
+		`b2sum -l 256 README.md`,
+		`free -h`,
+		`free -m`,
+	} {
+		if !Command(cmd) {
+			t.Errorf("Command(%q) = false, want true", cmd)
+		}
+	}
+}

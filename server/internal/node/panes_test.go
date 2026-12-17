@@ -16,8 +16,8 @@ import (
 
 // streamingHerdr: the default herdr (Bin == "") streams and can be driven, as the fake-RPC pane tests assume.
 func streamingHerdr() {
-	observeSupport.set("", true)
-	controlSupport.set("", true)
+	observeSupport.Set("", true)
+	controlSupport.Set("", true)
 }
 
 func paneSnapshot(cwd string) map[string]any {

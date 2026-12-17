@@ -11,13 +11,23 @@ import (
 
 const reviewTimeout = 12 * time.Second
 
-func (s *Service) reviewModel(ctx context.Context, question, answer string) (reviewDecision, error) {
+// reviewInput carries the owner-configured boundary and supplementary review guidance for one review call.
+type reviewInput struct {
+	OwnerBoundary string
+	CustomPrompt  string
+}
+
+func (s *Service) reviewModel(ctx context.Context, question, answer string, extra reviewInput) (reviewDecision, error) {
 	if s.review != nil {
 		return s.review(ctx, question, answer)
 	}
 	ctx, cancel := context.WithTimeout(ctx, reviewTimeout)
 	defer cancel()
-	system := prompts.RenderLarkxDMReview(prompts.LarkxDMReview{Language: answerlang.Of(s.host.Locale(ctx))})
+	system := prompts.RenderLarkxDMReview(prompts.LarkxDMReview{
+		Language:     answerlang.Of(s.host.Locale(ctx)),
+		OwnerNote:    extra.OwnerBoundary,
+		CustomPrompt: extra.CustomPrompt,
+	})
 	action, reason, err := s.host.ReviewModel(ctx, system, clipRunes(question, 2000), clipRunes(answer, 3000))
 	if err != nil {
 		return reviewDecision{}, err

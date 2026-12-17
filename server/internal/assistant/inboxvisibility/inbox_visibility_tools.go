@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -44,6 +45,9 @@ func (c *Component) Tool(name string) (source, kind string, generic, known bool)
 // cannot authorize. A provider declaring CapInboxVisibility performs the positive group-type preflight itself; without
 // that declaration the all-direct-chats switch fails closed instead of guessing from an unverifiable chat id.
 func (c *Component) ToolRefusal(ctx context.Context, machine, session, origin, name string, args json.RawMessage) (proto.ToolResult, bool) {
+	if _, chat, _, ok := connector.DelegatedReadOf(ctx, name); ok && chat {
+		return c.EnforceReadBoundary(ctx, name, args)
+	}
 	if !c.host.IsInboxModelCall(ctx, machine, session, origin) {
 		return proto.ToolResult{}, false
 	}

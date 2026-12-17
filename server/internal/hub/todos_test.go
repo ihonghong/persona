@@ -56,7 +56,7 @@ type Todo = assistant.Todo
 // hubCall is one of the apps' requests with the hub's token, through all of the hub's routes.
 func hubCall(h *Hub, method, path, body string) *httptest.ResponseRecorder {
 	req := todoRequest(method, path, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+h.cfg.Token)
+	req.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	w := httptest.NewRecorder()
 	h.routes().ServeHTTP(w, req)
 	return w
@@ -283,7 +283,7 @@ func TestTodoHandoffReadOnlyForbidden(t *testing.T) {
 		{"POST", "/api/v1/sessions", `{"machine_id":"macbook","cwd":"/code","todo_id":"any_id"}`},
 	} {
 		req := todoRequest(c.method, c.path, strings.NewReader(c.body))
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header = http.Header{"Authorization": {"Bearer " + tok}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 		w := httptest.NewRecorder()
 		h.routes().ServeHTTP(w, req)
 		if w.Code != http.StatusForbidden {

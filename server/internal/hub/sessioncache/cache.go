@@ -698,8 +698,9 @@ func unreplacedFrontier(e *entry) int {
 // cache-owned unreplaced frontier (or continues an unfinished anchored reread). It returns the floor above which
 // superseded projected items must be dropped and the original reread base retained across capped pages. stop
 // reports a response that must leave the cached state unchanged: a complete answer ending below the cached tip,
-// a request that starts above the unreplaced frontier, or a non-reread response that raises the server watermark
-// above the cache frontier (raisedWatermark then carries the new metadata-only watermark).
+// a request that starts above the unreplaced frontier without continuing the last capped page, or a non-reread
+// response that raises the server watermark above the cache frontier (raisedWatermark then carries the new
+// metadata-only watermark).
 func startAfterReread(e *entry, p Page, from, to int) (reread bool, floor, base int, stop bool, raisedWatermark *int) {
 	if e.committedToSeq == nil {
 		return false, 0, 0, false, nil
@@ -708,7 +709,7 @@ func startAfterReread(e *entry, p Page, from, to int) (reread bool, floor, base 
 	frontier := unreplacedFrontier(e)
 	active := e.rereadThrough != nil
 	if active || frontier < committed {
-		if from > frontier {
+		if from > frontier && (e.rereadThrough == nil || from > *e.rereadThrough) {
 			return false, 0, 0, true, nil
 		}
 		if !p.moreAfter && to < max(e.coveredTo, committed) {
@@ -738,7 +739,7 @@ func startAfterReread(e *entry, p Page, from, to int) (reread bool, floor, base 
 	if len(p.items) == 0 {
 		return false, 0, 0, false, nil
 	}
-	base = frontier
+	base = committed
 	return true, max(base, from), base, false, nil
 }
 
@@ -750,11 +751,17 @@ func finishAfterReread(e *entry, p Page, reread bool, to, oldCoveredTo, base int
 	frontier := unreplacedFrontier(e)
 	if reread {
 		if to > frontier {
-			frontier = to
+			provenDurableTo := to
+			if p.committedToSeq != nil && *p.committedToSeq < provenDurableTo {
+				provenDurableTo = *p.committedToSeq
+			}
+			if provenDurableTo > frontier {
+				frontier = provenDurableTo
+			}
 		}
 		e.projectionFrontier, e.projectionFrontierSet = frontier, true
 		if p.moreAfter {
-			value := frontier
+			value := to
 			e.rereadThrough = &value
 			e.rereadFloor = base
 		} else {

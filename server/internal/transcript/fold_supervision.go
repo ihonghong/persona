@@ -72,7 +72,10 @@ func CompletedSilentSupervisionRound(items []proto.Item) bool {
 	if len(items) == 0 {
 		return false
 	}
-	source := prompts.ItemSource(items[0])
+	source := supervisionRoundSource(supervisionRoundOpeningInput(items))
+	if source == nil {
+		source = prompts.ItemSource(items[0])
+	}
 	if source == nil || source.Kind != proto.SourceSupervision {
 		return false
 	}

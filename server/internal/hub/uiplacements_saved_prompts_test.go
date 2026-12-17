@@ -75,8 +75,7 @@ func TestPrivateSavedPromptPlacementsThroughHub(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		r.Header.Set("Authorization", "Bearer "+h.cfg.Token)
-		r.Header.Set("Content-Type", "application/json")
+		r.Header = http.Header{"Authorization": {"Bearer " + h.cfg.Token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		r.Header.Set(assistantwire.ManagerHeader, manager)
 		return srv.Client().Do(r)
 	}

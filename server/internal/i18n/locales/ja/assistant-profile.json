@@ -1,9 +1,6 @@
 {
   "bad_labs_seen_id": "実験 ID は英小文字、数字、ハイフン、アンダースコアの 1〜64 文字で、英小文字か数字で始めてください。",
   "too_many_labs_seen": "確認済みリストに保存できる実験は 64 件までです。",
-  "integrations_v2_graduated": "「連携と拡張機能」は標準機能になり、常に有効です。",
-  "settings_v2_graduated": "新しい設定画面は常に有効です。",
-  "todos_v2_graduated": "ToDo の新しいレイアウトは標準になり、常に有効です。",
   "tasks_kernel_graduated": "タスク機能は標準になり、常に有効です。",
   "bad_readonly_mode": "読み取り専用タスクの保護は sandbox または prompt を指定してください。",
   "bad_extension_instructions_mode": "拡張機能の指示の読み込み方式は inline または indexed を指定してください。",

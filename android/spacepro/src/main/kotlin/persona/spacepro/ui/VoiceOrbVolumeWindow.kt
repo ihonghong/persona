@@ -52,13 +52,17 @@ import com.pico.spatial.ui.foundation.layout.DepthAlignment
 import com.pico.spatial.ui.foundation.layout.offset
 import com.pico.spatial.ui.foundation.layout.requiredDepth
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import persona.spacepro.R
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.state.SpatialUiState
 import persona.spacepro.state.VoiceCaptureStatus
 import persona.spacepro.state.VoiceEngineSource
 import persona.spacepro.state.VoiceMeterFrame
 import persona.spacepro.state.VoiceOrbState
+import persona.spacepro.state.toVoiceOrbWindowSlice
 import persona.spacepro.voice.VoiceOrbState as RecognitionState
 import persona.spacepro.voice.VoiceOrbVisuals
 import kotlin.math.roundToInt
@@ -75,7 +79,11 @@ fun VoiceOrbVolumeWindow(
     controller: SpatialAppController,
     modifier: Modifier = Modifier,
 ) {
-    val state by controller.state.collectAsState()
+    val initialSlice = remember(controller) { controller.state.value.toVoiceOrbWindowSlice() }
+    val sliceFlow = remember(controller) {
+        controller.state.map(SpatialUiState::toVoiceOrbWindowSlice).distinctUntilChanged()
+    }
+    val slice by sliceFlow.collectAsState(initial = initialSlice)
     val palette = LocalSpatialPalette.current
     val context = LocalContext.current
 
@@ -88,8 +96,8 @@ fun VoiceOrbVolumeWindow(
         }
     }
 
-    val voice = state.voiceState
-    val recognition = state.voiceOrb
+    val voice = slice.voiceState
+    val recognition = slice.voiceOrb
     val confirmHaptic = rememberSpatialConfirmHaptic()
     val playSound = rememberSpatialAudioFeedback()
 
@@ -191,11 +199,12 @@ fun VoiceOrbVolumeWindow(
                 isListening = voice.isListening,
             )
 
+            val reduceMotion = LocalSpatialReduceMotion.current
             val transcript = voice.activeTranscript
             AnimatedVisibility(
                 visible = transcript.isNotBlank(),
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = SpatialMotion.fadeEnter(reduceMotion),
+                exit = SpatialMotion.fadeExit(reduceMotion),
             ) {
                 Row(
                     modifier = Modifier
@@ -395,11 +404,12 @@ private fun VolumetricAudioOrb(
     onTapOrb: () -> Unit,
 ) {
     val palette = LocalSpatialPalette.current
+    val reduceMotion = LocalSpatialReduceMotion.current
     val meter by meterFlow.collectAsState()
     val targetRms = if (voice.isListening) meter.rms.coerceIn(0f, 1f) else 0f
     val smoothRms by animateFloatAsState(
         targetValue = targetRms,
-        animationSpec = SpatialMotion.SnappySpring,
+        animationSpec = SpatialMotion.floatSpec(reduceMotion),
         label = "voice_rms_spring",
     )
     val tint = when {
@@ -409,7 +419,7 @@ private fun VolumetricAudioOrb(
         voice.isListening -> palette.unreadDot
         else -> palette.accent
     }
-    val orbScale = 1f + if (voice.isListening) smoothRms * 0.16f else 0f
+    val orbScale = 1f + if (voice.isListening && !reduceMotion) smoothRms * 0.16f else 0f
 
     val isPicoDevice = remember {
         Build.MANUFACTURER.contains("pico", ignoreCase = true) ||
@@ -475,10 +485,13 @@ private fun VoiceOrb3D(
     modifier: Modifier = Modifier,
 ) {
     val currentContext = LocalContext.current
+    val reduceMotion = LocalSpatialReduceMotion.current
     val activityContext = remember(currentContext) {
         SpatialLocale.findActivity(currentContext) ?: currentContext
     }
-    val visual = remember(orb) { VoiceOrbVisuals.of(orb) }
+    val visual = remember(orb, reduceMotion) {
+        VoiceOrbVisuals.of(orb).let { if (reduceMotion) VoiceOrbVisuals.withoutMotion(it) else it }
+    }
     val scene = remember { VoiceOrbScene() }
     var failed by remember { mutableStateOf(false) }
     DisposableEffect(scene) {

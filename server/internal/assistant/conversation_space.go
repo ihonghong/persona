@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/spaceretain"
+	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -441,15 +442,16 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 			return ok && told(c, l)
 		})
 	}
+	far := s.originMachines(ctx, rest)
 	if len(rest) > 0 {
-		far := map[string][]string{}
-		for c, m := range s.originMachines(ctx, rest) {
+		byMachine := map[string][]string{}
+		for c, m := range far {
 			if m != set.MachineID {
-				far[m] = append(far[m], c)
+				byMachine[m] = append(byMachine[m], c)
 			}
 		}
-		for _, m := range slices.Sorted(maps.Keys(far)) {
-			_ = listed(m, wanted(far[m])) // one that cannot be read tells none
+		for _, m := range slices.Sorted(maps.Keys(byMachine)) {
+			_ = listed(m, wanted(byMachine[m])) // one that cannot be read tells none
 		}
 		rest = slices.DeleteFunc(rest, func(c string) bool { return out[c].known })
 	}
@@ -458,7 +460,7 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 			rest = slices.DeleteFunc(rest, func(c string) bool { return c == set.Main })
 		}
 	}
-	deleted := s.deletedConversationsOf(ctx, set.MachineID, rest)
+	deleted := s.deletedConversationsOf(ctx, set.MachineID, rest, far)
 	for _, c := range rest {
 		if row, ok := deleted[c]; ok {
 			out[c] = spaceTold{row.Space, true}
@@ -469,29 +471,7 @@ func (s *Service) conversationSpaces(ctx context.Context, ids []string) map[stri
 	return out
 }
 
-func (s *Service) deletedConversationsOf(ctx context.Context, machine string, ids []string) map[string]deletedConversation {
-	out := map[string]deletedConversation{}
-	if len(ids) == 0 {
-		return out
-	}
-	if st, ok := s.store().(conversationDeletionsStore); ok {
-		raws, err := st.ConversationDeletions(ctx, machine, ids)
-		if err != nil {
-			s.logf("conversation spaces: deleted conversations: %v", err)
-			return out
-		}
-		for id, raw := range raws {
-			var row deletedConversation
-			if json.Unmarshal(raw, &row) == nil {
-				out[id] = row
-			}
-		}
-		return out
-	}
-	for _, id := range ids {
-		if row, ok, err := s.deletedConversation(ctx, machine, id); err == nil && ok {
-			out[id] = row
-		}
-	}
-	return out
+func (s *Service) deletedConversationsOf(ctx context.Context, machine string, ids []string, far map[string]string) map[string]deletedConversation {
+	store, _ := s.store().(conversationDeletionsStore)
+	return spacework.CollectDeleted(ctx, machine, ids, far, store, s.deletedConversation, s.logf)
 }

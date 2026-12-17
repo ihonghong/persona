@@ -661,7 +661,10 @@ The assistant's `kb_history_*` tools control the import. It is **off by default*
   `kb_history_resume` is called with `requeue_deferred: true`. Search, lists and cleanup ignore `history/`; forgetting a source removes its chats' states.
 - A deferred page with `retry` keeps the same query and yields to other conversations. A positive decrease from the
   previous `remaining` resets the stall count, even after a restart raised the estimate. The first observation,
-  a missing estimate or a non-decrease costs one stall. Wait 5, 10, 20, 40 and 60 minutes respectively. Six stalls
+  a missing estimate or a non-decrease costs one stall. Wait 5, 10, 20, 40 and 60 minutes respectively. A decrease
+  is asked again at once the first time; after that every further empty answer at the same checkpoint waits 30 seconds,
+  doubled each time up to 30 minutes, so a chat whose estimate keeps falling no longer takes a paced call on every
+  turn. A committed page starts over. Six stalls
   in a row or 256 retry answers at one checkpoint enter `deferred` with a `stalled:` reason. Deadlines and both
   budgets survive restarts. When all chats wait, the run keeps its backup and checks STOP every 30 seconds.
   `retry_chats` counts active retries and `error_chats` counts failures. A failed chat prevents a completed source label.
@@ -768,7 +771,7 @@ even if delivery fails. Scheduled checks suppress repeat reminders for the same 
   4. A year whose search found nothing is taken as not covered (an index may not reach back that far), and so is a year whose search did not finish (a later page
      refused, or `more` with no new cursor), whatever its first pages found: in that year only, the chat is read backwards through
      `AnchorFilter`, starting below the oldest window already read in a newer year when there is one. Years before the conversation began are skipped: unless a window
-     reached position 0, one page `around` position 0 says when it began. Without it, a long `text_days` would make every empty year stream the whole chat below its
+     reached position 0 or the start of the conversation (`HistoryPage.AtStart`, its oldest message), one page `around` position 0 says when it began. Without it, a long `text_days` would make every empty year stream the whole chat below its
      windows, the cost a personal read is there to avoid.
   5. A legacy `unreadable` page can keep only hits returned again by one paced search for that chat at known positions.
      Cached bodies, prior deferrals and error responses cannot supply this fallback.
@@ -782,7 +785,14 @@ under way starts over when the selection widens it (what was written stays; a pa
 #### Pacing
 
 One request is in flight at any time, the driver's and the tools' alike (a shared mutex); a stop never cancels it (its context ends only on its own timeout). Every wait is
-drawn afresh, and the chat order is shuffled each run; after 20–200 pages (drawn) the driver moves to another chat. Each source keeps two independent pacing tracks:
+drawn afresh, and the chat order is shuffled each run; after 20–200 pages (drawn) the driver moves to another chat. Which ready chat
+goes next is ranked, not just rotated: direct messages, and the chat a stopped or restarted run left in the middle of its turn
+(a `paused` checkpoint with `stopped` or `source_stop`, or the hashed `turn` reference in `status.json`), come first; the rest by
+messages per page, observed in this run once a chat has had a page, before that what is left of its listed estimate (one page at
+most), and nothing while it waits out deferred answers. Yields are grouped by powers of two (a full page of 32 or more is one
+group), and chats in the same group take turns in the shuffled order. The chat whose turn just ended goes again only when no
+other is ready, `run_last` chats still come after every other ready chat, and a turn that gives under two messages a page ends
+early once a better ranked chat is ready. No pace, quiet period, night pause, threshold or approval changes. Each source keeps two independent pacing tracks:
 
 - **Remote track** (`profile`, defaulting to `careful`): governs remote calendar-year `connectors.history_anchors`, `connectors.archive_media`, `connectors.history_chats`, and admission for every `connectors.history` read that might contact the source. It is never accelerated by `history_fill: "local"`.
 - **Local track** (`local`): accounts for successful pages marked `local_only: true` without a pace hint. It also governs all page reads while the connector's active fill mode is confirmed `"local"` (from `history_fill: "local"` or a page's `fill`), even when `profile` is set to `careful`, `standard` or `steady` to protect remote calls. When the connector also declares `history_local_anchors` and the anchor cache is not yet done, the local track first runs a fast local-only anchor seed (`connectors.history_anchors` with `fill: "local"`, omitting `chat`/`since`/`until`) persisted under `local_seed` in `history/anchors-<source>.json`, immediately feeding newly discovered hits into incremental personal chat scheduling while the remote track continues completing the calendar-year anchor search. If a local-seed response without error or `pace` omits `fill: "local"`, its duration observation is charged immediately to the remote track and local seeding is disabled for the remainder of the run (without marking `local_seed.done`). Any `connectors.history` response reporting a non-local `fill` immediately routes subsequent `connectors.history` calls back to the remote track.
@@ -828,7 +838,7 @@ One slow call doubles the interval up to the profile cap unless the drawn base i
 trigger a rest and the slowest pace. On `steady`, the third slow call instead doubles the multiplier with a minimum of 4 and the same cap.
 Each run of 25 normal calls on `careful` or `standard`, or 15 on `steady`, reduces the multiplier by 20%. Ten normal local calls halve it.
 Restoring after two hours without calls applies one recovery step while respecting the slow-start floor. Snapshots without a call time retain
-their multiplier. Another very slow call within 30 minutes after the very slow rest stops remote imports (`very_slow_twice`). Local reads
+their multiplier. Another very slow call within 30 minutes after the very slow rest stops remote imports (`very_slow_twice`). The one exception is a connector's coded read timeout: a page answered `deferred` with `retry` and reason `read_timeout`, or an anchor search answered with no anchors and a pace (not a stop) with reason `read_timeout`. That chat backs off on its own retry schedule, or the anchor search goes again from the same cursor, and the source rests once more for the longest very slow rest (30 minutes) with a new watch window, instead of stopping. A timed-out anchor search that was very slow rests for the very slow rest rather than only the pace's shorter wait. Local reads
 disable this watch and still back off. `kb_history_resume` with
 `slow` holds the slowest pace for two hours from the first call after it on both tracks (not from the approval: a quiet period or a rest may come first). After a stop the import itself
 caused, doubling every interval and rest is `slow_factor: 2` on the source (`docs/operations/config.md`).

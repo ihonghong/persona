@@ -7,7 +7,7 @@ import { seedAgentsDisplay } from "../lib/agents-display";
 import { resetAgentListFilters } from "../lib/agent-list-filters";
 import { setSidebarTerminals } from "../lib/sidebar-terminals";
 import { stateName } from "../lib/state-labels";
-import { applyCompleteSessions, connect, reset } from "../lib/store";
+import { applyCompleteSessions, applyMachine, connect, reset } from "../lib/store";
 import type { PanesResponse } from "../lib/terminals";
 import type { Machine, Session } from "../lib/types";
 import { Sidebar } from "./Sidebar";
@@ -255,5 +255,97 @@ describe("Sidebar unified active shell tabs", () => {
     await flush();
     expect(shell()).toBeNull();
     expect(otherShell()).toBeNull();
+  });
+});
+
+describe("sidebar terminal grace", () => {
+  const rows = Array.from({ length: 9 }, (_, i): Session => ({
+    ...agent, session_id: `s${i + 1}`, title: `Task ${i + 1}`, pane_id: `w1:p${i + 1}`, slot_id: `w1:t${i + 1}`,
+  }));
+  const pins = { sessions: ["mac/s1", "mac/s2"], spaces: [] };
+  const missing = (row: Session): Session => ({
+    ...row, pane_id: undefined, space_id: undefined, space_name: undefined, slot_id: undefined, slot_name: undefined,
+  });
+  const pinRows = () => [...host.querySelectorAll<HTMLElement>("[data-pin-row]")].map((el) => el.dataset.pinRow);
+  const count = () => host.querySelector('[role="radiogroup"] [aria-checked="true"][title="' + t("lib-agent-filter.terminal") + '"]')?.getAttribute("aria-label");
+  const check = () => {
+    expect(pinRows()).toEqual(pins.sessions);
+    expect(count()).toBe(`${t("lib-agent-filter.terminal")} 9`);
+  };
+  const setOnline = (online: boolean) => act(() => applyMachine({ ...mac, online }));
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(async () => {
+    localStorage.setItem("persona.agentFilter", "terminal");
+    await mountSidebar();
+    act(() => applyCompleteSessions(rows, [], { pins }));
+    await flush();
+    vi.useFakeTimers();
+    check();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("keeps both pins, the tab count and the workspace stable through a missing pane and an offline refresh", async () => {
+    const tab = () => host.querySelector('a[href*="/t/mac/w1/w1%3At3"]');
+    const original = tab();
+    expect(original).toBeTruthy();
+    act(() => applyCompleteSessions([missing(rows[0]), missing(rows[2])]));
+    check();
+    expect(tab()).toBe(original);
+    await tick(1_000);
+    act(() => applyCompleteSessions([{ ...rows[0], state: "offline", status: "offline", title: "Updated title" }]));
+    check();
+    expect(host.querySelector('[data-pin-row="mac/s1"]')?.textContent).toContain("Updated title");
+    await tick(2_000);
+    act(() => applyCompleteSessions(rows));
+    await tick(15_000);
+    check();
+  });
+
+  it("expires each gap from its first miss even without a further push", async () => {
+    act(() => applyCompleteSessions([missing(rows[0])]));
+    await tick(2_000);
+    act(() => applyCompleteSessions([{ ...missing(rows[0]), state: "offline" }, missing(rows[1])]));
+    await tick(12_999);
+    check();
+    await tick(1);
+    expect(host.querySelector('a[href="/s/mac/s1"]')).toBeNull();
+    expect(host.querySelector('a[href="/s/mac/s2"]')).toBeTruthy();
+    expect(count()).toBe(`${t("lib-agent-filter.terminal")} 8`);
+    await tick(2_000);
+    expect(pinRows()).toEqual([]);
+    expect(count()).toBe(`${t("lib-agent-filter.terminal")} 7`);
+  });
+
+  it("drops archived, deleted and absent sessions immediately and forgets their placement", async () => {
+    act(() => applyCompleteSessions(rows.slice(0, 3).map(missing)));
+    check();
+    act(() => applyCompleteSessions([{ ...rows[0], archived: true }, { ...rows[1], deleted: true }], [JSON.stringify(["mac", "s3"])]));
+    expect(pinRows()).toEqual([]);
+    expect(count()).toBe(`${t("lib-agent-filter.terminal")} 6`);
+    await act(async () => applyCompleteSessions([missing(rows[0]), missing(rows[2])]));
+    expect(count()).toBe(`${t("lib-agent-filter.terminal")} 6`);
+  });
+
+  it("does not bring a new session on the same offline machine into the tab filter", async () => {
+    setOnline(false);
+    await tick(1_000);
+    await act(async () => applyCompleteSessions([{ ...agent, session_id: "new", pane_id: "w1:new", slot_id: "new" }]));
+    check();
+  });
+
+  it("holds a disconnected machine for two seconds and expires a later sustained outage", async () => {
+    setOnline(false);
+    await tick(2_000);
+    check();
+    expect(host.querySelector('a[href*="/t/mac/w1/w1%3At3"]')).toBeTruthy();
+    setOnline(true);
+    check();
+    setOnline(false);
+    await tick(14_999);
+    check();
+    await tick(1);
+    expect(pinRows()).toEqual([]);
+    expect(host.querySelector('a[href*="/t/mac/w1/w1%3At3"]')).toBeNull();
   });
 });

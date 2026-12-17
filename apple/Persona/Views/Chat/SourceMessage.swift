@@ -67,7 +67,8 @@ struct SourceMessage: View, Equatable {
         Group {
             if let compactLabel {
                 VStack(alignment: .leading, spacing: 0) {
-                    DisclosureSection(isExpanded: Binding(get: { open }, set: setOpen)) {
+                    // A closure, not `set: setOpen`: Xcode 26.0 crashes emitting that method reference's thunk (#34060).
+                    DisclosureSection(isExpanded: Binding(get: { open }, set: { setOpen($0) })) {
                         VStack(alignment: .leading, spacing: Theme.Space.s) { details }
                             .padding(.bottom, Theme.Space.m)
                     } label: {

@@ -19,7 +19,10 @@ nonisolated enum StartFailureWords {
         if has(["permission denied", "unauthorized", "unauthorised", "forbidden", "access denied", "publickey", "authentication failed"]) {
             return .notAllowed
         }
-        if has(["unknown method", "version mismatch", "protocol version", "incompatible"]) { return .needsUpdate }
+        // A bare "incompatible" also names a runtime/channel or launcher/model pair the resolver refuses
+        // ("launch refused (channel_unavailable: incompatible)", "launcher_incompatible"); that is not an old
+        // Persona and must not say the computer needs an update. Only protocol/version wording is the node's age.
+        if has(["unknown method", "version mismatch", "protocol version", "protocol incompatible"]) { return .needsUpdate }
         if has(["offline", "not connected", "no route", "unreachable", "connection refused", "no such host", "could not resolve",
                 "its computer is unavailable", "离线", "不在线", "オフライン"]) { return .offline } // i18n-ignore: matches the hub's text
         return nil

@@ -64,6 +64,7 @@ func TestApplyWrapAndPassthrough(t *testing.T) {
 	}
 	setTestOS(t, "linux")
 	hookDir := t.TempDir()
+	_ = os.Chmod(hookDir, 0o700)
 	reqCapture := filepath.Join(hookDir, "req.json")
 	wrapHook := writeHook(t, hookDir, "wrap.sh", `
 cat > "`+reqCapture+`"
@@ -170,6 +171,7 @@ func TestApplyFailClosed(t *testing.T) {
 	}
 	setTestOS(t, "linux")
 	hookDir := t.TempDir()
+	_ = os.Chmod(hookDir, 0o700)
 	nonZero := writeHook(t, hookDir, "fail.sh", `echo "boom" >&2; exit 2`, 0o700)
 	slow := writeHook(t, hookDir, "slow.sh", `sleep 5`, 0o700)
 	badJSON := writeHook(t, hookDir, "badjson.sh", `printf '{not json'`, 0o700)

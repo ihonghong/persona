@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -76,16 +77,70 @@ func (d *DB) RecordEcho(ctx context.Context, id, machine string, echo json.RawMe
 			return err
 		}
 	}
+	// An initial prompt never passed through ClaimSend. Its correlation
+	// must neither claim an ID nor modify another send bearing the same ID.
+	var input struct {
+		Start   bool      `json:"session_start"`
+		Session string    `json:"session_id"`
+		Client  string    `json:"client_msg_id"`
+		At      time.Time `json:"sent_at"`
+	}
+	parseErr := json.Unmarshal(echo, &input)
+	if input.Start {
+		if parseErr != nil || d.sets&HubSet == 0 || machine == "" || input.Session == "" || id == "" || input.Client != id || input.At.IsZero() ||
+			strings.HasPrefix(id, proto.A2ADeliveryPrefix) || strings.HasPrefix(id, proto.SegmentOnceIDPrefix) {
+			return nil
+		}
+		// Old notices may arrive after a found line or another start. Rebinding a
+		// live line to a native line is allowed only for the same start. A late
+		// expectation cannot erase a withdrawal. Only a real line can supersede
+		// a withdrawal recorded before the runtime flushed its queue.
+		_, err := d.pool.Exec(ctx, `INSERT INTO session_start_echoes (machine_id, session_id, client_msg_id, echo, created_at)
+			SELECT $1, $2, $3, $4, least($5::timestamptz, now())
+			WHERE $5 > now() - interval '1 day'
+			ON CONFLICT (machine_id, session_id, client_msg_id) DO UPDATE SET echo = EXCLUDED.echo, created_at = EXCLUDED.created_at
+			WHERE session_start_echoes.created_at <= now() - interval '1 day'
+			   OR (session_start_echoes.echo->>'sent_at' = EXCLUDED.echo->>'sent_at'
+			       AND (coalesce(session_start_echoes.echo->>'line', '') = '' OR coalesce(EXCLUDED.echo->>'line', '') <> '')
+			       AND (session_start_echoes.echo->>'withdrawn' IS NULL OR EXCLUDED.echo->>'withdrawn' IS NOT NULL
+			            OR (coalesce(session_start_echoes.echo->>'line', '') = '' AND coalesce(EXCLUDED.echo->>'line', '') <> '')))`,
+			machine, input.Session, id, echo, input.At)
+		return err
+	}
+	// Async notices can finish in a different order (#34483). For the same
+	// attempt a withdrawal wins over an earlier notice, unless a queued input
+	// has since landed on a real line. An older notice cannot replace a
+	// newer retry. Legacy notices without timestamps use the same-line rule.
 	_, err := d.pool.Exec(ctx, `UPDATE sent_messages SET echo = $3
 		WHERE client_msg_id = $1 AND machine_id = $2
-		AND (echo IS NULL OR echo->>'line' IS NULL OR echo->>'line' = '' OR coalesce($3::jsonb->>'line', '') <> '')`, id, machine, echo)
+		AND (coalesce(echo->>'line', '') = '' OR coalesce($3::jsonb->>'line', '') <> '')
+		AND (
+			SELECT CASE
+				WHEN stored_at > incoming_at THEN false
+				WHEN stored_at < incoming_at THEN true
+				ELSE echo->>'withdrawn' IS NULL OR $3::jsonb->>'withdrawn' IS NOT NULL
+					OR (coalesce(echo->>'line', '') = '' AND coalesce($3::jsonb->>'line', '') <> '')
+			END
+			FROM (SELECT
+				CASE WHEN pg_input_is_valid(echo->>'sent_at','timestamptz') THEN (echo->>'sent_at')::timestamptz END AS stored_at,
+				CASE WHEN pg_input_is_valid($3::jsonb->>'sent_at','timestamptz') THEN ($3::jsonb->>'sent_at')::timestamptz END AS incoming_at
+			) attempts)`, id, machine, echo)
 	return err
 }
 
 // Echoes are the machine's records from the last day, oldest first: what a node that started again is handed back.
 func (d *DB) Echoes(ctx context.Context, machine string) ([]json.RawMessage, error) {
-	rows, err := d.pool.Query(ctx, `SELECT echo FROM sent_messages
-		WHERE machine_id = $1 AND echo IS NOT NULL AND created_at > now() - interval '1 day' ORDER BY created_at`, machine)
+	q := `SELECT echo, created_at FROM sent_messages
+		WHERE machine_id = $1 AND echo IS NOT NULL AND created_at > now() - interval '1 day'`
+	if d.sets&HubSet != 0 {
+		// The ordinary claim wins a collision in the same session. Manager-only
+		// databases do not own session starts.
+		q += ` UNION ALL SELECT e.echo, e.created_at FROM session_start_echoes e
+			WHERE e.machine_id = $1 AND e.created_at > now() - interval '1 day'
+			AND NOT EXISTS (SELECT 1 FROM sent_messages s WHERE s.client_msg_id = e.client_msg_id
+				AND s.machine_id = e.machine_id AND s.session_id = e.session_id)`
+	}
+	rows, err := d.pool.Query(ctx, `SELECT echo FROM (`+q+`) AS recent ORDER BY created_at`, machine)
 	if err != nil {
 		return nil, err
 	}

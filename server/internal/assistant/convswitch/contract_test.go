@@ -1,7 +1,9 @@
 package convswitch
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -73,5 +75,24 @@ func TestConditionalSwitchOriginalPickChangedSinceInspection(t *testing.T) {
 	source.pickedAt = source.pickedAt.Add(time.Second)
 	if err := q.Check(t.Context(), chatModels{}, source); !errors.Is(err, errChanged) {
 		t.Fatalf("same execution was picked again before reset: %v", err)
+	}
+}
+
+func TestLogicalSwitchCarry(t *testing.T) {
+	var legacy LogicalSwitchRequest
+	if err := json.Unmarshal([]byte(`{"fresh_segment":true}`), &legacy); err != nil || legacy.Carry != assistantwire.SegmentCarryUnset {
+		t.Fatalf("legacy switch: %+v, %v", legacy, err)
+	}
+	if b, err := json.Marshal(legacy); err != nil || bytes.Contains(b, []byte(`"carry"`)) {
+		t.Fatalf("legacy request gained a carry mode: %s, %v", b, err)
+	}
+	for _, raw := range []string{`"other"`, `""`, `null`} {
+		var request LogicalSwitchRequest
+		if err := json.Unmarshal([]byte(`{"fresh_segment":true,"carry":`+raw+`}`), &request); err == nil {
+			t.Fatalf("preparation accepted %s", raw)
+		}
+	}
+	if _, err := json.Marshal(LogicalSwitchRequest{FreshSegment: true, Carry: "future"}); err == nil {
+		t.Fatal("persisted an invalid carry mode")
 	}
 }

@@ -82,5 +82,9 @@
   "receipt_declined_body": "The owner declined the approval, so that external action did not run.",
   "receipt_ended_title": "Approval ended without execution",
   "receipt_ended_body": "The approval ended without a confirmed external send.",
-  "invalid_edit_reason": "Invalid edit reason; edit reasons apply only when editing or declining a draft."
+  "invalid_edit_reason": "Invalid edit reason; edit reasons apply only when editing or declining a draft.",
+  "compose_original_draft": "Original draft: {draft}",
+  "group_review_missing_decision": "What decision or judgment is needed from recipients is not stated",
+  "compose_dialect_residual": "Contains internal shorthand that may be unclear to recipients",
+  "doc_stale_local_hint": "Referenced agent-drafted doc was last updated over 7 days ago; verify it is still current"
 }

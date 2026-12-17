@@ -160,7 +160,7 @@ async function scrollSearchContainers(
   try {
     const scrollers = await driver.findComponents(ON.type(containerType));
     if (!Array.isArray(scrollers)) return undefined;
-    for (let i = 0; i < scrollers.length; i++) {
+    for (let i = scrollers.length - 1; i >= 0; i--) {
       const scroller = scrollers[i];
       try {
         const bounds = await scroller.getBounds();
@@ -175,6 +175,107 @@ async function scrollSearchContainers(
       }
     }
   } catch (_) {}
+  return undefined;
+}
+
+async function scrollModalUpForId(
+  driver: Driver,
+  id: string,
+  step: string
+): Promise<Component | undefined> {
+  const matcher = ON.id(id);
+  try {
+    const immediate = await driver.findComponent(matcher);
+    if (immediate) return immediate;
+  } catch (_) {}
+
+  let rectLeft = 0;
+  let rectTop = 0;
+  let rectRight = 0;
+  let rectBottom = 0;
+  let hasRect = false;
+  try {
+    const scrollers = await driver.findComponents(ON.type('Scroll'));
+    if (Array.isArray(scrollers)) {
+      for (let i = scrollers.length - 1; i >= 0; i--) {
+        try {
+          const b = await scrollers[i].getBounds();
+          const w = b.right - b.left;
+          const h = b.bottom - b.top;
+          if (h >= 200 && w >= 100) {
+            rectLeft = b.left;
+            rectTop = b.top;
+            rectRight = b.right;
+            rectBottom = b.bottom;
+            hasRect = true;
+            break;
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  if (!hasRect) {
+    try {
+      const player = await driver.findComponent(ON.id('tour.player'));
+      if (player) {
+        const pb = await player.getBounds();
+        if (pb.bottom - pb.top >= 150 && pb.right - pb.left >= 100) {
+          rectLeft = pb.left;
+          rectTop = pb.top;
+          rectRight = pb.right;
+          rectBottom = pb.bottom;
+          hasRect = true;
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (!hasRect) {
+    try {
+      const displaySize = await driver.getDisplaySize();
+      rectLeft = 0;
+      rectTop = 0;
+      rectRight = displaySize.x;
+      rectBottom = displaySize.y;
+      hasRect = rectBottom > 0 && rectRight > 0;
+    } catch (_) {}
+  }
+
+  if (!hasRect) return undefined;
+
+  const height = rectBottom - rectTop;
+  const x = Math.floor((rectLeft + rectRight) / 2);
+  const yStart = rectTop + Math.floor(height * 0.78);
+  const yEnd = rectTop + Math.floor(height * 0.25);
+
+  for (let swipeIdx = 0; swipeIdx < 6; swipeIdx++) {
+    try {
+      await driver.swipe(x, yStart, x, yEnd, 1400);
+      await driver.delayMs(300);
+      const hit = await driver.findComponent(matcher);
+      if (hit) {
+        try {
+          const hb = await hit.getBounds();
+          if (hb.bottom > rectBottom - 16) {
+            await driver.swipe(
+              x,
+              rectTop + Math.floor(height * 0.65),
+              x,
+              rectTop + Math.floor(height * 0.40),
+              1400
+            );
+            await driver.delayMs(250);
+            const nudged = await driver.findComponent(matcher);
+            if (nudged) return nudged;
+          }
+        } catch (_) {}
+        return hit;
+      }
+    } catch (err) {
+      logSmoke(step + ' modal swipe err=' + String(err));
+    }
+  }
   return undefined;
 }
 
@@ -298,7 +399,7 @@ async function launchEntryAbilityAndEnterDemo(
       tourBtn = await driver.waitForComponent(ON.id('tour.demo'), 2500);
     } catch (_) {}
     if (!tourBtn) {
-      tourBtn = await scrollSearchContainers(driver, 'Scroll', ON.id('tour.demo'), 'launch_demo_tour');
+      tourBtn = await scrollModalUpForId(driver, 'tour.demo', 'launch_demo_tour');
     }
     if (tourBtn) {
       logSmoke('clicking tour.demo');
@@ -487,21 +588,55 @@ export default function nativeUiSmokeTests(): void {
       await waitForGone(driver, 'quick.palette.sheet', 4000, 'plan_card:palette_gone');
       await waitForId(driver, 'interaction.task.approve', 8000, 'plan_card:approve');
       await waitForId(driver, 'interaction.task.edits', 4000, 'plan_card:edits');
-      const backFromSession = await waitForId(driver, 'shell.back', 4000, 'plan_card:back');
-      await backFromSession.click();
+      let backFromSession: Component | undefined = undefined;
+      try {
+        backFromSession = await driver.waitForComponent(ON.id('shell.back'), 1500);
+      } catch (_) {}
+      if (backFromSession) {
+        await backFromSession.click();
+      }
       await waitForId(driver, 'shell.quick.palette', 6000, 'plan_card:back_to_main');
 
-      // 7. Todos -> demo-todo-docs detail -> Stage bar & Decisions section
+      // 7. Todos -> CoreTasksView (default) or legacy Personal Todos -> demo-todo-docs detail
       await openQuickPaletteWithQuery(driver, 'Todos', 'todos');
       const todosItem = await waitOrScrollForId(driver, 'quick.palette.item.workspace:todos', 5000, 'todos:item');
       await todosItem.click();
       await waitForGone(driver, 'quick.palette.sheet', 4000, 'todos:palette_gone');
-      const waitLine = await waitOrScrollForId(driver, 'todo.wait.line.demo-todo-docs', 8000, 'todos:wait_line');
-      await waitLine.click();
-      await waitForId(driver, 'todo.stage', 8000, 'todos:stage');
-      await waitOrScrollForId(driver, 'todo.decisions.section', 8000, 'todos:decisions');
-      const backFromTodoDetail = await waitForId(driver, 'shell.back', 4000, 'todos:back');
-      await backFromTodoDetail.click();
+      let coreTaskRow: Component | undefined = undefined;
+      try {
+        coreTaskRow = await driver.waitForComponent(ON.id('core_tasks.row.demo-todo-docs'), 5000);
+      } catch (_) {}
+      if (!coreTaskRow) {
+        coreTaskRow = await scrollSearchContainers(driver, 'List', ON.id('core_tasks.row.demo-todo-docs'), 'todos:core_row') ??
+          await scrollSearchContainers(driver, 'Scroll', ON.id('core_tasks.row.demo-todo-docs'), 'todos:core_row');
+      }
+      if (coreTaskRow) {
+        await coreTaskRow.click();
+        await waitOrScrollForId(driver, 'todo.decisions.section', 8000, 'todos:core_decisions');
+        let closeTaskSheet: Component | undefined = undefined;
+        try {
+          closeTaskSheet = await driver.waitForComponent(ON.id('core_tasks.detail.close'), 1500);
+        } catch (_) {}
+        if (closeTaskSheet) {
+          await closeTaskSheet.click();
+          await waitForGone(driver, 'core_tasks.detail.close', 4000, 'todos:core_close');
+        }
+      } else {
+        const waitLine = await waitOrScrollForId(driver, 'todo.wait.line.demo-todo-docs', 8000, 'todos:wait_line');
+        await waitLine.click();
+        await waitForId(driver, 'todo.stage', 8000, 'todos:stage');
+        await waitOrScrollForId(driver, 'todo.decisions.section', 8000, 'todos:decisions');
+      }
+      let backFromTodoDetail: Component | undefined = undefined;
+      try {
+        const existingPalette = await driver.findComponent(ON.id('shell.quick.palette'));
+        if (!existingPalette) {
+          backFromTodoDetail = await driver.waitForComponent(ON.id('shell.back'), 3000);
+        }
+      } catch (_) {}
+      if (backFromTodoDetail) {
+        await backFromTodoDetail.click();
+      }
       await waitForId(driver, 'shell.quick.palette', 6000, 'todos:back_to_list');
 
       // 8. Knowledge Recordings -> demo-recording-notes -> Minutes
@@ -513,7 +648,26 @@ export default function nativeUiSmokeTests(): void {
       await recordingsTab.click();
       const recordingEntry = await waitOrScrollForId(driver, 'knowledge.entry.recordings.demo-recording-notes', 8000, 'knowledge:recording_entry');
       await recordingEntry.click();
-      await waitOrScrollForId(driver, 'knowledge.recording.minutes', 8000, 'knowledge:recording_minutes');
+      await driver.delayMs(450);
+      let minutesSection: Component | undefined = undefined;
+      try {
+        minutesSection = await driver.waitForComponent(ON.id('knowledge.recording.minutes'), 2000);
+      } catch (_) {}
+      if (!minutesSection) {
+        let toolsBtn: Component | undefined = undefined;
+        try {
+          toolsBtn = await driver.waitForComponent(ON.id('knowledge.recording.tools'), 1500);
+        } catch (_) {}
+        if (!toolsBtn) {
+          toolsBtn = await scrollSearchContainers(driver, 'Scroll', ON.id('knowledge.recording.tools'), 'knowledge:recording_tools');
+        }
+        if (toolsBtn) {
+          logSmoke('expanding knowledge.recording.tools on wide layout');
+          await toolsBtn.click();
+          await driver.delayMs(400);
+        }
+        await waitOrScrollForId(driver, 'knowledge.recording.minutes', 8000, 'knowledge:recording_minutes');
+      }
     });
   });
 }

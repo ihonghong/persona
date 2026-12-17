@@ -39,8 +39,8 @@ func (h webPublishViewsHost) PageRoutineOf(context.Context, string, string) (str
 	}
 	return "", "", false, nil
 }
-func (h webPublishViewsHost) PageRoutineGrant(context.Context, string, string, string, string, string, string, bool) (*db.AssistantPageRow, string, string, error) {
-	return nil, "", "", errors.New("denied")
+func (h webPublishViewsHost) PageRoutineGrant(context.Context, string, string, string, string, string, string, bool) (*db.AssistantPageRow, string, string, string, error) {
+	return nil, "", "", "", errors.New("denied")
 }
 func (h webPublishViewsHost) SameMachine(a, b string) bool { return a == b }
 

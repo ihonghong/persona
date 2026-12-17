@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
@@ -152,9 +153,10 @@ func (b *tuiBridge) screenState(plain string) {
 	// The translator is also touched by readTranscript and the undelivered path, so its idle
 	// predicate and state transition must stay under b.mu; only the emits happen outside it.
 	var idleEvents []map[string]any
-	if b.tr.busy && time.Since(b.rowAt) > tuiIdleQuiet && inputBoxVisible(plain) && !screen.Choosing(plain) &&
-		!screen.ClaudeSpinnerRunning.MatchString(plain) {
+	quiet := b.interruptMark.ScreenQuiet(tuiIdleQuiet, time.Now()) // short window after Esc (#33624 R2-Q3)
+	if b.tr.busy && time.Since(b.rowAt) > quiet && inputBoxVisible(plain) && !screen.Choosing(plain) && !screen.ClaudeSpinnerRunning.MatchString(plain) {
 		idleEvents = b.tr.idle()
+		steerrest.BindIdleSettle(idleEvents, &b.interruptMark) // keep the short window when idle() is nil (#33624 R3-P2)
 	}
 	b.mu.Unlock()
 	if emitTasks {

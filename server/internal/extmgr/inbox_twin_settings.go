@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
+	"github.com/nwverse/persona/server/internal/extmgr/inboxsettings"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -104,7 +105,17 @@ func validInboxSessionReuse(minutes int) bool {
 	return minutes >= 0 && minutes <= assistantwire.MaxInboxSessionReuseMinutes
 }
 
+var twinKeys = []string{inboxTwinKey, inboxTwinAutoStartAgentKey, inboxTwinAutoStartDelayKey, inboxTwinAutoStartDelaySecondsKey, inboxTwinAutoStartOffHoursOnlyKey, inboxTwinAutoStartOffHoursDelayKey, inboxTwinConcurrencyKey, inboxTwinGroupDebounceKey, inboxTwinDMDebounceKey, inboxTwinActiveChatCooldownKey, inboxTwinSessionReuseKey, "inbox.rules", "inbox.agent_rules"}
+
 func (h *Manager) inboxTwin(ctx context.Context) (inboxTwinSetting, error) {
+	values, err := h.inbox.settings.Read(ctx, h.store, twinKeys, false)
+	if err != nil {
+		return inboxTwinSetting{}, err
+	}
+	return h.decodeTwin(values)
+}
+
+func (h *Manager) decodeTwin(values inboxsettings.Values) (inboxTwinSetting, error) {
 	out := inboxTwinSetting{
 		AutoStartDelayMinutes:     assistantwire.DefaultInboxAutoStartDelayMinutes,
 		AutoStartDelaySeconds:     assistantwire.DefaultInboxAutoStartDelaySeconds,
@@ -129,114 +140,78 @@ func (h *Manager) inboxTwin(ctx context.Context) (inboxTwinSetting, error) {
 		out.ActiveChatCooldownSeconds = h.cfg.Inbox.Agent.EffectiveActiveChatCooldownSeconds()
 		out.SessionReuseWindowMinutes = h.cfg.Inbox.Agent.EffectiveSessionReuseWindowMinutes()
 	}
-	if h.store != nil {
-		var override *bool
-		found, err := h.store.Setting(ctx, inboxTwinKey, &override)
-		if err != nil {
-			return inboxTwinSetting{}, err
+	if len(values) > 0 {
+		var override, autoStart, offHoursOnly *bool
+		var delay, delaySec, offHoursDelay, concurrency, debounce, dmDebounce, cooldown, reuseMins *int
+		for key, dst := range map[string]any{inboxTwinKey: &override,
+			inboxTwinAutoStartAgentKey:         &autoStart,
+			inboxTwinAutoStartDelayKey:         &delay,
+			inboxTwinAutoStartDelaySecondsKey:  &delaySec,
+			inboxTwinAutoStartOffHoursOnlyKey:  &offHoursOnly,
+			inboxTwinAutoStartOffHoursDelayKey: &offHoursDelay,
+			inboxTwinConcurrencyKey:            &concurrency,
+			inboxTwinGroupDebounceKey:          &debounce,
+			inboxTwinDMDebounceKey:             &dmDebounce,
+			inboxTwinActiveChatCooldownKey:     &cooldown,
+			inboxTwinSessionReuseKey:           &reuseMins} {
+			if raw, ok := values[key]; ok {
+				if err := json.Unmarshal(raw, dst); err != nil {
+					return inboxTwinSetting{}, fmt.Errorf("%s: %w", key, err)
+				}
+			}
 		}
-		if found && override != nil {
+		if override != nil {
 			out.Enabled, out.Source = *override, "database"
 		}
-		var autoStart *bool
-		found, err = h.store.Setting(ctx, inboxTwinAutoStartAgentKey, &autoStart)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && autoStart != nil {
+		if autoStart != nil {
 			out.AutoStartAgent, out.Source = *autoStart, "database"
 		}
-		var delay *int
-		found, err = h.store.Setting(ctx, inboxTwinAutoStartDelayKey, &delay)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && delay != nil {
+		if delay != nil {
 			if !validInboxAutoStartDelay(*delay) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinAutoStartDelayKey, *delay)
 			}
 			out.AutoStartDelayMinutes, out.AutoStartDelaySeconds, out.Source = *delay, *delay*60, "database"
 		}
-		var delaySec *int
-		found, err = h.store.Setting(ctx, inboxTwinAutoStartDelaySecondsKey, &delaySec)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && delaySec != nil {
+		if delaySec != nil {
 			if !validInboxAutoStartDelaySeconds(*delaySec) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinAutoStartDelaySecondsKey, *delaySec)
 			}
 			out.AutoStartDelaySeconds, out.AutoStartDelayMinutes, out.Source = *delaySec, *delaySec/60, "database"
 		}
-		var offHoursOnly *bool
-		found, err = h.store.Setting(ctx, inboxTwinAutoStartOffHoursOnlyKey, &offHoursOnly)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && offHoursOnly != nil {
+		if offHoursOnly != nil {
 			out.AutoStartOffHoursOnly, out.Source = *offHoursOnly, "database"
 		}
-		var offHoursDelay *int
-		found, err = h.store.Setting(ctx, inboxTwinAutoStartOffHoursDelayKey, &offHoursDelay)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found {
+		if _, found := values[inboxTwinAutoStartOffHoursDelayKey]; found {
 			if offHoursDelay != nil && !validInboxAutoStartDelay(*offHoursDelay) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinAutoStartOffHoursDelayKey, *offHoursDelay)
 			}
 			out.AutoStartOffHoursDelayMinutes, out.Source = offHoursDelay, "database"
 		}
-		var concurrency *int
-		found, err = h.store.Setting(ctx, inboxTwinConcurrencyKey, &concurrency)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && concurrency != nil {
+		if concurrency != nil {
 			if !validInboxConcurrency(*concurrency) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinConcurrencyKey, *concurrency)
 			}
 			out.Concurrency, out.Source = *concurrency, "database"
 		}
-		var debounce *int
-		found, err = h.store.Setting(ctx, inboxTwinGroupDebounceKey, &debounce)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && debounce != nil {
+		if debounce != nil {
 			if !validInboxGroupDebounce(*debounce) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinGroupDebounceKey, *debounce)
 			}
 			out.GroupDebounceSeconds, out.Source = *debounce, "database"
 		}
-		var dmDebounce *int
-		found, err = h.store.Setting(ctx, inboxTwinDMDebounceKey, &dmDebounce)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && dmDebounce != nil {
+		if dmDebounce != nil {
 			if !validInboxDMDebounce(*dmDebounce) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinDMDebounceKey, *dmDebounce)
 			}
 			out.DMDebounceSeconds, out.Source = *dmDebounce, "database"
 		}
-		var cooldown *int
-		found, err = h.store.Setting(ctx, inboxTwinActiveChatCooldownKey, &cooldown)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && cooldown != nil {
+		if cooldown != nil {
 			if !validInboxActiveChatCooldown(*cooldown) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinActiveChatCooldownKey, *cooldown)
 			}
 			out.ActiveChatCooldownSeconds, out.Source = *cooldown, "database"
 		}
-		var reuseMins *int
-		found, err = h.store.Setting(ctx, inboxTwinSessionReuseKey, &reuseMins)
-		if err != nil {
-			return inboxTwinSetting{}, err
-		}
-		if found && reuseMins != nil {
+		if reuseMins != nil {
 			if !validInboxSessionReuse(*reuseMins) {
 				return inboxTwinSetting{}, fmt.Errorf("%s out of range: %d", inboxTwinSessionReuseKey, *reuseMins)
 			}
@@ -281,6 +256,7 @@ func (h *Manager) setInboxTwinPatch(ctx context.Context, patch inboxTwinPatch) (
 	}
 	h.inbox.twinMu.Lock()
 	defer h.inbox.twinMu.Unlock()
+	defer h.inbox.settings.Invalidate()
 	state, err := h.inboxTwin(ctx)
 	if err != nil {
 		return inboxTwinSetting{}, err
@@ -365,6 +341,7 @@ func (h *Manager) setInboxTwinPatch(ctx context.Context, patch inboxTwinPatch) (
 		}
 		state.SessionReuseWindowMinutes = *patch.SessionReuseWindowMinutes
 	}
+	h.inbox.settings.Invalidate()
 	state.Source, state.Writable = "database", true
 	delay := state.AutoStartDelayMinutes
 	delaySec := state.AutoStartDelaySeconds

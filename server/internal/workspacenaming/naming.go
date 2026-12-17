@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
@@ -269,13 +270,8 @@ type NodeContext struct {
 	PersonaHome string `json:"persona_home,omitempty"`
 	PathFlavor  string `json:"path_flavor,omitempty"`
 }
-type RepositoryPlan struct {
-	RepoID       string                      `json:"repo_id"`
-	RequestedRef repositorywire.RequestedRef `json:"requested_ref"`
-	RelativePath string                      `json:"relative_path"`
-	AbsolutePath string                      `json:"absolute_path"`
-	TaskBranch   string                      `json:"task_branch"`
-}
+type RepositoryPlan = assistantwire.RepositoryPlan
+
 type Plan struct {
 	Version      string           `json:"version"`
 	Source       Source           `json:"source"`

@@ -70,6 +70,11 @@ func TestTasksViewMemoSharesDiscovery(t *testing.T) {
 	var trace []DeviceCall
 	ctx := context.WithValue(t.Context(), deviceCallsForTest{}, &trace)
 	got := s.schedule().TasksView(ctx, nil)
+	for _, call := range trace {
+		if call.Method == DeviceAssistantPrepare {
+			t.Fatalf("task view prepared a Space: %+v", call)
+		}
+	}
 	if devices, lists := taskViewReadsIn(trace); devices != 1 || lists["server"] != 1 || lists["remote"] != 1 || len(lists) != 2 {
 		t.Errorf("list read devices %d times and launchers %v, want one device read and one catalog per machine", devices, lists)
 	}

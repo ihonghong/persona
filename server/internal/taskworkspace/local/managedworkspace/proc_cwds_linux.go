@@ -86,7 +86,7 @@ func scanProcCwds(procRoot string, selfPID, euid int, fs procScanFS) ([]string, 
 			incomplete = procIncompleteError(pidName, "", readErr)
 			continue
 		}
-		name, fields, found := parseProcStatus(status)
+		name, fields, found, elevatedCaps := parseProcStatus(status)
 		if !found || len(fields) < 2 {
 			incomplete = procIncompleteError(pidName, name, err)
 			continue
@@ -104,9 +104,10 @@ func scanProcCwds(procRoot string, selfPID, euid int, fs procScanFS) ([]string, 
 		}
 		// Linux task_dump_owner() assigns /proc/<pid>/cwd to root (or the user
 		// namespace's overflow UID) when mm->dumpable != SUID_DUMP_USER or the
-		// task changed credentials, whereas a dumpable same-UID process denied
-		// by an LSM/sandbox keeps the caller's UID on the cwd inode.
-		if euid > 0 && cwdOwner != uint32(euid) {
+		// task changed credentials; same-UID processes with elevated capabilities
+		// (e.g. systemd --user with CapEff/CapPrm != 0) keep euid ownership on cwd
+		// while the kernel still denies ptrace_may_access with EACCES.
+		if euid > 0 && (cwdOwner != uint32(euid) || elevatedCaps) {
 			continue
 		}
 		incomplete = procIncompleteError(pidName, name, err)
@@ -114,7 +115,7 @@ func scanProcCwds(procRoot string, selfPID, euid int, fs procScanFS) ([]string, 
 	return cwds, incomplete
 }
 
-func parseProcStatus(status []byte) (name string, uidFields []string, uidFound bool) {
+func parseProcStatus(status []byte) (name string, uidFields []string, uidFound, elevatedCaps bool) {
 	sc := bufio.NewScanner(bytes.NewReader(status))
 	for sc.Scan() {
 		line := sc.Text()
@@ -123,12 +124,25 @@ func parseProcStatus(status []byte) (name string, uidFields []string, uidFound b
 		} else if rest, ok := strings.CutPrefix(line, "Uid:"); ok {
 			uidFields = strings.Fields(rest)
 			uidFound = true
-		}
-		if name != "" && uidFound {
-			break
+		} else if rest, ok := strings.CutPrefix(line, "CapEff:"); ok {
+			if capHexNonZero(rest) {
+				elevatedCaps = true
+			}
+		} else if rest, ok := strings.CutPrefix(line, "CapPrm:"); ok {
+			if capHexNonZero(rest) {
+				elevatedCaps = true
+			}
 		}
 	}
-	return name, uidFields, uidFound
+	return name, uidFields, uidFound, elevatedCaps
+}
+
+func capHexNonZero(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	return strings.Trim(s, "0") != ""
 }
 
 func procIncompleteError(pid, name string, err error) error {

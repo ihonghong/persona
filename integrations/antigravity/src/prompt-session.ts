@@ -317,6 +317,7 @@ export function createPromptRetries(options: {
   exported: (id: string) => readonly TurnStep[];
   signInRequired: RegExp;
   delayMs: number;
+  onRetries?: (id: string, markers: readonly RetryMarker[]) => void;
 }) {
   const promptRetries = new Map<string, RetryMarker[]>();
 
@@ -399,7 +400,9 @@ export function createPromptRetries(options: {
     if (authRetry ? promptWork(turn, settled) : !emptyPrompt(turn, result, settled)) return;
     const marker = { base: turn.exportedBaseMax, inputCount: turn.inputCount, text: comparablePromptText(turn.userText),
       startedAt: Date.parse(turn.startedIso), retriedAt: Date.now(), endedAt: Infinity };
-    promptRetries.set(id, [...promptRetries.get(id) ?? [], marker]);
+    const markers = [...promptRetries.get(id) ?? [], marker];
+    promptRetries.set(id, markers);
+    options.onRetries?.(id, markers);
     turn.streamingText = turn.pendingThought = "";
     turn.activeThoughtStep = null;
     try {
@@ -409,6 +412,7 @@ export function createPromptRetries(options: {
         : outcome;
     } finally {
       marker.endedAt = Date.now();
+      options.onRetries?.(id, promptRetries.get(id) ?? []);
     }
   }
 

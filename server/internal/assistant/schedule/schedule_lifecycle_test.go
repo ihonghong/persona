@@ -260,3 +260,87 @@ func TestConfirmedRunWinsOverStaleProgress(t *testing.T) {
 		t.Fatal(tasks)
 	}
 }
+
+func TestRunOutputRejectsPlaceholdersAndErrors(t *testing.T) {
+	ask := proto.Item{ID: "u1", Role: "user", Kind: proto.KindText, Text: "Check"}
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+		want  bool
+	}{
+		{"placeholder no response requested", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "No response requested."}}, false},
+		{"placeholder no content", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "(no content)"}}, false},
+		{"assistant error text", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, IsError: true, Text: "Failed"}}, false},
+		{"assistant model refusal", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, ModelRefusal: &proto.ModelRefusal{Subtype: "refusal"}, Text: "Refused"}}, false},
+		{"clipped text starting with placeholder", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, FullSize: 200, Text: "No response requested."}}, true},
+		{"quiet heartbeat text", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, CodexHeartbeatQuiet: true, Text: "No alert to report."}}, true},
+		{"tool use followed by placeholder", []proto.Item{ask, {ID: "t1", Role: "assistant", Kind: proto.KindToolUse, Text: "Bash"}, {ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "No response requested."}}, true},
+		{"real assistant text", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "All checks green."}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runOutput(tc.items); got != tc.want {
+				t.Fatalf("runOutput(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCurrentRunSuccessOutputRejectsWeakTerminalText(t *testing.T) {
+	task := Task{ID: "job", Prompt: "Check", Repeat: RepeatInterval}
+	prompt := settlementPrompt(task, "state-key", time.Now())
+	queued := proto.Item{ID: "queued", Role: "user", Kind: proto.KindText, Text: "also check this", Queued: true}
+	for _, tc := range []struct {
+		name   string
+		answer proto.Item
+		want   bool
+	}{
+		{name: "real answer", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Done"}, want: true},
+		{name: "placeholder", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "No response requested."}},
+		{name: "refusal", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Refused", ModelRefusal: &proto.ModelRefusal{Subtype: "refusal"}}},
+		{name: "narration", answer: proto.Item{ID: "answer", Role: "assistant", Kind: proto.KindText, Text: "Working", Narration: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := []proto.Item{prompt, queued, tc.answer, turnDurationItem()}
+			if got := currentRunSuccessOutput(items, "state-key"); got != tc.want {
+				t.Fatalf("currentRunSuccessOutput = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReconcileRunDoesNotConfirmPlaceholderOnlyReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		at := time.Now().UTC()
+		sess := proto.Session{MachineID: "mac", SessionID: "chat-1", Agent: "opencode", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: at}
+		_, host, base := newTransientHarness(t, "job", ctx, sess)
+		h := &lifecycleHost{transientTestHost: host}
+		c := NewWithFeatures(h, nil, nil, h.PushRoutine)
+		c.ScheduleRoutes()
+		task := Task{ID: "job", Title: "Example", Prompt: "Check", Repeat: RepeatOnce, Enabled: true, At: at, MachineID: "mac", SessionID: "chat-1"}
+		if err := base.MemStore().PutSetting(ctx, TasksKey, []Task{task}); err != nil {
+			t.Fatal(err)
+		}
+		var source *proto.MessageSource
+		host.onSend = func(_ int, args map[string]any) error {
+			source, _ = args["message_source"].(*proto.MessageSource)
+			return nil
+		}
+		c.RunDue(ctx, at)
+		synctest.Wait()
+		<-time.After(RunWatchTimeout)
+		synctest.Wait()
+		h.readPhase(t, "unconfirmed")
+
+		// Legacy runtime without turn_duration emits only a placeholder reply in a Done session.
+		ask := proto.Item{ID: "ask", Kind: proto.KindText, Role: "user", Text: "Check", Source: source, TS: at}
+		placeholder := proto.Item{ID: "p1", Kind: proto.KindText, Role: "assistant", Text: "No response requested.", TS: at.Add(time.Second)}
+		sess.UpdatedAt = at.Add(2 * time.Second)
+		base.SetSessions("mac", sess)
+		host.setItems(ask, placeholder)
+
+		c.ReconcileRun(ctx, "mac", "chat-1")
+		h.readPhase(t, "unconfirmed")
+	})
+}

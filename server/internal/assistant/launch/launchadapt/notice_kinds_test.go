@@ -14,13 +14,13 @@ func TestNoticeKindsAreDeclaredOnTheWire(t *testing.T) {
 		assistantwire.LaunchNoticeModelUnverified, assistantwire.LaunchNoticeDefaultModelReplaced,
 		assistantwire.LaunchNoticeDefaultEffortDropped, assistantwire.LaunchNoticeDefaultSpeedDowngraded,
 		assistantwire.LaunchNoticeCapabilityClamped, assistantwire.LaunchNoticeBridgedExperimental,
-		assistantwire.LaunchNoticePairSwitchedReadonly, assistantwire.LaunchNoticePairSwitchedUnhealthy, assistantwire.LaunchNoticePairSwitchedSignedOut,
+		assistantwire.LaunchNoticePairSwitchedReadonly, assistantwire.LaunchNoticePairSwitchedUnhealthy, assistantwire.LaunchNoticePairSwitchedSignedOut, assistantwire.LaunchNoticePairUsedUnhealthy,
 	}
 	var seen []assistantwire.LaunchNoticeKind
 	for _, k := range []launch.NoticeKind{
 		launch.NoticeKindModelUnverified(), launch.NoticeKindDefaultModelReplaced(), launch.NoticeKindDefaultEffortDropped(),
 		launch.NoticeKindDefaultSpeedDowngraded(), launch.NoticeKindCapabilityClamped(), launch.NoticeKindBridgedExperimental(),
-		launch.NoticeKindPairSwitchedReadonly(), launch.NoticeKindPairSwitchedUnhealthy(), launch.NoticeKindPairSwitchedSignedOut(),
+		launch.NoticeKindPairSwitchedReadonly(), launch.NoticeKindPairSwitchedUnhealthy(), launch.NoticeKindPairSwitchedSignedOut(), launch.NoticeKindPairUsedUnhealthy(),
 	} {
 		word := readNoticeKind(k)
 		if !slices.Contains(declared, word) || slices.Contains(seen, word) {

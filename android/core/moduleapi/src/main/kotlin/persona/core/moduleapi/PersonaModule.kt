@@ -94,7 +94,7 @@ interface ModuleServices {
     fun close() {}
 }
 
-/** The places a module can add actions to (#13433, #13847); the shell serves each through [LocalModuleActions] or Root. */
+/** The places a module can add actions to (#13433, #13847); the shell serves each through [ConversationMenuSlots] or Root. */
 enum class MenuSlot {
     /** The assistant's title menu, after Details (a place the module opens: `shell_places`). */
     AssistantTitle,

@@ -144,8 +144,8 @@ func (n *Node) agyHandoffItems(conv string, after, until time.Time) ([]proto.Ite
 	}
 	var picked []proto.Item
 	var newer time.Time
-	for i := len(h.items) - 1; i >= 0; i-- {
-		at := h.items[i].TS
+	for i := len(h.Items()) - 1; i >= 0; i-- {
+		at := h.Items()[i].TS
 		if at.IsZero() {
 			at = newer
 		} else {
@@ -157,7 +157,7 @@ func (n *Node) agyHandoffItems(conv string, after, until time.Time) ([]proto.Ite
 		if !after.IsZero() && !at.IsZero() && !at.After(after) {
 			break
 		}
-		if picked = append(picked, h.items[i]); len(picked) == handoffItemsPerSpan {
+		if picked = append(picked, h.Items()[i]); len(picked) == handoffItemsPerSpan {
 			break
 		}
 	}

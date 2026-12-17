@@ -147,6 +147,16 @@ func TelemetryLintReport(raw, wire *proto.VoiceLintReport) *proto.VoiceLintRepor
 	return CloneLintReport(wire)
 }
 
+// TelemetryLintReportForCard selects the undistorted raw report for sent_as_user.lint_hits
+// telemetry. When composeAnnotated is true, wire carries UI-only compose annotations (such as the
+// collapsed original draft or group-review/dialect hints), so nil raw MUST NOT fall back to wire.
+func TelemetryLintReportForCard(raw, wire *proto.VoiceLintReport, composeAnnotated bool) *proto.VoiceLintReport {
+	if composeAnnotated {
+		return CloneLintReport(raw)
+	}
+	return TelemetryLintReport(raw, wire)
+}
+
 // RawNodeLintReport returns the undistorted raw lint report for a resolved node outward card so
 // advisory-mode telemetry preserves original calibrated HardBlocks in sent_as_user.lint_hits.
 func RawNodeLintReport(mode proto.OutboundVoiceGateMode, ix proto.Interaction) *proto.VoiceLintReport {

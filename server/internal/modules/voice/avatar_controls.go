@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,7 +43,11 @@ var (
 // avatarCtlNamesMost bounds how many names of a declaration are taken.
 const avatarCtlNamesMost = 32
 
+// avatarCtlExtensionsMost bounds how many extensions of a declaration are taken.
+const avatarCtlExtensionsMost = 8
+
 var (
+	avatarCtlExtension   = lazyre.New(`^[a-z][a-z0-9_]{0,23}\.v[0-9]{1,3}$`)
 	avatarExpressionName = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
 	avatarVariantID      = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	avatarCtlError       = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
@@ -53,6 +58,9 @@ type avatarControls struct {
 	expressions []string // the expression names it shows
 	looks       []string // its variants' ids, in its order
 	look        string   // the variant the session began with ("" not said)
+	// extensions are the controls' extensions it takes beside version 1 (avatarListenExtension: listening motions,
+	// avatar_listen.go); unknown ones are kept, and mean nothing.
+	extensions []string
 }
 
 // parseAvatarControls reads a start answer's "controls" (raw; nil: none). Another version, or one that is not the
@@ -64,7 +72,8 @@ func parseAvatarControls(raw json.RawMessage) avatarControls {
 		Variants    []struct {
 			ID string `json:"id"`
 		} `json:"variants"`
-		Variant string `json:"variant"`
+		Variant    string   `json:"variant"`
+		Extensions []string `json:"extensions"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &in) != nil || in.Version != avatarCtlVersion {
 		return avatarControls{}
@@ -83,8 +92,16 @@ func parseAvatarControls(raw json.RawMessage) avatarControls {
 	if slices.Contains(k.looks, in.Variant) {
 		k.look = in.Variant
 	}
+	for _, x := range in.Extensions {
+		if avatarCtlExtension.MatchString(x) && !slices.Contains(k.extensions, x) && len(k.extensions) < avatarCtlExtensionsMost {
+			k.extensions = append(k.extensions, x)
+		}
+	}
 	return k
 }
+
+// takes: the service declared controls extension x.
+func (k avatarControls) takes(x string) bool { return slices.Contains(k.extensions, x) }
 
 // switchable: the service has looks to switch between (more than one).
 func (k avatarControls) switchable() bool { return len(k.looks) > 1 }
@@ -175,7 +192,7 @@ func avatarCtlAnswerOf(out *string, err error, took time.Duration) avatarCtlAnsw
 // replies with the expressions), and for the next start of the extension (avatar_controls_kept.go).
 func (c *conversation) avatarCtlJoined(s int, link avatarLink) {
 	a := c.av
-	a.ctl, a.ctlOff, a.ctlSent, a.asked = avatarControls{}, false, nil, time.Time{}
+	a.ctl, a.ctlOff, a.ctlSent, a.listenSent, a.asked = avatarControls{}, false, nil, nil, time.Time{}
 	if cl, ok := link.(avatarControlLink); ok {
 		a.ctl = cl.controls()
 	}
@@ -184,6 +201,9 @@ func (c *conversation) avatarCtlJoined(s int, link avatarLink) {
 	if len(a.ctl.expressions) > 0 || len(a.ctl.looks) > 0 {
 		c.logf("avatar: session %d takes controls: %d expressions, %d looks", s, len(a.ctl.expressions), len(a.ctl.looks))
 	}
+	if len(a.ctl.extensions) > 0 {
+		c.logf("avatar: session %d takes controls extensions: %s", s, strings.Join(a.ctl.extensions, ", "))
+	}
 }
 
 // avatarControl queues one control message to the current session (mu held), right after what was queued for it
@@ -191,6 +211,15 @@ func (c *conversation) avatarCtlJoined(s int, link avatarLink) {
 // than avatarCtlPerSecond went in the last second. then (may be nil) gets its answer, without mu. false: nothing was
 // queued, and then is not called.
 func (c *conversation) avatarControl(method, name string, body map[string]any, then func(avatarCtlAnswer)) bool {
+	if c.av == nil {
+		return false
+	}
+	return c.avatarControlIn(&c.av.ctlSent, avatarCtlPerSecond, method, name, body, then)
+}
+
+// avatarControlIn is avatarControl within the quota sent: at most most messages a second (the listener's motions have
+// a quota of their own, avatar_listen.go).
+func (c *conversation) avatarControlIn(sent *[]time.Time, most int, method, name string, body map[string]any, then func(avatarCtlAnswer)) bool {
 	a := c.av
 	if a == nil || a.send == nil || a.ctlOff {
 		return false
@@ -204,16 +233,20 @@ func (c *conversation) avatarControl(method, name string, body map[string]any, t
 		if !slices.Contains(a.ctl.looks, name) {
 			return false
 		}
+	case avatarCtlMotion:
+		if !a.ctl.takes(avatarListenExtension) {
+			return false
+		}
 	default:
 		return false
 	}
 	now := time.Now()
-	a.ctlSent = slices.DeleteFunc(a.ctlSent, func(at time.Time) bool { return now.Sub(at) >= time.Second })
-	if len(a.ctlSent) >= avatarCtlPerSecond {
-		c.logf("avatar ctl: %s %s -> dropped (%d in the last second)", method, name, len(a.ctlSent))
+	*sent = slices.DeleteFunc(*sent, func(at time.Time) bool { return now.Sub(at) >= time.Second })
+	if len(*sent) >= most {
+		c.logf("avatar ctl: %s %s -> dropped (%d in the last second)", method, name, len(*sent))
 		return false
 	}
-	a.ctlSent = append(a.ctlSent, now)
+	*sent = append(*sent, now)
 	payload, _ := json.Marshal(body)
 	s := a.session
 	a.send.add(avatarOp{kind: opControl, ctl: &avatarCtlMsg{method: method, payload: payload,
@@ -234,6 +267,7 @@ func (c *conversation) avatarCtlAnswered(s int, method, name string, ans avatarC
 	if c.avatarCurrent(s) && ans.err == avatarCtlUnsupported && !c.av.ctlOff {
 		c.av.ctlOff = true
 		c.logf("avatar: session %d does not take controls (RPC error 1400): none are sent to it from now on", s)
+		c.listenCloseLocked("the avatar's session takes no controls") // nothing would show its motions (avatar_listen.go)
 	}
 	c.mu.Unlock()
 	if method == avatarCtlVariant && ans.ok && ans.poster != "" && !c.pl.posters.hasETag(ans.poster) {

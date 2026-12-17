@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "launcher_health_all_blocked_title",
+      "value": "既定ランチャー「{launcher}」がブロックされています"
+    },
+    {
+      "name": "launcher_health_partial_blocked_title",
+      "value": "既定ランチャー「{launcher}」が一部のコンピュータでブロックされています"
+    },
+    {
+      "name": "launcher_health_affected_purposes",
+      "value": "影響対象：{purposes}"
+    },
+    {
+      "name": "launcher_health_recommended_fallback",
+      "value": "正常な代替候補：{fallback}。下の用途または「プロバイダー管理」から切り替えられます。"
+    },
+    {
+      "name": "model_switch_include_background",
+      "value": "バックグラウンド処理モデルも切り替える"
+    },
+    {
+      "name": "model_switch_include_background_hint",
+      "value": "既定はオフです。高頻度のバックグラウンド呼び出しはサブスクリプション型ランチャーで制限やリスク制御を引き起こす場合があります。"
+    },
+    {
+      "name": "model_switch_kept_by_default",
+      "value": "既定で維持"
+    },
+    {
+      "name": "model_switch_legacy_background_confirm",
+      "value": "この Hub バージョンではバックグラウンド処理モデルも切り替わります。続行しますか？"
+    },
+    {
+      "name": "cursor_default_permission_mode_title",
+      "value": "Cursor の既定権限モード"
+    },
+    {
+      "name": "cursor_default_permission_mode_hint",
+      "value": "会話ごとのモードが未指定の場合、新しい Cursor ACP セッションに適用されます。"
+    }
+  ]
+}

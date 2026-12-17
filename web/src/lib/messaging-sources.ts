@@ -154,6 +154,8 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
 export function createHubMessagingProvider(source: MessagingSource): MessagingSourceProvider {
   const capabilities = resolveMessagingCapabilities(source);
   const base = `/messaging/${enc(source.id)}`;
+  // Keep an in-flight built-in send on the same service if the user disables it in another tab.
+  const firstParty = source.id === "collab" && source.extension === source.id ? source.id : undefined;
 
   const provider: MessagingSourceProvider = {
     source,
@@ -190,14 +192,14 @@ export function createHubMessagingProvider(source: MessagingSource): MessagingSo
   }
   if (capabilities.canSend) {
     provider.send = (conversationId, outgoing, account) =>
-      api<MessagingSendReceipt>(`${base}/conversations/${enc(conversationId)}/messages${buildQuery({ account })}`, {
+      api<MessagingSendReceipt>(`${base}/conversations/${enc(conversationId)}/messages${buildQuery({ account, first_party: firstParty })}`, {
         method: "POST",
         body: JSON.stringify(outgoing),
       });
   }
   if (capabilities.canRead) {
     provider.markRead = async (conversationId, report, account) => {
-      await api<unknown>(`${base}/conversations/${enc(conversationId)}/read${buildQuery({ account })}`, {
+      await api<unknown>(`${base}/conversations/${enc(conversationId)}/read${buildQuery({ account, first_party: firstParty })}`, {
         method: "POST",
         body: JSON.stringify(report),
       });

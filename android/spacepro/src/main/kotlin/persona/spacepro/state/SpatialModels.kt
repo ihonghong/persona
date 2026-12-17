@@ -6,6 +6,8 @@ import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.Machine
 import persona.core.contracts.MetricSample
+import persona.core.contracts.SecondOpinionResponse
+import persona.core.contracts.SecondOpinionStatus
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.SessionReviewStateResponse
@@ -14,7 +16,17 @@ import persona.core.contracts.api.ComputerOs
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.ItemsErrorKind
+import persona.core.contracts.api.KnowledgeDetailResponse
+import persona.core.contracts.api.KnowledgeEntry
+import persona.core.contracts.api.KnowledgeHit
+import persona.core.contracts.api.KnowledgeKind
+import persona.core.contracts.api.SessionGitCommit
+import persona.core.contracts.api.SessionGitDiff
+import persona.core.contracts.api.SessionGitStatus
+import persona.core.contracts.api.SubscriptionSummaryLine
 import persona.core.contracts.api.UsageDay
+import persona.core.contracts.api.UsageHours
+import persona.core.contracts.api.UsageProjects
 import persona.core.contracts.parseTime
 import persona.spacepro.photo.PendingPhoto
 import persona.spacepro.photo.PhotoFailure
@@ -31,7 +43,7 @@ enum class AgentQuickFilter(val shownByDefault: Boolean = false) {
     All(true), NeedsYou(true), Working(true)
 }
 
-enum class SubwindowTab { Terminal, Chat, Approvals }
+enum class SubwindowTab { Terminal, Chat, Approvals, Changes }
 
 /** Curated Hub web UI destinations for 1:1 full-parity embedded views. */
 enum class HubWebDestination(val routePath: String) {
@@ -172,6 +184,7 @@ data class VoiceOrbState(
     val partialTranscript: String = "",
     val finalTranscript: String = "",
     val errorMessage: String? = null,
+    val inputRouteLabel: String = "",
 ) {
     val activeTranscript: String
         get() = listOf(finalTranscript.trim(), partialTranscript.trim())
@@ -210,6 +223,36 @@ data class InboxItemSummary(
     val linkedStatusLine: String? = null,
     val linkedLeaderName: String? = null,
     val linkedProgressState: String? = null,
+    val feedId: String? = null,
+    val hubId: String = id,
+    val mailReplyTarget: persona.core.contracts.api.MailReplyTarget? = null,
+)
+
+data class InboxThreadMessage(
+    val id: String,
+    val sender: String,
+    val text: String,
+    val ts: String? = null,
+)
+
+data class SpatialInboxThreadState(
+    val messages: List<InboxThreadMessage> = emptyList(),
+    val loading: Boolean = false,
+    val replying: Boolean = false,
+    val loadError: String? = null,
+    val replyError: String? = null,
+    val failedReplyText: String? = null,
+    val mailReplyTarget: persona.core.contracts.api.MailReplyTarget? = null,
+) {
+    val error: String? get() = replyError ?: loadError
+}
+
+data class SpatialSecondOpinionState(
+    val status: SecondOpinionStatus? = null,
+    val loading: Boolean = false,
+    val requesting: Boolean = false,
+    val response: SecondOpinionResponse? = null,
+    val error: String? = null,
 )
 
 data class DirectionSummary(
@@ -229,6 +272,8 @@ data class TokenUsageSummary(
     val todayRequests: Int = 0,
     val recentDays: List<UsageDay> = emptyList(),
     val activeWindowsCount: Int = 0,
+    val hourlyUsage: UsageHours? = null,
+    val projectUsage: UsageProjects? = null,
 )
 
 data class HubParitySnapshot(
@@ -237,6 +282,7 @@ data class HubParitySnapshot(
     val directions: List<DirectionSummary> = emptyList(),
     val tokenUsage: TokenUsageSummary = TokenUsageSummary(),
     val extensions: List<HubExtension> = emptyList(),
+    val subscriptions: List<SubscriptionSummaryLine> = emptyList(),
     val machineLoads: Map<String, MetricSample> = emptyMap(),
     val loading: Boolean = false,
 ) {
@@ -273,6 +319,11 @@ data class TerminalSnapshot(
     val rows: Int = TerminalGeometry.DEFAULT_ROWS,
     val lines: List<String> = emptyList(),
     val isLive: Boolean = false,
+    val styledLines: List<TerminalStyledLine> = emptyList(),
+    val scrollbackCount: Int = 0,
+    val droppedScrollbackCount: Int = 0,
+    val cursorRow: Int? = null,
+    val cursorCol: Int? = null,
 )
 
 sealed interface PairingStatus {
@@ -328,6 +379,31 @@ data class SpatialSessionReviewState(
     val pickerOpen: Boolean = false,
 )
 
+data class SpatialKnowledgeState(
+    val selectedKind: KnowledgeKind = KnowledgeKind.Projects,
+    val entries: List<KnowledgeEntry> = emptyList(),
+    val searchQuery: String = "",
+    val searchHits: List<KnowledgeHit> = emptyList(),
+    val searching: Boolean = false,
+    val searchError: String? = null,
+    val selectedEntryKey: String? = null,
+    val selectedDetail: KnowledgeDetailResponse? = null,
+    val detailLoading: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class SpatialSessionFilesState(
+    val status: SessionGitStatus? = null,
+    val commits: List<SessionGitCommit> = emptyList(),
+    val selectedDiffPath: String? = null,
+    val selectedDiffStaged: Boolean = false,
+    val selectedDiff: SessionGitDiff? = null,
+    val loading: Boolean = false,
+    val diffLoading: Boolean = false,
+    val error: String? = null,
+)
+
 data class SpatialUiState(
     val workspaceMode: WorkspaceMode = WorkspaceMode.Unpaired,
     val primaryDestination: PrimaryDestination = PrimaryDestination.Assistant,
@@ -362,6 +438,12 @@ data class SpatialUiState(
     val mutatingTodoIds: Set<String> = emptySet(),
     val creatingTodo: Boolean = false,
     val hubParity: HubParitySnapshot = HubParitySnapshot(),
+    val inboxThreads: Map<String, SpatialInboxThreadState> = emptyMap(),
+    val inboxDoneHistory: List<InboxItemSummary> = emptyList(),
+    val inboxDoneHistoryLoading: Boolean = false,
+    val knowledge: SpatialKnowledgeState = SpatialKnowledgeState(),
+    val sessionFilesBySession: Map<SessionKey, SpatialSessionFilesState> = emptyMap(),
+    val secondOpinions: Map<String, SpatialSecondOpinionState> = emptyMap(),
     val drafts: Map<SessionKey, String> = emptyMap(),
     val optimisticMessages: Map<SessionKey, List<OptimisticMessage>> = emptyMap(),
     val pendingPhotos: Map<SessionKey, List<PendingPhoto>> = emptyMap(),

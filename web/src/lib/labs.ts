@@ -199,6 +199,30 @@ export function useGraphNarrowLab(): boolean {
   return useSyncExternalStore(subscribeGraphNarrowLab, graphNarrowLab, () => false);
 }
 
+// Read on mouse release so a change in any tab applies to the next selection.
+export const SELECTION_AUTOFOCUS_KEY = "persona.labs.selection_autofocus";
+const selectionAutofocusListeners = new Set<() => void>();
+
+export function selectionAutofocusLab(): boolean {
+  try {
+    return localStorage.getItem(SELECTION_AUTOFOCUS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeSelectionAutofocusLab(on: boolean | null): boolean {
+  return storePreference(SELECTION_AUTOFOCUS_KEY, on === null ? null : on ? "1" : "0", selectionAutofocusListeners);
+}
+
+export function subscribeSelectionAutofocusLab(listener: () => void): () => void {
+  return subscribePreference(SELECTION_AUTOFOCUS_KEY, selectionAutofocusListeners, listener);
+}
+
+export function useSelectionAutofocusLab(): boolean {
+  return useSyncExternalStore(subscribeSelectionAutofocusLab, selectionAutofocusLab, () => false);
+}
+
 // Settings › Labs › "Right-hand workspace" (#30419, docs/web/web.md "Side panels"), as the chat header reads it while it
 // draws (the switch is changed on the Labs page, away from any chat). The side panel's tabs (lib/workspace.ts) and the
 // Labs page that writes it (lib/labs-workspace.ts) spell the same key in their lazy parts; a test holds the three equal.

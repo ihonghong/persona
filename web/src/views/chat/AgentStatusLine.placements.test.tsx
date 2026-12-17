@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composerModes, composerPlacements } from "../../test/composer-placements";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +37,7 @@ import * as api from "../../lib/api";
 import { openFirstScreenGate } from "../../lib/first-screen-gate";
 import type { Session } from "../../lib/types";
 import { AgentStatusLine } from "./AgentStatusLine";
+import { RefinedAgentStatusLine } from "./RefinedAgentStatusLine";
 import { ComposerLayout } from "./composer-layout/host";
 import { ModelPill } from "./ModelPill";
 import { PermissionPicker } from "./PermissionPicker";
@@ -188,6 +190,18 @@ describe("core/composer.status-bar placements (#28869 Phase 8-2)", () => {
     expect(Boolean(permission.textContent)).toBe(variants[5] === "label");
     await render("bypassPermissions");
     expect(host.querySelector('[data-mode="bypassPermissions"]')?.textContent).toBeTruthy();
+  });
+
+  it.each(composerModes)("uses the same projected workspace and context in both styles (%s)", async (mode) => {
+    const plan = resolveComposerLayout(composerPlacements(mode), "regular");
+    for (const Line of [AgentStatusLine, RefinedAgentStatusLine]) {
+      await act(async () => root.render(<ComposerLayout.Provider value={plan}>
+        <Line session={sampleSession} showSource />
+      </ComposerLayout.Provider>));
+      for (const id of [COMPOSER_STATUS_WORKSPACE, "core/composer.context-meter"]) {
+        expect(Boolean(host.querySelector(`[data-ui-placement="${id}"]`))).toBe(mode !== "hidden");
+      }
+    }
   });
 
   it("omits the row when none of the requested status data exists", async () => {

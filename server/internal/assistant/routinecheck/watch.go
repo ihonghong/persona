@@ -99,6 +99,11 @@ func ObserveWatch(w db.ParkWatchCondition, prev db.ParkWatchObservation, result 
 	v := parkwatch.Observe(w.Trigger, w.ExitCode, prev.Baseline, result, runErr)
 	next := prev
 	next.CheckedAt, next.Result, next.Hit = now, result, v.Hit()
+	if next.Hit {
+		// Stamp the hit itself, not the latest poll: a later non-matching observation must not move the
+		// authorization window for the wake this hit raised.
+		next.HitAt = now
+	}
 	next.FailureTerminal = v.Terminal()
 	if v.FailureCode() != "" {
 		next.Failure = &assistantwire.TodoWaitWatchFailure{Code: v.FailureCode(), Message: v.FailureMessage()}

@@ -60,7 +60,7 @@ func (n *Node) agyPaneTitleIn(s *proto.Session, conversation string, pass *codex
 			return
 		}
 		if u, ok := n.agyTranscriptMetaForList(conversation, pass); ok {
-			if title := promptTitle(u.first); title != "" {
+			if title := promptTitle(u.First()); title != "" {
 				s.Title, s.TitleManual, s.TitleSource = title, false, proto.TitleSourcePrompt
 				return
 			}

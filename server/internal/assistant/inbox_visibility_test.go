@@ -200,10 +200,7 @@ func TestInboxVisibilityQueuePassQuarantinesWithoutHandPass(t *testing.T) {
 	h := agentHub(t)
 	h.enableTwin()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-	h.Service.inbox.cfgMu.Lock()
-	h.Service.inbox.cfg = assistantwire.InboxConfig{}
-	h.Service.inbox.cfgAt = time.Now()
-	h.Service.inbox.cfgMu.Unlock()
+	h.cacheConfig(assistantwire.InboxConfig{})
 	it := actionItem("lark:synthetic-private:direct-queue", time.Now())
 	it.Source = "lark"
 	it.Lark.FeedID = "synthetic-private"
@@ -251,10 +248,7 @@ func TestInboxVisibilityFreshSuggestAndConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-	h.Service.inbox.cfgMu.Lock()
-	h.Service.inbox.cfg = assistantwire.InboxConfig{}
-	h.Service.inbox.cfgAt = time.Now()
-	h.Service.inbox.cfgMu.Unlock()
+	h.cacheConfig(assistantwire.InboxConfig{})
 	g := currentSuggestion(it)
 	if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err == nil {
 		t.Fatal("stale disabled cache confirmed a newly excluded reply")
@@ -276,10 +270,7 @@ func TestInboxVisibilityFreshNonReplySuggestion(t *testing.T) {
 		it.Source = "lark"
 		it.Lark.FeedID = "synthetic-private"
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-		h.Service.inbox.cfgMu.Lock()
-		h.Service.inbox.cfg = assistantwire.InboxConfig{}
-		h.Service.inbox.cfgAt = time.Now()
-		h.Service.inbox.cfgMu.Unlock()
+		h.cacheConfig(assistantwire.InboxConfig{})
 		if _, err := suggestTool(t, h, `{"kind":"conclusion","text":"Synthetic private conclusion","outcome":"fyi"}`); err == nil {
 			t.Fatal("stale disabled cache published a conclusion for a newly excluded chat")
 		}
@@ -345,10 +336,7 @@ func TestInboxVisibilityFinalSendUsesFreshConfig(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic reply before the final visibility gate"}`); err != nil {
 		t.Fatal(err)
 	}
-	h.Service.inbox.cfgMu.Lock()
-	h.Service.inbox.cfg = assistantwire.InboxConfig{}
-	h.Service.inbox.cfgAt = time.Now()
-	h.Service.inbox.cfgMu.Unlock()
+	h.cacheConfig(assistantwire.InboxConfig{})
 	h.in.mu.Lock()
 	h.in.configQueue = []assistantwire.InboxConfig{
 		{},                                   // confirmation before the edit-veto preflight
@@ -404,10 +392,7 @@ func TestInboxVisibilityHandedSuggestionUsesFreshConfig(t *testing.T) {
 	it.Lark.FeedID = "synthetic-private"
 	h.Service.inbox.mu.Unlock()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-	h.Service.inbox.cfgMu.Lock()
-	h.Service.inbox.cfg = assistantwire.InboxConfig{}
-	h.Service.inbox.cfgAt = time.Now()
-	h.Service.inbox.cfgMu.Unlock()
+	h.cacheConfig(assistantwire.InboxConfig{})
 	if _, err := mainSuggest(h, "m1", `{"item":"lark:f1:100","kind":"agent","text":"Inspect the synthetic private request"}`); err == nil {
 		t.Fatal("handed-off suggestion used the stale disabled visibility cache")
 	}
@@ -426,10 +411,7 @@ func TestInboxVisibilityAgentUsesFreshConfig(t *testing.T) {
 				c.Agent.Enabled = true
 				c.Visibility = visibilityTestConfig()
 			})
-			h.Service.inbox.cfgMu.Lock()
-			h.Service.inbox.cfg = assistantwire.InboxConfig{}
-			h.Service.inbox.cfgAt = time.Now()
-			h.Service.inbox.cfgMu.Unlock()
+			h.cacheConfig(assistantwire.InboxConfig{})
 			it := disabledTwinItem(h, "visibility-agent", HandlingDone, AgentSkipped, "parent-session")
 			it.Source = "lark"
 			it.Lark = &InboxLark{FeedID: "synthetic-private", IsGroup: true}
@@ -484,10 +466,7 @@ func TestInboxVisibilityToolVetoBeforeConnectorCall(t *testing.T) {
 		t.Fatalf("unlisted work DM did not retain its read path: %+v, calls=%v", res, ext.calls)
 	}
 	// A valid display cache saying "disabled" is not authorization to bypass a newly enabled boundary.
-	h.Service.inbox.cfgMu.Lock()
-	h.Service.inbox.cfg = assistantwire.InboxConfig{}
-	h.Service.inbox.cfgAt = time.Now()
-	h.Service.inbox.cfgMu.Unlock()
+	h.cacheConfig(assistantwire.InboxConfig{})
 	res = h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_messages", json.RawMessage(`{"chat_id":"synthetic-private"}`), true, OriginInbox)
 	if !res.IsError || len(ext.calls) != 1 {
 		t.Fatalf("tool veto used the stale display cache instead of fresh visibility: %+v, calls=%v", res, ext.calls)
@@ -592,10 +571,7 @@ func TestInboxVisibilityPendingDeliveryUsesFreshConfig(t *testing.T) {
 	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Context: "SECRET-PRIVATE-PENDING"}, true, time.Now())
 	h.Service.inbox.mu.Unlock()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-	h.Service.inbox.cfgMu.Lock()
-	h.Service.inbox.cfg = assistantwire.InboxConfig{}
-	h.Service.inbox.cfgAt = time.Now()
-	h.Service.inbox.cfgMu.Unlock()
+	h.cacheConfig(assistantwire.InboxConfig{})
 	h.Service.deliverNotes(t.Context(), it)
 	h.f.mu.Lock()
 	sent := len(h.f.agentSent)
@@ -823,10 +799,7 @@ func TestInboxVisibilityRejectedHandoffVetoBeforeModel(t *testing.T) {
 		h.in.cfg = cfg
 		h.in.mu.Unlock()
 		// The action itself may use this valid display cache; tellHandoff must still make its own fresh authorization read.
-		h.Service.inbox.cfgMu.Lock()
-		h.Service.inbox.cfg = cfg
-		h.Service.inbox.cfgAt = time.Now()
-		h.Service.inbox.cfgMu.Unlock()
+		h.cacheConfig(cfg)
 		fresh := make(chan struct{})
 		var once sync.Once
 		h.in.mu.Lock()
@@ -1117,10 +1090,7 @@ func TestInboxVisibilityTodoAndConclusionConfirmationFreshConfig(t *testing.T) {
 				switch change {
 				case "new exclusion":
 					h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-					h.Service.inbox.cfgMu.Lock()
-					h.Service.inbox.cfg = assistantwire.InboxConfig{}
-					h.Service.inbox.cfgAt = time.Now()
-					h.Service.inbox.cfgMu.Unlock()
+					h.cacheConfig(assistantwire.InboxConfig{})
 				case "configuration failure":
 					// A known, non-excluding visibility boundary still needs its fresh read. Keep that full configuration in
 					// the display cache so denial here proves the outage is fatal, not that the cached rule already excluded it.
@@ -1128,10 +1098,7 @@ func TestInboxVisibilityTodoAndConclusionConfirmationFreshConfig(t *testing.T) {
 						c.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"another-private"}}
 					})
 					cached := h.Service.inboxConfig(context.Background())
-					h.Service.inbox.cfgMu.Lock()
-					h.Service.inbox.cfg = cached
-					h.Service.inbox.cfgAt = time.Now()
-					h.Service.inbox.cfgMu.Unlock()
+					h.cacheConfig(cached)
 					h.in.mu.Lock()
 					h.in.configErr = errors.New("synthetic visibility configuration outage")
 					h.in.mu.Unlock()

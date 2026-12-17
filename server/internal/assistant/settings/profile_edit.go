@@ -118,14 +118,19 @@ func (w ProfileEdit) ReadGuarded(ctx context.Context, key string, out any) error
 		if err != nil {
 			return err
 		}
-		if previous, read := w.guards[key]; read && previous != revision {
-			return ErrProfileConflict
-		}
-		w.guards[key] = revision
-		return nil
+		return w.ExpectRevision(key, revision)
 	}
 	_, err := w.store.Setting(ctx, key, out)
 	return err
+}
+
+// ExpectRevision also fences a side row observed before a slow operation began.
+func (w ProfileEdit) ExpectRevision(key string, revision int64) error {
+	if previous, read := w.guards[key]; read && previous != revision {
+		return ErrProfileConflict
+	}
+	w.guards[key] = revision
+	return nil
 }
 
 func (w ProfileEdit) expected() map[string]int64 {

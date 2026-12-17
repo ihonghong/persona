@@ -6,7 +6,7 @@ import { t } from "../../../../../i18n";
 import { formatCost, type TurnCost, type UsageSummary } from "../../../../../lib/turn-cost";
 import { IconButton, Menu, Pill, cx, useMenu, type MenuItem } from "../../../../../ui/atoms";
 import { Icon } from "../../../../../ui/icons";
-import { ChatHeaderActions } from "../../../../chat/ChatHeaderActions";
+import { useChatSurface } from "../../../../chat/chat-surface";
 import { isMenuAction, isStatusControl, meterVariant, type ComposerEntry } from "../../../../chat/composer-layout/resolve";
 import { ContextMeter } from "../../../../chat/ContextMeter";
 import {
@@ -91,6 +91,7 @@ export function ChatScene({
   onSelectZone,
   onSelectItem,
 }: ChatSceneProps) {
+  const { ChatHeaderActions } = useChatSurface();
   const headerMoreMenu = useMenu();
   const replyMoreMenu = useMenu();
   const composerPlusMenu = useMenu();

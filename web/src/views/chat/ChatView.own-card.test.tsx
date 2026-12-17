@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composerModes, mockComposerPlacements } from "../../test/composer-placements";
 // A Persona conversation's own approval card is in the chat, above the composer (#4883): its first Bash waited for
 // approval while the card sat only in the closed Needs you tray, and the owner thought the assistant had hung. The
 // card says it waits for the user's approval, Allow ends it, and Needs you still counts it with a row that leads to it.
@@ -291,7 +292,8 @@ describe("a Persona conversation's own approval card (#4883)", () => {
     expect(host.querySelectorAll("[data-card]")).toHaveLength(2);
   });
 
-  it("reduces the next-unanswered count as either kind of card is answered, then hides it", async () => {
+  it.each(composerModes)("counts unanswered approvals and questions as either is answered (%s)", async (mode) => {
+    mockComposerPlacements(mode);
     withWorker();
     Object.assign(getState(), { interactions: [workerBash, workerQuestion], answered: {} });
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant onToggleSidebar={() => {}} />));
@@ -321,7 +323,8 @@ describe("a Persona conversation's own approval card (#4883)", () => {
     expect(jaTasks.next_unanswered).toBe("次の回答待ち");
   });
 
-  it("ends once allowed, and the chat goes on", async () => {
+  it.each(composerModes)("ends once allowed, and the chat goes on (%s)", async (mode) => {
+    mockComposerPlacements(mode);
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant onToggleSidebar={() => {}} />));
     await flush();
     act(() => button(t("chat-interactions.allow"))!.click());

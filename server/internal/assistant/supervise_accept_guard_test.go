@@ -76,6 +76,7 @@ func TestAcceptGuardAcceptsStructuredResearch(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			reportCleanFindings(t, s, todo)
 			review := func(fields map[string]any) (string, error) {
 				fields["verdict"] = reviewAccepted
 				return s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, todo.ID, fields))

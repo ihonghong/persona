@@ -79,8 +79,8 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 			if err != nil {
 				return true, err
 			}
-			if target.Engine != a.Engine {
-				return true, logicalRefusal(ctx, "explicit_switch_required")
+			if target.Engine != a.Engine || s.models().LeavesPrivateProfile(ctx, old, *next) {
+				return true, logicalRefusal(ctx, "explicit_switch_required") // a handoff, never a pick every send refuses
 			}
 		}
 		if err = st.SetConversationPick(ctx, c.MachineID, session, c.Epoch, db.ConversationPick{Switch: models.SwitchPick(ctx), Launcher: next.Launcher, Runtime: next.Runtime, Channel: next.Channel, Model: next.Model, Effort: next.Effort}); err != nil {

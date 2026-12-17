@@ -2077,7 +2077,7 @@ struct StarterComposer: View {
 
     #if os(iOS)
     private var composerPlacement: UIPlacementProjection? {
-        model.link(machine.group)?.uiPlacementProjection(in: ComposerActionPlacement.region.id)
+        model.link(machine.group)?.composerShellPlacements.composer
     }
 
     /// The attachment menu on iPhone (touch and hold) and on iPad (tap).

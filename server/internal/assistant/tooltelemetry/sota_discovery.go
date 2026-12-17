@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/foldadapt"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -87,6 +88,11 @@ func (c *Component) ApplySOTASurface(ctx context.Context, scene toolfold.Scene, 
 
 func (c *Component) applySOTASurface(ctx context.Context, scene toolfold.Scene, sceneAware bool, reply map[string]any, visibility assistantwire.ToolVisibilityDecision,
 	session, lang string, client *assistantwire.SOTAClientBudget, declared func(string) toolfold.Sensitivity) {
+	if c.toolBudgets != nil {
+		if b := settings.SOTAToolBudgets(c.toolBudgets(ctx)); b != nil {
+			reply["sota_budgets"] = b
+		}
+	}
 	if !scene.SupportsSOTASurface() {
 		return
 	}

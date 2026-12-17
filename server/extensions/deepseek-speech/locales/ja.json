@@ -1,0 +1,57 @@
+{
+  "name": "DeepSeek 音声",
+  "description": "DeepSeek の API Key 1 つで会議の文字起こし、音声入力、回答の読み上げを行います。同じキーで通話モデル一覧に DeepSeek カスケードモデル（チャット＋DeepSeek 音声）も追加されます。",
+  "configuration": {
+    "voice": {
+      "title": "読み上げの声",
+      "description": "会議で Persona の回答を読み上げるときと、通話の音声合成で使う声。",
+      "choices": {
+        "stella": "Stella（女性）",
+        "tide": "Tide（男性）"
+      }
+    },
+    "chat_model": {
+      "title": "通話のチャットモデル",
+      "description": "通話の DeepSeek カスケードで会話を担当するモデル名。"
+    },
+    "advanced": {
+      "title": "詳細設定",
+      "description": "OpenCode Go を使う場合、チャットサーバー URL に https://opencode.ai/zen/go、モデルに deepseek-v4.1-flash、リクエストヘッダーに x-opencode-session（JSON 例: {\"x-opencode-session\":\"voice-call\"}）、追加リクエストパラメーターに {\"reasoning_effort\":\"none\"} を設定してください。",
+      "properties": {
+        "chat_url": {
+          "title": "チャットサーバー URL",
+          "description": "通話で使う OpenAI 互換 Chat Completions サービスのベース URL。既定は https://api.deepseek.com です。"
+        },
+        "chat_headers": {
+          "title": "リクエストヘッダー（JSON）",
+          "description": "任意。通話のチャットリクエストに付ける HTTP ヘッダーの JSON オブジェクト（例: {\"x-opencode-session\":\"voice-call\"}）。空なら付けません。"
+        },
+        "chat_extra": {
+          "title": "追加リクエストパラメーター（JSON）",
+          "description": "任意。通話のチャットリクエスト本文に統合する JSON オブジェクト（例: {\"reasoning_effort\":\"none\"}）。空なら付けません。既定では思考をオフにします。"
+        },
+        "vad_silence_ms": {
+          "title": "無音区切り時間（ms）",
+          "description": "ライブ発話を文ごとに区切るための無音時間。"
+        },
+        "live_window_s": {
+          "title": "最大発話ウィンドウ（秒）",
+          "description": "1 回の文字起こしリクエストで送るライブ音声の最大長。DeepSeek は 1 リクエスト最大 120 秒まで受け付けます。"
+        }
+      }
+    }
+  },
+  "secrets": {
+    "key": {
+      "title": "API Key",
+      "description": "DeepSeek API Key（https://platform.deepseek.com/api_keys で取得）。文字起こし、読み上げ、通話に使われます。保存時に一度接続をテストします。"
+    },
+    "chat_key": {
+      "title": "チャット専用の API Key",
+      "description": "任意。通話のチャットモデルにだけ使う独立した DeepSeek API Key。空欄なら上の API Key を使います。"
+    }
+  },
+  "ui": {
+    "status": "接続とテスト"
+  }
+}

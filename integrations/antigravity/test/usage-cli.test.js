@@ -51,10 +51,19 @@ for (const mode of ['timeout', 'abort']) {
     const client = new AgyAcpClient({ bin, env: { PERSONA_TEST_PIDS: pids } })
     const abort = new AbortController()
     const started = Date.now()
-    const read = client.usageCli(mode === 'timeout' ? { timeoutMs: 300 } : { signal: abort.signal })
-    await until('fake agy started', () => existsSync(pids) && readFileSync(pids, 'utf8').includes(' '))
-    if (mode === 'abort') abort.abort()
-    await assert.rejects(read, mode === 'timeout' ? /timed out/ : { name: 'AbortError' })
+    // Observe rejection immediately, even if a busy host delays the first PID read.
+    // Give the shell time to start both processes within the same five-second bound.
+    const read = client.usageCli(mode === 'timeout' ? { timeoutMs: 1500 } : { signal: abort.signal })
+    try {
+      await Promise.all([
+        assert.rejects(read, mode === 'timeout' ? /timed out/ : { name: 'AbortError' }),
+        until('fake agy started', () => existsSync(pids) && readFileSync(pids, 'utf8').includes(' ')).then(() => {
+          if (mode === 'abort') abort.abort()
+        }),
+      ])
+    } finally {
+      abort.abort()
+    }
     assert.ok(Date.now() - started < 5000)
     for (const pid of readFileSync(pids, 'utf8').trim().split(' ').map(Number)) {
       await until(`process ${pid} exits`, () => !alive(pid))

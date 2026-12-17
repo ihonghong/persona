@@ -40,7 +40,8 @@ test('offline photos stay in the chat, and leaving the owner closes the overlay'
 });
 test('opening a transcript photo uses a modal over the active conversation and both group titles fit one line',()=>{
   assert.doesNotMatch(component('TranscriptImage'),/previewMessageImageGallery|filePreview\.openPreview/);
-  assert.match(component('Conversation'),/presentCustomDialog\(\(\) => this\.photoContent/);
+  assert.match(component('Conversation'), /presentConversationPhotoDialog\([\s\S]*this\.photoContent/);
+  assert.match(component('ConversationControllers'), /presentCustomDialog\(\(\) => onContent\(dialog\)/);
   assert.doesNotMatch(component('Conversation'),/bindContentCover\(/);
   assert.match(component('ConversationWork'),/Text\(this\.group\.title\)[^\n]*\n\s*\.maxLines\(1\)\.textOverflow/);
   assert.match(component('RunningToolTitle'),/maxLines\(1\)\.textOverflow/);

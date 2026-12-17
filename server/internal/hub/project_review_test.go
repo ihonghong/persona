@@ -54,8 +54,7 @@ func TestProjectReviewAuthenticatedAppIngress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+auth)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + auth}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		res, err := server.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -196,8 +195,7 @@ func TestProjectReviewRelayFailureKeepsSendReceipt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 		res, err := server.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -275,9 +273,7 @@ func TestProjectReviewMainAndFirstAppInput(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Authorization", "Bearer "+auth)
-		req.Header.Set("X-Persona-Op-Id", op)
-		req.Header.Set("Content-Type", "application/json")
+		req.Header = http.Header{"Authorization": {"Bearer " + auth}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {op}, "Content-Type": {"application/json"}}
 		resp, err := server.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -392,7 +388,7 @@ func TestProjectReviewReceiptThroughBus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}
 	res, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -547,9 +543,7 @@ func TestProjectReviewFirstInputAfterTodoLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("X-Persona-Op-Id", "10000000-0100-4000-8000-000000000009")
-	req.Header.Set("Content-Type", "application/json")
+	req.Header = http.Header{"Authorization": {"Bearer " + token}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "X-Persona-Op-Id": {"10000000-0100-4000-8000-000000000009"}, "Content-Type": {"application/json"}}
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -573,8 +567,7 @@ func appPost(t *testing.T, server *httptest.Server, id, auth, path string, extra
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+auth)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header = http.Header{"Authorization": {"Bearer " + auth}, "X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}, "Content-Type": {"application/json"}}
 	res, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

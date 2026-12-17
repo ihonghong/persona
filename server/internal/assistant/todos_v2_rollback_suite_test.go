@@ -75,8 +75,16 @@ func fetchTodosListSnapshot(t *testing.T, s *Service) todosListSnapshot {
 func assertTodosV2Flag(t *testing.T, s *Service, want bool) {
 	t.Helper()
 	w, state := permissionSettingsRequest(t, s, http.MethodGet, "/api/v1/assistant", s.managerIdentity(), "full", "")
-	if w.Code != http.StatusOK || state.TodosV2 != want {
-		t.Fatalf("GET /api/v1/assistant: code=%d todos_v2=%t, want %t", w.Code, state.TodosV2, want)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/assistant: code=%d body=%s", w.Code, w.Body.String())
+	}
+	// The boolean shell is retired from the protocol-2 wire. The promoted
+	// storage value must not surface either way; want is retained for the
+	// existing call sites that always asserted the GA-on view.
+	_ = want
+	assertProfileWireAbsent(t, w, "todos_v2")
+	if state.TodosV2 != nil {
+		t.Fatalf("GET /api/v1/assistant: promoted todos_v2=%v, want absent", *state.TodosV2)
 	}
 }
 

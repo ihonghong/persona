@@ -24,7 +24,7 @@ import { exactTime } from "../../lib/relative-time";
 import type { ShareSelectionInput } from "../../lib/share-image";
 import { starrable, type StarOrigin } from "../../lib/starred-rows";
 import { getSession, getState, useStore } from "../../lib/store";
-import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { useMessageActions } from "./message-action-model";
 import { mediaMatches, NARROW, PHONE, useMedia } from "../../lib/viewport";
 import { cx, Menu, toast, type MenuItem } from "../../ui/atoms";
 import { copySelection } from "../../lib/selection-snapshot";
@@ -599,9 +599,7 @@ function PinnedSelectionToolbar({
   onCopy: () => void;
   onShareImage?: () => void;
 }) {
-  const publicPlacements = usePublicUIPlacements();
-  const compact = useMedia(PHONE);
-  const resolved = resolveSelectionToolbarPlacements(publicPlacements, compact ? "compact" : "regular");
+  const resolved = useMessageActions(resolveSelectionToolbarPlacements, useMedia(PHONE));
   const visible = resolved.visible.filter(
     (id) => id === "core/message.selection-copy" || (id === "core/message.selection-share" && Boolean(onShareImage)),
   );

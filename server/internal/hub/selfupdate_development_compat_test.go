@@ -94,7 +94,7 @@ func TestDevelopmentCompatibility(t *testing.T) {
 			}
 			if scenario != "restore" {
 				contract := updater.release.Manifest
-				if contract.Protocol != 3 || contract.MinClientProtocol != 2 || contract.MinAppBuild != 5 {
+				if contract.Protocol != 3 || contract.MinClientProtocol != proto.MinClientProtocol+1 || contract.MinAppBuild != 5 {
 					t.Fatal("staged manifest lost the candidate's compiled contract")
 				}
 				if _, err := updater.check(t.Context()); err != nil {
@@ -164,7 +164,7 @@ func developmentCompatibilityFixture(dir string, input map[string]any, result an
 		return err
 	}
 	manifest := update.Manifest{Version: input["version"].(string), Build: input["build"].(int64), Commit: input["candidate"].(*update.DevelopmentCandidate).Commit,
-		Protocol: 3, MinClientProtocol: 2, MinAppBuild: 5, HubPreflight: json.RawMessage(`{"format":1,"client":{"min_client_protocol":2,"min_app_build":5}}`)}
+		Protocol: 3, MinClientProtocol: proto.MinClientProtocol + 1, MinAppBuild: 5, HubPreflight: json.RawMessage(`{"format":1,"client":{"min_client_protocol":3,"min_app_build":5}}`)}
 	if restore {
 		manifest.Protocol = proto.Protocol
 	}

@@ -133,6 +133,9 @@ type gatewayState struct {
 	inventory []proto.GatewayAccount
 	complete  bool
 	reading   bool
+	// quota is the quota document the last answer that worked carried (usagesource.Result.Quota), kept and replaced
+	// together with samples; nil when that answer had none.
+	quota json.RawMessage
 }
 
 // usageGateways polls the sources and holds their last answers.
@@ -343,7 +346,7 @@ func (g *usageGateways) read(ctx context.Context, s UsageSourceConfig, now time.
 		if st.errCode != "" && g.logf != nil {
 			g.logf("usage source %s: reading again", s.ID)
 		}
-		st.errCode, st.samples, st.okAt, st.seen = "", res.Accounts, now, res.Seen
+		st.errCode, st.samples, st.okAt, st.seen, st.quota = "", res.Accounts, now, res.Seen, res.Quota
 		st.inventory, st.complete = res.Inventory, res.Complete
 	}
 	changed := g.changed
@@ -486,6 +489,61 @@ func (g *usageGateways) gatewayAccounts() proto.GatewayAccounts {
 	}
 	return out
 }
+
+// UsageQuotaDocument is the quota document one usage source last sent with its accounts, for the dispatch scorer
+// (internal/assistant/quotaroute). It carries no key and no address: a source is its id and the launcher it reads.
+type UsageQuotaDocument struct {
+	source   string
+	launcher string
+	document json.RawMessage
+	readAt   time.Time
+	failing  bool
+}
+
+// NewUsageQuotaDocument describes a quota document read from source at readAt; launcher is the launcher whose gateway
+// the source reads ("" for none) and failing whether the source's latest read failed.
+func NewUsageQuotaDocument(source, launcher string, document json.RawMessage, readAt time.Time, failing bool) UsageQuotaDocument {
+	return UsageQuotaDocument{source: source, launcher: launcher, document: document, readAt: readAt, failing: failing}
+}
+
+// Source is the usage source's id.
+func (q UsageQuotaDocument) Source() string { return q.source }
+
+// Launcher is the launcher whose gateway the source reads; "" for a source that reads none.
+func (q UsageQuotaDocument) Launcher() string { return q.launcher }
+
+// Document is the document as the source sent it, unchecked.
+func (q UsageQuotaDocument) Document() json.RawMessage { return q.document }
+
+// ReadAt is when the answer that carried the document was read.
+func (q UsageQuotaDocument) ReadAt() time.Time { return q.readAt }
+
+// Failing: the source's latest read failed, so the document is from an earlier one.
+func (q UsageQuotaDocument) Failing() bool { return q.failing }
+
+// quotaDocuments are the quota documents of the sources that are on and sent one, in the sources' order. Read-only:
+// nothing is asked of a source for it.
+func (g *usageGateways) quotaDocuments() []UsageQuotaDocument {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.cfg.on() {
+		return nil
+	}
+	var out []UsageQuotaDocument
+	for _, s := range g.sourcesLocked() {
+		st := g.state[s.ID]
+		if !s.on() || st == nil || len(st.quota) == 0 {
+			continue
+		}
+		out = append(out, UsageQuotaDocument{source: s.ID, launcher: s.Launcher, document: slices.Clone(st.quota),
+			readAt: st.okAt, failing: st.errCode != ""})
+	}
+	return out
+}
+
+// UsageQuotaDocuments returns the quota documents the usage sources last sent, for the dispatch scorer in the same
+// process. It never reads a source.
+func (d *Devices) UsageQuotaDocuments() []UsageQuotaDocument { return d.usageGW.quotaDocuments() }
 
 // gatewayStatus is one source as the admin page shows it.
 type gatewayStatus struct {

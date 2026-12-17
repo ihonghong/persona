@@ -384,3 +384,105 @@ func TestOlderResult(t *testing.T) {
 		t.Fatalf("a result with neither push nor pop: %+v", res)
 	}
 }
+
+func TestRequestCancellationIsScoped(t *testing.T) {
+	release := make(chan struct{})
+	h, _ := startWithHub(t, Program{ID: "demo", Version: "1.0.0", Namespaces: map[string]Handler{
+		"demo": func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+			select {
+			case <-ctx.Done():
+				return "canceled", nil
+			case <-release:
+				return "finished", nil
+			}
+		},
+	}})
+	h.send(`{"id":"a","method":"demo.read"}`, `{"id":"b","method":"demo.read"}`, `{"event":"rpc.cancel","params":{"id":"a"}}`)
+	if f := h.next(); f.ID != "a" || string(f.Result) != `"canceled"` {
+		t.Fatalf("cancellation: %+v", f)
+	}
+	close(release)
+	if f := h.next(); f.ID != "b" || string(f.Result) != `"finished"` {
+		t.Fatalf("sibling: %+v", f)
+	}
+}
+
+func TestRequestIDReuseDuringReply(t *testing.T) {
+	in, send := io.Pipe()
+	defer send.Close()
+	writing := make(chan struct{}, 2)
+	release := make(chan struct{})
+	defer close(release)
+	p := newPeer(rpcWriter(func(b []byte) (int, error) {
+		writing <- struct{}{}
+		<-release
+		return len(b), nil
+	}))
+	calls := make(chan string, 2)
+	p.onRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		calls <- method
+		return nil, nil
+	}
+	go p.serve(t.Context(), in)
+	call := func(method string) {
+		t.Helper()
+		if err := json.NewEncoder(send).Encode(frame{ID: "same", Method: method}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-calls:
+			if got != method {
+				t.Fatalf("unexpected call %s", got)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("reused request ID dropped")
+		}
+	}
+	call("demo.first")
+	select {
+	case <-writing:
+	case <-time.After(time.Second):
+		t.Fatal("no reply")
+	}
+	call("demo.second")
+}
+
+func TestRequestEOFStopsHandlers(t *testing.T) {
+	in, send := io.Pipe()
+	defer send.Close()
+	p := newPeer(io.Discard)
+	started := make(chan struct{}, 2)
+	stopped := make(chan error, 2)
+	p.onRequest = func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		stopped <- ctx.Err()
+		return nil, ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() { done <- p.serve(t.Context(), in) }()
+	for _, id := range []string{"first", "second"} {
+		if err := json.NewEncoder(send).Encode(frame{ID: id, Method: "demo.read"}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("handler did not start")
+		}
+	}
+	send.Close()
+	if err := <-done; !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case err := <-stopped:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("handler survived disconnect")
+		}
+	}
+}

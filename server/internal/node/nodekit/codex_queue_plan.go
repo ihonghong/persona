@@ -19,6 +19,24 @@ type codexSubmission interface {
 // therefore has to be unique: with no entries the queue lives only in the TUI's memory
 // (nothing safe to reconcile), and several same-text entries cannot be told apart.
 func PlanCodexQueuedNow[T codexSubmission](want string, entries []T) (T, *rpc.Error) {
+	return planCodexQueuedEntry(want, entries, true)
+}
+
+// PlanCodexQueuedStart selects a unique persistent Codex queue entry to start on an idle
+// interrupted thread via `thread/queue/start`. Unlike steering into a running turn, Codex
+// starts the stored submission intact by ID, so attachments and non-text inputs stay preserved.
+func PlanCodexQueuedStart[T codexSubmission](want string, entries []T) (T, *rpc.Error) {
+	var zero T
+	if len(entries) == 0 {
+		return zero, &rpc.Error{Code: "nothing_queued", Message: "Nothing is queued for the Codex conversation any more."}
+	}
+	if want == "" && len(entries) == 1 && entries[0].HasID() {
+		return entries[0], nil
+	}
+	return planCodexQueuedEntry(want, entries, false)
+}
+
+func planCodexQueuedEntry[T codexSubmission](want string, entries []T, requireTextOnly bool) (T, *rpc.Error) {
 	var zero T
 	if want == "" {
 		return zero, &rpc.Error{Code: "nothing_queued", Message: "Nothing is queued for the Codex conversation any more."}
@@ -35,7 +53,7 @@ func PlanCodexQueuedNow[T codexSubmission](want string, entries []T) (T, *rpc.Er
 			// Deleting the submission removes ALL of its input, while the steer only carries
 			// its text. An entry with an image, skill or other non-text item cannot be reconciled
 			// without dropping that input, so refuse it even when its text is the unique match.
-			if !e.TextOnly() {
+			if requireTextOnly && !e.TextOnly() {
 				return zero, &rpc.Error{Code: "send_now_unsupported", Message: "The queued Codex entry carries an attachment or non-text input, so Persona cannot safely send only its text and remove it."}
 			}
 			matches = append(matches, e)

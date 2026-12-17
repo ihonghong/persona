@@ -239,6 +239,9 @@ class PhoneControlShellServiceDisplayTest {
             assertFalse(service.injectTap(Display.DEFAULT_DISPLAY, 100, 100))
             assertFalse(service.injectTap(999, 100, 100))
             assertFalse(service.injectKey(Display.DEFAULT_DISPLAY, KeyEvent.KEYCODE_BACK))
+            // The ledger-gated safe_paste route may inject PASTE on the foreground display.
+            assertTrue(service.injectKey(Display.DEFAULT_DISPLAY, KeyEvent.KEYCODE_PASTE))
+            assertEquals(1, backend.injectedKeys.count { it.first == Display.DEFAULT_DISPLAY && it.second == KeyEvent.KEYCODE_PASTE })
             assertFalse(service.injectText(Display.DEFAULT_DISPLAY, "hello"))
             assertNull(service.topTaskPackage(999))
             assertEquals(-1, service.topTaskId(999))
