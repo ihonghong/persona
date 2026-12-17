@@ -121,6 +121,16 @@ describe("windowsOverlap", () => {
 });
 
 describe("buildValidatedSettings", () => {
+  it.each([true, false, null, undefined])("preserves hub_as_worker=%s when editing other lines", (choice) => {
+    const base: AdmissionSettings = choice === undefined ? {} : { hub_as_worker: choice };
+    const draft = settingsToDraft(base);
+    draft.global.minMemoryGiB = "12";
+    const { settings, issues } = buildValidatedSettings(base, draft);
+    expect(issues).toEqual([]);
+    expect(settings.hub_as_worker).toBe(choice);
+    expect("hub_as_worker" in settings).toBe(choice !== undefined);
+  });
+
   it("preserves unrelated server fields and serializes GiB thresholds accurately", () => {
     const base: AdmissionSettings = {
       revision: 3,

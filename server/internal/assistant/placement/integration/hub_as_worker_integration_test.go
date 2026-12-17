@@ -210,6 +210,58 @@ func TestHubAsWorkerOffKeepsTheHubForTheFallback(t *testing.T) {
 	}
 }
 
+func TestHubAsWorkerWhenWorkersCannotStart(t *testing.T) {
+	for _, reason := range []string{"admission_memory", "admission_load", "admission_disk", "offline"} {
+		for _, enabled := range []bool{false, true} {
+			mode := "off"
+			if enabled {
+				mode = "on"
+			}
+			t.Run(reason+"/"+mode, func(t *testing.T) {
+				svc, hub, devs, store := hubAndMacWorker(t, map[string]any{
+					"enabled": true, "hub_as_worker": enabled, "min_free_disk_bytes": 50 * testGiB,
+				})
+				const worker = "healthy-disk"
+				devs.mu.Lock()
+				sample := devs.samples[worker]
+				switch reason {
+				case "admission_memory":
+					sample.MemUsed = sample.MemTotal - testGiB
+				case "admission_load":
+					machine := devs.machines[worker]
+					machine.OS, machine.System.OS = "linux", "linux"
+					*sample.Load = 100
+				case "admission_disk":
+					sample.Disks[0].Free = 10 * testGiB
+				case "offline":
+					devs.machines[worker].Online = false
+				}
+				devs.mu.Unlock()
+				if reason == "offline" {
+					hub.mu.Lock()
+					for index := range hub.devices {
+						if hub.devices[index].ID == worker {
+							hub.devices[index].Online, hub.devices[index].Reachable = false, false
+						}
+					}
+					hub.mu.Unlock()
+				}
+				planAutomaticTask(t, svc, `{"require_hub":false}`)
+				if !enabled && reason != "offline" {
+					queued := waitQueued(t, hub, store)
+					if !strings.Contains(queued.hits[worker], reason) || !strings.Contains(queued.hits["hub-box"], "hub_excluded") {
+						t.Fatalf("expected worker refusal %s and protected hub, got %+v", reason, queued)
+					}
+					return
+				}
+				if got := waitStart(t, hub); got != "hub-box" {
+					t.Fatalf("started on %s, want hub-box", got)
+				}
+			})
+		}
+	}
+}
+
 func TestHubAsWorkerOnRanksTheHubWithTheOtherComputers(t *testing.T) {
 	on := map[string]any{"enabled": true, "hub_as_worker": true}
 
@@ -264,6 +316,7 @@ func TestHubAsWorkerKeepsHardConstraints(t *testing.T) {
 	}{
 		{"candidate_machines without the hub", `{"candidate_machines":["healthy-disk"]}`, nil, "not_candidate"},
 		{"an os the hub does not run", `{"os":"windows"}`, nil, "os_mismatch"},
+		{"an architecture the hub lacks", `{"capabilities":["arm64"]}`, nil, "capability_mismatch"},
 		{"a dedicated hub", "", map[string]any{"hub-box": map[string]any{"dedicated_capabilities": []string{"gpu"}}}, "dedicated_machine"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -318,7 +371,7 @@ func TestHubAsWorkerSettingsAPI(t *testing.T) {
 		return view
 	}
 	view := read()
-	if view.Settings.HubAsWorker != nil {
+	if view.Settings.HubAsWorker != proto.BoolUnset {
 		t.Fatalf("hub_as_worker must be absent by default: %+v", view.Settings)
 	}
 	put := `{"expected_revision":` + jsonInt(view.Revision) + `,"settings":{"enabled":true,"hub_as_worker":true}}`
@@ -326,15 +379,31 @@ func TestHubAsWorkerSettingsAPI(t *testing.T) {
 		t.Fatalf("PUT hub_as_worker = %d: %s", rec.Code, rec.Body)
 	}
 	view = read()
-	if view.Settings.HubAsWorker == nil || !*view.Settings.HubAsWorker {
+	if view.Settings.HubAsWorker != proto.BoolTrue {
 		t.Fatalf("hub_as_worker did not round-trip: %+v", view.Settings)
 	}
 	bad := `{"expected_revision":` + jsonInt(view.Revision) + `,"settings":{"hub_as_worker":"yes"}}`
 	if rec := serve(http.MethodPut, bad); rec.Code != http.StatusBadRequest {
 		t.Fatalf("non-boolean hub_as_worker = %d: %s", rec.Code, rec.Body)
 	}
-	if after := read(); after.Settings.HubAsWorker == nil || !*after.Settings.HubAsWorker || after.Revision != view.Revision {
+	if after := read(); after.Settings.HubAsWorker != proto.BoolTrue || after.Revision != view.Revision {
 		t.Fatalf("the refused write changed the setting: %+v", after)
+	}
+	for _, choice := range []struct {
+		value string
+		want  proto.OptionalBool
+	}{
+		{"false", proto.BoolFalse},
+		{"null", proto.BoolUnset},
+	} {
+		put := `{"expected_revision":` + jsonInt(view.Revision) + `,"settings":{"hub_as_worker":` + choice.value + `}}`
+		if rec := serve(http.MethodPut, put); rec.Code != http.StatusOK {
+			t.Fatalf("PUT %s = %d: %s", choice.value, rec.Code, rec.Body)
+		}
+		view = read()
+		if view.Settings.HubAsWorker != choice.want {
+			t.Fatalf("GET after %s = %+v", choice.value, view.Settings)
+		}
 	}
 }
 

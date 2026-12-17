@@ -371,7 +371,8 @@ workstation, `hub_as_worker: true` makes automatic placement and dispatch recomm
 other computer instead. The hub still meets every hard constraint and its own admission lines (`hub_min_memory_bytes`,
 `hub_max_claude_procs`, load, swap, free disk, the direction cap and launcher groups), so a hub over its lines is skipped
 like any other computer; `require_hub` keeps its meaning, and the switch has no effect on explicit `machine` targets.
-The hub then wins whenever it ranks best, and a pick of the hub is an ordinary selection rather than a hub fallback.
+The hub then wins whenever it ranks best. Set the field to `false` to turn it off explicitly, or clear it with `null`
+to restore the default. Direction caps apply across computers, so moving to the hub cannot free a full direction.
 
 Automatic placement ranking also accounts for reported free disk headroom alongside available memory and active
 workload (deprioritizing computers with tight or low free disk space behind healthy-disk hosts and breaking memory ties

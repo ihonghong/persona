@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -57,12 +58,13 @@ func resolveAdmissionLines(l i18n.Lang, cfg assistantwire.AdmissionSettings, hub
 		hubMachine:  hubMachine,
 		lang:        l,
 	}
-	v.hubAsWorker = builtIn(i18n.T(l, "assistant-settings_tool.off"))
-	if cfg.HubAsWorker != nil {
+	switch cfg.HubAsWorker {
+	case proto.BoolTrue:
+		v.hubAsWorker = CardOwn(i18n.T(l, "assistant-settings_tool.on"))
+	case proto.BoolFalse:
 		v.hubAsWorker = CardOwn(i18n.T(l, "assistant-settings_tool.off"))
-		if *cfg.HubAsWorker {
-			v.hubAsWorker = CardOwn(i18n.T(l, "assistant-settings_tool.on"))
-		}
+	default:
+		v.hubAsWorker = builtIn(i18n.T(l, "assistant-settings_tool.off"))
 	}
 	v.runtimeBusyWait = CardCountSide(cfg.RuntimeBusyMaxWaitMinutes, builtIn(strconv.Itoa(DefaultRuntimeBusyWaitMinutes)))
 	if cfg.Enabled != nil {

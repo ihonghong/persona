@@ -354,7 +354,7 @@
   "admission_working": "同時に作業するエージェント数、すべてのコンピューター",
   "admission_hub_memory": "エージェントの開始に必要な空きメモリー、Persona サーバーを動かしているコンピューター",
   "admission_hub_working": "同時に作業するエージェント数、Persona サーバーを動かしているコンピューター",
-  "admission_hub_as_worker": "自動配置で Persona サーバーを動かしているコンピューターをほかのコンピューターと同じように扱う",
+  "admission_hub_as_worker": "自動選択時に Persona サーバーを実行中のコンピューターを通常の候補に含める",
   "admission_disk": "エージェントの開始に必要なディスクの空き容量、すべてのコンピューター",
   "admission_disk_none": "設定なし",
   "admission_disk_exempt": "設定なし（対象外）",

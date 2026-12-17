@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The admission setting's defaults, its validation and how one computer's lines resolve at an instant, kept out of the
@@ -126,7 +127,7 @@ func StaticLimits(osName string, isHub bool, cfg assistantwire.AdmissionSettings
 // HubAsWorker reports whether automatic placement ranks the hub's computer with every other computer instead of
 // using it only as the fallback when no online non-hub computer meets a task's hard constraints (off by default).
 func HubAsWorker(cfg assistantwire.AdmissionSettings) bool {
-	return cfg.HubAsWorker != nil && *cfg.HubAsWorker
+	return cfg.HubAsWorker == proto.BoolTrue
 }
 
 // DynamicSlotsMode normalizes assistant.admission.dynamic_slots. An empty or unknown value falls

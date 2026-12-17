@@ -354,7 +354,7 @@
   "admission_working": "同时工作的 Agent 数，所有电脑",
   "admission_hub_memory": "启动 Agent 需要的可用内存，运行 Persona 服务器的电脑",
   "admission_hub_working": "同时工作的 Agent 数，运行 Persona 服务器的电脑",
-  "admission_hub_as_worker": "自动选电脑时，运行 Persona 服务器的电脑和其他电脑一样参与",
+  "admission_hub_as_worker": "自动选机时将运行 Persona 服务器的电脑列为普通候选",
   "admission_disk": "启动 Agent 需要的磁盘可用空间，所有电脑",
   "admission_disk_none": "不设线",
   "admission_disk_exempt": "不设线（已豁免）",

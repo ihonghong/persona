@@ -135,6 +135,11 @@ func TestBuildDispatchRecommendationsFallsBackOnlyWithoutStructuralNonHub(t *tes
 		if response.AutoMachineID != "" || response.HubFallback {
 			t.Fatalf("capacity refusal must not cause fallback: %+v", response)
 		}
+		optedIn := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{}, i18n.En, false, review, dispatchHooks().WithHubAsWorker(true))
+		if optedIn.AutoMachineID != "hub" || optedIn.HubFallback {
+			t.Fatalf("expected an ordinary hub selection with the switch on: %+v", optedIn)
+		}
+		dispatchExclusion(t, dispatchRec(t, optedIn, "worker"), "assistant-tasks.admission_memory")
 	})
 }
 
